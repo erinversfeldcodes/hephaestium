@@ -126,7 +126,22 @@ defmodule ControlPlane.IntakeTest do
     assert id == record.id
 
     assert StandInGitHub.heph_calls(gh) == [
-             "workload 12 --repo #{@repo} --approver maint --approved-at #{@approved_at}"
+             "workload 12 --repo #{@repo} --approver maint --approved-at #{@approved_at} --timeout-seconds 3600"
+           ]
+  end
+
+  test "the timeout a person set reaches the workload heph is asked to make", %{gh: gh} do
+    before = Application.get_env(:control_plane, :intake, [])
+    Application.put_env(:control_plane, :intake, Keyword.put(before, :timeout_seconds, 7200))
+    on_exit(fn -> Application.put_env(:control_plane, :intake, before) end)
+
+    StandInGitHub.heph_prints(gh, built(12, "maint", @approved_at))
+
+    assert {:ok, _workload} =
+             ControlPlane.Intake.build(@repo, 12, %{login: "maint", text: @approved_at})
+
+    assert StandInGitHub.heph_calls(gh) == [
+             "workload 12 --repo #{@repo} --approver maint --approved-at #{@approved_at} --timeout-seconds 7200"
            ]
   end
 

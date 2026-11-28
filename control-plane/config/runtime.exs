@@ -256,6 +256,23 @@ if runner != [] do
   config :control_plane, :runner, runner
 end
 
+# How long a workload may run, in seconds. Not set, intake's own default stands. Four hours, four
+# times that default, is the most: past it a stuck run would hold a worker for most of a day.
+workload_timeout =
+  case System.get_env("HEPH_WORKLOAD_TIMEOUT") do
+    value when value in [nil, ""] ->
+      nil
+
+    value ->
+      case Integer.parse(value) do
+        {seconds, ""} when seconds in 60..14_400 ->
+          seconds
+
+        _ ->
+          raise "HEPH_WORKLOAD_TIMEOUT must be a whole number of seconds from 60 to 14400"
+      end
+  end
+
 intake =
   [
     repositories:
@@ -264,7 +281,8 @@ intake =
       |> String.split(",", trim: true)
       |> Enum.map(&String.trim/1),
     heph: System.get_env("HEPH_BIN"),
-    gh: System.get_env("HEPH_GH")
+    gh: System.get_env("HEPH_GH"),
+    timeout_seconds: workload_timeout
   ]
   |> Enum.reject(fn {_key, value} -> value in [nil, "", []] end)
 

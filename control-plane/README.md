@@ -221,6 +221,9 @@ and the design in [the walking skeleton](../docs/design/walking-skeleton.md).
 
 ## Running it
 
+A workload may run for an hour. `HEPH_WORKLOAD_TIMEOUT` sets another limit, in seconds, from 60 to
+14400. It applies to workloads made from then on; a revision keeps the limit of the run it revises.
+
 It needs Elixir 1.19 and Postgres. The tests make a database of their own,
 `hephaestium_test`, on the local server, and touch nothing else.
 

@@ -28,6 +28,7 @@
 #                     HEPH_ATHENAEUM_REF  the Athenaeum release lenses and skills are read from
 #                     HEPH_REVISIONS      revisions a pull request gets
 #                     HEPH_RERUNS         re-runs of a cancelled check
+#                     HEPH_WORKLOAD_TIMEOUT  seconds a workload may run (3600)
 #                     HEPH_REVIEWS        repositories whose pull requests are reviewed
 #                     HEPH_COMPLETENESS   repositories whose merged tickets are judged
 #                     HEPH_CLOSURES       repositories where a ticket is closed on its verdict
@@ -187,7 +188,7 @@ if [[ $mode == production ]]; then
   if [[ -n ${HEPH_REVIEW_APP_ID:-} ]]; then
     secrets+=("HEPH_REVIEW_APP_ID=${HEPH_REVIEW_APP_ID}" "HEPH_REVIEW_APP_KEY=${HEPH_REVIEW_APP_KEY}")
   fi
-  for name in HEPH_ATHENAEUM_REF HEPH_REVISIONS HEPH_RERUNS HEPH_REVIEWS HEPH_COMPLETENESS \
+  for name in HEPH_ATHENAEUM_REF HEPH_REVISIONS HEPH_WORKLOAD_TIMEOUT HEPH_RERUNS HEPH_REVIEWS HEPH_COMPLETENESS \
     HEPH_CLOSURES HEPH_AUTOMERGE; do
     [[ -z ${!name:-} ]] || secrets+=("${name}=${!name}")
   done

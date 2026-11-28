@@ -537,12 +537,42 @@ fn what_each_step_spent_is_told_apart_and_adds_up_to_what_the_run_spent() {
 }
 
 #[test]
-fn a_fix_that_breaks_a_gate_ends_the_run_without_a_push() {
+fn a_gate_a_fix_breaks_is_handed_back_once_and_the_mended_change_is_read_and_pushed() {
+    let went = go(
+        setup("prepush-gate-mended"),
+        &[
+            implements("v1"),
+            reads("rust", "needs_revision", Some("an unchecked unwrap")),
+            fixes("broken"),
+            fixes("v2"),
+            reads("rust", "approved", None),
+        ],
+        |_| {},
+        true,
+    );
+
+    let (outcome, reason) = finished(&went.ran.events());
+    assert_eq!(outcome, Outcome::Completed, "{reason}");
+    assert_eq!(went.starts, 5, "the gate's failure went back to the agent");
+    assert_eq!(pushed(&went), [BRANCH]);
+    assert_eq!(
+        git(
+            &went.source,
+            &["show", &format!("{BRANCH}:web/changed.txt")]
+        )
+        .trim(),
+        "v2"
+    );
+}
+
+#[test]
+fn a_gate_still_failing_after_it_was_handed_back_ends_the_run_without_a_push() {
     let went = go(
         setup("prepush-gate"),
         &[
             implements("v1"),
             reads("rust", "needs_revision", Some("an unchecked unwrap")),
+            fixes("broken"),
             fixes("broken"),
         ],
         |_| {},
@@ -552,7 +582,7 @@ fn a_fix_that_breaks_a_gate_ends_the_run_without_a_push() {
     let (outcome, reason) = finished(&went.ran.events());
     assert_eq!(outcome, Outcome::Failed, "{reason}");
     assert!(reason.contains("gate marker"), "{reason}");
-    assert_eq!(went.starts, 3, "nothing read the broken change");
+    assert_eq!(went.starts, 4, "handed back once and no more");
     assert_eq!(pushed(&went).len(), 0);
 }
 
