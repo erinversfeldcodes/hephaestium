@@ -4,6 +4,8 @@ defmodule ControlPlane.TicketsTest do
 
   import Ecto.Query
 
+  require Logger
+
   import ControlPlane.Fixtures
 
   alias ControlPlane.{Events, StandInGitHub, Tickets, Workloads}
@@ -80,6 +82,100 @@ defmodule ControlPlane.TicketsTest do
              {"POST", @issue <> "/labels", ["labels[]=heph:running"]},
              {"DELETE", @issue <> "/labels/heph%3Aready", []}
            ]
+  end
+
+  describe "one state label at a time" do
+    defp on_ticket(gh, labels),
+      do:
+        StandInGitHub.respond(gh, @issue, %{
+          "number" => 12,
+          "state" => "open",
+          "labels" => Enum.map(labels, &%{"name" => &1})
+        })
+
+    defp deletes(gh, skip \\ 0) do
+      for {"DELETE", endpoint, _} <- Enum.drop(StandInGitHub.writes(gh), skip),
+          do: URI.decode_www_form(String.replace_prefix(endpoint, @issue <> "/labels/", ""))
+    end
+
+    test "gaining done removes failed and running, and never the approval", %{gh: gh, id: id} do
+      on_ticket(gh, ["heph:running", "heph:failed", "heph:ready", "bug"])
+      workload = Workloads.get(id)
+
+      assert :ok =
+               Tickets.settled(%{workload | record: %{"pullRequest" => %{"url" => @pr}}}, :done)
+
+      assert {"POST", _, ["labels[]=heph:done"]} = hd(StandInGitHub.writes(gh))
+      assert Enum.sort(deletes(gh)) == ["heph:failed", "heph:running"]
+    end
+
+    test "a label the ticket does not have is not asked to go", %{gh: gh, id: id} do
+      on_ticket(gh, ["heph:running"])
+      workload = Workloads.get(id)
+
+      assert :ok =
+               Tickets.settled(%{workload | record: %{"pullRequest" => %{"url" => @pr}}}, :done)
+
+      assert deletes(gh) == ["heph:running"]
+    end
+
+    test "gaining failed from a settlement removes done and running", %{gh: gh, id: id} do
+      on_ticket(gh, ["heph:running", "heph:done", "heph:ready"])
+
+      assert :ok = Tickets.settled(Workloads.get(id), {:failed, ["test"]})
+
+      assert {"POST", _, ["labels[]=heph:failed"]} = hd(StandInGitHub.writes(gh))
+      assert Enum.sort(deletes(gh)) == ["heph:done", "heph:running"]
+    end
+
+    test "gaining failed from an ending removes done and blocked", %{gh: gh, id: id} do
+      assert :ok = ended(id, "OUTCOME_FAILED", "gate test failed")
+      on_ticket(gh, ["heph:done", "heph:blocked", "heph:ready"])
+      before = length(StandInGitHub.writes(gh))
+
+      assert :ok = Tickets.ended(Workloads.get(id))
+
+      assert Enum.sort(deletes(gh, before)) == ["heph:blocked", "heph:done"]
+    end
+
+    test "gaining blocked removes done, failed and running", %{gh: gh, id: id} do
+      assert :ok = ended(id, "OUTCOME_BLOCKED", "needs a person")
+      on_ticket(gh, ["heph:running", "heph:done", "heph:failed"])
+      before = length(StandInGitHub.writes(gh))
+
+      assert :ok = Tickets.ended(Workloads.get(id))
+
+      assert Enum.sort(deletes(gh, before)) == ["heph:done", "heph:failed", "heph:running"]
+    end
+
+    test "labels that cannot be read still settle the ticket and remove running", %{
+      gh: gh,
+      id: id
+    } do
+      previous = Logger.level()
+      Logger.configure(level: :warning)
+      on_exit(fn -> Logger.configure(level: previous) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert :ok = Tickets.settled(Workloads.get(id), {:failed, ["test"]})
+        end)
+
+      assert log =~ "could not read the labels of ticket 12"
+      assert {"POST", _, ["labels[]=heph:failed"]} = hd(StandInGitHub.writes(gh))
+      assert deletes(gh) == ["heph:running"]
+    end
+
+    test "gaining running removes done, failed and blocked, and spends the approval", %{
+      gh: gh,
+      id: id
+    } do
+      on_ticket(gh, ["heph:done", "heph:failed", "heph:blocked", "heph:ready"])
+
+      assert :ok = Tickets.started(Workloads.get(id))
+
+      assert Enum.sort(deletes(gh)) == ["heph:blocked", "heph:done", "heph:failed", "heph:ready"]
+    end
   end
 
   describe "ending" do
