@@ -18,7 +18,7 @@ use contracts::v1alpha1::{
 };
 use heph::gate;
 use heph::manifest::{self, BootstrapStep, Manifest};
-use heph::process::{Ended, Tick, execute, execute_with_tail};
+use heph::process::{Ended, Go, Tail, Tick, execute, execute_with_tail};
 
 use crate::adapter::{Adapter, Stub};
 use crate::agent::{self, End};
@@ -2106,12 +2106,99 @@ fn git_ticking(
     }
 }
 
+/// How long to wait before each new try of a bootstrap step that failed on the network. A
+/// dropped connection to a package registry is usually back within seconds, so the first wait is
+/// short; a registry that is still down after that is likelier in a brief outage than a blip, so
+/// the second is four times longer. Two more tries in all keep the 25 seconds spent waiting
+/// small against the run's 30 minutes, and a longer outage is better failed than held for.
+const RETRY_WAITS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(20)];
+
+/// Whether what a failed step printed says the network dropped it, and not that the step is wrong.
+fn failed_on_the_network(output: &str) -> bool {
+    let output = output.to_lowercase();
+    [
+        "econnreset",
+        "econnrefused",
+        "etimedout",
+        "eai_again",
+        "enotfound",
+        "socket hang up",
+        "network socket disconnected",
+        "could not resolve host",
+        "connection reset",
+        "connection refused",
+        "connection timed out",
+        "tls handshake timeout",
+        ":nxdomain",
+    ]
+    .iter()
+    .any(|sign| output.contains(sign))
+}
+
+/// Wait `wait`, calling `tick` every `tick.every` so the run keeps sending its heartbeat. `sleep`
+/// is how time passes, so that a test need not wait. Says whether to carry on.
+fn pause(wait: Duration, tick: &mut Tick<'_>, mut sleep: impl FnMut(Duration)) -> Go {
+    let mut left = wait;
+    while !left.is_zero() {
+        if matches!((tick.call)(), Go::Stop) {
+            return Go::Stop;
+        }
+        let slice = left.min(tick.every.max(Duration::from_millis(1)));
+        sleep(slice);
+        left -= slice;
+    }
+    Go::On
+}
+
+/// Run `attempt` (which gives its failure and what the step last printed), and again after each
+/// of `waits` while it fails on the network, saying so each time.
+fn retrying(
+    waits: &[Duration],
+    tick: &mut Tick<'_>,
+    mut sleep: impl FnMut(Duration),
+    mut attempt: impl FnMut(&mut Tick<'_>) -> Result<(), (String, String)>,
+) -> Result<(), String> {
+    let mut waits = waits.iter();
+    loop {
+        let (failure, printed) = match attempt(tick) {
+            Ok(()) => return Ok(()),
+            Err(failed) => failed,
+        };
+        let Some(wait) = waits.next().filter(|_| failed_on_the_network(&printed)) else {
+            return Err(failure);
+        };
+        say(&format!(
+            "{failure}, on the network; trying again in {} seconds",
+            wait.as_secs()
+        ));
+        if matches!(pause(*wait, tick, &mut sleep), Go::Stop) {
+            return Err(failure);
+        }
+    }
+}
+
 fn bootstrap(
     manifest: &Manifest,
     number: usize,
     step: &BootstrapStep,
     workspace: &Path,
     tools: &[(String, String)],
+    tick: &mut Tick<'_>,
+) -> Result<(), String> {
+    retrying(&RETRY_WAITS, tick, std::thread::sleep, |tick| {
+        let tail = Tail::new(40);
+        bootstrap_once(manifest, number, step, workspace, tools, &tail, tick)
+            .map_err(|failure| (failure, tail.text()))
+    })
+}
+
+fn bootstrap_once(
+    manifest: &Manifest,
+    number: usize,
+    step: &BootstrapStep,
+    workspace: &Path,
+    tools: &[(String, String)],
+    tail: &Tail,
     tick: &mut Tick<'_>,
 ) -> Result<(), String> {
     let directory: PathBuf = match &step.root {
@@ -2130,7 +2217,7 @@ fn bootstrap(
             say(message);
             message.clone_into(&mut said.borrow_mut());
         },
-        None,
+        Some(tail),
         Some(tick.reborrow()),
     ) {
         Ok((Ended::Exited(0), _)) => Ok(()),
@@ -2213,5 +2300,107 @@ fn adapter_for(options: &Options, workload: &Workload) -> Result<Box<dyn Adapter
             "no adapter exists yet for the {other:?} runtime: pass --transcript or --agent-command for development"
         ))),
         Err(_) => Err(Refused("the workload names no agent runtime".to_owned())),
+    }
+}
+
+#[cfg(test)]
+mod bootstrap_retry_tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    const NETWORK: &str = "npm ERR! code ECONNRESET";
+
+    /// Run `retrying` over `outcomes` (one per try, the last repeated), with no real waiting.
+    /// Gives the result, the tries made, the waits slept, and the heartbeats written.
+    fn drive(
+        outcomes: &[Result<(), (&str, &str)>],
+        every: Duration,
+    ) -> (Result<(), String>, usize, Vec<Duration>, usize) {
+        let tries = Cell::new(0);
+        let slept = RefCell::new(Vec::new());
+        let beats = Cell::new(0);
+        let mut beat = || {
+            beats.set(beats.get() + 1);
+            Go::On
+        };
+        let mut tick = Tick {
+            every,
+            call: &mut beat,
+        };
+        let result = retrying(
+            &RETRY_WAITS,
+            &mut tick,
+            |wait| slept.borrow_mut().push(wait),
+            |_| {
+                let at = tries.get().min(outcomes.len() - 1);
+                tries.set(tries.get() + 1);
+                outcomes[at].map_err(|(failure, printed)| (failure.to_owned(), printed.to_owned()))
+            },
+        );
+        (result, tries.get(), slept.into_inner(), beats.get())
+    }
+
+    #[test]
+    fn a_step_that_fails_once_with_a_network_error_and_then_succeeds_does_not_fail_the_run() {
+        let (result, tries, slept, _) = drive(
+            &[Err(("exited with code 202", NETWORK)), Ok(())],
+            Duration::from_secs(5),
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(tries, 2);
+        assert_eq!(slept.iter().sum::<Duration>(), Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_step_that_keeps_failing_on_the_network_is_tried_three_times_after_waits_of_5_then_20() {
+        let (result, tries, slept, _) = drive(
+            &[Err(("exited with code 202", NETWORK))],
+            Duration::from_secs(60),
+        );
+        assert_eq!(result, Err("exited with code 202".to_owned()));
+        assert_eq!(tries, 3);
+        assert_eq!(
+            slept,
+            [Duration::from_secs(5), Duration::from_secs(20)].to_vec()
+        );
+    }
+
+    #[test]
+    fn a_step_that_fails_for_another_reason_is_run_once() {
+        let (result, tries, slept, _) = drive(
+            &[Err(("exited with code 1", "error: test failed"))],
+            Duration::from_secs(5),
+        );
+        assert!(result.is_err());
+        assert_eq!(tries, 1);
+        assert_eq!(slept.len(), 0, "{slept:?}");
+    }
+
+    #[test]
+    fn a_heartbeat_is_written_during_a_wait() {
+        // Waits of 5 and 20 seconds at one beat every 5 seconds: 1 beat, then 4.
+        let (_, _, _, beats) = drive(
+            &[
+                Err(("exited with code 202", NETWORK)),
+                Err(("x", NETWORK)),
+                Ok(()),
+            ],
+            Duration::from_secs(5),
+        );
+        assert_eq!(beats, 5);
+    }
+
+    #[test]
+    fn the_signs_of_a_network_failure_are_known_and_others_are_not() {
+        for sign in [
+            "ECONNRESET",
+            "connect ECONNREFUSED 1.2.3.4:443",
+            "ETIMEDOUT",
+            "getaddrinfo EAI_AGAIN registry.npmjs.org",
+            "curl: Could not resolve host: repo.hex.pm",
+        ] {
+            assert!(failed_on_the_network(sign), "{sign}");
+        }
+        assert!(!failed_on_the_network("error TS2304: cannot find name"));
     }
 }
