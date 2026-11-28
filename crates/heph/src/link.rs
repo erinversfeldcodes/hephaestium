@@ -172,12 +172,13 @@ impl Client {
         }))
     }
 
-    /// Send events, each already a line of JSON, in order.
+    /// Send events, each already a line of JSON, in order. True when the control plane says a
+    /// person has asked for the workload to be cancelled.
     ///
     /// # Errors
     ///
     /// As for any request.
-    pub fn events(&self, id: &str, lines: &[String]) -> Result<(), Failure> {
+    pub fn events(&self, id: &str, lines: &[String]) -> Result<bool, Failure> {
         let events: Vec<String> = lines
             .iter()
             // A line that is not JSON is sent as the text it is, and the control plane says it
@@ -192,17 +193,18 @@ impl Client {
             .collect();
         let body = format!("{{\"events\":[{}]}}", events.join(","));
         self.post(&format!("/worker/workloads/{id}/events"), Some(&body))
-            .map(|_| ())
+            .map(|(_, text)| cancel_asked(&text))
     }
 
-    /// Say this executor is still there.
+    /// Say this executor is still there. True when the control plane says a person has asked
+    /// for the workload to be cancelled.
     ///
     /// # Errors
     ///
     /// As for any request.
-    pub fn heartbeat(&self, id: &str) -> Result<(), Failure> {
+    pub fn heartbeat(&self, id: &str) -> Result<bool, Failure> {
         self.post(&format!("/worker/workloads/{id}/heartbeat"), None)
-            .map(|_| ())
+            .map(|(_, text)| cancel_asked(&text))
     }
 
     /// Send the run record, at the end.
@@ -291,6 +293,12 @@ impl Client {
             text.to_owned()
         }
     }
+}
+
+/// Whether an answer says a person asked for the workload to be cancelled. An answer that says
+/// nothing about it, as an older control plane's, asks for nothing.
+fn cancel_asked(text: &str) -> bool {
+    serde_json::from_str::<Value>(text).is_ok_and(|answer| answer["cancel"].as_bool() == Some(true))
 }
 
 fn shown(text: &str) -> String {

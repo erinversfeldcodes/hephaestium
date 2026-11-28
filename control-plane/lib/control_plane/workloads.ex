@@ -394,6 +394,27 @@ defmodule ControlPlane.Workloads do
   end
 
   @doc """
+  End a workload that has not ended as cancelled, with the reason. A workload that has already
+  ended keeps the end it has.
+  """
+  @spec cancel(Ecto.UUID.t(), String.t()) :: :ok
+  def cancel(id, reason) do
+    now = DateTime.utc_now()
+
+    Repo.update_all(
+      from(w in Workload, where: w.id == ^id and w.state not in ^@terminal),
+      set: [
+        state: "cancelled",
+        reason: ControlPlane.Clean.deep(reason),
+        finished_at: now,
+        updated_at: now
+      ]
+    )
+
+    :ok
+  end
+
+  @doc """
   Keep why a completed workload's pull request was refused, as its reason: it stays completed,
   and the next attempt at the ticket is told the reason.
   """

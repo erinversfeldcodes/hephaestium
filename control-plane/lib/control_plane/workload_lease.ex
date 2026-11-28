@@ -9,6 +9,7 @@ defmodule ControlPlane.WorkloadLease do
     field :active, :boolean, default: false
     field :expires_at, :utc_datetime_usec
     field :requeues, :integer, default: 0
+    field :cancel_requested_by, :string
 
     timestamps(type: :utc_datetime_usec)
   end
