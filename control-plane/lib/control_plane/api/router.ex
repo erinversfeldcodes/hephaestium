@@ -14,7 +14,7 @@ defmodule ControlPlane.Api.Router do
   other:
 
     * `:session_write`: a person's own device tokens, and their reply to an agent's question
-      (made as them, with the user token their login gave). These need the session cookie and a
+      (made as them, with the user token their login gave), and their cancelling a workload. These need the session cookie and a
       CSRF token, and ignore any bearer token.
     * `:worker`: an executor's. These need a device token as a bearer token, and ignore any
       cookie, so a browser can never be made to act as an executor and a token is no way to
@@ -35,6 +35,7 @@ defmodule ControlPlane.Api.Router do
 
   alias ControlPlane.Api.{
     Auth,
+    Cancel,
     Csrf,
     DeviceTokens,
     Endpoints,
@@ -142,6 +143,12 @@ defmodule ControlPlane.Api.Router do
       path: ~w(api tickets :owner :name :number reply),
       access: :session_write,
       handler: {Reply, :create}
+    },
+    %{
+      method: "POST",
+      path: ~w(api workloads :id cancel),
+      access: :session_write,
+      handler: {Cancel, :create}
     },
 
     # The executor link. Present only while it is on.

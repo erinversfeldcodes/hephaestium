@@ -13,7 +13,7 @@ defmodule ControlPlane.Api.Worker do
   | --- | --- |
   | `POST /worker/claim` | `{"slots": n}`, how many workloads the executor may run at once (one when it says nothing). The workload to run, as a lease, and the number its first event takes, or 204 when there is none. |
   | `POST /worker/workloads/:id/events` | `{"events": [...]}`: kept in order by the stream's rules. |
-  | `POST /worker/workloads/:id/heartbeat` | Keeps the lease while nothing else is sent. |
+  | `POST /worker/workloads/:id/heartbeat` | Keeps the lease while nothing else is sent. The answer says `cancel: true` when a person asked for the workload to be cancelled: the executor stops what it runs and sends how it ended (cancelled) and its record. Events are answered the same way. |
   | `POST /worker/workloads/:id/record` | The run record, at the end. |
   | `POST /worker/workloads/held` | `{"ids": [...]}`: which of those workloads still need the workspace the executor made for them, as `{"held": [...]}`. Those not ended, and those that completed with a pull request not yet settled. The executor clears the others' workspaces after its retention period. |
   | `POST /worker/workloads/:id/release` | The operator stopped the executor: the workload is given back, to be queued again or failed as a lapse would decide. |
@@ -82,7 +82,11 @@ defmodule ControlPlane.Api.Worker do
          {:ok, %{"events" => events}, conn} when is_list(events) <- body(conn) do
       case Leases.ingest(token, id, events) do
         {:ok, count, expires_at} ->
-          json(conn, 200, %{accepted: count, leaseEndsAt: expires_at})
+          json(conn, 200, %{
+            accepted: count,
+            leaseEndsAt: expires_at,
+            cancel: Leases.cancel_requested?(id)
+          })
 
         {:error, :not_held} ->
           not_held(conn)
@@ -100,7 +104,7 @@ defmodule ControlPlane.Api.Worker do
 
     with {:ok, id} <- cast(id),
          {:ok, expires_at} <- Leases.heartbeat(token, id) do
-      json(conn, 200, %{leaseEndsAt: expires_at})
+      json(conn, 200, %{leaseEndsAt: expires_at, cancel: Leases.cancel_requested?(id)})
     else
       :error -> json(conn, 400, %{error: "not a workload id"})
       {:error, :not_held} -> not_held(conn)

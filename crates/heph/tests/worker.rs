@@ -177,10 +177,10 @@ ev 3 '"finished":{"outcome":"OUTCOME_COMPLETED"}'
 record OUTCOME_COMPLETED 3"#
             }
             Executor::SaysItWasCancelled => {
-                r#"ev 1 '"started":{"executorVersion":"0.0.0"}'
-trap 'ev 2 "\"finished\":{\"outcome\":\"OUTCOME_CANCELLED\"}"; record OUTCOME_CANCELLED 2; kill $sleeper; exit 0' TERM
+                r#"trap 'ev 2 "\"finished\":{\"outcome\":\"OUTCOME_CANCELLED\"}"; record OUTCOME_CANCELLED 2; kill $sleeper; exit 0' TERM
 sleep 300 &
 sleeper=$!
+ev 1 '"started":{"executorVersion":"0.0.0"}'
 wait"#
             }
         };
@@ -654,6 +654,45 @@ fn a_stop_during_a_run_stops_the_executor_gives_the_workload_back_and_exits() {
         claims,
         "it claimed again after the stop"
     );
+}
+
+#[test]
+fn a_cancel_asked_through_the_lease_stops_the_executor_and_sends_how_it_ended() {
+    let rig = Rig::new("cancel-asked");
+    let given_already = Arc::new(Mutex::new(false));
+    let server = Server::start(move |request| {
+        if is_claim(request) {
+            let mut done = given_already.lock().expect("a lock");
+            if std::mem::replace(&mut *done, true) {
+                return Answer::NoContent;
+            }
+            return given(FIRST, 1, 120);
+        }
+        if request.path.ends_with("/events") || request.path.ends_with("/heartbeat") {
+            return Answer::Json(200, r#"{"cancel":true}"#.to_owned());
+        }
+        ok()
+    });
+    let mut worker = rig.start(&server.address, &Executor::SaysItWasCancelled);
+
+    server.wait_for("the record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+
+    // Unlike an operator's stop, what the executor says is sent, so the workload ends cancelled.
+    assert!(
+        sequences(&server).len() >= 2,
+        "the cancelled event was not sent: {:?}",
+        sequences(&server)
+    );
+    assert!(
+        server
+            .to(&format!("/worker/workloads/{FIRST}/release"))
+            .is_empty(),
+        "the workload was given back instead of cancelled"
+    );
+    worker.stops();
 }
 
 #[test]

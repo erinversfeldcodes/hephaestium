@@ -384,12 +384,13 @@ token from `HEPH_WORKER_TOKEN`, `HEPH_WORKER_TOKEN_FILE` or `~/.config/hephaesti
 | Route | Who | What it does |
 | --- | --- | --- |
 | `GET /api/csrf` | session | The CSRF token the two writes below need. |
+| `POST /api/workloads/:id/cancel` | session + CSRF | Cancels a workload. A queued one with no lease ends `cancelled` at once (`200`), keeping the reason "cancelled by <login>", and is never claimed afterwards; one an executor holds is asked to stop through its lease (`202`) and ends `cancelled` when the executor says so; one that has ended is `409` and unchanged; none is `404`. Present with the executor link on or off. |
 | `GET /api/device-tokens` | session | The person's own tokens: name, when made, last seen, revoked. |
 | `POST /api/device-tokens` | session + CSRF | `{"name": "laptop"}`: makes a token. It is in the answer once and is kept only as a hash. |
 | `POST /api/device-tokens/:id/revoke` | session + CSRF | Revokes one of the person's tokens; what it held lapses at once. |
 | `POST /worker/claim` | bearer token | Waits for a workload the token's login approved. `200` with `workload`, `lease.seconds` and `nextSequence`, or `204`. |
 | `POST /worker/workloads/:id/events` | bearer token | `{"events": [...]}`, kept in order by the stream's rules; each moves the lease on. A rule broken is `422` and the workload is failed. A batch sent again is accepted without being kept twice. |
-| `POST /worker/workloads/:id/heartbeat` | bearer token | Moves the lease on. |
+| `POST /worker/workloads/:id/heartbeat` | bearer token | Moves the lease on. The answer, like the events', says `cancel: true` once a person has cancelled the workload: the executor stops what it runs and sends how it ended (cancelled) and its record. |
 | `POST /worker/workloads/:id/record` | bearer token | The run record, at the end. Kept as the local runner keeps it, and the lease is let go. |
 
 The two kinds of write never stand in for each other: a worker route ignores a session cookie

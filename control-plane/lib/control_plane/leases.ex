@@ -119,7 +119,13 @@ defmodule ControlPlane.Leases do
         expires_at: lease_end(now)
       },
       on_conflict: [
-        set: [token_id: token.id, active: true, expires_at: lease_end(now), updated_at: now]
+        set: [
+          token_id: token.id,
+          active: true,
+          expires_at: lease_end(now),
+          cancel_requested_by: nil,
+          updated_at: now
+        ]
       ],
       conflict_target: :workload_id
     )
@@ -321,6 +327,74 @@ defmodule ControlPlane.Leases do
     end
   end
 
+  # --- a person's cancel ----------------------------------------------------------------
+
+  @doc """
+  A person cancels a workload. One that is queued and holds no lease ends cancelled at once, with
+  the person's login as the reason: the row is locked, so a claim made at the same moment either
+  took it first (and the cancel is then a request) or finds it cancelled. One an executor holds
+  is not ended here: the lease records the request, the executor is told on its next heartbeat
+  or events request, and the workload ends cancelled when the executor says so. One the local
+  runner holds is told to stop. A workload that has ended is left as it is.
+  """
+  @spec cancel(Ecto.UUID.t(), String.t()) ::
+          {:ok, :cancelled | :asked}
+          | {:error, :unknown | :finished | :not_running}
+  def cancel(workload_id, login) do
+    outcome =
+      Repo.transaction(fn ->
+        lock!(workload_id)
+        workload = Repo.get!(Workload, workload_id)
+        lease = Repo.get(WorkloadLease, workload_id)
+
+        cond do
+          workload.state in Workloads.terminal_states() ->
+            Repo.rollback(:finished)
+
+          lease && lease.active ->
+            Repo.update_all(from(l in WorkloadLease, where: l.workload_id == ^workload_id),
+              set: [cancel_requested_by: login, updated_at: now()]
+            )
+
+            :asked
+
+          workload.state == "queued" ->
+            Workloads.cancel(workload_id, "cancelled by #{login}")
+            :cancelled
+
+          true ->
+            :local
+        end
+      end)
+
+    case outcome do
+      {:ok, :cancelled} ->
+        Tickets.ended(Workloads.get(workload_id))
+        {:ok, :cancelled}
+
+      {:ok, :asked} ->
+        {:ok, :asked}
+
+      {:ok, :local} ->
+        with :ok <- ControlPlane.Runner.cancel(workload_id), do: {:ok, :asked}
+
+      {:error, :not_held} ->
+        {:error, :unknown}
+
+      {:error, :finished} ->
+        {:error, :finished}
+    end
+  end
+
+  @doc "Whether a person has asked the executor that holds the workload to stop."
+  @spec cancel_requested?(Ecto.UUID.t()) :: boolean()
+  def cancel_requested?(workload_id) do
+    Repo.exists?(
+      from l in WorkloadLease,
+        where: l.workload_id == ^workload_id and l.active and not is_nil(l.cancel_requested_by)
+    )
+  end
+
   # --- the lease ------------------------------------------------------------------------
 
   # Takes the row lock and reads nothing else: no caller uses the row, and its documents are large.
@@ -418,6 +492,10 @@ defmodule ControlPlane.Leases do
     cond do
       # It said how it ended; only its record was lost with the executor.
       workload.state in Workloads.terminal_states() ->
+        :ended
+
+      lease.cancel_requested_by ->
+        Workloads.cancel(workload_id, "cancelled by #{lease.cancel_requested_by}")
         :ended
 
       delivery_began?(workload_id) ->

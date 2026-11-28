@@ -350,10 +350,11 @@ defmodule ControlPlane.ApiTest do
     # The reply to a question is the one write that is there whether or not the executor link is
     # on; it is named in the writes below and has its own tests.
     @reply ["api", "tickets", ":owner", ":name", ":number", "reply"]
+    @cancel ["api", "workloads", ":id", "cancel"]
 
     test "is refused with 405 on every route and on a route that does not exist" do
       paths =
-        for route <- Router.routes(), route.path != @reply do
+        for route <- Router.routes(), route.path not in [@reply, @cancel] do
           route.path
           |> Enum.map(&if(String.starts_with?(&1, ":"), do: "1", else: &1))
           |> then(&("/" <> Enum.join(&1, "/")))
@@ -373,12 +374,14 @@ defmodule ControlPlane.ApiTest do
   end
 
   describe "with the executor link off" do
-    test "the reply to a question is the only write the API has" do
+    test "the reply to a question and the cancel of a workload are the only writes the API has" do
       assert Router.write_routes()
              |> Enum.reject(& &1[:link])
              |> Enum.reject(& &1[:webhooks])
-             |> Enum.map(& &1.path) ==
-               [["api", "tickets", ":owner", ":name", ":number", "reply"]]
+             |> Enum.map(& &1.path)
+             |> Enum.sort() ==
+               [["api", "tickets", ":owner", ":name", ":number", "reply"], @cancel]
+               |> Enum.sort()
 
       assert request(:put, "/api/tickets/o/r/1/reply", cookie: cookie_for("octocat")).status ==
                405
@@ -391,6 +394,7 @@ defmodule ControlPlane.ApiTest do
     # person reading this list, not by whoever added the route.
     @allowed_writes [
       {"POST", ["api", "device-tokens"]},
+      {"POST", ["api", "workloads", ":id", "cancel"]},
       {"POST", ["api", "tickets", ":owner", ":name", ":number", "reply"]},
       {"POST", ["api", "device-tokens", ":id", "revoke"]},
       {"POST", ["worker", "claim"]},

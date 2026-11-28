@@ -7,6 +7,7 @@
 //! only to hand the executor the files they are in, and sends nothing but what the executor
 //! wrote, which has already had every secret it holds taken out.
 
+use std::cell::Cell;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher as _, Hasher as _};
 use std::io::{BufRead as _, BufReader};
@@ -720,7 +721,9 @@ fn serve_in(
             .iter()
             .map(|line| sending.numbered(line))
             .collect();
-        if let Delivered::Gone(why) = sending.deliver(|| client.events(&claim.id, &held)) {
+        if let Delivered::Gone(why) =
+            sending.deliver(|| client.events(&claim.id, &held).map(|_| ()))
+        {
             println!(
                 "workload {}: the events were not kept, because {why}",
                 claim.id
@@ -885,6 +888,11 @@ impl Sending<'_> {
         let mut gone: Option<(String, Instant)> = None;
         let mut killed = false;
         let mut held: Vec<String> = Vec::new();
+        // Set by an answer that says a person cancelled the workload, and when the executor was
+        // told to stop for it. Unlike the operator's stop, what the executor says is sent, so
+        // the workload ends cancelled.
+        let asked = Cell::new(false);
+        let mut cancelling: Option<Instant> = None;
         loop {
             let mut ended = false;
             match lines.recv_timeout(LOOK) {
@@ -906,7 +914,11 @@ impl Sending<'_> {
             } else if told_to_stop {
                 held.append(&mut batch);
                 if self.last_ok.elapsed() >= heartbeat_every
-                    && let Delivered::Gone(why) = self.deliver(|| client.heartbeat(&claim.id))
+                    && let Delivered::Gone(why) = self.deliver(|| {
+                        client
+                            .heartbeat(&claim.id)
+                            .map(|yes| asked.set(asked.get() || yes))
+                    })
                 {
                     gone = Some((why, Instant::now()));
                     terminate(child);
@@ -917,12 +929,20 @@ impl Sending<'_> {
                 for line in &numbered {
                     show(line, self.started);
                 }
-                if let Delivered::Gone(why) = self.deliver(|| client.events(&claim.id, &numbered)) {
+                if let Delivered::Gone(why) = self.deliver(|| {
+                    client
+                        .events(&claim.id, &numbered)
+                        .map(|yes| asked.set(asked.get() || yes))
+                }) {
                     gone = Some((why, Instant::now()));
                     terminate(child);
                 }
             } else if self.last_ok.elapsed() >= heartbeat_every
-                && let Delivered::Gone(why) = self.deliver(|| client.heartbeat(&claim.id))
+                && let Delivered::Gone(why) = self.deliver(|| {
+                    client
+                        .heartbeat(&claim.id)
+                        .map(|yes| asked.set(asked.get() || yes))
+                })
             {
                 gone = Some((why, Instant::now()));
                 terminate(child);
@@ -932,6 +952,18 @@ impl Sending<'_> {
                 told_to_stop = true;
                 println!("stopping: telling the executor to stop what it is running…");
                 terminate(child);
+            }
+            if asked.get() && cancelling.is_none() && !told_to_stop && gone.is_none() {
+                cancelling = Some(Instant::now());
+                println!("cancelled: telling the executor to stop what it is running…");
+                terminate(child);
+            }
+            if let Some(since) = cancelling
+                && !killed
+                && since.elapsed() >= GRACE
+            {
+                killed = true;
+                let _ = child.kill();
             }
             if let Some((_, since)) = &gone
                 && !killed
