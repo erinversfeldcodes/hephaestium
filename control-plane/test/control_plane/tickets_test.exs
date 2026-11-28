@@ -242,6 +242,34 @@ defmodule ControlPlane.TicketsTest do
       assert body =~ "mix test (4 times)"
     end
 
+    test "with a dashboard address set, the ticket has time by kind and a pointer, no command text",
+         %{gh: gh, id: id} do
+      previous = Application.get_env(:control_plane, :dashboard)
+      Application.put_env(:control_plane, :dashboard, url: "https://dash.example.test")
+      on_exit(fn -> Application.put_env(:control_plane, :dashboard, previous) end)
+
+      time_spent = %{
+        "byKind" => [%{"kind" => "waiting", "ms" => "1800000"}],
+        "longest" => [
+          %{"name" => "Bash", "command" => "until made-up-cmd; do :; done", "ms" => "1"}
+        ],
+        "unreturned" => [%{"name" => "Bash", "command" => "sleep 424242", "ms" => "9000"}],
+        "repeatedCommands" => [%{"command" => "mix made-up-repeat", "times" => 4}]
+      }
+
+      assert :ok =
+               ended(id, "OUTCOME_TIMED_OUT", "the agent ran for 30m", %{
+                 "timeSpent" => time_spent
+               })
+
+      body = comment(gh)
+      assert body =~ "waiting 30m 0s"
+      assert body =~ "https://dash.example.test/tickets/"
+      refute body =~ "made-up-cmd"
+      refute body =~ "424242"
+      refute body =~ "made-up-repeat"
+    end
+
     test "a record without the time spent reads as before", %{gh: gh, id: id} do
       assert :ok = ended(id, "OUTCOME_TIMED_OUT", "the agent ran for 30m")
       refute comment(gh) =~ "Where the time went"

@@ -481,7 +481,7 @@ defmodule ControlPlane.Tickets do
       reason(workload),
       question(workload.state, workload, record),
       account(workload),
-      time_section(workload.state, record),
+      time_section(workload, record),
       pull_request(record),
       cost_section(record),
       spend_section(workload)
@@ -532,26 +532,41 @@ defmodule ControlPlane.Tickets do
   # Where a run that did not complete spent its time, from the record the executor kept. The
   # commands are text an agent wrote, so they are shown as data, as its account is: cleaned,
   # cut to what a comment holds and fenced. A record without the field has nothing to show.
-  defp time_section(state, %{"timeSpent" => %{} = spent}) when state in ["failed", "timed_out"] do
+  #
+  # The commands are what an agent ran, and a ticket is public, so when the dashboard's address
+  # is configured the ticket shows only the time by kind and points to the commands there,
+  # behind the login.
+  defp time_section(%Workload{state: state} = workload, %{"timeSpent" => %{} = spent})
+       when state in ["failed", "timed_out"] do
     kinds =
       for %{"kind" => kind, "ms" => ms} <- spent["byKind"] || [] do
         "#{kind} #{duration(ms)}"
       end
 
-    lines =
-      Enum.reject(
-        [
-          kinds != [] && "By kind of work: " <> Enum.join(kinds, ", "),
-          call_lines("Longest calls", spent["longest"]),
-          call_lines("Calls that never returned", spent["unreturned"]),
-          repeated_lines(spent["repeatedCommands"])
-        ],
-        &(&1 in [nil, false, ""])
-      )
+    by_kind = kinds != [] && "By kind of work: " <> Enum.join(kinds, ", ")
 
-    case lines do
-      [] -> nil
-      _ -> "Where the time went:\n\n" <> Account.block(Enum.join(lines, "\n"))
+    case Dashboard.run_link(workload) do
+      nil ->
+        lines =
+          Enum.reject(
+            [
+              by_kind,
+              call_lines("Longest calls", spent["longest"]),
+              call_lines("Calls that never returned", spent["unreturned"]),
+              repeated_lines(spent["repeatedCommands"])
+            ],
+            &(&1 in [nil, false, ""])
+          )
+
+        case lines do
+          [] -> nil
+          _ -> "Where the time went:\n\n" <> Account.block(Enum.join(lines, "\n"))
+        end
+
+      link ->
+        if by_kind do
+          "Where the time went:\n\n#{Account.block(by_kind)}\n\nThe commands are read, signed in, on the dashboard: #{link}"
+        end
     end
   end
 

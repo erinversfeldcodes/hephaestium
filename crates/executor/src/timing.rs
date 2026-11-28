@@ -94,7 +94,7 @@ impl Timing {
             Some(call) => format!(
                 "{} `{}`, which had run for {}s",
                 call.name,
-                redactor.text(&shorten(&call.command)),
+                shorten(&redactor.text(&call.command)),
                 (now_ms - call.began_ms).max(0) / 1000
             ),
             None => "no call was open: the model was working or the agent was quiet".to_owned(),
@@ -108,7 +108,8 @@ impl Timing {
         if !self.any_call {
             return None;
         }
-        let kept = |command: &str| redactor.text(&shorten(command));
+        // Redacted before it is cut: a secret that straddles the cut would no longer match.
+        let kept = |command: &str| shorten(&redactor.text(command));
         let mut unreturned: Vec<CallTime> = self
             .pending
             .values()
@@ -118,6 +119,14 @@ impl Timing {
                 ms: u64::try_from(now_ms - call.began_ms).unwrap_or(0),
             })
             .collect();
+        // A call that never returned still took the time: a run that timed out inside a wait
+        // loop shows that waiting.
+        for call in self.pending.values() {
+            *self
+                .by_kind
+                .entry(kind_of(&call.name, &call.command))
+                .or_default() += u64::try_from(now_ms - call.began_ms).unwrap_or(0);
+        }
         unreturned.sort_by_key(|call| std::cmp::Reverse(call.ms));
         self.done.sort_by_key(|call| std::cmp::Reverse(call.2));
         let mut repeated: Vec<RepeatedCommand> = self
@@ -215,5 +224,83 @@ fn kind_of(name: &str, command: &str) -> &'static str {
         BUILDS
     } else {
         OTHER
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use contracts::v1alpha1::{ToolCall, ToolResult};
+
+    const SECRET: &str = "made-up-secret-value-0123456789";
+
+    fn call(id: &str, name: &str, command: &str) -> Kind {
+        Kind::ToolCall(ToolCall {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            input: serde_json::from_value(serde_json::json!({ "command": command })).ok(),
+        })
+    }
+
+    fn result(id: &str) -> Kind {
+        Kind::ToolResult(ToolResult {
+            call_id: id.to_owned(),
+            ..Default::default()
+        })
+    }
+
+    // A command whose secret begins before the 300th character and ends after it.
+    fn straddling() -> String {
+        format!("{}{SECRET} tail", "x".repeat(COMMAND_CHARACTERS - 10))
+    }
+
+    fn redactor() -> Redactor {
+        Redactor::new([("TOKEN", SECRET)])
+    }
+
+    fn leaks(text: &str) -> bool {
+        // Any run of the secret's first characters that the cut left behind.
+        text.contains(&SECRET[..8])
+    }
+
+    #[test]
+    fn a_secret_straddling_the_cut_leaves_no_part_of_itself_in_the_record() {
+        let command = straddling();
+        let mut timing = Timing::default();
+        timing.observe(&call("a", "Bash", &command), 0);
+        timing.observe(&result("a"), 10);
+        for (i, _) in (0..3).enumerate() {
+            let id = format!("r{i}");
+            timing.observe(&call(&id, "Bash", &command), 20);
+            timing.observe(&result(&id), 30);
+        }
+        timing.observe(&call("open", "Bash", &command), 40);
+        let redactor = redactor();
+        let step = timing.step(50, &redactor);
+        let spent = timing.finish(50, &redactor).unwrap();
+        assert!(!leaks(&step), "{step}");
+        for call in spent.longest.iter().chain(&spent.unreturned) {
+            assert!(!leaks(&call.command), "{}", call.command);
+        }
+        for repeated in &spent.repeated_commands {
+            assert!(!leaks(&repeated.command), "{}", repeated.command);
+        }
+        assert_eq!(
+            (
+                spent.longest.len(),
+                spent.unreturned.len(),
+                spent.repeated_commands.len()
+            ),
+            (LONGEST, 1, 1)
+        );
+    }
+
+    #[test]
+    fn a_call_that_never_returned_adds_its_running_time_to_its_kind() {
+        let mut timing = Timing::default();
+        timing.observe(&call("a", "Bash", "sleep 1000"), 0);
+        let spent = timing.finish(9000, &Redactor::default()).unwrap();
+        let waiting = spent.by_kind.iter().find(|k| k.kind == WAITING).unwrap();
+        assert_eq!(waiting.ms, 9000);
     }
 }
