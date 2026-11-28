@@ -333,17 +333,17 @@ defmodule ControlPlane.Tickets do
   end
 
   @doc """
-  The pull request's checks are green but its branch is behind its base, and a revision
-  has been started to bring the base in: the ticket says how many commits came in, and
-  that the agent will confirm the change still stands on them and push to the same
-  branch. The labels do not change.
+  The pull request's branch was behind its base and the base merged into it cleanly: the host
+  brought it in and no revision was used. The ticket names the commits that came in and says
+  the checks and reviews run again on the new head.
   """
-  @spec revising_for_base(%Workload{}, non_neg_integer(), pos_integer(), pos_integer()) ::
-          :ok | {:error, String.t()}
-  def revising_for_base(workload, commits, attempt, max) do
+  @spec base_brought_in(%Workload{}, [String.t()]) :: :ok | {:error, String.t()}
+  def base_brought_in(workload, commits) do
+    list = Enum.map_join(commits, "\n", &"- #{&1}")
+
     note(
       workload,
-      "the base branch has moved since the pull request was opened (#{commits} #{if commits == 1, do: "commit", else: "commits"} came in). Starting revision #{attempt} of #{max}: the agent will confirm the change still stands on it and push to the same branch."
+      "the base branch had moved and merged into the pull request's branch without a conflict, so it was brought in without a revision. The checks and reviews run again on the new head, and no earlier approval carries over. Came in:\n#{list}"
     )
   end
 
