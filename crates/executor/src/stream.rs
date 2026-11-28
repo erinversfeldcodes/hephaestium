@@ -6,6 +6,7 @@ use std::io::Write;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::redact::Redactor;
+use crate::timing::Timing;
 use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::finished::Outcome;
 use contracts::v1alpha1::{
@@ -96,6 +97,7 @@ pub struct Stream<'a, W: Write> {
     spent_time: [Duration; 3],
     // The earlier workload whose change this run started from.
     continued_attempt: String,
+    timing: Timing,
 }
 
 impl<'a, W: Write> Stream<'a, W> {
@@ -115,7 +117,19 @@ impl<'a, W: Write> Stream<'a, W> {
             redactor: Redactor::default(),
             spent_time: [Duration::ZERO; 3],
             continued_attempt: String::new(),
+            timing: Timing::default(),
         }
+    }
+
+    /// Where the run is now, in words: the call that has not returned, if one is open. A run
+    /// that is stopped on its timeout says it.
+    #[must_use]
+    pub fn step(&self) -> String {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        let now_ms = i64::try_from(now.as_millis()).unwrap_or(i64::MAX);
+        self.timing.step(now_ms, &self.redactor)
     }
 
     /// Count the time since `began` as spent in `phase`.
@@ -185,6 +199,7 @@ impl<'a, W: Write> Stream<'a, W> {
     /// Returns the error if the event could not be written.
     pub fn emit(&mut self, kind: Kind) -> std::io::Result<()> {
         let time = self.now();
+        self.timing.observe(&kind, millis_of(&time));
         match &kind {
             Kind::Cost(cost) => {
                 self.costs
@@ -296,10 +311,15 @@ impl<'a, W: Write> Stream<'a, W> {
             gates_ms: millis(self.spent_time[Phase::Gates as usize]),
             review_ms: millis(self.spent_time[Phase::Review as usize]),
             continued_attempt: self.continued_attempt,
+            time_spent: self.timing.finish(millis_of(&finished_at), &self.redactor),
         })
     }
 }
 
 fn millis(time: Duration) -> u64 {
     u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn millis_of(time: &Timestamp) -> i64 {
+    time.seconds * 1000 + i64::from(time.nanos) / 1_000_000
 }

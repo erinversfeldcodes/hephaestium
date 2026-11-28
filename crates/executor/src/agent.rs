@@ -264,10 +264,12 @@ fn run_untimed<W: Write>(
     if let Some(error) = write_failed.into_inner() {
         return Err(error.into());
     }
+    let step = out.borrow().step();
     Ok(end_of(
         ended,
         stopped_because.into_inner(),
         timeout,
+        &step,
         plan.command.first().map_or("", String::as_str),
     ))
 }
@@ -277,13 +279,14 @@ fn end_of(
     ended: Streamed,
     stopped_because: Option<String>,
     timeout: Duration,
+    step: &str,
     program: &str,
 ) -> End {
     match ended {
         Streamed::Exited(0) => End::Done,
         Streamed::Exited(code) => End::Failed(format!("the agent exited with code {code}")),
         Streamed::TimedOut => End::TimedOut(format!(
-            "the agent ran past the workload's timeout of {timeout:?} and was stopped; the load average on this machine, over one, five and fifteen minutes, was {}",
+            "the agent ran for {timeout:?}, the workload's timeout, and was stopped; the step it was in: {step}; the load average on this machine, over one, five and fifteen minutes, was {}",
             heph::process::load_average().unwrap_or_else(|| "not readable".to_owned())
         )),
         Streamed::Stopped => {

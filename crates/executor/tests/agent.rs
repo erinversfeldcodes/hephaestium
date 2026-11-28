@@ -444,3 +444,89 @@ fn a_run_stopped_at_its_time_keeps_what_the_agent_had_changed() {
     let kept = std::fs::read_to_string(workspace_of(&ran).join("edited.txt")).expect("kept");
     assert_eq!(kept.trim(), "changed");
 }
+
+/// A line of shell that prints the agent asking for a command.
+fn call(id: &str, command: &str) -> String {
+    format!(
+        "echo '{}'",
+        json!({"toolCall": {"id": id, "name": "Bash", "input": {"command": command}}})
+    )
+}
+
+/// A line of shell that prints what came back for a call.
+fn result(id: &str) -> String {
+    format!(
+        "echo '{}'",
+        json!({"toolResult": {"callId": id, "output": "ok", "isError": false}})
+    )
+}
+
+const WAIT_LOOP: &str = "until test -f ready; do sleep 1; done";
+
+#[test]
+fn a_wait_loop_is_reported_as_waiting_and_names_its_command() {
+    let script = format!(
+        "{}; sleep 2; {}; {}",
+        call("w1", WAIT_LOOP),
+        result("w1"),
+        say("done")
+    );
+    let ran = ran("agent-wait-loop", |_| {}, &script, &[]);
+
+    let spent = ran
+        .record()
+        .time_spent
+        .expect("the record says where time went");
+    let waiting = spent
+        .by_kind
+        .iter()
+        .find(|k| k.kind == "waiting")
+        .expect("waiting is listed");
+    assert!(waiting.ms >= 1_500, "{spent:?}");
+    assert_eq!(spent.longest[0].command, WAIT_LOOP, "{spent:?}");
+    assert!(spent.unreturned.is_empty(), "{spent:?}");
+}
+
+#[test]
+fn a_call_that_never_returned_is_listed_and_the_timeout_names_the_step() {
+    let script = format!("{}; sleep 60", call("n1", "sleep 3000"));
+    let ran = ran(
+        "agent-never-returned",
+        |w| w["limits"]["timeout"] = json!("2s"),
+        &script,
+        &[],
+    );
+
+    let (outcome, reason) = finished(&ran.events());
+    assert_eq!(outcome, Outcome::TimedOut);
+    assert!(reason.contains("sleep 3000"), "{reason}");
+    assert!(reason.contains("ran for 2s"), "{reason}");
+    let spent = ran
+        .record()
+        .time_spent
+        .expect("the record says where time went");
+    assert_eq!(spent.unreturned.len(), 1, "{spent:?}");
+    assert_eq!(spent.unreturned[0].command, "sleep 3000");
+}
+
+#[test]
+fn a_command_run_more_than_twice_is_listed() {
+    let mut steps: Vec<String> = (0..3)
+        .flat_map(|n| {
+            [
+                call(&format!("r{n}"), "mix test"),
+                "sleep 1".to_owned(),
+                result(&format!("r{n}")),
+            ]
+        })
+        .collect();
+    steps.extend([call("o", "ls"), result("o"), say("done")]);
+    let script = steps.join("; ");
+    let ran = ran("agent-repeats", |_| {}, &script, &[]);
+
+    let spent = ran.record().time_spent.expect("time spent");
+    assert_eq!(spent.repeated_commands.len(), 1, "{spent:?}");
+    assert_eq!(spent.repeated_commands[0].command, "mix test");
+    assert_eq!(spent.repeated_commands[0].times, 3);
+    assert!(spent.by_kind.iter().any(|k| k.kind == "tests"), "{spent:?}");
+}
