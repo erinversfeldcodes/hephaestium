@@ -31,8 +31,13 @@ defmodule ControlPlane.Tickets do
   @running "heph:running"
   @failed "heph:failed"
   @blocked "heph:blocked"
+  @done "heph:done"
 
   # The units a cost is in, in the order a person reads them: dollars, tokens, credits.
+  # The labels that say where a ticket is. `heph:ready` is a person's approval, not one of
+  # them, so setting a state never takes it away.
+  @states [@running, @done, @failed, @blocked]
+
   @units ["COST_UNIT_USD", "COST_UNIT_TOKENS", "COST_UNIT_CREDITS"]
 
   @doc """
@@ -46,10 +51,10 @@ defmodule ControlPlane.Tickets do
   def started(%Workload{workload: %{"gap" => _}}), do: :ok
 
   def started(workload) do
-    first_error([
-      add_label(workload, @running),
-      remove_label(workload, @ready)
-    ])
+    first_error(
+      state_labels(workload, @running) ++
+        [remove_label(workload, @ready)]
+    )
   end
 
   @doc """
@@ -189,19 +194,21 @@ defmodule ControlPlane.Tickets do
     do: comment_on(workload, text)
 
   defp end_ticket(%Workload{state: state} = workload) when state in ["failed", "timed_out"] do
-    first_error([
-      add_label(workload, @failed),
-      remove_label(workload, @running),
-      comment(workload)
-    ])
+    first_error(
+      state_labels(workload, @failed) ++
+        [
+          comment(workload)
+        ]
+    )
   end
 
   defp end_ticket(%Workload{state: "blocked"} = workload) do
-    first_error([
-      add_label(workload, @blocked),
-      remove_label(workload, @running),
-      comment(workload)
-    ])
+    first_error(
+      state_labels(workload, @blocked) ++
+        [
+          comment(workload)
+        ]
+    )
   end
 
   defp end_ticket(%Workload{state: "cancelled"} = workload) do
@@ -211,8 +218,6 @@ defmodule ControlPlane.Tickets do
   defp end_ticket(%Workload{state: "completed"} = workload), do: first_error([comment(workload)])
 
   defp end_ticket(_workload), do: :ok
-
-  @done "heph:done"
 
   @doc """
   The workload's pull request has been looked at and the ticket settled: `:done` when
@@ -226,52 +231,57 @@ defmodule ControlPlane.Tickets do
   def settled(workload, :done, notes), do: settled(workload, {:done, nil}, notes)
 
   def settled(workload, {:done, merge}, notes) do
-    first_error([
-      add_label(workload, @done),
-      remove_label(workload, @running),
-      note(
-        workload,
-        ready_text(workload, notes) <> merged(merge) <> if(notes, do: "\n\n" <> notes, else: "")
-      )
-    ])
+    first_error(
+      state_labels(workload, @done) ++
+        [
+          note(
+            workload,
+            ready_text(workload, notes) <>
+              merged(merge) <> if(notes, do: "\n\n" <> notes, else: "")
+          )
+        ]
+    )
   end
 
   # The checks were green and the reviews did not approve it.
   def settled(workload, {:review_failed, lenses, extra}, _notes) do
-    first_error([
-      add_label(workload, @failed),
-      remove_label(workload, @running),
-      note(
-        workload,
-        "the pull request's checks are green and its review did not approve it: #{Enum.join(lenses, ", ")}.\n\n#{extra}"
-      )
-    ])
+    first_error(
+      state_labels(workload, @failed) ++
+        [
+          note(
+            workload,
+            "the pull request's checks are green and its review did not approve it: #{Enum.join(lenses, ", ")}.\n\n#{extra}"
+          )
+        ]
+    )
   end
 
   def settled(workload, {:failed, names}, notes),
     do: settled(workload, {:failed, names, nil}, notes)
 
   def settled(workload, {:failed, names, extra}, _notes) do
-    first_error([
-      add_label(workload, @failed),
-      remove_label(workload, @running),
-      note(
-        workload,
-        "the pull request's required checks did not pass: #{Enum.join(names, ", ")}." <>
-          reran(workload) <> if(extra, do: "\n\n" <> extra, else: "")
-      )
-    ])
+    first_error(
+      state_labels(workload, @failed) ++
+        [
+          note(
+            workload,
+            "the pull request's required checks did not pass: #{Enum.join(names, ", ")}." <>
+              reran(workload) <> if(extra, do: "\n\n" <> extra, else: "")
+          )
+        ]
+    )
   end
 
   def settled(workload, {:conflicted, extra}, _notes) do
-    first_error([
-      add_label(workload, @failed),
-      remove_label(workload, @running),
-      note(
-        workload,
-        "the pull request conflicts with its base branch, so GitHub runs no checks on it. #{extra}"
-      )
-    ])
+    first_error(
+      state_labels(workload, @failed) ++
+        [
+          note(
+            workload,
+            "the pull request conflicts with its base branch, so GitHub runs no checks on it. #{extra}"
+          )
+        ]
+    )
   end
 
   def settled(workload, :abandoned, _notes) do
@@ -417,6 +427,29 @@ defmodule ControlPlane.Tickets do
 
     comment_on(workload, "**Hephaestium:** #{text}\n\nPull request: #{url}")
   end
+
+  # Add the state, and remove the other states the ticket has. When its labels cannot be
+  # read, only the running label, which a workload ending always has, is asked to go, and the
+  # failure is logged so a stale label is not silent.
+  defp state_labels(workload, state) do
+    labels =
+      case Tracker.ticket(workload.repository, workload.ticket_number) do
+        {:ok, %{labels: labels}} ->
+          labels
+
+        other ->
+          Logger.warning(
+            "could not read the labels of ticket #{workload.ticket_number}: #{inspect(other)}"
+          )
+
+          [@running]
+      end
+
+    [add_label(workload, state) | removals(workload, state, labels)]
+  end
+
+  defp removals(workload, state, labels),
+    do: for(label <- @states, label != state, label in labels, do: remove_label(workload, label))
 
   defp add_label(workload, label),
     do: ok(Tracker.add_label(workload.repository, workload.ticket_number, label))
