@@ -128,3 +128,56 @@ fn every_invalid_case_is_rejected_for_the_reason_it_states() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn time_spent_survives_a_round_trip_and_is_optional() {
+    use contracts::v1alpha1::{CallTime, KindTime, RepeatedCommand, TimeSpent};
+
+    let base = fs::read_to_string(cases_root().join("RunRecord/valid/timed-out.json")).unwrap();
+    let without: RunRecord = serde_json::from_str(&base).unwrap();
+    assert!(
+        without.time_spent.is_none(),
+        "a record without the field reads as absent"
+    );
+
+    let mut record = without;
+    record.time_spent = Some(TimeSpent {
+        by_kind: vec![KindTime {
+            kind: "waiting".into(),
+            ms: 900_000,
+        }],
+        longest: vec![CallTime {
+            name: "Bash".into(),
+            command: "sleep 600".into(),
+            ms: 600_000,
+        }],
+        unreturned: vec![CallTime {
+            name: "Bash".into(),
+            command: "cargo test".into(),
+            ms: 300_000,
+        }],
+        repeated_commands: vec![RepeatedCommand {
+            command: "cargo test".into(),
+            times: 3,
+        }],
+    });
+    let text = serde_json::to_string(&record).unwrap();
+    assert!(text.contains("\"timeSpent\""), "camelCase key: {text}");
+    assert!(
+        text.contains("\"ms\":\"900000\""),
+        "uint64 as a string: {text}"
+    );
+    assert!(
+        text.contains("\"repeatedCommands\""),
+        "camelCase key: {text}"
+    );
+    let back: RunRecord = serde_json::from_str(&text).unwrap();
+    assert_eq!(back.time_spent, record.time_spent);
+
+    let mut empty = record;
+    empty.time_spent = Some(TimeSpent::default());
+    let back: RunRecord = serde_json::from_str(&serde_json::to_string(&empty).unwrap()).unwrap();
+    let spent = back.time_spent.expect("an empty time_spent is kept");
+    assert!(spent.by_kind.is_empty() && spent.longest.is_empty());
+    assert!(spent.unreturned.is_empty() && spent.repeated_commands.is_empty());
+}

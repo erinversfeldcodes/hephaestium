@@ -206,6 +206,47 @@ defmodule ControlPlane.TicketsTest do
       assert comment(gh) =~ "timed out"
     end
 
+    test "a timed out run's comment says where its time went, with commands as data", %{
+      gh: gh,
+      id: id
+    } do
+      time_spent = %{
+        "byKind" => [
+          %{"kind" => "waiting", "ms" => "1800000"},
+          %{"kind" => "tests", "ms" => "60000"}
+        ],
+        "longest" => [
+          %{
+            "name" => "Bash",
+            "command" => "until test -f ready; do sleep 1; done\e[31m",
+            "ms" => "1800000"
+          }
+        ],
+        "unreturned" => [%{"name" => "Bash", "command" => "sleep 3000", "ms" => "9000"}],
+        "repeatedCommands" => [%{"command" => "mix test", "times" => 4}]
+      }
+
+      assert :ok =
+               ended(id, "OUTCOME_TIMED_OUT", "the agent ran for 30m", %{
+                 "timeSpent" => time_spent
+               })
+
+      body = comment(gh)
+      assert body =~ "Where the time went"
+      assert body =~ "waiting 30m 0s"
+      assert body =~ "tests 1m 0s"
+      assert body =~ "until test -f ready; do sleep 1; done"
+      refute body =~ "\e"
+      assert body =~ "never returned"
+      assert body =~ "sleep 3000"
+      assert body =~ "mix test (4 times)"
+    end
+
+    test "a record without the time spent reads as before", %{gh: gh, id: id} do
+      assert :ok = ended(id, "OUTCOME_TIMED_OUT", "the agent ran for 30m")
+      refute comment(gh) =~ "Where the time went"
+    end
+
     test "blocked leaves the blocked label and the question on the ticket", %{gh: gh, id: id} do
       {:ok, _} = Events.append(id, event(id, 1, started()))
 

@@ -481,6 +481,7 @@ defmodule ControlPlane.Tickets do
       reason(workload),
       question(workload.state, workload, record),
       account(workload),
+      time_section(workload.state, record),
       pull_request(record),
       cost_section(record),
       spend_section(workload)
@@ -527,6 +528,72 @@ defmodule ControlPlane.Tickets do
   end
 
   defp account(_workload), do: nil
+
+  # Where a run that did not complete spent its time, from the record the executor kept. The
+  # commands are text an agent wrote, so they are shown as data, as its account is: cleaned,
+  # cut to what a comment holds and fenced. A record without the field has nothing to show.
+  defp time_section(state, %{"timeSpent" => %{} = spent}) when state in ["failed", "timed_out"] do
+    kinds =
+      for %{"kind" => kind, "ms" => ms} <- spent["byKind"] || [] do
+        "#{kind} #{duration(ms)}"
+      end
+
+    lines =
+      Enum.reject(
+        [
+          kinds != [] && "By kind of work: " <> Enum.join(kinds, ", "),
+          call_lines("Longest calls", spent["longest"]),
+          call_lines("Calls that never returned", spent["unreturned"]),
+          repeated_lines(spent["repeatedCommands"])
+        ],
+        &(&1 in [nil, false, ""])
+      )
+
+    case lines do
+      [] -> nil
+      _ -> "Where the time went:\n\n" <> Account.block(Enum.join(lines, "\n"))
+    end
+  end
+
+  defp time_section(_, _), do: nil
+
+  defp call_lines(_label, calls) when calls in [nil, []], do: nil
+
+  defp call_lines(label, calls) do
+    label <>
+      ":\n" <>
+      Enum.map_join(calls, "\n", fn call ->
+        "  #{duration(call["ms"])}  #{call["name"]}: #{one_line(call["command"])}"
+      end)
+  end
+
+  defp repeated_lines(commands) when commands in [nil, []], do: nil
+
+  defp repeated_lines(commands) do
+    "Commands run more than twice:\n" <>
+      Enum.map_join(commands, "\n", fn c ->
+        "  #{one_line(c["command"])} (#{c["times"]} times)"
+      end)
+  end
+
+  defp one_line(text),
+    do: text |> to_string() |> String.replace(~r/\s+/, " ") |> String.slice(0, 200)
+
+  # Milliseconds as the proto's JSON gives them, a number or a string of digits.
+  defp duration(ms) do
+    seconds =
+      case ms do
+        n when is_integer(n) -> div(n, 1000)
+        n when is_binary(n) -> n |> String.to_integer() |> div(1000)
+        _ -> 0
+      end
+
+    case {div(seconds, 3600), div(rem(seconds, 3600), 60), rem(seconds, 60)} do
+      {0, 0, s} -> "#{s}s"
+      {0, m, s} -> "#{m}m #{s}s"
+      {h, m, s} -> "#{h}h #{m}m #{s}s"
+    end
+  end
 
   defp reason(%{reason: reason}) when reason not in [nil, ""], do: "Why: #{reason}"
   defp reason(_), do: nil

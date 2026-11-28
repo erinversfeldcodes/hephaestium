@@ -917,21 +917,32 @@ pub fn stop_processes_under(directory: &Path) -> Vec<Found> {
 /// timeout can say whether the machine was busy.
 #[must_use]
 pub fn load_average() -> Option<String> {
-    let text = std::fs::read_to_string("/proc/loadavg").ok().or_else(|| {
-        let output = Command::new("sysctl")
-            .args(["-n", "vm.loadavg"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        String::from_utf8(output.stdout).ok()
-    })?;
-    parse_load_average(&text)
+    if let Some(text) = std::fs::read_to_string("/proc/loadavg")
+        .ok()
+        .and_then(|text| parse_load_average(&text))
+    {
+        return Some(text);
+    }
+    // A worker's PATH may not hold `/usr/sbin`, where macOS keeps `sysctl`.
+    ["sysctl", "/usr/sbin/sysctl", "/sbin/sysctl"]
+        .iter()
+        .find_map(|program| {
+            let output = Command::new(program)
+                .args(["-n", "vm.loadavg"])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .ok()?;
+            parse_load_average(&String::from_utf8(output.stdout).ok()?)
+        })
 }
 
 /// The first three numbers of `/proc/loadavg` (`0.52 0.58 0.59 1/467 12345`) or of macOS's
 /// `vm.loadavg` (`{ 1.52 1.40 1.37 }`).
+///
+/// `sysctl` prints in the user's locale, so a decimal comma (`{ 3,57 5,38 5,68 }`) is read as a point.
 fn parse_load_average(text: &str) -> Option<String> {
+    let text = text.replace(',', ".");
     let numbers: Vec<&str> = text
         .split_whitespace()
         .filter(|word| word.parse::<f64>().is_ok())
@@ -958,6 +969,20 @@ mod tests {
             parse_load_average("{ 1.52 1.40 1.37 }\n").as_deref(),
             Some("1.52 1.40 1.37")
         );
+    }
+
+    #[test]
+    fn a_macos_load_average_in_a_locale_with_decimal_commas_is_read() {
+        assert_eq!(
+            parse_load_average("{ 3,57 5,38 5,68 }\n").as_deref(),
+            Some("3.57 5.38 5.68")
+        );
+    }
+
+    #[test]
+    fn this_machines_load_average_is_readable() {
+        let read = load_average().expect("a load average on macOS or Linux");
+        assert_eq!(read.split(' ').count(), 3, "{read}");
     }
 
     #[test]
