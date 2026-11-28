@@ -478,7 +478,7 @@ defmodule ControlPlane.Tickets do
 
     [
       "**Hephaestium:** #{headline(workload.state, revision?(workload), record)}",
-      reason(workload),
+      reason(workload, Dashboard.run_link(workload)),
       question(workload.state, workload, record),
       account(workload),
       time_section(workload, record),
@@ -610,8 +610,18 @@ defmodule ControlPlane.Tickets do
     end
   end
 
-  defp reason(%{reason: reason}) when reason not in [nil, ""], do: "Why: #{reason}"
-  defp reason(_), do: nil
+  # The executor names the step a timed-out run was in, and that step carries a command; with a
+  # dashboard the commands stay behind its login, so the step is cut from the public reason.
+  defp reason(%{reason: reason}, link) when reason not in [nil, ""] do
+    reason =
+      if link,
+        do: String.replace(reason, ~r/; the step it was in: .*?(?=; the load average|\z)/s, ""),
+        else: reason
+
+    "Why: #{reason}"
+  end
+
+  defp reason(_, _), do: nil
 
   defp question("blocked", workload, record) do
     case record["question"] do
