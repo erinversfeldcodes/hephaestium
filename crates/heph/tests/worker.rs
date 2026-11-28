@@ -69,6 +69,9 @@ enum Executor {
     SaysItWasCancelled,
     /// Builds in its run's directory, then ends with the given outcome, as `OUTCOME_FAILED` is.
     BuildsThenEnds(&'static str),
+    /// Ends failed, and says in its record which attempt it was told to continue, as the real
+    /// executor does, and keeps the patch it was given.
+    RecordsWhatItContinued,
 }
 
 /// One test's own home, where the worker is run from and where its run directories are made.
@@ -142,6 +145,12 @@ record {outcome} 2"#
                 );
                 &building
             }
+            Executor::RecordsWhatItContinued => {
+                r#"ev 1 '"started":{"executorVersion":"0.0.0"}'
+[ -n "$patch" ] && cp "$patch" "$d/patch-$id"
+ev 2 '"finished":{"outcome":"OUTCOME_FAILED"}'
+printf '{"workloadId":"%s","outcome":"OUTCOME_FAILED","eventCount":"2","continuedAttempt":"%s"}' "$id" "$cont" > "$rec""#
+            }
             Executor::Completes => {
                 r#"ev 1 '"started":{"executorVersion":"0.0.0"}'
 ev 2 '"agentMessage":{"text":"working"}'
@@ -178,8 +187,10 @@ wait"#
         let script = format!(
             r#"#!/bin/sh
 d={seen}
-wl=''; rec=''; prev=''
+wl=''; rec=''; prev=''; patch=''; cont=''
 for a in "$@"; do
+  [ "$prev" = --continue-patch ] && patch="$a"
+  [ "$prev" = --continued-attempt ] && cont="$a"
   [ "$prev" = --workload ] && wl="$a"
   [ "$prev" = --record ] && rec="$a"
   prev="$a"
@@ -1190,4 +1201,128 @@ fn a_run_that_completed_is_not_asked_to_discard_its_build_output() {
     assert!(stopped.success(), "{output}");
     assert!(output.contains("could not delete the checkout"), "{output}");
     assert!(!output.contains("could not remove"), "{output}");
+}
+
+const EARLIER: &str = "12-0b0e8f5e-5b8a-4c53-9a0e-3f1f2f0d9a11";
+
+/// A repository with one commit, and in `rig`'s runs directory a run of ticket 12 that ended
+/// failed after a lens refused it, whose checkout holds a committed change. Returns the base
+/// commit.
+fn a_failed_attempt_on(rig: &Rig) -> String {
+    let git = |directory: &std::path::Path, args: &[&str]| {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(directory)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .expect("git");
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    let source = rig.home.0.join("source");
+    rig.home.write("source/README.md", "base\n");
+    git(&rig.home.0, &["init", "-q", source.to_str().expect("utf8")]);
+    git(&source, &["add", "."]);
+    git(&source, &["commit", "-q", "-m", "base"]);
+    let base = git(&source, &["rev-parse", "HEAD"]);
+
+    let earlier = rig.runs.join("acme-widgets").join(EARLIER);
+    let checkout = earlier.join("work").join(&EARLIER[3..]);
+    git(
+        &rig.home.0,
+        &[
+            "clone",
+            "-q",
+            source.to_str().expect("utf8"),
+            checkout.to_str().expect("utf8"),
+        ],
+    );
+    std::fs::write(checkout.join("refused.txt"), "refused by a lens\n").expect("a file");
+    git(&checkout, &["add", "."]);
+    git(&checkout, &["commit", "-q", "-m", "refused by a lens"]);
+    std::fs::write(
+        earlier.join("record.json"),
+        r#"{"outcome":"OUTCOME_FAILED"}"#,
+    )
+    .expect("a record");
+    let mut earlier_workload = workload(&EARLIER[3..]);
+    earlier_workload["repository"]["baseCommit"] = json!(base);
+    std::fs::write(earlier.join("workload.json"), earlier_workload.to_string())
+        .expect("a workload");
+    base
+}
+
+/// A control plane that gives the retry once, on `base`, and takes what is sent after.
+fn gives_a_retry_on(base: &str) -> Server {
+    let given_already = Arc::new(Mutex::new(false));
+    let base = base.to_owned();
+    Server::start(move |request| {
+        if is_claim(request) {
+            let mut done = given_already.lock().expect("a lock");
+            if *done {
+                return Answer::NoContent;
+            }
+            *done = true;
+            let mut retry = workload(FIRST);
+            retry["repository"]["baseCommit"] = json!(base);
+            return Answer::Json(
+                200,
+                json!({"workload": retry, "lease": {"seconds": 120}, "nextSequence": 1})
+                    .to_string(),
+            );
+        }
+        ok()
+    })
+}
+
+fn the_record_sent(server: &Server) -> Value {
+    server.wait_for("the record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+    let record = &server.to(&format!("/worker/workloads/{FIRST}/record"))[0];
+    serde_json::from_str(&record.body).expect("a record")
+}
+
+#[test]
+fn a_retry_on_the_worker_that_kept_the_failed_attempt_starts_from_its_change_and_its_record_names_it()
+ {
+    let rig = Rig::new("continues");
+    let base = a_failed_attempt_on(&rig);
+    let server = gives_a_retry_on(&base);
+    let mut worker = rig.start(&server.address, &Executor::RecordsWhatItContinued);
+
+    let record = the_record_sent(&server);
+    assert_eq!(
+        record["continuedAttempt"],
+        EARLIER[3..],
+        "{}",
+        worker.output()
+    );
+    let patch = std::fs::read_to_string(rig.seen().join(format!("patch-{FIRST}")))
+        .expect("the executor was given a patch");
+    assert!(patch.contains("refused.txt"), "{patch}");
+    worker.stops();
+}
+
+#[test]
+fn a_retry_on_another_worker_starts_from_the_base_and_its_record_continues_nothing() {
+    // The failed attempt is in one worker's runs directory; the retry is claimed by a worker
+    // whose runs directory is its own.
+    let earlier_worker = Rig::new("earlier-worker");
+    let base = a_failed_attempt_on(&earlier_worker);
+    let rig = Rig::new("this-worker");
+    let server = gives_a_retry_on(&base);
+    let mut worker = rig.start(&server.address, &Executor::RecordsWhatItContinued);
+
+    let record = the_record_sent(&server);
+    assert_eq!(record["continuedAttempt"], "", "{}", worker.output());
+    assert!(!rig.seen().join(format!("patch-{FIRST}")).exists());
+    assert!(
+        worker.output().contains("no earlier change on this worker"),
+        "{}",
+        worker.output()
+    );
+    worker.stops();
 }

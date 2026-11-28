@@ -1527,20 +1527,4 @@ mod tests {
             .expect("an attempt");
         assert_eq!(args[at + 1], workspaces::tests::EARLIER[4..]);
     }
-
-    #[test]
-    fn a_retry_on_another_worker_is_given_nothing_so_the_executor_starts_fresh() {
-        let dir = workspaces::tests::Scratch::new("worker-other");
-        let _ = workspaces::tests::earlier_run(&dir, "OUTCOME_FAILED");
-        let other = dir
-            .path()
-            .join("other/owner-name")
-            .join(workspaces::tests::LATER);
-        workspaces::tests::write(&other.join("workload.json"), "{}");
-
-        let args = arguments(&command_for(&other, &workspaces::tests::LATER[4..]));
-
-        assert!(!args.iter().any(|a| a == "--continue-patch"));
-        assert!(!args.iter().any(|a| a == "--continued-attempt"));
-    }
 }
