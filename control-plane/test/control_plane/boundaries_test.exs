@@ -99,7 +99,7 @@ defmodule ControlPlane.BoundariesTest do
     # tracker and no write of the ticket reached the code host.
     assert Enum.all?(calls, fn {side, operation, _} ->
              if side == :tracker,
-               do: operation in [:add_label, :remove_label, :comment_on_ticket],
+               do: operation in [:ticket, :add_label, :remove_label, :comment_on_ticket],
                else: operation in [:change, :required_checks, :checks]
            end)
 

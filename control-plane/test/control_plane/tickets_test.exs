@@ -4,6 +4,8 @@ defmodule ControlPlane.TicketsTest do
 
   import Ecto.Query
 
+  require Logger
+
   import ControlPlane.Fixtures
 
   alias ControlPlane.{Events, StandInGitHub, Tickets, Workloads}
@@ -144,6 +146,24 @@ defmodule ControlPlane.TicketsTest do
       assert :ok = Tickets.ended(Workloads.get(id))
 
       assert Enum.sort(deletes(gh, before)) == ["heph:done", "heph:failed", "heph:running"]
+    end
+
+    test "labels that cannot be read still settle the ticket and remove running", %{
+      gh: gh,
+      id: id
+    } do
+      previous = Logger.level()
+      Logger.configure(level: :warning)
+      on_exit(fn -> Logger.configure(level: previous) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert :ok = Tickets.settled(Workloads.get(id), {:failed, ["test"]})
+        end)
+
+      assert log =~ "could not read the labels of ticket 12"
+      assert {"POST", _, ["labels[]=heph:failed"]} = hd(StandInGitHub.writes(gh))
+      assert deletes(gh) == ["heph:running"]
     end
 
     test "gaining running removes done, failed and blocked, and spends the approval", %{
