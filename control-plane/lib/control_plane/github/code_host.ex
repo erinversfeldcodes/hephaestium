@@ -99,6 +99,25 @@ defmodule ControlPlane.GitHub.CodeHost do
     end
   end
 
+  # GitHub merges the base into the change's branch itself. `expected_head_sha` makes a
+  # second caller's request fail once the head has moved, so two passes update once.
+  @impl true
+  def update_change(repository, number, head) do
+    case GitHub.write("PUT", "repos/#{repository}/pulls/#{number}/update-branch", [
+           "expected_head_sha=#{head}"
+         ]) do
+      {:ok, _} ->
+        :ok
+
+      {:error, message} ->
+        cond do
+          Regex.match?(~r/expected head sha/i, message) -> :stale
+          Regex.match?(~r/HTTP 422/, message) and message =~ ~r/conflict/i -> {:conflict, message}
+          true -> {:error, message}
+        end
+    end
+  end
+
   @impl true
   def reviews(repository, number) do
     with {:ok, reviews} <- GitHub.get_all("repos/#{repository}/pulls/#{number}/reviews") do

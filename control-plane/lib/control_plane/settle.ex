@@ -247,7 +247,7 @@ defmodule ControlPlane.Settle do
   defp claim_state({:rerun, _}), do: nil
   defp claim_state({:revise, _, _, _}), do: nil
   defp claim_state({:revise_review, _, _, _}), do: nil
-  defp claim_state({:revise_base, _, _, _}), do: nil
+  defp claim_state(:base_updated), do: nil
   defp claim_state({:revise_conflict, _, _, _}), do: nil
   defp claim_state({:conflicted, _}), do: "conflicted"
   defp claim_state(:done), do: "done"
@@ -260,7 +260,10 @@ defmodule ControlPlane.Settle do
   defp outcome(_workload, {:rerun, _} = verdict), do: {:waiting, rerun_message(verdict)}
   defp outcome(workload, {:revise, _, _, _}), do: {:revising, attempt(workload) + 1}
   defp outcome(workload, {:revise_review, _, _, _}), do: {:revising, attempt(workload) + 1}
-  defp outcome(workload, {:revise_base, _, _, _}), do: {:revising, attempt(workload) + 1}
+
+  defp outcome(_workload, :base_updated),
+    do: {:waiting, "the base was brought into the branch; the checks run on the new head"}
+
   defp outcome(workload, {:revise_conflict, _, _, _}), do: {:revising, attempt(workload) + 1}
 
   defp outcome(workload, {:failed, names, extra, :review}),
@@ -268,27 +271,74 @@ defmodule ControlPlane.Settle do
 
   defp outcome(workload, verdict), do: finish(workload, verdict)
 
-  # A pull request whose checks are all green but whose branch is behind its base is
-  # brought up to date by a revision that is told what came in, before it is reviewed,
-  # because the reviews would be of a head that is about to change (ADR 0031). Only a
-  # branch the runtime made, in this repository, and only while revisions are left:
-  # anything else is settled as it always was. A conflict is handled before this, in
-  # `conflicted/3`, because it has to be answered whether or not any check exists.
+  # A pull request whose checks are all green but whose branch is behind its base has the base
+  # merged into it by the host, with no agent run and no revision, before it is reviewed,
+  # because the reviews would be of a head that is about to change. Only a branch the runtime
+  # made, in this repository, and with no revision needed (a conflict is revised, and
+  # that needs one): anything else is settled as it always was. A conflict that GitHub reports
+  # while the pull request is still marked behind is revised in `act/3`. A conflict it marks
+  # is handled before this, in `conflicted/3`, because it has to be answered whether or not
+  # any check exists.
   defp behind(workload, %{state: :open, mergeability: :behind} = pull, number, :done) do
-    case revisable(workload, {pull, number}) do
-      :yes ->
-        case base_moved(workload, pull, number) do
-          {:ok, %{"commits" => [_ | _]} = moved} -> {:ok, {:revise_base, moved, pull, number}}
-          {:ok, _nothing_came_in} -> {:ok, :done}
-          {:error, reason} -> {:error, reason}
-        end
-
-      _ ->
-        {:ok, :done}
+    if owned?(workload, pull) do
+      case base_moved(workload, pull, number) do
+        {:ok, %{"commits" => [_ | _]} = moved} -> update_base(workload, moved, pull, number)
+        {:ok, _nothing_came_in} -> {:ok, :done}
+        {:error, reason} -> {:error, reason}
+      end
+    else
+      {:ok, :done}
     end
   end
 
   defp behind(_workload, _pull, _number, verdict), do: {:ok, verdict}
+
+  # Only a same-repository branch the runtime made is updated: the runtime owns it.
+  defp owned?(workload, pull) do
+    Workloads.runtime_branch?(workload, pull.head_ref || "") and
+      pull.head_repository == workload.repository
+  end
+
+  # The host merges the base into the branch: no workload and no revision. The claim is made
+  # before the request, for the head being updated, so two passes at once update once and
+  # write one comment; `expected_head_sha` makes the host refuse the second as well. A
+  # conflict is revised as any other, and a request that failed is tried again by the next pass.
+  defp update_base(workload, moved, pull, number) do
+    repository = workload.repository
+    n = String.to_integer(to_string(number))
+    sha = pull.head_sha || ""
+
+    if SettleAnnouncement.claim(repository, n, sha, "base_updated") do
+      case CodeHost.update_change(repository, number, sha) do
+        :ok ->
+          with {:error, message} <- Tickets.base_brought_in(workload, moved["commits"]) do
+            Logger.error("could not say the base was brought in: #{message}")
+          end
+
+          {:ok, :base_updated}
+
+        :stale ->
+          {:ok, :base_updated}
+
+        {:conflict, _message} ->
+          # The revision has its own budget and guards; keeping the claim would stop a later
+          # pass from revising when the revision could not start. With no revision left the
+          # pull request is settled as it always was.
+          SettleAnnouncement.release(repository, n, sha, "base_updated")
+
+          case revisable(workload, {pull, number}) do
+            :yes -> {:ok, {:revise_conflict, moved, pull, number}}
+            _ -> {:ok, :done}
+          end
+
+        {:error, message} ->
+          SettleAnnouncement.release(repository, n, sha, "base_updated")
+          {:error, "could not bring the base in: #{message}"}
+      end
+    else
+      {:ok, :base_updated}
+    end
+  end
 
   # GitHub runs no checks on a pull request that conflicts with its base, so waiting for
   # them would be for ever. An open pull request on a branch the runtime made is revised
@@ -534,13 +584,7 @@ defmodule ControlPlane.Settle do
     revise(workload, failures, pull, number, &Tickets.revising_for_review/4)
   end
 
-  defp act(workload, {:revise_base, moved, pull, number}, _notes) do
-    tell = fn workload, _names, attempt, max ->
-      Tickets.revising_for_base(workload, length(moved["commits"]), attempt, max)
-    end
-
-    revise(workload, [], pull, number, tell, %{"baseMoved" => moved})
-  end
+  defp act(_workload, :base_updated, _notes), do: :ok
 
   defp act(workload, {:revise_conflict, moved, pull, number}, _notes) do
     tell = fn workload, _names, attempt, max ->

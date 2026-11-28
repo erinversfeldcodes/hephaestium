@@ -198,6 +198,81 @@ defmodule ControlPlane.ReviewApprovalTest do
     end
   end
 
+  describe "a branch that was behind its base and was updated by the host" do
+    @merged "0000000000000000000000000000000000000abc"
+    @compare "repos/#{@repo}/compare/#{@sha}...main"
+    @update "repos/#{@repo}/pulls/52/update-branch"
+
+    # The old head was read by every lens and approved by the App; then the base is merged in.
+    defp old_head_approved(gh, id) do
+      approve(id, @packs)
+      StandInGitHub.respond(gh, @reviews, approved_by_the_app())
+
+      StandInGitHub.respond(
+        gh,
+        @pull,
+        put_in(pull(), ["mergeable_state"], "behind")
+      )
+
+      StandInGitHub.respond(gh, @compare, %{
+        "commits" => [%{"sha" => "a1b2c3d4e5f6a7b8", "commit" => %{"message" => "chore: bump"}}],
+        "files" => []
+      })
+
+      StandInGitHub.respond(gh, "repos/#{@repo}/pulls/52/files?per_page=100", [])
+    end
+
+    test "the old head's approvals are not used: the pass updates and neither approves nor merges",
+         %{gh: gh, id: id} do
+      old_head_approved(gh, id)
+
+      assert {:waiting, _} = result(id)
+
+      assert [["expected_head_sha=" <> @sha]] =
+               for({"PUT", @update, f} <- StandInGitHub.writes(gh), do: f)
+
+      assert approvals(gh) == []
+      assert labels(gh) == [], "the ticket is not done on the old head's approval"
+      refute Workloads.get(id).settled_at
+    end
+
+    test "the merged head is asked to be reviewed afresh and is not approved until its lenses say so",
+         %{gh: gh, id: id} do
+      old_head_approved(gh, id)
+      assert {:waiting, _} = result(id)
+
+      # The head is now the merge commit. The App's approval and the lens verdicts are of @sha.
+      StandInGitHub.respond(gh, @pull, put_in(pull(), ["head", "sha"], @merged))
+
+      StandInGitHub.respond(
+        gh,
+        "repos/#{@repo}/commits/#{@merged}/check-runs?per_page=100",
+        runs([run(1, "ci", "completed", "success")])
+      )
+
+      StandInGitHub.respond_text(
+        gh,
+        "repos/#{@repo}/contents/.athenaeum/manifest.toml?ref=#{@merged}",
+        "schema_version = 0\n"
+      )
+
+      assert {:waiting, message} = result(id)
+      assert message =~ "waiting for reviews"
+      assert approvals(gh) == []
+      assert labels(gh) == []
+
+      assert Repo.aggregate(
+               from(w in Workload,
+                 where:
+                   w.parent_id == ^id and
+                     fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^@merged)
+               ),
+               :count
+             ) == length(@packs),
+             "every lens reads the merged head itself"
+    end
+  end
+
   describe "every lens that blocks approved the head commit" do
     test "the review App approves that commit, once, and the pass waits for GitHub to count it",
          %{gh: gh, id: id} do

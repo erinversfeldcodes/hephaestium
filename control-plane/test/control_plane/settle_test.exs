@@ -1206,8 +1206,8 @@ defmodule ControlPlane.SettleTest do
       assert [%{workload_id: ^id, result: :unsettled}] = Settle.stale()
       assert Workloads.get(id).settled_at == nil
 
-      assert result(id) == {:revising, 1}
-      assert base_revision_of(id)
+      assert {:waiting, _} = result(id)
+      assert base_revision_of(id) == nil
     end
 
     test "a settled pull request that is not behind is left settled", %{gh: gh, id: id} do
@@ -1260,35 +1260,94 @@ defmodule ControlPlane.SettleTest do
       assert :ok = perform_job(ControlPlane.Jobs.KeepCurrent, %{})
     end
 
-    test "a green pull request that is behind is revised, with what came in and no failing check",
+    @update "repos/#{@repo}/pulls/52/update-branch"
+
+    defp updates(gh), do: for({"PUT", @update, fields} <- StandInGitHub.writes(gh), do: fields)
+
+    test "a green pull request that is behind has the base merged in with no workload or revision",
          %{gh: gh, id: id} do
+      assert {:waiting, _} = result(id)
+
+      assert updates(gh) == [["expected_head_sha=" <> @sha]]
+      assert base_revision_of(id) == nil, "no workload is created"
+      assert Enum.map(Workloads.for_ticket(@repo, 12), & &1.id) == [id]
+      assert Workloads.get(id).settled_at == nil, "the same workload still waits on the new head"
+      assert labels(gh) == [], "it is not done: the new head has not been checked"
+      assert [comment] = comments(gh)
+      assert comment =~ "without a revision"
+      assert comment =~ "e4f5a6b fix: stop the reset spec racing hydration"
+      assert comment =~ "a1b2c3d chore: bump the toolchain"
+    end
+
+    test "two passes that both see the branch behind update it once and say so once",
+         %{gh: gh, id: id} do
+      assert {:waiting, _} = result(id)
+      assert {:waiting, _} = result(id)
+
+      assert length(updates(gh)) == 1
+      assert length(comments(gh)) == 1
+    end
+
+    test "a pass that finds the head moved under it makes no update, comment or revision",
+         %{gh: gh, id: id} do
+      StandInGitHub.fail_write(
+        gh,
+        "PUT",
+        @update,
+        "gh: Expected head sha didn't match current head ref. (HTTP 422)"
+      )
+
+      assert {:waiting, _} = result(id)
+      assert comments(gh) == []
+      assert base_revision_of(id) == nil
+    end
+
+    test "a write that fails for another reason is tried again by the next pass",
+         %{gh: gh, id: id} do
+      StandInGitHub.fail_write(gh, "PUT", @update, "gh: HTTP 502")
+      assert {:waiting, _} = result(id)
+      assert comments(gh) == []
+
+      StandInGitHub.clear_write_failure(gh, "PUT", @update)
+      assert {:waiting, _} = result(id)
+      assert length(comments(gh)) == 1
+    end
+
+    test "a base that does not merge cleanly is revised, naming the files", %{gh: gh, id: id} do
+      StandInGitHub.fail_write(
+        gh,
+        "PUT",
+        @update,
+        "gh: merge conflict between base and head (HTTP 422)"
+      )
+
       assert result(id) == {:revising, 1}
 
       revision = base_revision_of(id)
       assert revision.state == "queued"
-      assert revision.workload["repository"]["baseCommit"] == @sha
-
-      assert %{
-               "pullRequestNumber" => "52",
-               "branch" => @behind_branch,
-               "attempt" => 1,
-               "failures" => [],
-               "baseMoved" => moved
-             } = revision.workload["revision"]
-
-      assert moved["commits"] == [
-               "e4f5a6b fix: stop the reset spec racing hydration",
-               "a1b2c3d chore: bump the toolchain"
-             ],
-             "newest first, a short id and the subject only"
-
+      assert %{"failures" => [], "baseMoved" => moved} = revision.workload["revision"]
       assert moved["overlappingFiles"] == ["e2e/tests/account.spec.ts"]
-
-      assert Workloads.get(id).settled_at, "the first workload is handed on"
-      assert labels(gh) == [], "it is not done: the branch is not up to date"
       assert [comment] = comments(gh)
-      assert comment =~ "base branch has moved"
-      assert comment =~ "revision 1 of 2"
+      assert comment =~ "conflicts with its base"
+      assert comment =~ "e2e/tests/account.spec.ts"
+    end
+
+    test "a conflict leaves the head's claim free so a revision that did not start is retried",
+         %{gh: gh, id: id} do
+      StandInGitHub.fail_write(gh, "PUT", @update, "gh: merge conflict (HTTP 422)")
+      assert result(id) == {:revising, 1}
+
+      assert ControlPlane.SettleAnnouncement.claim(@repo, 52, @sha, "base_updated"),
+             "the claim was kept"
+    end
+
+    test "the merged head is not approved on the strength of the old head's approval",
+         %{gh: gh, id: id} do
+      assert {:waiting, _} = result(id)
+
+      assert Enum.filter(StandInGitHub.writes(gh), fn {_, endpoint, _} ->
+               String.ends_with?(endpoint, "/reviews")
+             end) == []
     end
 
     test "a pull request that is clean is settled as before", %{gh: gh, id: id} do
@@ -1298,8 +1357,34 @@ defmodule ControlPlane.SettleTest do
       assert base_revision_of(id) == nil
     end
 
-    test "with revisions off a behind pull request is settled as before", %{id: id} do
+    test "with revisions off a behind pull request is still updated, and no revision is made",
+         %{gh: gh, id: id} do
       Application.put_env(:control_plane, :settle, revisions: 0)
+
+      assert {:waiting, _} = result(id)
+      assert updates(gh) == [["expected_head_sha=" <> @sha]]
+      assert base_revision_of(id) == nil
+    end
+
+    test "with the revisions used up a behind pull request is still updated", %{gh: gh, id: id} do
+      Application.put_env(:control_plane, :settle, revisions: 1)
+      {:ok, first} = Workloads.create(revision_workload(id, 1), parent: id)
+
+      Workloads.keep_record(first.id, %{
+        "outcome" => "OUTCOME_COMPLETED",
+        "pullRequest" => %{"url" => @pr_url}
+      })
+
+      complete(first.id)
+      Workloads.settle(id)
+
+      assert {:waiting, _} = result(first.id)
+      assert length(updates(gh)) == 1
+    end
+
+    test "a conflict with no revision left is settled as before", %{gh: gh, id: id} do
+      Application.put_env(:control_plane, :settle, revisions: 0)
+      StandInGitHub.fail_write(gh, "PUT", @update, "gh: merge conflict (HTTP 422)")
 
       assert result(id) == :done
       assert base_revision_of(id) == nil
@@ -1559,8 +1644,8 @@ defmodule ControlPlane.SettleTest do
       assert hd(comments(gh)) =~ "Not merged"
     end
 
-    test "behind, conflicting, unstable and draft pull requests are not merged", %{gh: gh, id: id} do
-      for state <- ["behind", "dirty", "unstable", "draft", "has_hooks"] do
+    test "conflicting, unstable and draft pull requests are not merged", %{gh: gh, id: id} do
+      for state <- ["dirty", "unstable", "draft", "has_hooks"] do
         ControlPlane.Repo.update_all(
           from(w in ControlPlane.Workload, where: w.id == ^id),
           set: [settled_at: nil]
