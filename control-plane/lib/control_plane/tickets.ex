@@ -611,17 +611,26 @@ defmodule ControlPlane.Tickets do
   end
 
   # The executor names the step a timed-out run was in, and that step carries a command; with a
-  # dashboard the commands stay behind its login, so the step is cut from the public reason.
+  # dashboard the commands stay behind its login, so the step is cut from the public reason. The
+  # executor appends the load-average sentence after the step, so the cut runs to the last such
+  # sentence (which holds no semicolon): a command that repeats the sentence cannot end it early.
+  # With no closing sentence the cut runs to the end.
+
   defp reason(%{reason: reason}, link) when reason not in [nil, ""] do
-    reason =
-      if link,
-        do: String.replace(reason, ~r/; the step it was in: .*?(?=; the load average|\z)/s, ""),
-        else: reason
+    reason = if link, do: cut_step(reason), else: reason
 
     "Why: #{reason}"
   end
 
   defp reason(_, _), do: nil
+
+  defp cut_step(reason) do
+    String.replace(
+      reason,
+      ~r/; the step it was in: .*?(?:(?=; the load average on this machine, over one, five and fifteen minutes, was [^;]*\z)|\z)/s,
+      ""
+    )
+  end
 
   defp question("blocked", workload, record) do
     case record["question"] do
