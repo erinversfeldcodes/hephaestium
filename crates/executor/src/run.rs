@@ -1306,16 +1306,57 @@ fn read_before_push<W: Write>(
                 spent_between(&marked, &now),
             );
             marked = now;
-            match run_gates(
-                manifest,
-                workspace,
-                since,
-                secrets,
-                options.heartbeat,
-                stream,
-            )? {
-                Ok(still_deferred) => deferred = still_deferred,
-                Err(failed) => return Ok((Outcome::Failed, failed.with_output())),
+            // A fix can break a gate: an unformatted file after the last edit is enough. As for
+            // the first change, what the gate printed goes back to the agent instead of ending
+            // the run with the work lost, once for each round, and the gates then decide.
+            let mut handed_back = false;
+            loop {
+                let failed = match run_gates(
+                    manifest,
+                    workspace,
+                    since,
+                    secrets,
+                    options.heartbeat,
+                    stream,
+                )? {
+                    Ok(still_deferred) => {
+                        deferred = still_deferred;
+                        break;
+                    }
+                    Err(failed) => failed,
+                };
+                if handed_back || heph::process::cancelled() {
+                    return Ok((Outcome::Failed, failed.with_output()));
+                }
+                handed_back = true;
+                let asked = prepush::as_revision(workload, round, failed.checks);
+                step_started(stream, StepKind::Revision, round, "")?;
+                let ended = agent::run(
+                    asking.adapter,
+                    &asked,
+                    workspace,
+                    options.heartbeat,
+                    secrets,
+                    asking.spent,
+                    stream,
+                )?;
+                step_finished(stream, StepKind::Revision, round, "", "")?;
+                match ended {
+                    End::Done => {}
+                    End::Failed(reason) => return Ok((Outcome::Failed, reason)),
+                    End::TimedOut(reason) => return Ok((Outcome::TimedOut, reason)),
+                    End::Cancelled => return Ok((Outcome::Failed, String::new())),
+                }
+                let now = stream.costs().clone();
+                note_step(
+                    asking,
+                    StepKind::Revision,
+                    "",
+                    round,
+                    "",
+                    spent_between(&marked, &now),
+                );
+                marked = now;
             }
             ask_for_message(asking, workload, workspace, stream)?;
             if let Err(reason) = deliver::settle_message(workload, workspace)

@@ -298,7 +298,7 @@ defmodule ControlPlane.ResumeTest do
       # asked for the judgement. The workload carries the one that asked, or the next pass
       # does not know it was acted on, and asks again, for as long as the label stands.
       assert List.last(StandInGitHub.heph_calls(gh)) ==
-               "workload 12 --repo #{@repo} --approver maint --approved-at #{@approved_at}"
+               "workload 12 --repo #{@repo} --approver maint --approved-at #{@approved_at} --timeout-seconds 3600"
     end
 
     test "one approval asks for one judgement", %{original: original} do

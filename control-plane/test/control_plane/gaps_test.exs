@@ -78,7 +78,7 @@ defmodule ControlPlane.GapsTest do
       approval = worked.workload["approval"]
 
       assert StandInGitHub.heph_calls(gh) == [
-               "workload 12 --repo #{@repo} --approver #{approval["approvedBy"]} --approved-at #{approval["approvedAt"]}"
+               "workload 12 --repo #{@repo} --approver #{approval["approvedBy"]} --approved-at #{approval["approvedAt"]} --timeout-seconds 3600"
              ]
     end
 

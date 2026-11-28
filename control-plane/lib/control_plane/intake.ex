@@ -311,7 +311,9 @@ defmodule ControlPlane.Intake do
       "--approver",
       approval.login,
       "--approved-at",
-      approval.text
+      approval.text,
+      "--timeout-seconds",
+      Integer.to_string(timeout_seconds())
     ]
 
     if Programs.allowed?(heph()) do
@@ -385,4 +387,13 @@ defmodule ControlPlane.Intake do
   end
 
   defp heph, do: Application.get_env(:control_plane, :intake, []) |> Keyword.get(:heph, "heph")
+
+  # How long a workload may run. An hour: from 2026-11-24 12:00 to 11-25 06:30 UTC completed
+  # implementations took a median 20.4 minutes, and 20 runs were stopped at 30.1 minutes, most
+  # while a full test suite was still running. `HEPH_WORKLOAD_TIMEOUT` changes it.
+  @default_timeout_seconds 3600
+  defp timeout_seconds do
+    Application.get_env(:control_plane, :intake, [])
+    |> Keyword.get(:timeout_seconds, @default_timeout_seconds)
+  end
 end

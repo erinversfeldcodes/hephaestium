@@ -80,7 +80,7 @@ defmodule ControlPlane.EvaluationsTest do
     approval = merged.workload["approval"]
 
     assert StandInGitHub.heph_calls(gh) == [
-             "workload 12 --repo #{@repo} --approver #{approval["approvedBy"]} --approved-at #{approval["approvedAt"]}"
+             "workload 12 --repo #{@repo} --approver #{approval["approvedBy"]} --approved-at #{approval["approvedAt"]} --timeout-seconds 3600"
            ]
   end
 
@@ -522,7 +522,7 @@ defmodule ControlPlane.EvaluationsTest do
       assert Enum.any?(
                StandInGitHub.heph_calls(gh),
                &(&1 ==
-                   "workload 20 --repo #{@repo} --approver #{approval["approvedBy"]} --approved-at #{approval["approvedAt"]}")
+                   "workload 20 --repo #{@repo} --approver #{approval["approvedBy"]} --approved-at #{approval["approvedAt"]} --timeout-seconds 3600")
              )
     end
 

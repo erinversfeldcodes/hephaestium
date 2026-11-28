@@ -246,7 +246,9 @@ defmodule ControlPlane.ApiReplyTest do
 
       assert [%{ticket: 12, result: :started}] = Intake.run(@repo)
 
-      assert ["workload 12 --repo #{@repo} --approver octocat --approved-at 2026-11-18T09:00:00Z"] ==
+      assert [
+               "workload 12 --repo #{@repo} --approver octocat --approved-at 2026-11-18T09:00:00Z --timeout-seconds 3600"
+             ] ==
                StandInGitHub.heph_calls(gh)
     end
 
