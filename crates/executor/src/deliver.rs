@@ -724,13 +724,16 @@ fn current_description(
     token: &str,
     tick: &mut Tick<'_>,
 ) -> Result<String, String> {
-    run_ticking(
-        &[gh, "pr", "view", url, "--json", "body", "--jq", ".body"],
-        workspace,
-        token,
-        "could not read the pull request's description",
-        tick,
-    )
+    // Reading is safe to repeat, and a blip of the host must not fail a finished run.
+    retrying("reading the pull request's description", |_| {
+        run_ticking(
+            &[gh, "pr", "view", url, "--json", "body", "--jq", ".body"],
+            workspace,
+            token,
+            "could not read the pull request's description",
+            tick,
+        )
+    })
     .map(|lines| lines.join("\n"))
 }
 
@@ -944,13 +947,17 @@ fn push_branch(
             .collect()
     };
     let push = with_credential(&["push", "origin", branch]);
-    let refused = match run_ticking(
-        &words(&push),
-        workspace,
-        token,
-        &format!("could not push {branch}"),
-        tick,
-    ) {
+    // Pushing the same commit again is safe, so a push that failed in a passing way is tried
+    // again.
+    let refused = match retrying("the push", |_| {
+        run_ticking(
+            &words(&push),
+            workspace,
+            token,
+            &format!("could not push {branch}"),
+            tick,
+        )
+    }) {
         Ok(_) => return Ok(()),
         Err(reason) if merge_what_it_gained && is_non_fast_forward(&reason) => reason,
         Err(reason) => return Err(reason),
@@ -958,13 +965,17 @@ fn push_branch(
     let remote = format!("refs/remotes/origin/{branch}");
     let refspec = format!("+refs/heads/{branch}:{remote}");
     let fetch = with_credential(&["fetch", "origin", &refspec]);
-    run_ticking(
-        &words(&fetch),
-        workspace,
-        token,
-        &format!("{branch} moved while the run worked, and it could not be fetched to merge in"),
-        tick,
-    )?;
+    retrying("fetching the moved branch", |_| {
+        run_ticking(
+            &words(&fetch),
+            workspace,
+            token,
+            &format!(
+                "{branch} moved while the run worked, and it could not be fetched to merge in"
+            ),
+            tick,
+        )
+    })?;
     let message = format!("Merge branch '{branch}' of origin into {branch}");
     let merged = run_ticking(
         &[
@@ -1009,14 +1020,104 @@ fn push_branch(
             "{branch} moved while the run worked, and {what}, so nothing was pushed ({refused}){left}"
         ));
     }
-    run_ticking(
-        &words(&push),
+    retrying("the push", |_| {
+        run_ticking(
+            &words(&push),
+            workspace,
+            token,
+            &format!(
+                "{branch} moved while the run worked and was merged in, but could not be pushed"
+            ),
+            tick,
+        )
+    })
+    .map(|_| ())
+}
+
+/// How many times a step that talks to the code host after the work is done is tried in all.
+const HOST_TRIES: u32 = 3;
+
+/// The wait before the second try, in milliseconds; the wait before the third is four times it.
+/// `HEPH_HOST_RETRY_UNIT_MS` replaces it, so a test need not wait in real time.
+fn host_retry_unit() -> u64 {
+    std::env::var("HEPH_HOST_RETRY_UNIT_MS")
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or(2_000)
+}
+
+/// Whether a failure is one that passes by itself: the host answering 5xx, or a connection that
+/// timed out or was reset. A refusal (401, 403, 404, 422) says the same again, so it is not.
+fn is_passing(reason: &str) -> bool {
+    let lower = reason.to_lowercase();
+    let server_error = lower.match_indices("http 5").any(|(at, _)| {
+        lower[at + 5..]
+            .chars()
+            .take(2)
+            .filter(char::is_ascii_digit)
+            .count()
+            == 2
+    }) || lower.contains("error: 5")
+        || lower.contains("returned error: 5");
+    server_error
+        || lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("connection reset")
+        || lower.contains("connection refused")
+        || lower.contains("bad gateway")
+        || lower.contains("service unavailable")
+        || lower.contains("gateway time-out")
+}
+
+/// Try a step that talks to the code host up to [`HOST_TRIES`] times in all, waiting 2 seconds
+/// and then 8 between tries, when it fails in a way that passes. The work is already done by
+/// then, and a blip of the host must not fail a run that has finished it. `step` is given how
+/// many tries came before, so one that is not safe to repeat blindly can look first. A failure
+/// that is not passing, or the last try's, is returned.
+fn retrying<T>(what: &str, mut step: impl FnMut(u32) -> Result<T, String>) -> Result<T, String> {
+    let mut before = 0;
+    loop {
+        match step(before) {
+            Err(reason) if is_passing(&reason) && before + 1 < HOST_TRIES => {
+                let wait = host_retry_unit() * if before == 0 { 1 } else { 4 };
+                say(&format!(
+                    "{what} failed in a way that passes ({reason}); trying again in {wait} ms, try {} of {HOST_TRIES}",
+                    before + 2
+                ));
+                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(wait);
+                while std::time::Instant::now() < deadline && !heph::process::cancelled() {
+                    std::thread::sleep(
+                        std::time::Duration::from_millis(50)
+                            .min(deadline.saturating_duration_since(std::time::Instant::now())),
+                    );
+                }
+                before += 1;
+            }
+            other => return other,
+        }
+    }
+}
+
+/// The address of the open pull request a branch already has, if it has one.
+fn existing_pull_request(
+    workspace: &Path,
+    gh: &str,
+    token: &str,
+    repository: &str,
+    branch: &str,
+    tick: &mut Tick<'_>,
+) -> Result<Option<String>, String> {
+    let lines = run_ticking(
+        &[
+            gh, "pr", "list", "--repo", repository, "--head", branch, "--state", "open", "--json",
+            "url", "--jq", ".[].url",
+        ],
         workspace,
         token,
-        &format!("{branch} moved while the run worked and was merged in, but could not be pushed"),
+        "could not look for an existing pull request",
         tick,
-    )
-    .map(|_| ())
+    )?;
+    Ok(lines.into_iter().find(|line| line.starts_with("http")))
 }
 
 /// Write the description of a pull request to a file beside the workspace, for `gh`.
@@ -1046,24 +1147,27 @@ fn update_pull_request(
     let repository = workload.repository.as_ref().expect("checked when read");
     let repository_name = format!("{}/{}", repository.owner, repository.name);
     let body_path = write_body(workload, workspace, description)?;
-    run_ticking(
-        &[
-            gh,
-            "pr",
-            "edit",
-            &revision.pull_request_number.to_string(),
-            "--repo",
-            &repository_name,
-            "--title",
-            subject,
-            "--body-file",
-            &body_path.display().to_string(),
-        ],
-        workspace,
-        token,
-        "the work was pushed, but could not update the pull request",
-        tick,
-    )?;
+    // Setting the title and description again to the same text is safe.
+    retrying("updating the pull request", |_| {
+        run_ticking(
+            &[
+                gh,
+                "pr",
+                "edit",
+                &revision.pull_request_number.to_string(),
+                "--repo",
+                &repository_name,
+                "--title",
+                subject,
+                "--body-file",
+                &body_path.display().to_string(),
+            ],
+            workspace,
+            token,
+            "the work was pushed, but could not update the pull request",
+            tick,
+        )
+    })?;
     Ok(())
 }
 
@@ -1081,27 +1185,38 @@ fn open_pull_request(
     let repository = workload.repository.as_ref().expect("checked when read");
     let body_path = write_body(workload, workspace, description)?;
     let repository_name = format!("{}/{}", repository.owner, repository.name);
-    let lines = run_ticking(
-        &[
-            gh,
-            "pr",
-            "create",
-            "--repo",
-            &repository_name,
-            "--head",
-            branch,
-            "--base",
-            &repository.base_branch,
-            "--title",
-            subject,
-            "--body-file",
-            &body_path.display().to_string(),
-        ],
-        workspace,
-        token,
-        "could not open the pull request",
-        tick,
-    )?;
+    // A call that failed in a passing way may still have opened the pull request, so before
+    // each new try the branch is looked at, and a pull request it already has is the result:
+    // none is opened twice.
+    let lines = retrying("opening the pull request", |before| {
+        if before > 0
+            && let Some(url) =
+                existing_pull_request(workspace, gh, token, &repository_name, branch, tick)?
+        {
+            return Ok(vec![url]);
+        }
+        run_ticking(
+            &[
+                gh,
+                "pr",
+                "create",
+                "--repo",
+                &repository_name,
+                "--head",
+                branch,
+                "--base",
+                &repository.base_branch,
+                "--title",
+                subject,
+                "--body-file",
+                &body_path.display().to_string(),
+            ],
+            workspace,
+            token,
+            "could not open the pull request",
+            tick,
+        )
+    })?;
 
     let url = lines
         .iter()
@@ -1296,7 +1411,7 @@ fn rfc3339(seconds: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::host_said;
+    use super::{Go, Tick, current_description, host_said};
 
     #[test]
     fn what_the_host_said_has_the_token_taken_out_and_is_capped() {
@@ -1312,5 +1427,39 @@ mod tests {
 
         let long = "x".repeat(5000);
         assert!(host_said(&long, token).chars().count() < 900);
+    }
+
+    #[test]
+    fn reading_the_description_is_tried_again_after_a_passing_failure() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("heph-read-retry-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let gh = dir.join("gh");
+        std::fs::write(
+            &gh,
+            "#!/bin/sh\necho x >> \"$(dirname \"$0\")/calls\"\n\
+             if [ \"$(wc -l < \"$(dirname \"$0\")/calls\")\" -lt 3 ]; then echo 'HTTP 504: Gateway Timeout' >&2; exit 1; fi\n\
+             echo the body\n",
+        )
+        .expect("a script");
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).expect("to chmod");
+        // SAFETY: no other test in this binary reads or writes this variable.
+        unsafe { std::env::set_var("HEPH_HOST_RETRY_UNIT_MS", "1") };
+        let mut nothing = || Go::On;
+        let mut tick = Tick {
+            every: super::TIMEOUT,
+            call: &mut nothing,
+        };
+        let body = current_description(
+            "https://example.invalid/pull/1",
+            &dir,
+            gh.to_str().expect("a path"),
+            "token",
+            &mut tick,
+        );
+        assert_eq!(body.as_deref(), Ok("the body"));
+        let calls = std::fs::read_to_string(dir.join("calls")).expect("calls");
+        assert_eq!(calls.lines().count(), 3);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
