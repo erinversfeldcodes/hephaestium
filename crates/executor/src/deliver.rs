@@ -724,13 +724,16 @@ fn current_description(
     token: &str,
     tick: &mut Tick<'_>,
 ) -> Result<String, String> {
-    run_ticking(
-        &[gh, "pr", "view", url, "--json", "body", "--jq", ".body"],
-        workspace,
-        token,
-        "could not read the pull request's description",
-        tick,
-    )
+    // Reading is safe to repeat, and a blip of the host must not fail a finished run.
+    retrying("reading the pull request's description", |_| {
+        run_ticking(
+            &[gh, "pr", "view", url, "--json", "body", "--jq", ".body"],
+            workspace,
+            token,
+            "could not read the pull request's description",
+            tick,
+        )
+    })
     .map(|lines| lines.join("\n"))
 }
 
@@ -962,13 +965,17 @@ fn push_branch(
     let remote = format!("refs/remotes/origin/{branch}");
     let refspec = format!("+refs/heads/{branch}:{remote}");
     let fetch = with_credential(&["fetch", "origin", &refspec]);
-    run_ticking(
-        &words(&fetch),
-        workspace,
-        token,
-        &format!("{branch} moved while the run worked, and it could not be fetched to merge in"),
-        tick,
-    )?;
+    retrying("fetching the moved branch", |_| {
+        run_ticking(
+            &words(&fetch),
+            workspace,
+            token,
+            &format!(
+                "{branch} moved while the run worked, and it could not be fetched to merge in"
+            ),
+            tick,
+        )
+    })?;
     let message = format!("Merge branch '{branch}' of origin into {branch}");
     let merged = run_ticking(
         &[
@@ -1404,7 +1411,7 @@ fn rfc3339(seconds: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::host_said;
+    use super::{Go, Tick, current_description, host_said};
 
     #[test]
     fn what_the_host_said_has_the_token_taken_out_and_is_capped() {
@@ -1420,5 +1427,39 @@ mod tests {
 
         let long = "x".repeat(5000);
         assert!(host_said(&long, token).chars().count() < 900);
+    }
+
+    #[test]
+    fn reading_the_description_is_tried_again_after_a_passing_failure() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("heph-read-retry-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let gh = dir.join("gh");
+        std::fs::write(
+            &gh,
+            "#!/bin/sh\necho x >> \"$(dirname \"$0\")/calls\"\n\
+             if [ \"$(wc -l < \"$(dirname \"$0\")/calls\")\" -lt 3 ]; then echo 'HTTP 504: Gateway Timeout' >&2; exit 1; fi\n\
+             echo the body\n",
+        )
+        .expect("a script");
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).expect("to chmod");
+        // SAFETY: no other test in this binary reads or writes this variable.
+        unsafe { std::env::set_var("HEPH_HOST_RETRY_UNIT_MS", "1") };
+        let mut nothing = || Go::On;
+        let mut tick = Tick {
+            every: super::TIMEOUT,
+            call: &mut nothing,
+        };
+        let body = current_description(
+            "https://example.invalid/pull/1",
+            &dir,
+            gh.to_str().expect("a path"),
+            "token",
+            &mut tick,
+        );
+        assert_eq!(body.as_deref(), Ok("the body"));
+        let calls = std::fs::read_to_string(dir.join("calls")).expect("calls");
+        assert_eq!(calls.lines().count(), 3);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
