@@ -5,6 +5,10 @@ defmodule ControlPlane.VerdictsTest do
   """
 
   use ControlPlane.DataCase
+
+  # A review that ends without a verdict is asked for again, and each ask reads GitHub through a
+  # process, so a test that ends several of them takes longer than the default.
+  @moduletag timeout: 240_000
   use Oban.Testing, repo: ControlPlane.Repo
 
   import Ecto.Query
@@ -133,8 +137,12 @@ defmodule ControlPlane.VerdictsTest do
     )
   end
 
-  defp review(id, lens, sha \\ @sha),
-    do: Enum.find(reviews_of(id, sha), &(&1.workload["review"]["lens"] == lens))
+  defp review(id, lens, sha \\ @sha) do
+    reviews_of(id, sha)
+    |> Enum.filter(&(&1.workload["review"]["lens"] == lens))
+    |> Enum.sort_by(& &1.inserted_at, DateTime)
+    |> List.last()
+  end
 
   # Ask for the reviews, as settling does when the checks are green.
   defp asked(id) do
@@ -142,7 +150,9 @@ defmodule ControlPlane.VerdictsTest do
     id
   end
 
-  # A review ends as `state`, with this verdict in its record.
+  # A review ends as `state`, with this verdict in its record. One that ends without a verdict
+  # is asked for again until the lens has been asked as often as it will be, so that it ends
+  # for good, which is what these tests are about.
   defp ended(id, lens, state, verdict \\ nil, sha \\ @sha) do
     review = review(id, lens, sha)
     record = if verdict, do: %{"review" => verdict}, else: %{}
@@ -150,7 +160,23 @@ defmodule ControlPlane.VerdictsTest do
     Repo.update_all(from(w in Workload, where: w.id == ^review.id),
       set: [state: state, record: record]
     )
+
+    said? =
+      state == "completed" and is_map(verdict) and verdict["commit"] == sha and
+        verdict["lens"] == lens and
+        verdict["verdict"] in ["approved", "needs_revision", "failed"]
+
+    if not said? and state != "cancelled" and sha == @sha and
+         length(reviews_of(id, sha, lens)) < 3 do
+      asked(id)
+      ended(id, lens, state, verdict, sha)
+    end
+
+    :ok
   end
+
+  defp reviews_of(id, sha, lens),
+    do: Enum.filter(reviews_of(id, sha), &(&1.workload["review"]["lens"] == lens))
 
   defp verdict(lens, kind, findings \\ [], sha \\ @sha),
     do: %{
@@ -546,6 +572,18 @@ defmodule ControlPlane.VerdictsTest do
     )
 
     assert result(id) == {:revising, 1}
+  end
+
+  test "a settle pass asks again for a lens that could not review, and waits for it", %{id: id} do
+    asked(id)
+    review = review(id, "rust")
+
+    Repo.update_all(from(w in Workload, where: w.id == ^review.id),
+      set: [state: "failed", record: %{}]
+    )
+
+    assert {:waiting, _} = result(id)
+    assert length(reviews_of(id, @sha, "rust")) == 2
   end
 
   test "a lens that could not review fails the ticket without waiting for the others", %{id: id} do

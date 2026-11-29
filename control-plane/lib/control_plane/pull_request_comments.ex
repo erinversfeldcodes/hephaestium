@@ -105,8 +105,10 @@ defmodule ControlPlane.PullRequestComments do
   defp review_body(%Workload{state: "completed"} = w, review) do
     [
       heading(review, commit(w), "**left no verdict** that names this commit and this lens"),
+      Account.last_lines(w),
       "That is no approval."
     ]
+    |> Enum.reject(&is_nil/1)
     |> Enum.join("\n\n")
   end
 
@@ -114,6 +116,7 @@ defmodule ControlPlane.PullRequestComments do
     [
       heading(review, commit(w), "**could not review** (#{state})"),
       if(reason in [nil, ""], do: nil, else: Account.block(reason)),
+      Account.last_lines(w),
       "That is no approval."
     ]
     |> Enum.reject(&is_nil/1)

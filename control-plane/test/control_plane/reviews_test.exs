@@ -224,6 +224,108 @@ defmodule ControlPlane.ReviewsTest do
     assert reviews_of(id) == []
   end
 
+  describe "a lens that could not review" do
+    # The newest review of a lens ends as `state`, with this record.
+    defp end_review(id, lens, state, record \\ %{}) do
+      review =
+        id
+        |> reviews_of()
+        |> Enum.filter(&(&1.workload["review"]["lens"] == lens))
+        |> List.last()
+
+      Repo.update_all(from(w in Workload, where: w.id == ^review.id),
+        set: [state: state, record: record]
+      )
+    end
+
+    defp of_lens(id, lens),
+      do: Enum.filter(reviews_of(id), &(&1.workload["review"]["lens"] == lens))
+
+    test "is asked again for the same commit", %{id: id} do
+      {:ok, _} = request(id)
+      end_review(id, "rust", "failed")
+
+      assert {:ok, %{requested: ["rust"], existing: ["elixir"]}} = request(id)
+
+      assert [first, second] = of_lens(id, "rust")
+      assert first.workload["repository"]["baseCommit"] == @sha
+      assert second.workload["repository"]["baseCommit"] == @sha
+      assert length(of_lens(id, "elixir")) == 1
+    end
+
+    test "is asked again whichever way it ended without a verdict", %{id: id} do
+      {:ok, _} = request(id)
+
+      for state <- ["timed_out", "blocked"] do
+        end_review(id, "rust", state)
+        assert {:ok, %{requested: ["rust"]}} = request(id)
+      end
+
+      assert length(of_lens(id, "rust")) == 3
+    end
+
+    test "is asked again when it completed and left no verdict", %{id: id} do
+      {:ok, _} = request(id)
+      end_review(id, "rust", "completed", %{"outcome" => "OUTCOME_COMPLETED"})
+
+      assert {:ok, %{requested: ["rust"]}} = request(id)
+    end
+
+    test "is not asked again once a verdict was given", %{id: id} do
+      {:ok, _} = request(id)
+
+      for kind <- ["approved", "needs_revision", "failed"] do
+        said = %{"lens" => "rust", "commit" => @sha, "verdict" => kind, "findings" => []}
+        end_review(id, "rust", "completed", %{"review" => said})
+        assert {:ok, %{requested: []}} = request(id)
+      end
+
+      assert length(of_lens(id, "rust")) == 1
+    end
+
+    test "is asked at most twice more at one commit, and then left", %{id: id} do
+      {:ok, _} = request(id)
+
+      for _ <- 1..2 do
+        end_review(id, "rust", "failed")
+        assert {:ok, %{requested: ["rust"]}} = request(id)
+      end
+
+      end_review(id, "rust", "failed")
+      assert {:ok, %{requested: [], existing: existing}} = request(id)
+      assert "rust" in existing
+      assert length(of_lens(id, "rust")) == 3
+    end
+
+    test "is asked again when the ticket is resumed, with the bound counted afresh", %{id: id} do
+      {:ok, _} = request(id)
+
+      for _ <- 1..2 do
+        end_review(id, "rust", "failed")
+        {:ok, _} = request(id)
+      end
+
+      end_review(id, "rust", "failed")
+      assert {:ok, %{requested: []}} = request(id)
+
+      :ok = Workloads.resume(Workloads.get(id), DateTime.utc_now())
+
+      assert {:ok, %{requested: ["rust"]}} = request(id)
+      assert length(of_lens(id, "rust")) == 4
+    end
+
+    test "a lens that approved is left alone when the ticket is resumed", %{id: id} do
+      {:ok, _} = request(id)
+      said = %{"lens" => "rust", "commit" => @sha, "verdict" => "approved", "findings" => []}
+      end_review(id, "rust", "completed", %{"review" => said})
+      end_review(id, "elixir", "failed")
+
+      :ok = Workloads.resume(Workloads.get(id), DateTime.utc_now())
+
+      assert {:ok, %{requested: ["elixir"]}} = request(id)
+    end
+  end
+
   test "a new head commit is a new review, and the old ones stay", %{gh: gh, id: id} do
     {:ok, _} = request(id)
     other = String.duplicate("b", 40)
