@@ -273,6 +273,168 @@ defmodule ControlPlane.ReviewApprovalTest do
     end
   end
 
+  describe "a head that differs from a refused one only by merges of the base" do
+    @merged "0000000000000000000000000000000000000abc"
+    @base_commit "00000000000000000000000000000000000000b1"
+    @own_commit "00000000000000000000000000000000000000c1"
+    @compare_refused "repos/#{@repo}/compare/#{@sha}...#{@merged}"
+
+    defp commit(sha, parents),
+      do: %{
+        "sha" => sha,
+        "commit" => %{"message" => "m #{sha}"},
+        "parents" => Enum.map(parents, &%{"sha" => &1})
+      }
+
+    defp refuse(id) do
+      approve(id, Enum.take(@packs, 4))
+      ended(id, "typescript", "completed", said("typescript", "needs_revision", [finding(true)]))
+      assert {:revising, 1} = result(id)
+
+      # The revision changed nothing on the branch and ended; the pull request is settled again.
+      revision =
+        Repo.one!(
+          from(w in Workload,
+            where: w.parent_id == ^id and is_nil(fragment("?->'review'", w.workload))
+          )
+        )
+
+      Repo.update_all(from(w in Workload, where: w.id == ^revision.id),
+        set: [
+          state: "completed",
+          record: %{"outcome" => "OUTCOME_COMPLETED", "pullRequest" => %{"url" => @pr_url}}
+        ]
+      )
+
+      revision.id
+    end
+
+    # The branch moved to @merged, and every lens read it afresh and approved.
+    defp moved_and_approved(gh, id) do
+      StandInGitHub.respond(gh, @pull, put_in(pull(), ["head", "sha"], @merged))
+
+      StandInGitHub.respond(
+        gh,
+        "repos/#{@repo}/commits/#{@merged}/check-runs?per_page=100",
+        runs([run(1, "ci", "completed", "success")])
+      )
+
+      StandInGitHub.respond_text(
+        gh,
+        "repos/#{@repo}/contents/.athenaeum/manifest.toml?ref=#{@merged}",
+        "schema_version = 0\n"
+      )
+
+      {:ok, _} = Reviews.request(Workloads.get(id), @merged, "52")
+
+      Repo.update_all(
+        from(w in Workload,
+          where: fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^@merged)
+        ),
+        set: [
+          state: "completed",
+          record: nil
+        ]
+      )
+
+      for w <-
+            Repo.all(
+              from(w in Workload,
+                where: fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^@merged)
+              )
+            ) do
+        lens = w.workload["review"]["lens"]
+
+        Repo.update_all(from(x in Workload, where: x.id == ^w.id),
+          set: [record: %{"review" => said(lens, "approved", [], @merged)}]
+        )
+      end
+    end
+
+    defp compared(gh, commits),
+      do: StandInGitHub.respond(gh, @compare_refused, %{"commits" => commits, "files" => []})
+
+    test "the refused head's findings stand: it is revised, not approved or merged",
+         %{gh: gh, id: id} do
+      rid = refuse(id)
+      moved_and_approved(gh, id)
+      compared(gh, [commit(@base_commit, []), commit(@merged, [@sha, @base_commit])])
+
+      assert {:revising, 2} = result(rid)
+      assert approvals(gh) == []
+      assert labels(gh) == []
+    end
+
+    test "the lenses are not even asked to read it again", %{gh: gh, id: id} do
+      rid = refuse(id)
+
+      StandInGitHub.respond(gh, @pull, put_in(pull(), ["head", "sha"], @merged))
+
+      StandInGitHub.respond(
+        gh,
+        "repos/#{@repo}/commits/#{@merged}/check-runs?per_page=100",
+        runs([run(1, "ci", "completed", "success")])
+      )
+
+      compared(gh, [commit(@base_commit, []), commit(@merged, [@sha, @base_commit])])
+      result(rid)
+
+      assert Repo.aggregate(
+               from(w in Workload,
+                 where:
+                   fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^@merged) and
+                     not is_nil(fragment("?->'review'", w.workload))
+               ),
+               :count
+             ) == 0
+    end
+
+    test "a commit of the branch's own among them is read afresh as ever", %{gh: gh, id: id} do
+      rid = refuse(id)
+      moved_and_approved(gh, id)
+
+      compared(gh, [
+        commit(@own_commit, [@sha]),
+        commit(@base_commit, []),
+        commit(@merged, [@own_commit, @base_commit])
+      ])
+
+      assert {:waiting, message} = result(rid)
+      assert message =~ "approv"
+      assert [_] = approvals(gh)
+    end
+
+    test "when it cannot be told, nothing is approved and the pass says why", %{gh: gh, id: id} do
+      rid = refuse(id)
+      moved_and_approved(gh, id)
+      StandInGitHub.fail(gh, @compare_refused, "gh: HTTP 502")
+
+      assert {:waiting, message} = result(rid)
+      assert message =~ "could not tell"
+      assert message =~ "502"
+      assert approvals(gh) == []
+      refute Workloads.get(rid).settled_at
+    end
+
+    test "a head that is not in the comparison cannot be told, so it is not approved",
+         %{gh: gh, id: id} do
+      rid = refuse(id)
+      moved_and_approved(gh, id)
+      compared(gh, [commit(@base_commit, [])])
+
+      assert {:waiting, message} = result(rid)
+      assert message =~ "could not tell"
+      assert approvals(gh) == []
+    end
+
+    test "a pull request with no refused head makes no comparison", %{gh: gh, id: id} do
+      approve(id, @packs)
+      result(id)
+
+      refute File.read!(Path.join(gh.dir, "gh-calls.log")) =~ "compare"
+    end
+  end
+
   describe "every lens that blocks approved the head commit" do
     test "the review App approves that commit, once, and the pass waits for GitHub to count it",
          %{gh: gh, id: id} do

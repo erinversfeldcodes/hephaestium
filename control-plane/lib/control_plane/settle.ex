@@ -36,6 +36,7 @@ defmodule ControlPlane.Settle do
     ReviewApproval,
     SettleAnnouncement,
     Reviews,
+    StandingFindings,
     Tickets,
     Tracker,
     Workload,
@@ -403,16 +404,17 @@ defmodule ControlPlane.Settle do
   end
 
   # A pull request whose checks are all green is reviewed, for the repositories that
-  # opted in, and what the verdicts say decides what becomes of it (ADR 0026). If the
+  # opted in, and what the verdicts say decides what becomes of it (ADR 0026). A head that
+  # differs from a refused one only by merges of the base is not read again: the refused
+  # head's blocking findings still stand and it is revised for them. If the
   # reviews cannot be asked for, the ticket waits: it is not done on the strength of
   # checks alone when a review was meant to happen.
   defp reviews(workload, %{state: :open} = pull, number, :done) do
     if Reviews.enabled?(workload.repository) and not pull.merged do
-      with {:ok, asked} <- Reviews.request(workload, pull.head_sha, number) do
-        sha = pull.head_sha
-        reviewed(workload, pull, number, Reviews.assess(workload, number, sha, asked))
-      else
-        {:error, message} -> {:waiting, "could not ask for reviews: #{message}"}
+      case StandingFindings.check(workload, number, pull.head_sha) do
+        {:stands, findings} -> reviewed(workload, pull, number, {:revise, findings})
+        {:error, message} -> {:waiting, message}
+        :none -> read_afresh(workload, pull, number)
       end
     else
       {:ok, :done, nil}
@@ -420,6 +422,15 @@ defmodule ControlPlane.Settle do
   end
 
   defp reviews(_workload, _pull, _number, verdict), do: {:ok, verdict, nil}
+
+  defp read_afresh(workload, pull, number) do
+    with {:ok, asked} <- Reviews.request(workload, pull.head_sha, number) do
+      sha = pull.head_sha
+      reviewed(workload, pull, number, Reviews.assess(workload, number, sha, asked))
+    else
+      {:error, message} -> {:waiting, "could not ask for reviews: #{message}"}
+    end
+  end
 
   # Every lens that blocks approved this commit. Where a review App is configured the
   # pull request is approved on GitHub too, so GitHub's own rule is met, and this pass

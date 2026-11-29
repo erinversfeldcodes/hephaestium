@@ -65,12 +65,15 @@ defmodule ControlPlane.GitHub.CodeHost do
   def compare(repository, from, to) do
     with {:ok, compare} <- GitHub.get("repos/#{repository}/compare/#{from}...#{to}") do
       commits =
-        for %{"sha" => sha, "commit" => %{"message" => message}} <- compare["commits"] || [],
-            do: %{sha: sha, message: message}
+        for %{"sha" => sha, "commit" => %{"message" => message}} = commit <-
+              compare["commits"] || [],
+            do: %{sha: sha, message: message, parents: parents(commit)}
 
       {:ok, %{commits: commits, files: for(file <- compare["files"] || [], do: file["filename"])}}
     end
   end
+
+  defp parents(commit), do: for(%{"sha" => sha} <- commit["parents"] || [], do: sha)
 
   @impl true
   def comment_on_change(repository, number, body) do
