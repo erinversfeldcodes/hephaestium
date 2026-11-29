@@ -26,3 +26,11 @@ We will go with Option 3.
 ## Consequences
 
 A pull request can be picked up after its checks, or the preview they ran on, are fixed, without a run that cannot deliver. The cost is that the maintainer's re-approval is the only brake on repeated spending: each resume allows another set of revisions. A pull request that was merged or closed needs a person. The `heph run --resume` of delivering an existing workspace is still open.
+
+## Addendum: the resume re-reads the ticket
+
+A revision is built from the workload stored at the first run, so a ticket rewritten since reached its revisions as it first read. The resume now reads the ticket again, as it reads at the re-approval (title, body and relations, by the same `heph workload` that builds a new workload), and stores that text on the resumed workload. The revisions and reviews that follow are made from that workload, so the agent and the lenses are given the same text.
+
+- A revision the control plane starts without a new approval keeps the text it holds (ADR 0020). If the ticket was edited since that text was read, the ticket is told so, once for each edit: the workload records the latest edit it told, and a revision tells only of a later one.
+- If the ticket cannot be read at a resume, nothing is resumed. The skip says why, the approval stands, and the next pass tries again.
+- Code host calls added: a resume makes the four that `heph workload` makes (the repository, the default branch's tip, the issue, and who is signed in), and a fifth when the ticket is blocked by another. A pass that resumes nothing and starts no revision adds none. A revision adds one call, the ticket's edits, and a comment when there is an unreported edit.

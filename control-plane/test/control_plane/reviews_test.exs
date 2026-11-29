@@ -308,7 +308,12 @@ defmodule ControlPlane.ReviewsTest do
       end_review(id, "rust", "failed")
       assert {:ok, %{requested: []}} = request(id)
 
-      :ok = Workloads.resume(Workloads.get(id), DateTime.utc_now())
+      :ok =
+        Workloads.resume(
+          Workloads.get(id),
+          DateTime.utc_now(),
+          Workloads.get(id).workload["ticket"]
+        )
 
       assert {:ok, %{requested: ["rust"]}} = request(id)
       assert length(of_lens(id, "rust")) == 4
@@ -320,7 +325,12 @@ defmodule ControlPlane.ReviewsTest do
       end_review(id, "rust", "completed", %{"review" => said})
       end_review(id, "elixir", "failed")
 
-      :ok = Workloads.resume(Workloads.get(id), DateTime.utc_now())
+      :ok =
+        Workloads.resume(
+          Workloads.get(id),
+          DateTime.utc_now(),
+          Workloads.get(id).workload["ticket"]
+        )
 
       assert {:ok, %{requested: ["elixir"]}} = request(id)
     end

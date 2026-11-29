@@ -626,8 +626,12 @@ defmodule ControlPlane.Settle do
         |> Map.merge(extra)
       )
 
-    case Workloads.hand_on(workload, revision) do
+    edited = Tickets.unused_edit(workload)
+
+    case Workloads.hand_on(workload, revision, edited) do
       {:ok, _child} ->
+        if edited, do: Tickets.edit_not_used(workload, edited)
+
         tell.(
           workload,
           Enum.map(failures, & &1["name"]),

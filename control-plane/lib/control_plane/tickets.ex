@@ -422,6 +422,45 @@ defmodule ControlPlane.Tickets do
 
   defp reran(_), do: ""
 
+  @doc """
+  The latest edit made to the ticket since the text the workload carries was read, that the
+  ticket has not been told about: its time, or nil. A revision started without a new approval
+  keeps the approved text (ADR 0020), so an edit after it is not used until a person
+  approves again. A ticket whose edits cannot be read is not told, and is asked again at the
+  next revision.
+  """
+  @spec unused_edit(%Workload{}) :: DateTime.t() | nil
+  def unused_edit(%Workload{} = workload) do
+    read = Workloads.ticket_read_at(workload)
+    told = Workloads.edit_told_at(workload)
+
+    case Tracker.ticket_edits(workload.repository, workload.ticket_number) do
+      {:ok, edits} ->
+        edits
+        |> Enum.map(& &1.at)
+        |> Enum.filter(&match?(%DateTime{}, &1))
+        |> Enum.filter(&(DateTime.compare(&1, read) == :gt))
+        |> Enum.filter(&(told == nil or DateTime.compare(&1, told) == :gt))
+        |> Enum.max(DateTime, fn -> nil end)
+
+      {:error, message} ->
+        Logger.warning(
+          "could not read the edits of #{workload.repository}##{workload.ticket_number}: #{message}"
+        )
+
+        nil
+    end
+  end
+
+  @doc "Tell the ticket that it was edited, and that the revision started does not use the edit."
+  @spec edit_not_used(%Workload{}, DateTime.t()) :: :ok | {:error, String.t()}
+  def edit_not_used(%Workload{} = workload, edited_at) do
+    comment_on(
+      workload,
+      "**Hephaestium:** the ticket was edited at #{DateTime.to_iso8601(edited_at)}, after the text the agent was given was read. The revision keeps the text that was approved. To have the edit used, label the ticket `heph:ready` again."
+    )
+  end
+
   defp note(workload, text) do
     url = get_in(workload.record || %{}, ["pullRequest", "url"])
 
