@@ -409,7 +409,7 @@ defmodule ControlPlane.Reviews do
 
   defp asked(workload, sha, number, texts, missing, plan, ref) do
     {existing, wanted} =
-      Enum.split_with(texts, fn {pack, _} -> exists?(workload.repository, number, sha, pack) end)
+      Enum.split_with(texts, fn {pack, _} -> settled?(workload, number, sha, pack) end)
 
     results =
       for {pack, text} <- wanted do
@@ -450,16 +450,69 @@ defmodule ControlPlane.Reviews do
     })
   end
 
-  defp exists?(repository, number, sha, pack) do
+  # A lens at a commit needs no new ask when a review of it is under way or gave a verdict, or
+  # when it has already been asked as often as it will be. A review that ended with no verdict
+  # (it crashed, left no file, hit a usage limit, timed out) told us nothing about the change,
+  # so it is asked again, and only a person's cancel is left as it is.
+  #
+  # One ask and two more, a figure chosen and not measured: the stored reviews do not record why
+  # a review had no verdict or what a run cost, so the share of failed lenses that later gave a
+  # verdict cannot be read from them. The reasoning is that a failure with an outside cause (a
+  # crash, a timeout, a usage limit) may pass on another run, so more than one retry is allowed,
+  # while a lens that fails for a reason of its own costs at most two extra agent sessions for
+  # that lens at that commit, not one on every settle pass. The count is of the reviews stored,
+  # so it survives a restart, and of those since the ticket was last resumed, so a person who
+  # resumes it is asking for a fresh try.
+  @asks 3
+
+  defp settled?(workload, number, sha, pack) do
+    case reviews_of_lens(workload, number, sha, pack) do
+      [] ->
+        false
+
+      reviews ->
+        newest = List.last(reviews)
+        since = Enum.reject(reviews, &before_resume?(&1, workload.resumed_for))
+        not no_verdict?(newest, pack, sha) or length(since) >= @asks
+    end
+  end
+
+  defp before_resume?(_review, nil), do: false
+
+  defp before_resume?(review, resumed_for),
+    do: DateTime.compare(review.inserted_at, resumed_for) == :lt
+
+  # Whether a review ended without a verdict that names this commit and this lens.
+  defp no_verdict?(%Workload{state: "cancelled"}, _pack, _sha), do: false
+
+  defp no_verdict?(%Workload{state: state} = review, pack, sha) do
+    cond do
+      state not in Workloads.terminal_states() ->
+        false
+
+      state == "completed" ->
+        not match?(
+          %{"review" => %{"verdict" => v, "commit" => ^sha, "lens" => ^pack}}
+          when v in ["approved", "needs_revision", "failed"],
+          review.record
+        )
+
+      true ->
+        true
+    end
+  end
+
+  defp reviews_of_lens(workload, number, sha, pack) do
     number = to_string(number)
 
-    Repo.exists?(
+    Repo.all(
       from(w in Workload,
         where:
-          w.repository == ^repository and
+          w.repository == ^workload.repository and
             fragment("?->'review'->>'lens' = ?", w.workload, ^pack) and
             fragment("?->'review'->>'pullRequestNumber' = ?", w.workload, ^number) and
-            fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^sha)
+            fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^sha),
+        order_by: [asc: w.inserted_at, asc: w.id]
       )
     )
   end

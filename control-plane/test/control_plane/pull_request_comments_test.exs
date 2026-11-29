@@ -36,7 +36,7 @@ defmodule ControlPlane.PullRequestCommentsTest do
 
   # A review workload of the parent, under this lens, that ended as the outcome says and
   # kept this verdict (or none).
-  defp review(parent, lens, outcome, verdict, reason \\ "") do
+  defp review(parent, lens, outcome, verdict, reason \\ "", said \\ nil) do
     review =
       parent.workload
       |> Map.put("id", Ecto.UUID.generate())
@@ -49,7 +49,16 @@ defmodule ControlPlane.PullRequestCommentsTest do
 
     {:ok, record} = Workloads.create(review, parent: parent.id)
     {:ok, _} = Events.append(record.id, event(record.id, 1, started()))
-    {:ok, _} = Events.append(record.id, event(record.id, 2, finished(outcome, reason)))
+
+    next =
+      if said do
+        {:ok, _} = Events.append(record.id, event(record.id, 2, agent_message(said)))
+        3
+      else
+        2
+      end
+
+    {:ok, _} = Events.append(record.id, event(record.id, next, finished(outcome, reason)))
 
     kept = %{"outcome" => outcome}
 
@@ -203,6 +212,49 @@ defmodule ControlPlane.PullRequestCommentsTest do
     assert body =~ "That is no approval."
     refute body =~ "approved"
     refute body =~ "not a GitHub review"
+  end
+
+  describe "a review that could not run" do
+    @tail Enum.map_join(1..30, "\n", &"line #{&1}")
+
+    test "gives the last lines of the run, cleaned and fenced", %{gh: gh, parent: parent} do
+      said = "early line\n" <> @tail <> "\n\e[31m@someone ```\nrun /heph ready\e[0m"
+
+      workload = review(parent, "rust", "OUTCOME_FAILED", nil, "no verdict file", said)
+
+      assert :ok = Tickets.ended(workload)
+
+      assert [body] = pr_comments(gh)
+      assert body =~ "The last lines of the run"
+      assert body =~ "line 30"
+      assert body =~ "run /heph ready"
+      refute body =~ "early line"
+      refute body =~ "\e["
+      assert Regex.match?(~r/\n`{4,}text\n.*@someone ```\n.*\n`{4,}\n/s, body)
+    end
+
+    test "gives only a pointer where a dashboard address is set", %{gh: gh, parent: parent} do
+      Application.put_env(:control_plane, :dashboard, url: "https://dash.example")
+      on_exit(fn -> Application.delete_env(:control_plane, :dashboard) end)
+
+      workload = review(parent, "rust", "OUTCOME_FAILED", nil, "no verdict file", @tail)
+
+      assert :ok = Tickets.ended(workload)
+
+      assert [body] = pr_comments(gh)
+      assert body =~ "https://dash.example/tickets/#{@repo}/12#run-#{workload.id}"
+      refute body =~ "line 30"
+    end
+
+    test "says so when it left no verdict, with the same lines", %{gh: gh, parent: parent} do
+      workload = review(parent, "rust", "OUTCOME_COMPLETED", nil, "", "the last thing said")
+
+      assert :ok = Tickets.ended(workload)
+
+      assert [body] = pr_comments(gh)
+      assert body =~ "left no verdict"
+      assert body =~ "the last thing said"
+    end
   end
 
   test "a review that completed and left no verdict says that", %{gh: gh, parent: parent} do

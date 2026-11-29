@@ -139,17 +139,44 @@ defmodule ControlPlane.ReviewApprovalTest do
       from(w in Workload,
         where:
           w.parent_id == ^id and fragment("?->'review'->>'lens' = ?", w.workload, ^lens) and
-            fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^@sha)
+            fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^@sha),
+        order_by: [desc: w.inserted_at, desc: w.id],
+        limit: 1
       )
     )
   end
 
+  defp asks_of(id, lens) do
+    Repo.aggregate(
+      from(w in Workload,
+        where:
+          w.parent_id == ^id and fragment("?->'review'->>'lens' = ?", w.workload, ^lens) and
+            fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^@sha)
+      ),
+      :count
+    )
+  end
+
+  # A review that ends without a verdict is asked for again until the lens has been asked as
+  # often as it will be, so that it ends for good, which is what these tests are about.
   defp ended(id, lens, state, verdict \\ nil) do
     record = if verdict, do: %{"review" => verdict}, else: %{}
 
     Repo.update_all(from(w in Workload, where: w.id == ^review(id, lens).id),
       set: [state: state, record: record]
     )
+
+    said? =
+      state == "completed" and is_map(verdict) and verdict["commit"] == @sha and
+        verdict["lens"] == lens and
+        verdict["verdict"] in ["approved", "needs_revision", "failed"]
+
+    if not said? and state != "cancelled" and asks_of(id, lens) < 3 do
+      {:ok, _} = Reviews.request(Workloads.get(id), @sha, "52")
+      ended(id, lens, state, verdict)
+    end
+
+    :ok
   end
 
   defp said(lens, kind, findings \\ [], sha \\ @sha),

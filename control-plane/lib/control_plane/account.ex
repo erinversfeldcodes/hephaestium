@@ -29,6 +29,35 @@ defmodule ControlPlane.Account do
     end
   end
 
+  # A run's closing words are where it says why it stopped; twenty lines is a screenful of
+  # them, enough for an error and its few lines of context, and short enough that a comment
+  # does not become a transcript. The character cap below still bounds it.
+  @tail_lines 20
+
+  @doc """
+  The last lines the agent of a run said, for a comment on why a run ended without a
+  verdict. Where the dashboard's address is set it is a pointer to the run, as for every
+  other text of an agent; otherwise it is the lines, cleaned and fenced like all agent
+  text. Nil when the agent said nothing.
+  """
+  @spec last_lines(%Workload{}) :: String.t() | nil
+  def last_lines(%Workload{} = workload) do
+    case Dashboard.run_link(workload) do
+      nil ->
+        case last_message(workload.id) do
+          nil ->
+            nil
+
+          text ->
+            lines = text |> String.split("\n") |> Enum.take(-@tail_lines) |> Enum.join("\n")
+            "The last lines of the run:\n\n" <> block(String.slice(lines, -@cap, @cap))
+        end
+
+      link ->
+        "The last lines of the run are read, signed in, on the dashboard: #{link}"
+    end
+  end
+
   @doc "The section of a comment that gives a workload's account, or says there is none."
   @spec section(Ecto.UUID.t()) :: String.t()
   def section(workload_id) do
