@@ -462,6 +462,89 @@ defmodule ControlPlane.ReviewApprovalTest do
     end
   end
 
+  describe "a revision that pushed nothing, only the description changed" do
+    defp refused_then_described(id) do
+      approve(id, Enum.take(@packs, 4))
+      ended(id, "typescript", "completed", said("typescript", "needs_revision", [finding(true)]))
+      assert {:revising, 1} = result(id)
+
+      revision =
+        Repo.one!(
+          from(w in Workload,
+            where: w.parent_id == ^id and is_nil(fragment("?->'review'", w.workload))
+          )
+        )
+
+      Repo.update_all(from(w in Workload, where: w.id == ^revision.id),
+        set: [
+          state: "completed",
+          record: %{"outcome" => "OUTCOME_COMPLETED", "pullRequest" => %{"url" => @pr_url}}
+        ]
+      )
+
+      revision.id
+    end
+
+    # The re-asked reviews are children of the revision, whose id the pass is given.
+    defp answer(rid, lens, verdict) do
+      newest =
+        Repo.one!(
+          from(w in Workload,
+            where:
+              w.parent_id == ^rid and fragment("?->'review'->>'lens' = ?", w.workload, ^lens),
+            order_by: [desc: w.inserted_at],
+            limit: 1
+          )
+        )
+
+      Repo.update_all(from(w in Workload, where: w.id == ^newest.id),
+        set: [state: "completed", record: %{"review" => verdict}]
+      )
+    end
+
+    test "the lens that blocked is asked again at that head, and no revision starts before it answers",
+         %{id: id} do
+      rid = refused_then_described(id)
+
+      assert {:waiting, message} = result(rid)
+      assert message =~ "waiting for reviews: typescript"
+      assert asks_of(rid, "typescript") == 1
+      assert asks_of(rid, "elixir") == 0, "a lens that approved is not asked again"
+
+      # Still unanswered: nothing is asked again and no revision starts.
+      assert {:waiting, _} = result(rid)
+      assert asks_of(rid, "typescript") == 1
+
+      assert Repo.aggregate(
+               from(w in Workload,
+                 where: w.parent_id == ^id and is_nil(fragment("?->'review'", w.workload))
+               ),
+               :count
+             ) == 1
+    end
+
+    test "its approval lets the pull request be approved", %{gh: gh, id: id} do
+      rid = refused_then_described(id)
+      assert {:waiting, _} = result(rid)
+      answer(rid, "typescript", said("typescript", "approved"))
+
+      assert {:waiting, message} = result(rid)
+      assert message =~ "approved on GitHub"
+      assert [fields] = approvals(gh)
+      assert "commit_id=#{@sha}" in fields
+    end
+
+    test "a lens that blocks again is read again once for each revision, not on every pass",
+         %{id: id} do
+      rid = refused_then_described(id)
+      assert {:waiting, _} = result(rid)
+      answer(rid, "typescript", said("typescript", "needs_revision", [finding(true)]))
+
+      assert {:revising, 2} = result(rid)
+      assert asks_of(rid, "typescript") == 1
+    end
+  end
+
   describe "every lens that blocks approved the head commit" do
     test "the review App approves that commit, once, and the pass waits for GitHub to count it",
          %{gh: gh, id: id} do
