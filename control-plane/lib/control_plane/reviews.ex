@@ -121,6 +121,41 @@ defmodule ControlPlane.Reviews do
     end
   end
 
+  @doc """
+  The earlier head commits of the pull request whose reviews blocked it, newest first, each with
+  the findings that blocked. A head that was only approved, or is still being read, is not one.
+  """
+  @spec refused_heads(%Workload{}, String.t(), String.t()) :: [{String.t(), [map()]}]
+  def refused_heads(%Workload{} = workload, number, sha) do
+    number = to_string(number)
+
+    rows =
+      Repo.all(
+        from(w in Workload,
+          where:
+            w.repository == ^workload.repository and
+              fragment("?->'review'->>'pullRequestNumber' = ?", w.workload, ^number) and
+              fragment("?->'repository'->>'baseCommit' <> ?", w.workload, ^sha),
+          order_by: [desc: w.inserted_at, desc: w.id]
+        )
+      )
+
+    lenses = Enum.group_by(rows, &head/1, & &1.workload["review"]["lens"])
+
+    for head <- rows |> Enum.map(&head/1) |> Enum.uniq(),
+        asked = %{
+          requested: [],
+          existing: lenses[head],
+          missing: [],
+          unpacked: [],
+          unowned: []
+        },
+        {:revise, findings} <- [assess(workload, number, head, asked)],
+        do: {head, findings}
+  end
+
+  defp head(%Workload{workload: %{"repository" => %{"baseCommit" => head}}}), do: head
+
   # Whether a lens blocks, and what its review came to.
   defp lens_state(nil, _pack, _sha),
     do: {:blocking, {:could_not, "its review was never asked for"}}

@@ -25,7 +25,11 @@ defmodule ControlPlane.CodeHost do
   @callback change(repository, number :: term()) :: {:ok, Change.t()} | error
   @callback change_files(repository, number :: term(), keyword()) :: {:ok, [String.t()]} | error
   @callback compare(repository, from :: String.t(), to :: String.t()) ::
-              {:ok, %{commits: [%{sha: String.t(), message: String.t()}], files: [String.t()]}}
+              {:ok,
+               %{
+                 commits: [%{sha: String.t(), message: String.t(), parents: [String.t()]}],
+                 files: [String.t()]
+               }}
               | error
   @callback comment_on_change(repository, number :: term(), body :: String.t()) ::
               :ok | {:ok, url :: String.t()} | error
