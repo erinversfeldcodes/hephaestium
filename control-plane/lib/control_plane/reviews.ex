@@ -473,8 +473,38 @@ defmodule ControlPlane.Reviews do
       reviews ->
         newest = List.last(reviews)
         since = Enum.reject(reviews, &before_resume?(&1, workload.resumed_for))
-        not no_verdict?(newest, pack, sha) or length(since) >= @asks
+
+        cond do
+          answered_by_revision?(workload, number, sha, newest, pack) -> false
+          true -> not no_verdict?(newest, pack, sha) or length(since) >= @asks
+        end
     end
+  end
+
+  # A lens that blocked this head is read again once a revision of the head has ended after its
+  # verdict: the revision may have pushed nothing and only answered the finding in the pull
+  # request's description, which no new commit would show. The new review is newer than the
+  # revision, so this asks once for each revision, and the revisions already have a budget. A
+  # lens that approved, or that does not block, is left as it was.
+  defp answered_by_revision?(workload, number, sha, newest, pack) do
+    blocked? =
+      newest.state == "completed" and
+        match?(
+          %{"review" => %{"verdict" => v, "commit" => ^sha, "lens" => ^pack}}
+          when v in ["needs_revision", "failed"],
+          newest.record
+        ) and blocks?(newest)
+
+    blocked? and
+      Repo.exists?(
+        from(w in Workload,
+          where:
+            w.repository == ^workload.repository and w.state == "completed" and
+              w.inserted_at > ^newest.inserted_at and
+              fragment("?->'revision'->>'pullRequestNumber' = ?", w.workload, ^to_string(number)) and
+              fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^sha)
+        )
+      )
   end
 
   defp before_resume?(_review, nil), do: false
