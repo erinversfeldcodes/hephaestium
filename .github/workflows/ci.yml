@@ -221,6 +221,8 @@ jobs:
         run: scripts/test-check-migrations.sh
       - name: Dependencies, exactly as locked
         run: mix deps.get --check-locked
+      - name: No dependency with a known advisory
+        run: mix hex.audit
       - name: Formatted
         run: mix format --check-formatted
       - name: Compiled, warnings denied
