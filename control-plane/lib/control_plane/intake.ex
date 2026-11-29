@@ -170,11 +170,20 @@ defmodule ControlPlane.Intake do
     end
   end
 
+  # The ticket is read again here, as it reads at this approval, so the revisions and reviews
+  # that follow are not given the text stored at the first run. When it cannot be read nothing
+  # is resumed: the approval stands and the next pass tries again.
   defp act({:resume, workload, change}, repo, ticket, approval) do
-    :ok = WaitingTickets.clear(repo, ticket.key)
-    :ok = Workloads.resume(workload, approval.at)
-    _ = Tickets.resumed(workload, ticket.labels, approval.login, change.url)
-    :resumed
+    case build(repo, ticket.key, approval) do
+      {:ok, %{"ticket" => read}} when is_map(read) ->
+        :ok = WaitingTickets.clear(repo, ticket.key)
+        :ok = Workloads.resume(workload, approval.at, read)
+        _ = Tickets.resumed(workload, ticket.labels, approval.login, change.url)
+        :resumed
+
+      {:could_not_build, message} ->
+        {:skipped, {:could_not_build, "the ticket could not be read to resume it: #{message}"}}
+    end
   end
 
   # The judgement is built for this approval, not the ticket's first one: a pass that sees an

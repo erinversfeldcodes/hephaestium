@@ -528,6 +528,83 @@ defmodule ControlPlane.ResumeTest do
              end)
     end
 
+    test "edit, re-approve, resume: the revision carries the ticket as it reads now", %{
+      gh: gh,
+      original: original
+    } do
+      edited =
+        built("maint", @approved_at)
+        |> put_in(["ticket", "title"], "A rewritten title")
+        |> put_in(["ticket", "body"], "The rewritten body.")
+
+      StandInGitHub.heph_prints(gh, edited)
+      checks(gh, [run(1, "ci", "failure")])
+      StandInGitHub.respond_text(gh, "repos/#{@repo}/actions/jobs/1/logs", "FAILED\n")
+
+      assert [%{result: :resumed}] = Run.run(@repo)
+      assert result(original.id) == {:revising, 1}
+
+      next = Enum.find(Workloads.for_ticket(@repo, 12), &(&1.parent_id == original.id))
+      assert next.workload["ticket"]["body"] == "The rewritten body."
+      assert next.workload["ticket"]["title"] == "A rewritten title"
+    end
+
+    test "the resumed workload, which later reviews are built from, holds the ticket as it reads now",
+         %{
+           gh: gh,
+           original: original
+         } do
+      StandInGitHub.heph_prints(
+        gh,
+        put_in(built("maint", @approved_at), ["ticket", "body"], "The rewritten body.")
+      )
+
+      assert [%{result: :resumed}] = Run.run(@repo)
+
+      assert Workloads.get(original.id).workload["ticket"]["body"] == "The rewritten body."
+    end
+
+    test "a ticket that cannot be read at a resume is not resumed on the old text", %{
+      gh: gh,
+      original: original
+    } do
+      StandInGitHub.heph_fails(gh, "GitHub is down")
+
+      assert [%{result: {:skipped, {:could_not_build, message}}}] = Run.run(@repo)
+      assert message =~ "GitHub is down"
+      assert settled?(original.id), "it is left for the next pass"
+      assert Workloads.get(original.id).resumed_for == nil
+    end
+
+    test "an edit without a re-approval is not used by the revision, and the ticket is told once",
+         %{gh: gh, original: original} do
+      checks(gh, [run(1, "ci", "failure")])
+      StandInGitHub.respond_text(gh, "repos/#{@repo}/actions/jobs/1/logs", "FAILED\n")
+      assert [%{result: :resumed}] = Run.run(@repo)
+
+      # A maintainer edits the ticket after the resume read it, and does not approve again.
+      edited_at = DateTime.utc_now() |> DateTime.add(60, :second) |> DateTime.to_iso8601()
+      edits(gh, [{"maint", edited_at}])
+
+      assert result(original.id) == {:revising, 1}
+
+      first = Enum.find(Workloads.for_ticket(@repo, 12), &(&1.parent_id == original.id))
+      assert first.workload["ticket"] == Workloads.get(original.id).workload["ticket"]
+
+      told = fn ->
+        for {"POST", @issue <> "/comments", ["body=" <> body]} <- writes(gh),
+            body =~ "edited",
+            do: body
+      end
+
+      assert [_] = told.()
+
+      # The next revision, for the same edit, says nothing more.
+      completed(first.id, "OUTCOME_COMPLETED", %{"pullRequest" => %{"url" => @pr_url}})
+      assert result(first.id) == {:revising, 2}
+      assert [_] = told.()
+    end
+
     test "the budget given by a resume runs out like any other", %{gh: gh, original: original} do
       revision =
         revision_of(original, 2, "OUTCOME_COMPLETED", %{"pullRequest" => %{"url" => @pr_url}})

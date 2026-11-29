@@ -54,8 +54,34 @@ defmodule ControlPlane.Workloads do
   defp provenance(options) do
     %{
       "controlPlaneCommit" => build_commit(),
-      "athenaeumRef" => options[:athenaeum_ref]
+      "athenaeumRef" => options[:athenaeum_ref],
+      "ticketReadAt" => iso(options[:ticket_read_at] || DateTime.utc_now()),
+      "editToldAt" => options[:edit_told_at] && iso(options[:edit_told_at])
     }
+  end
+
+  defp iso(%DateTime{} = time), do: DateTime.to_iso8601(time)
+
+  @doc """
+  When the ticket text a workload carries was read, so an edit made after it is one the
+  workload has not been given. A workload made before the time was kept was read when it was
+  made.
+  """
+  @spec ticket_read_at(%Workload{}) :: DateTime.t()
+  def ticket_read_at(%Workload{} = workload),
+    do: provenance_time(workload, "ticketReadAt") || workload.inserted_at
+
+  @doc "The latest edit the ticket was told the workload did not use, or nil when it was told none."
+  @spec edit_told_at(%Workload{}) :: DateTime.t() | nil
+  def edit_told_at(%Workload{} = workload), do: provenance_time(workload, "editToldAt")
+
+  defp provenance_time(workload, key) do
+    with text when is_binary(text) <- (workload.provenance || %{})[key],
+         {:ok, time, _} <- DateTime.from_iso8601(text) do
+      time
+    else
+      _ -> nil
+    end
   end
 
   @doc "The commit the running control plane was built from, or nil when the build did not say."
@@ -92,12 +118,22 @@ defmodule ControlPlane.Workloads do
   @doc """
   Resume a workload's pull request: it is unsettled again, so settling looks at the pull
   request as it is now, and the revisions it may have are counted from the attempt it had
-  reached. `approval_at` is the approval this was done for.
+  reached. `approval_at` is the approval this was done for, and `ticket` the ticket as it reads
+  at that approval: the revisions and reviews that follow are given it, not the text stored at
+  the first run.
   """
-  @spec resume(%Workload{}, DateTime.t()) :: :ok
-  def resume(%Workload{} = workload, approval_at) do
+  @spec resume(%Workload{}, DateTime.t(), map()) :: :ok
+  def resume(%Workload{} = workload, approval_at, ticket) when is_map(ticket) do
+    provenance =
+      Map.merge(workload.provenance || %{}, %{
+        "ticketReadAt" => iso(DateTime.utc_now()),
+        "editToldAt" => nil
+      })
+
     Repo.update_all(from(w in Workload, where: w.id == ^workload.id),
       set: [
+        workload: Map.put(workload.workload, "ticket", ticket),
+        provenance: provenance,
         settled_at: nil,
         resumed_for: approval_at,
         budget_base: get_in(workload.workload, ["revision", "attempt"]) || 0,
@@ -662,13 +698,20 @@ defmodule ControlPlane.Workloads do
   @doc """
   Hand a workload's pull request on to a revision: keep the revision, put it on the
   queue, and mark the workload settled, all or none, so that a revision is started
-  once and a workload that was handed on is never judged again.
+  once and a workload that was handed on is never judged again. The revision is given the
+  time the ticket text was read, and the latest edit the ticket was told it does not use
+  (`told`, or the one the workload already carried).
   """
-  @spec hand_on(%Workload{}, map()) :: {:ok, %Workload{}} | {:error, term()}
-  def hand_on(%Workload{} = workload, revision) do
+  @spec hand_on(%Workload{}, map(), DateTime.t() | nil) :: {:ok, %Workload{}} | {:error, term()}
+  def hand_on(%Workload{} = workload, revision, told \\ nil) do
     Repo.transaction(fn ->
       with {:ok, child} <-
-             create(revision, parent: workload.id, budget_base: workload.budget_base),
+             create(revision,
+               parent: workload.id,
+               budget_base: workload.budget_base,
+               ticket_read_at: ticket_read_at(workload),
+               edit_told_at: told || edit_told_at(workload)
+             ),
            {:ok, _job} <- ControlPlane.Runner.enqueue(child.id) do
         settle(workload.id)
         child
