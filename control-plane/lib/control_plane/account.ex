@@ -29,6 +29,9 @@ defmodule ControlPlane.Account do
     end
   end
 
+  # A run's closing words are where it says why it stopped; twenty lines is a screenful of
+  # them, enough for an error and its few lines of context, and short enough that a comment
+  # does not become a transcript. The character cap below still bounds it.
   @tail_lines 20
 
   @doc """

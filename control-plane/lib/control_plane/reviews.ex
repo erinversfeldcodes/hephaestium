@@ -455,12 +455,15 @@ defmodule ControlPlane.Reviews do
   # (it crashed, left no file, hit a usage limit, timed out) told us nothing about the change,
   # so it is asked again, and only a person's cancel is left as it is.
   #
-  # One ask and two more: a crash or a timeout is usually passing, so one more try is cheap
-  # and often enough, a second more rules out two bad moments in a row, and a lens that has
-  # failed three times is failing for a reason that another run will not change while every
-  # run costs a whole agent session. The count is of the reviews stored, so it survives a
-  # restart, and it is of those since the ticket was last resumed, so a person who resumes it
-  # is asking for a fresh try.
+  # One ask and two more. No count is kept of how often a lens that failed once then gave a
+  # verdict on a second or third run, and none of the cost of a run, so this figure is a
+  # judgement and not a measurement: a failure that has an outside cause (a crash, a timeout, a
+  # usage limit) may pass on another run, so two more tries are allowed, and the bound stops a
+  # lens that fails for a reason of its own from costing a whole agent session on every settle
+  # pass. It is to be set from the stored reviews once the share of failed lenses that later gave
+  # a verdict is read from them. The count is of the reviews stored, so it survives a restart,
+  # and it is of those since the ticket was last resumed, so a person who resumes it is asking
+  # for a fresh try.
   @asks 3
 
   defp settled?(workload, number, sha, pack) do
