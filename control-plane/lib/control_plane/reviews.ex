@@ -455,15 +455,14 @@ defmodule ControlPlane.Reviews do
   # (it crashed, left no file, hit a usage limit, timed out) told us nothing about the change,
   # so it is asked again, and only a person's cancel is left as it is.
   #
-  # One ask and two more. No count is kept of how often a lens that failed once then gave a
-  # verdict on a second or third run, and none of the cost of a run, so this figure is a
-  # judgement and not a measurement: a failure that has an outside cause (a crash, a timeout, a
-  # usage limit) may pass on another run, so two more tries are allowed, and the bound stops a
-  # lens that fails for a reason of its own from costing a whole agent session on every settle
-  # pass. It is to be set from the stored reviews once the share of failed lenses that later gave
-  # a verdict is read from them. The count is of the reviews stored, so it survives a restart,
-  # and it is of those since the ticket was last resumed, so a person who resumes it is asking
-  # for a fresh try.
+  # One ask and two more, a figure chosen and not measured: the stored reviews do not record why
+  # a review had no verdict or what a run cost, so the share of failed lenses that later gave a
+  # verdict cannot be read from them. The reasoning is that a failure with an outside cause (a
+  # crash, a timeout, a usage limit) may pass on another run, so more than one retry is allowed,
+  # while a lens that fails for a reason of its own costs at most two extra agent sessions for
+  # that lens at that commit, not one on every settle pass. The count is of the reviews stored,
+  # so it survives a restart, and of those since the ticket was last resumed, so a person who
+  # resumes it is asking for a fresh try.
   @asks 3
 
   defp settled?(workload, number, sha, pack) do
