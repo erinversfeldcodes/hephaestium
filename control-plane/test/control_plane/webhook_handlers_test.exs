@@ -625,6 +625,27 @@ defmodule ControlPlane.WebhookHandlersTest do
       assert id == parent.id
     end
 
+    # On 2026-11-30 the last review of a pull request ended 22 seconds after the one before,
+    # whose pass had already run, and no pass was queued: it waited for the hour.
+    test "a review that ends after the pass for an earlier one has run still queues a pass" do
+      w = awaiting(52)
+      ControlPlane.Webhooks.wake_settling(w)
+      Repo.update_all("oban_jobs", set: [state: "completed"])
+
+      ControlPlane.Webhooks.wake_settling(w)
+
+      assert [_] = all_enqueued(worker: SettleWorkload)
+    end
+
+    test "reviews that end close together queue one pass, a few seconds on" do
+      w = awaiting(52)
+
+      for _ <- 1..3, do: ControlPlane.Webhooks.wake_settling(w)
+
+      assert [job] = all_enqueued(worker: SettleWorkload)
+      assert DateTime.diff(job.scheduled_at, DateTime.utc_now()) in 1..15
+    end
+
     test "a workload without a pull request enqueues nothing" do
       {:ok, record} = Workloads.create(workload())
 

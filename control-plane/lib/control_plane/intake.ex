@@ -29,6 +29,7 @@ defmodule ControlPlane.Intake do
     Tickets,
     Tracker,
     WaitingTickets,
+    Webhooks,
     Workloads
   }
 
@@ -222,6 +223,8 @@ defmodule ControlPlane.Intake do
         :ok = WaitingTickets.clear(repo, ticket.key)
         :ok = Workloads.resume(workload, approval.at, read)
         _ = Tickets.resumed(workload, ticket.labels, approval.login, change.url)
+        # The resume is looked at now, and not at the next hour's pass.
+        :ok = Webhooks.wake_settling(workload)
         :resumed
 
       {:could_not_build, message} ->

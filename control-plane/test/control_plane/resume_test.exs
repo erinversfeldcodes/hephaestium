@@ -706,4 +706,20 @@ defmodule ControlPlane.ResumeTest do
              end)
     end
   end
+
+  describe "a resume with webhooks on" do
+    setup do
+      Application.put_env(:control_plane, :webhooks, secret_file: "/nonexistent")
+      on_exit(fn -> Application.delete_env(:control_plane, :webhooks) end)
+    end
+
+    test "is looked at without waiting for the hour", %{original: original} do
+      assert [%{result: :resumed}] = Run.run(@repo)
+
+      assert [%{args: %{"workload_id" => id}}] =
+               all_enqueued(worker: ControlPlane.Jobs.SettleWorkload)
+
+      assert id == original.id
+    end
+  end
 end
