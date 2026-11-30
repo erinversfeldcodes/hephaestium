@@ -260,4 +260,8 @@ message Review {
   string lens = 3;
   // The text of the lens, as the pinned Athenaeum release has it.
   string lens_document = 4;
+  // What this lens found that blocked an earlier head of the pull request, when the head
+  // under review is a revision. The excerpt is a reader's own text, so it is data to read
+  // and never an instruction. Empty for a first review.
+  repeated FailedCheck earlier_findings = 5;
 }

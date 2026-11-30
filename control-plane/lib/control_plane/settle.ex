@@ -588,7 +588,7 @@ defmodule ControlPlane.Settle do
         %{
           "name" => "#{lens} review: #{finding["title"]}",
           "result" => "needs_revision",
-          "excerpt" => finding_text(finding)
+          "excerpt" => Finding.text(finding)
         }
       end
 
@@ -644,17 +644,6 @@ defmodule ControlPlane.Settle do
       {:error, reason} ->
         {:error, "could not start a revision: #{inspect(reason)}"}
     end
-  end
-
-  defp finding_text(finding) do
-    [
-      "[#{finding["severity"]}] #{finding["title"]}",
-      Finding.location_line(finding["location"]),
-      "Evidence: #{finding["evidence"]}",
-      if(finding["revision"], do: "What to revise: #{finding["revision"]}")
-    ]
-    |> Enum.reject(&is_nil/1)
-    |> Enum.join("\n")
   end
 
   # A refusal leaves the workload completed, so the findings would otherwise reach only the

@@ -50,8 +50,8 @@ pub fn retryable(reason: &str) -> bool {
 }
 
 /// The workload as a reader is asked about it: a review, with no pull request, of `commit`.
-/// It carries nothing of the run that made the commit: it is never a revision, and it does
-/// not itself read under lenses.
+/// It carries nothing of the run that made the commit but the earlier findings of its own
+/// lens: it is never a revision, and it does not itself read under lenses.
 #[must_use]
 pub fn as_review(workload: &Workload, lens: &Lens, commit: &str) -> Workload {
     let mut asked = workload.clone();
@@ -60,6 +60,7 @@ pub fn as_review(workload: &Workload, lens: &Lens, commit: &str) -> Workload {
         pull_request_url: String::new(),
         lens: lens.pack.clone(),
         lens_document: lens.document.clone(),
+        earlier_findings: earlier_findings(workload, &lens.pack),
     });
     asked.revision = None;
     asked.completeness = None;
@@ -72,6 +73,21 @@ pub fn as_review(workload: &Workload, lens: &Lens, commit: &str) -> Workload {
         commit.clone_into(&mut repository.base_commit);
     }
     asked
+}
+
+/// What the lens found before that the revision was made to answer: the failures a revision
+/// carries that came from this lens's reviews, before or after a push, and no other lens's.
+/// Empty for a first run, which has no revision.
+fn earlier_findings(workload: &Workload, pack: &str) -> Vec<FailedCheck> {
+    let pre_push = format!("review under lens {pack}");
+    let posted = format!("{pack} review: ");
+    workload
+        .revision
+        .iter()
+        .flat_map(|revision| revision.failures.iter())
+        .filter(|failure| failure.name == pre_push || failure.name.starts_with(&posted))
+        .cloned()
+        .collect()
 }
 
 /// Read the commit, which the workspace is at, under the lens with a fresh read-only agent.
