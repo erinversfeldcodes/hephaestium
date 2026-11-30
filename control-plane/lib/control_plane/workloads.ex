@@ -321,7 +321,7 @@ defmodule ControlPlane.Workloads do
 
   defp ticket_number(_), do: :error
 
-  @terminal ~w(completed failed blocked timed_out cancelled not_needed limited)
+  @terminal ~w(completed failed blocked timed_out cancelled not_needed limited pushed opening)
 
   @doc "The states a workload does not leave."
   def terminal_states, do: @terminal
@@ -507,6 +507,95 @@ defmodule ControlPlane.Workloads do
   rescue
     error ->
       Logger.error("could not write the ledger for workload #{id}: #{Exception.message(error)}")
+  end
+
+  @doc """
+  The workloads that ended with their branch pushed and no pull request open, oldest first.
+  A claimed one is not among them: a claim left by a control plane that stopped is released
+  when the next one starts.
+  """
+  @spec awaiting_pull_request() :: [%Workload{}]
+  def awaiting_pull_request do
+    Repo.all(
+      from w in Workload,
+        # A settled one belongs to a ticket that has since ended: nothing is opened for it.
+        where: w.state == "pushed" and is_nil(w.settled_at),
+        order_by: [asc: w.inserted_at, asc: w.id]
+    )
+  end
+
+  @doc """
+  Release the claims a control plane that stopped left on pushed workloads, so the next pass
+  opens them. Only a claim last made before `started_at` is released.
+  """
+  @spec release_claims(DateTime.t()) :: non_neg_integer()
+  def release_claims(started_at) do
+    {count, _} =
+      Repo.update_all(
+        from(w in Workload, where: w.state == "opening" and w.updated_at < ^started_at),
+        set: [state: "pushed", updated_at: DateTime.utc_now()]
+      )
+
+    count
+  end
+
+  @doc """
+  Open the pull request of a workload whose branch is pushed, by `open`, which is given the
+  workload and answers the pull request's address and number. No row lock or transaction is held
+  while `open` calls the code host: the workload is claimed first, by moving it to the
+  opening state so another pass finds it claimed, then `open` is called, then the result is recorded.
+  If `open` fails the claim is released so the next pass tries again. A workload that is not
+  waiting, or is claimed by another pass, is left.
+  """
+  @spec finish_pushed(Ecto.UUID.t(), (%Workload{} -> {:ok, map()} | {:error, String.t()})) ::
+          :ok | :not_waiting | {:error, String.t()}
+  def finish_pushed(id, open) do
+    case claim_pushed(id) do
+      nil ->
+        :not_waiting
+
+      %Workload{} = workload ->
+        case safely_open(open, workload) do
+          {:ok, pull_request} ->
+            record = Map.put(workload.record || %{}, "pullRequest", pull_request)
+
+            Repo.update_all(from(w in Workload, where: w.id == ^id and w.state == "opening"),
+              set: [
+                state: "completed",
+                record: ControlPlane.Clean.deep(record),
+                updated_at: DateTime.utc_now()
+              ]
+            )
+
+            :ok
+
+          {:error, message} ->
+            Repo.update_all(from(w in Workload, where: w.id == ^id and w.state == "opening"),
+              set: [state: "pushed", updated_at: DateTime.utc_now()]
+            )
+
+            {:error, message}
+        end
+    end
+  end
+
+  defp safely_open(open, workload) do
+    open.(workload)
+  rescue
+    exception -> {:error, Exception.message(exception)}
+  end
+
+  defp claim_pushed(id) do
+    {count, claimed} =
+      Repo.update_all(
+        from(w in Workload,
+          where: w.id == ^id and w.state == "pushed",
+          select: w
+        ),
+        set: [state: "opening", updated_at: DateTime.utc_now()]
+      )
+
+    if count == 1, do: hd(claimed)
   end
 
   @doc """

@@ -280,6 +280,9 @@ for time, too many connections) intake starts nothing and a claim is answered 50
 at thirty seconds, doubles with each failure to ten minutes, and ends at the first settle pass that
 gets through.
 
+A run whose branch is pushed and whose pull request could not be opened ends `pushed`, not failed,
+and the next settle pass opens the pull request from what the record keeps, once.
+
 ## Running it hosted
 
 The control plane is also built as a release in a container, for Fly with Neon as the

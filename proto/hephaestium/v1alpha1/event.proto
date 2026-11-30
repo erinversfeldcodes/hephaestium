@@ -183,6 +183,11 @@ message Finished {
     // The model account's usage limit refused the work. It is not a failure of the work, which
     // is queued again and taken up once the limit has reset.
     OUTCOME_LIMITED = 6;
+    // The branch is pushed and its pull request could not be opened. The run's record holds
+    // the branch and what the pull request is to say, and the control plane opens it. A
+    // reader that does not know this value must not be sent it, so the control plane that
+    // knows it ships before the executor that sends it.
+    OUTCOME_PUSHED_WITHOUT_PULL_REQUEST = 7;
   }
 
   Outcome outcome = 1;

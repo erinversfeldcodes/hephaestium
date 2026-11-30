@@ -50,10 +50,58 @@ defmodule ControlPlane.Settle do
   @doc "Look at every workload awaiting settlement. Returns what became of each."
   @spec run() :: [%{workload_id: String.t(), result: term()}]
   def run do
+    open_pending()
+
     for workload <- Workloads.awaiting_settlement() do
       %{workload_id: workload.id, result: settle_safely(workload)}
     end
   end
+
+  @doc """
+  Open the pull request of each workload that ended with its branch pushed and no pull request
+  open. A workload whose pull request still cannot be opened stays as it is and is tried at
+  the next pass. Returns what became of each.
+  """
+  @spec open_pending() :: [%{workload_id: String.t(), result: term()}]
+  def open_pending do
+    for workload <- Workloads.awaiting_pull_request() do
+      %{workload_id: workload.id, result: open_safely(workload)}
+    end
+  end
+
+  defp open_safely(workload) do
+    with :ok <- Workloads.finish_pushed(workload.id, &open_pull_request/1) do
+      # The run's ending said nothing to the ticket while the pull request was not open; now
+      # that it is, the ticket is told as for any run that completed.
+      Tickets.ended(Workloads.get(workload.id))
+      :ok
+    end
+  rescue
+    exception ->
+      message =
+        "could not open the pull request of #{workload.id}: " <> Exception.message(exception)
+
+      Logger.error(message)
+      {:error, message}
+  end
+
+  defp open_pull_request(%Workload{record: %{"pushedBranch" => %{"branch" => branch} = kept}} = w)
+       when is_binary(branch) and branch != "" do
+    base = get_in(w.workload, ["repository", "baseBranch"]) || "main"
+
+    with {:ok, %{url: url, number: number}} <-
+           CodeHost.open_change(
+             w.repository,
+             branch,
+             base,
+             kept["title"] || branch,
+             kept["body"] || ""
+           ) do
+      {:ok, %{"url" => url, "number" => number, "headBranch" => branch}}
+    end
+  end
+
+  defp open_pull_request(_workload), do: {:error, "the record keeps no pushed branch"}
 
   @doc """
   Settle one workload, if it still awaits settlement: what `run/0` does for each, for the one a

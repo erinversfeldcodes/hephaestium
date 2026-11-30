@@ -340,6 +340,7 @@ impl<'a, W: Write> Stream<'a, W> {
             review_ms: millis(self.spent_time[Phase::Review as usize]),
             continued_attempt: self.continued_attempt,
             time_spent: self.timing.finish(millis_of(&finished_at), &self.redactor),
+            pushed_branch: None,
         })
     }
 }

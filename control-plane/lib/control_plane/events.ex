@@ -18,7 +18,8 @@ defmodule ControlPlane.Events do
     "OUTCOME_BLOCKED" => "blocked",
     "OUTCOME_TIMED_OUT" => "timed_out",
     "OUTCOME_CANCELLED" => "cancelled",
-    "OUTCOME_LIMITED" => "limited"
+    "OUTCOME_LIMITED" => "limited",
+    "OUTCOME_PUSHED_WITHOUT_PULL_REQUEST" => "pushed"
   }
 
   @envelope ["workloadId", "sequence", "time"]

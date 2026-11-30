@@ -82,6 +82,10 @@ message RunRecord {
   // Where the time of the agent's calls went, worked out from the events the run wrote. Absent
   // from a record kept before the executor worked it out, and from a run that made no calls.
   TimeSpent time_spent = 24;
+
+  // For a run that ended with its branch pushed and no pull request open: what the control
+  // plane needs to open it.
+  PushedBranch pushed_branch = 25;
 }
 
 // What the events of a run say of where its time went, so a run that failed or timed out can be
@@ -200,4 +204,14 @@ message CostTotal {
   // only some of the events gave parts, the parts are theirs alone and do not add up to the
   // amount.
   TokenBreakdown breakdown = 4;
+}
+
+// A branch that was pushed whose pull request could not be opened.
+message PushedBranch {
+  // The branch's name as the code host knows it, without `refs/heads/`. Not empty.
+  string branch = 1;
+  // The title the pull request opens with. Not empty.
+  string title = 2;
+  // The pull request's description, as Markdown. May be empty.
+  string body = 3;
 }

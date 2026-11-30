@@ -95,6 +95,8 @@ defmodule ControlPlane.StandInCodeHost do
   @impl true
   def update_change(r, n, h), do: S.ask(:code_host, :update_change, [r, n, h])
   @impl true
+  def open_change(r, h, b, t, body), do: S.ask(:code_host, :open_change, [r, h, b, t, body])
+  @impl true
   def reviews(r, n), do: S.ask(:code_host, :reviews, [r, n])
   @impl true
   def approve(r, n, c, b), do: S.ask(:code_host, :approve, [r, n, c, b])

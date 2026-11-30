@@ -181,3 +181,26 @@ fn time_spent_survives_a_round_trip_and_is_optional() {
     assert!(spent.by_kind.is_empty() && spent.longest.is_empty());
     assert!(spent.unreturned.is_empty() && spent.repeated_commands.is_empty());
 }
+
+#[test]
+fn a_run_that_pushed_without_a_pull_request_keeps_its_branch_through_a_round_trip() {
+    use contracts::v1alpha1::finished::Outcome;
+
+    let record_case = cases_root().join("RunRecord/valid/pushed-without-a-pull-request.json");
+    let record: RunRecord =
+        serde_json::from_str(&fs::read_to_string(record_case).expect("a case")).expect("a record");
+    assert_eq!(record.outcome(), Outcome::PushedWithoutPullRequest);
+    let kept = record.pushed_branch.as_ref().expect("the branch is kept");
+    assert_eq!(kept.branch, "heph/12-a-fix");
+
+    let again: RunRecord =
+        serde_json::from_str(&serde_json::to_string(&record).expect("written")).expect("read");
+    assert_eq!(again, record);
+
+    let event_case = cases_root().join("Event/valid/finished-pushed-without-pull-request.json");
+    let event: Event =
+        serde_json::from_str(&fs::read_to_string(event_case).expect("a case")).expect("an event");
+    let again: Event =
+        serde_json::from_str(&serde_json::to_string(&event).expect("written")).expect("read");
+    assert_eq!(again, event);
+}
