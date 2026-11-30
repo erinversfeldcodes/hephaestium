@@ -71,6 +71,12 @@ defmodule ControlPlane.Intake do
   """
   @spec ticket(String.t(), term()) :: result() | {:error, String.t()}
   def ticket(repo, key) do
+    if Backpressure.wait_seconds() > 0,
+      do: {:skipped, :database_struggling},
+      else: Backpressure.watch(fn -> look_at(repo, key) end)
+  end
+
+  defp look_at(repo, key) do
     case Tracker.ticket(repo, key) do
       {:ok, %{state: :open} = ticket} ->
         consider(repo, ticket)

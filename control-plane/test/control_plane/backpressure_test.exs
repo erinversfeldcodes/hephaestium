@@ -69,4 +69,12 @@ defmodule ControlPlane.BackpressureTest do
     # No tracker is stood in and no database is checked out: asking either would fail here.
     assert ControlPlane.Intake.run("erinversfeldcodes/gazebolang") == []
   end
+
+  # An approval usually arrives by webhook, which looks at the one ticket.
+  test "a ticket a webhook names starts nothing while the database is struggling" do
+    Backpressure.failed(@trouble)
+
+    assert ControlPlane.Intake.ticket("erinversfeldcodes/gazebolang", 12) ==
+             {:skipped, :database_struggling}
+  end
 end
