@@ -501,15 +501,21 @@ pub fn commit_locally(workload: &Workload, workspace: &Path) -> Result<Committed
         });
     }
     settle_message(workload, workspace)?;
+    let tree_unchanged = !tree_changed(workspace)?;
+    // A revision that touched nothing and said nothing has no message because it has no
+    // change, and saying only that the message is missing sends a person looking for the
+    // wrong fault.
+    if workload.revision.is_some()
+        && tree_unchanged
+        && !workspace.join(MESSAGE_FILE).exists()
+        && written_description(workspace).is_none()
+    {
+        return Err(
+            "the revision ended without a change: the agent changed no file and gave no new account of the change, so there is nothing to deliver"
+                .to_owned(),
+        );
+    }
     let message = read_message(workspace)?;
-
-    let tree_unchanged = run(
-        &["git", "status", "--porcelain"],
-        workspace,
-        "",
-        "git status",
-    )?
-    .is_empty();
     // A review reads the commit message as part of the change, so a revision that only
     // corrects what the change says about itself is delivered as a commit with no file
     // changes. A revision that says what the head already says did nothing, and an empty

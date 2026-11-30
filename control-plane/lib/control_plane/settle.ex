@@ -27,6 +27,7 @@ defmodule ControlPlane.Settle do
   require Logger
 
   alias ControlPlane.{
+    LogExcerpt,
     Account,
     Check,
     CodeHost,
@@ -754,10 +755,6 @@ defmodule ControlPlane.Settle do
   # failing lines of its job's log, cut to what fits.
   @excerpt_bytes 8_000
   @separator "\n--- the end of the job's log ---\n"
-  @context_before 1
-  @context_after 3
-  @failing ~r/(^|\s)\d+\) |\*\* \(|\bFAIL(ED|URES?)?\b|\bfail(ed|ure|ures)\b|\berror\b|\bpanicked\b|exit code [1-9]|##\[error\]/i
-
   defp read_excerpt(workload, run) do
     summary =
       [run.title, run.summary]
@@ -770,7 +767,7 @@ defmodule ControlPlane.Settle do
         log =
           text
           |> strip_colours()
-          |> failing_lines(@excerpt_bytes - byte_size(summary) - byte_size(@separator))
+          |> LogExcerpt.cut(@excerpt_bytes - byte_size(summary) - byte_size(@separator))
 
         cond do
           log == "" -> {:unreadable, "the log was empty"}
@@ -808,39 +805,6 @@ defmodule ControlPlane.Settle do
 
   defp cut_start(text, bytes),
     do: binary_part(text, 0, bytes) |> String.replace(~r/[^[:print:]\n]\z/u, "")
-
-  # A log that fits is quoted whole. A longer one is cut to the lines that say something
-  # failed and the few around each, because the end of a job's log is cleanup and the
-  # failure is above it; the last of those lines that fit are kept. A log with no such
-  # line is cut to its tail.
-  defp failing_lines(text, bytes) when byte_size(text) <= bytes, do: String.trim(text)
-
-  defp failing_lines(text, bytes) do
-    lines = text |> String.split("\n") |> Enum.with_index()
-    hits = for {line, index} <- lines, Regex.match?(@failing, line), do: index
-
-    keep =
-      hits
-      |> Enum.flat_map(&Range.to_list((&1 - @context_before)..(&1 + @context_after)))
-      |> MapSet.new()
-
-    selected =
-      for {line, index} <- lines, MapSet.member?(keep, index), do: line
-
-    if selected == [], do: tail(text, bytes), else: tail(Enum.join(selected, "\n"), bytes)
-  end
-
-  # The last `bytes` of the text, from the start of a line.
-  defp tail(text, bytes) when byte_size(text) <= bytes, do: String.trim(text)
-
-  defp tail(text, bytes) do
-    chunk = binary_part(text, byte_size(text) - bytes, bytes)
-
-    case :binary.split(chunk, "\n") do
-      [_partial, rest] -> String.trim(rest)
-      [whole] -> String.trim(whole)
-    end
-  end
 
   defp strip_colours(text), do: String.replace(text, ~r/\e\[[0-9;]*[A-Za-z]/, "")
 
