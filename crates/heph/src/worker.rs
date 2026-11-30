@@ -226,21 +226,19 @@ fn has_room(
     true
 }
 
-/// The variable that sets how many days a finished run keeps its workspace, when no flag does.
+/// The variable that sets how many hours a finished run keeps its workspace, when no flag does.
 pub const KEEP_RUNS_VARIABLE: &str = "HEPH_WORKER_KEEP_RUNS";
 
-/// How many days a finished run keeps its workspace when nothing says.
-pub const DEFAULT_KEEP_DAYS: u64 = 7;
+/// How often the worker looks for workspaces to clear. A workspace is kept an hour by
+/// default, so looking six times as often removes one within ten minutes of its time.
+const CLEAR_EVERY: Duration = Duration::from_mins(10);
 
-/// How often the worker looks for workspaces to clear.
-const CLEAR_EVERY: Duration = Duration::from_secs(3600);
-
-/// How long finished runs keep their workspaces: the flag's number of days, else the
-/// variable's, else seven.
+/// How long finished runs keep their workspaces: the flag's number of hours, else the
+/// variable's, else [`workspaces::DEFAULT_KEEP_HOURS`].
 ///
 /// # Errors
 ///
-/// Returns why the setting is refused: it is not a whole number of days.
+/// Returns why the setting is refused: it is not a whole number of hours.
 pub fn keep_runs_for(flag: Option<&str>) -> Result<Duration, String> {
     keep_runs_from(flag, run::environment(KEEP_RUNS_VARIABLE).as_deref())
 }
@@ -249,13 +247,13 @@ fn keep_runs_from(flag: Option<&str>, variable: Option<&str>) -> Result<Duration
     let (text, from) = match (flag, variable) {
         (Some(text), _) => (text, "--keep-runs-for".to_owned()),
         (None, Some(text)) => (text, KEEP_RUNS_VARIABLE.to_owned()),
-        (None, None) => return Ok(Duration::from_secs(DEFAULT_KEEP_DAYS * 86_400)),
+        (None, None) => return Ok(Duration::from_secs(workspaces::DEFAULT_KEEP_HOURS * 3600)),
     };
-    let days: u64 = text
+    let hours: u64 = text
         .trim()
         .parse()
-        .map_err(|_| format!("{from}: {text:?} is not a whole number of days"))?;
-    Ok(Duration::from_secs(days.saturating_mul(86_400)))
+        .map_err(|_| format!("{from}: {text:?} is not a whole number of hours"))?;
+    Ok(Duration::from_secs(hours.saturating_mul(3600)))
 }
 
 /// Remove the workspaces of runs that were last written more than `keep` ago, except those
@@ -285,10 +283,10 @@ fn clear_old_workspaces(client: &Client, runs: &Path, keep: Duration) {
     }
     if cleared.removed > 0 {
         println!(
-            "heph: worker: removed {} workspace{} of runs finished more than {} days ago, and freed {}",
+            "heph: worker: removed {} workspace{} of runs finished more than {} hours ago, and freed {}",
             cleared.removed,
             if cleared.removed == 1 { "" } else { "s" },
-            keep.as_secs() / 86_400,
+            keep.as_secs() / 3600,
             workspaces::show_size(cleared.freed)
         );
     }
@@ -478,6 +476,8 @@ pub fn run(
             run_database::FORMER_SERVER_VARIABLE
         );
     }
+
+    drop_stray_databases(&run::runs_dir(options.runs_dir.as_deref())?);
 
     // Set when one slot finds the worker cannot go on, which ends the others too.
     let halted = AtomicBool::new(false);
@@ -705,6 +705,22 @@ fn database_for(claim: &Claim, directory: &Path) -> Result<Option<Given>, String
             Ok(None)
         }
         Err(Without::Unsafe(why)) => Err(format!("not started: {why}")),
+    }
+}
+
+/// Drop the databases of runs that are over, and say which, and which databases are no
+/// run's and are left. What cannot be done is said and the worker goes on.
+fn drop_stray_databases(runs: &Path) {
+    match run_database::drop_strays(runs, run::environment) {
+        Ok(swept) => {
+            for name in &swept.dropped {
+                println!("heph: worker: dropped the database {name}, left by a run that is over");
+            }
+            for name in &swept.left_alone {
+                println!("heph: worker: the database {name} is no run's, and is left alone");
+            }
+        }
+        Err(why) => eprintln!("heph: worker: could not look for databases left behind: {why}"),
     }
 }
 

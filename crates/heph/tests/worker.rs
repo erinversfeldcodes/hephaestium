@@ -1103,7 +1103,8 @@ fn a_finished_run_older_than_the_retention_period_loses_its_workspace_and_keeps_
 fn a_run_inside_the_period_a_leased_run_and_a_run_with_an_open_pull_request_keep_their_workspaces()
 {
     let rig = Rig::new("retention-kept");
-    let recent = left_behind(&rig, 12, RECENT, 2);
+    // Just written, so inside the hour a run is kept when nothing says.
+    let recent = left_behind(&rig, 12, RECENT, 0);
     let leased = left_behind(&rig, 13, LEASED, 30);
     let open = left_behind(&rig, 14, OPEN_PULL_REQUEST, 30);
     let old = left_behind(&rig, 15, OLD, 30);
@@ -1165,12 +1166,25 @@ fn nothing_is_removed_when_the_held_answer_has_an_entry_that_is_not_an_id() {
 #[test]
 fn the_period_is_set_by_a_flag_and_a_bad_one_is_refused_before_anything_is_claimed() {
     let rig = Rig::new("retention-flag");
+    // Two days old: a period of 24 hours removes it, and one of 96 keeps it.
     let run = left_behind(&rig, 12, OLD, 2);
     let server = holds(&[]);
+    let mut longer = rig.start_with(
+        &server.address,
+        &Executor::Completes,
+        &["--keep-runs-for", "96"],
+    );
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(
+        run.join("work").exists(),
+        "96 hours keeps it: {}",
+        longer.output()
+    );
+    longer.stops();
     let mut worker = rig.start_with(
         &server.address,
         &Executor::Completes,
-        &["--keep-runs-for", "1"],
+        &["--keep-runs-for", "24"],
     );
     let until = Instant::now() + Duration::from_secs(20);
     while run.join("work").exists() && Instant::now() < until {
@@ -1466,4 +1480,61 @@ fn a_run_is_given_a_database_of_its_own_which_is_dropped_when_it_ends() {
     let left = cluster.runs().expect("the runs");
     cluster.stop().expect("stopped");
     assert_eq!(left, Vec::<String>::new(), "{}", worker.output());
+}
+
+/// A rig whose worker is given the real Postgres server binaries.
+fn rig_with_postgres(name: &str) -> (Rig, PathBuf) {
+    let bin = heph::run_database::find_bin(|name| std::env::var(name).ok())
+        .expect("the Postgres server binaries are installed");
+    let mut rig = Rig::new(name);
+    rig.postgres = Some(bin.clone());
+    (rig, bin)
+}
+
+/// The databases the runs of this rig still hold, and the cluster stopped again.
+fn held_databases(rig: &Rig, bin: &std::path::Path) -> Vec<String> {
+    let cluster =
+        heph::run_database::Server::start(bin, &rig.home.0.join("postgres")).expect("the cluster");
+    let left = cluster.runs().expect("the runs");
+    cluster.stop().expect("stopped");
+    left
+}
+
+#[test]
+fn a_worker_stopped_in_the_middle_of_a_run_drops_the_runs_database() {
+    let (rig, bin) = rig_with_postgres("database-stop");
+    let server = gives_once(FIRST, 1);
+    let mut worker = rig.start(&server.address, &Executor::Hangs);
+    waits_for_pid(&rig, FIRST);
+
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    assert_eq!(held_databases(&rig, &bin), Vec::<String>::new());
+}
+
+#[test]
+fn a_worker_drops_at_start_the_database_a_killed_worker_left_behind() {
+    let (rig, bin) = rig_with_postgres("database-stray");
+    let server = gives_once(FIRST, 1);
+    let mut killed = rig.start(&server.address, &Executor::Hangs);
+    let executor = waits_for_pid(&rig, FIRST);
+    killed.signal(Signal::KILL);
+    killed.ends();
+    // Its executor goes too, as it would with the machine.
+    let _ = std::process::Command::new("kill")
+        .args(["-9", &executor])
+        .status();
+    assert_eq!(held_databases(&rig, &bin).len(), 1, "it was left behind");
+
+    let idle = holds(&[]);
+    let mut worker = rig.start(&idle.address, &Executor::Completes);
+    idle.wait_for("a claim", |s| !s.to("/worker/claim").is_empty());
+    worker.stops();
+
+    assert_eq!(
+        held_databases(&rig, &bin),
+        Vec::<String>::new(),
+        "{}",
+        worker.output()
+    );
 }

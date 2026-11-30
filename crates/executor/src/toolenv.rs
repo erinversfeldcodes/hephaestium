@@ -82,6 +82,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_agent_with_a_database_is_told_to_use_it_and_make_no_other() {
+        let with = prompt_section(true);
+        assert!(with.contains("make no database of your own"), "{with}");
+        assert!(with.contains("drops it when the run ends"), "{with}");
+    }
+
+    #[test]
     fn the_prompt_names_each_kind_of_command_and_says_whether_there_is_a_database() {
         let with = prompt_section(true);
         let without = prompt_section(false);

@@ -155,7 +155,7 @@ kept in a directory of its own outside your project, under
 `~/.local/state/hephaestium/runs/` (or `$XDG_STATE_HOME`), with the workload, the events,
 the executor's output, the run record and the workspace. The workspace (a full
 checkout, which can be gigabytes) is deleted when the run completes; a run that ended
-any other way keeps it for `--keep-hours` (`HEPH_WORKSPACE_KEEP_HOURS`, else 72), and
+any other way keeps it for `--keep-hours` (`HEPH_WORKSPACE_KEEP_HOURS`, else 1), and
 the next `heph run` deletes it then, going by each run's own record. The tokens are found in the
 environment or in `~/.config/hephaestium/github-token` and `claude-token`; what
 each needs, and how to make it, is in [`docs/tokens.md`](./docs/tokens.md). It exits 0
@@ -183,8 +183,8 @@ guards against a typing mistake; it is not a measured limit. Reviews are given o
 implementations, so an open pull request is not held up by new work.
 
 A worker removes the workspace of a run (its checkout and build output; the run's record and logs
-stay) once the run was last written more than `--keep-runs-for DAYS` ago (or
-`HEPH_WORKER_KEEP_RUNS`; seven if neither is set). It asks the control plane first and keeps the
+stay) once the run was last written more than `--keep-runs-for HOURS` ago (or
+`HEPH_WORKER_KEEP_RUNS`; one hour if neither is set). A retry after that starts from the base. It asks the control plane first and keeps the
 workspace of a workload that is still leased or whose pull request is open, and if it cannot ask it
 removes nothing. It logs what it removed and the space it freed.
 
@@ -208,7 +208,9 @@ A run that changes code is given `DATABASE_URL` naming a database of its own, on
 cluster that `heph` makes in its state directory beside the runs and that holds nothing but runs'
 databases ([ADR 0043](./docs/adr/0043-a-worker-runs-its-own-postgres-for-the-databases-runs-are-given.md)).
 Each run has a role of its own that is not a superuser and can drop only what it made; the role and
-its databases are dropped when the run ends, and the server runs only while some run holds one.
+its databases are dropped when the run ends, and the server runs only while some run holds one. A
+worker that starts also drops what runs that are over left behind, and names any database there
+that no run owns, which it leaves alone.
 This needs the Postgres server installed, not only its client: name the directory holding `pg_ctl`,
 `initdb`, `postgres` and `psql` in `HEPH_POSTGRES_BIN` if it is not on `PATH` or in a usual place.
 Without it a run has no database and is told so. A review or an evaluation is given none. This

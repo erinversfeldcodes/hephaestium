@@ -758,8 +758,9 @@ fn the_next_run_deletes_the_checkouts_that_are_due_and_no_others() {
     rig.token_file("github-token");
     let failed = record("OUTCOME_FAILED", "a gate failed");
     let completed = record("OUTCOME_COMPLETED", "");
-    let old_failed = rig.earlier_run(&run_named(1), Some(&failed), 73);
-    let recent_failed = rig.earlier_run(&run_named(2), Some(&failed), 71);
+    // The window is an hour when nothing says.
+    let old_failed = rig.earlier_run(&run_named(1), Some(&failed), 2);
+    let recent_failed = rig.earlier_run(&run_named(2), Some(&failed), 0);
     let leftover_completed = rig.earlier_run(&run_named(3), Some(&completed), 0);
 
     let output = rig.run(&["12", "--repo", "acme/widgets"], &[]);
@@ -845,22 +846,22 @@ fn a_symlink_is_removed_and_never_followed() {
 }
 
 #[test]
-fn the_window_is_the_flag_else_the_environment_else_72_hours() {
+fn the_window_is_the_flag_else_the_environment_else_one_hour() {
     let rig = rig("cleanup-window");
     rig.token_file("github-token");
     let failed = record("OUTCOME_FAILED", "");
     let two_hours = rig.earlier_run(&run_named(1), Some(&failed), 2);
 
-    let output = rig.run(&["12", "--repo", "acme/widgets"], &[]);
-    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    assert!(two_hours.join("work").exists(), "72 hours by default");
-
     let output = rig.run(
         &["12", "--repo", "acme/widgets"],
-        &[("HEPH_WORKSPACE_KEEP_HOURS", "1")],
+        &[("HEPH_WORKSPACE_KEEP_HOURS", "5")],
     );
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    assert!(!two_hours.join("work").exists(), "the environment's window");
+    assert!(two_hours.join("work").exists(), "the environment's window");
+
+    let output = rig.run(&["12", "--repo", "acme/widgets"], &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(!two_hours.join("work").exists(), "one hour by default");
 
     let kept = rig.earlier_run(&run_named(2), Some(&failed), 2);
     let output = rig.run(

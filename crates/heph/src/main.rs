@@ -79,7 +79,7 @@ Commands:
                          ~/.local/state/hephaestium/runs]. A run that completed
                          deletes its checkout; one that did not keeps it for
                          --keep-hours [default: HEPH_WORKSPACE_KEEP_HOURS, or
-                         72], and the next run deletes it then. The GitHub token is
+                         1], and the next run deletes it then. The GitHub token is
                          HEPH_GITHUB_TOKEN, or HEPH_GITHUB_TOKEN_FILE, or the
                          file ~/.config/hephaestium/github-token; the Claude
                          Code token is found the same way at claude-token.
@@ -88,7 +88,7 @@ Commands:
                          be run.
 
   worker --control-plane URL [--runs-dir PATH] [--executor PATH]
-         [--workloads N] [--keep-runs-for DAYS] [--min-free-gb GB]
+         [--workloads N] [--keep-runs-for HOURS] [--min-free-gb GB]
                          Do the work a hosted control plane gives this machine:
                          ask it for a workload, run the executor on it as `run`
                          does, send the events and the run record back, and ask
@@ -110,8 +110,8 @@ Commands:
                          disk and a model session. A run's
                          workspace (its checkout and build output, not its
                          record or logs) is removed once the run was last
-                         written more than --keep-runs-for days ago [default:
-                         HEPH_WORKER_KEEP_RUNS, or 7], unless the control plane
+                         written more than --keep-runs-for hours ago [default:
+                         HEPH_WORKER_KEEP_RUNS, or 1], unless the control plane
                          still holds a lease on its workload or has a pull
                          request open for it; what was removed and the space
                          freed is logged. Below --min-free-gb gigabytes free
@@ -1146,7 +1146,7 @@ impl Worker {
 
 fn worker_usage_error() -> ExitCode {
     eprintln!(
-        "heph: expected 'worker --control-plane URL [--runs-dir PATH] [--executor PATH] [--workloads N] [--keep-runs-for DAYS] [--min-free-gb GB]'\n\n{USAGE}"
+        "heph: expected 'worker --control-plane URL [--runs-dir PATH] [--executor PATH] [--workloads N] [--keep-runs-for HOURS] [--min-free-gb GB]'\n\n{USAGE}"
     );
     ExitCode::from(USAGE_ERROR)
 }

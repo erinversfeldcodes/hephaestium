@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use heph::run_database::{Given, Server, find_bin};
+use heph::run_database::{Given, Server, drop_strays, find_bin};
 
 struct Cluster {
     state: PathBuf,
@@ -223,5 +223,60 @@ fn the_server_runs_only_while_a_run_holds_a_database_in_it() {
         "nothing holds one, so nothing is left running"
     );
 
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn only_the_databases_of_runs_that_are_over_are_dropped_and_others_are_named() {
+    let home = std::env::temp_dir().join(format!("heph-db-strays-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let (runs, state) = (home.join("runs"), home.join("postgres"));
+    let bin = find_bin(|name| std::env::var(name).ok()).expect("the server binaries");
+    let lookup = |name: &str| std::env::var(name).ok();
+    let server = Server::start(&bin, &state).expect("a cluster");
+
+    // One run still going, which holds its directory; one that is over; and a database a
+    // person made by hand, which no run owns.
+    let going = "12-aaaaaaaa-1111-4222-8333-444455556666";
+    let over = "13-bbbbbbbb-1111-4222-8333-444455556666";
+    for name in [going, over] {
+        std::fs::create_dir_all(runs.join("acme-widgets").join(name)).expect("a run");
+    }
+    let _held = heph::run_lock::hold(&runs.join("acme-widgets").join(going)).expect("held");
+    let live = server
+        .database("aaaaaaaa-1111-4222-8333-444455556666")
+        .expect("the going run's");
+    server
+        .database("bbbbbbbb-1111-4222-8333-444455556666")
+        .expect("the ended run's");
+    // With the cluster's own password, which is all a person has to do it with.
+    let password = std::fs::read_to_string(state.join("admin.password")).expect("a password");
+    let port = std::fs::read_to_string(state.join("port")).expect("a port");
+    let made = Command::new(bin.join("psql"))
+        .args([
+            "-h",
+            "127.0.0.1",
+            "-p",
+            port.trim(),
+            "-U",
+            "heph_admin",
+            "-d",
+            "postgres",
+        ])
+        .args(["-c", "create database hephaestium_test47"])
+        .env("PGPASSWORD", password.trim())
+        .output()
+        .expect("psql");
+    assert!(made.status.success(), "{made:?}");
+
+    let swept = drop_strays(&runs, lookup).expect("swept");
+
+    assert_eq!(
+        swept.dropped,
+        vec!["heph_bbbbbbbb_1111_4222_8333_444455556666"]
+    );
+    assert_eq!(swept.left_alone, vec!["hephaestium_test47"]);
+    assert_eq!(server.runs().expect("the runs"), vec![live.name]);
+    let _ = server.stop();
     let _ = std::fs::remove_dir_all(&home);
 }

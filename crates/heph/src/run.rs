@@ -37,7 +37,7 @@ pub struct Options {
     pub runs_dir: Option<PathBuf>,
     pub executor: Option<PathBuf>,
     /// How long a run that did not complete keeps its checkout, in hours: the
-    /// option, else `HEPH_WORKSPACE_KEEP_HOURS`, else 72.
+    /// option, else `HEPH_WORKSPACE_KEEP_HOURS`, else 1.
     pub keep_hours: Option<u64>,
     /// The commit the project checkout is at, if it is one.
     pub local_head: Option<String>,
@@ -273,7 +273,7 @@ pub fn run(options: &Options) -> Result<Ended, String> {
 }
 
 /// How long a run that did not complete keeps its checkout: the option, else the
-/// environment, else 72 hours. A setting that is not a whole number of hours is an
+/// environment, else one hour. A setting that is not a whole number of hours is an
 /// error, found before anything is made.
 pub(crate) fn keep_window(option: Option<u64>) -> Result<Duration, String> {
     let hours = match (option, environment("HEPH_WORKSPACE_KEEP_HOURS")) {

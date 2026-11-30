@@ -164,6 +164,79 @@ impl Drop for Given {
     }
 }
 
+/// What a sweep for the databases of runs that are over did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Strays {
+    /// The runs whose role and databases were dropped.
+    pub dropped: Vec<String>,
+    /// The databases no run owns, which are not the runtime's to drop.
+    pub left_alone: Vec<String>,
+}
+
+/// Drop what runs that are over left on the cluster beside `runs`, as a run does that was
+/// killed before it could. A run is over when nothing holds its directory, and only a role
+/// the cluster gives runs, with what it owns, is ever dropped. A machine with no cluster
+/// has nothing to sweep.
+///
+/// # Errors
+///
+/// Returns why the cluster could not be asked.
+pub fn drop_strays(runs: &Path, lookup: impl Fn(&str) -> Option<String>) -> Result<Strays, String> {
+    let state = state_beside(runs);
+    if !state.join("data").join("PG_VERSION").is_file() {
+        return Ok(Strays::default());
+    }
+    let Some(bin) = find_bin(lookup) else {
+        return Ok(Strays::default());
+    };
+    // A run holds its directory before it asks for a database, so with the cluster's lock
+    // held none can be given one that is not seen to be going.
+    let _held = lock(&state.join("lock"))?;
+    let server = Server::start_held(&bin, &state)?;
+    let going = held_runs(runs);
+    let mut swept = Strays::default();
+    for name in server.runs()? {
+        if !going.contains(&name) {
+            server.drop_run(&name)?;
+            swept.dropped.push(name);
+        }
+    }
+    swept.left_alone = server
+        .admin(
+            "select d.datname from pg_database d join pg_roles r on r.oid = d.datdba \
+             where r.rolname = 'heph_admin' and not d.datistemplate and d.datname <> 'postgres' order by 1",
+        )?
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    if server.runs()?.is_empty() {
+        server.stop()?;
+    }
+    Ok(swept)
+}
+
+/// The names the databases of the runs now going have. A run's directory is
+/// `<runs>/<repository>/<ticket>-<id>`.
+fn held_runs(runs: &Path) -> Vec<String> {
+    let inside = |directory: &Path| -> Vec<PathBuf> {
+        std::fs::read_dir(directory)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect()
+    };
+    inside(runs)
+        .iter()
+        .flat_map(|repository| inside(repository))
+        .filter(|run| crate::run_lock::is_held(run))
+        .filter_map(|run| {
+            let name = run.file_name()?.to_str()?;
+            name.split_once('-').map(|(_, id)| run_name(id))
+        })
+        .collect()
+}
+
 /// What says a role was refused, in the error that refuses it.
 const UNSAFE: &str = "so the run is not given it";
 

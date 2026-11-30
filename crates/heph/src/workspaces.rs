@@ -18,8 +18,9 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
-/// How long a run that did not complete keeps its checkout, in hours.
-pub const DEFAULT_KEEP_HOURS: u64 = 72;
+/// How long a run that ended keeps its checkout when nothing says: an hour, which is long
+/// enough to look at a failure as it happens. A retry after that starts from the base.
+pub const DEFAULT_KEEP_HOURS: u64 = 1;
 
 /// What a sweep did.
 #[derive(Debug, Default, PartialEq, Eq)]
