@@ -405,23 +405,35 @@ defmodule ControlPlane.Settle do
 
   # A pull request whose checks are all green is reviewed, for the repositories that
   # opted in, and what the verdicts say decides what becomes of it (ADR 0026). A head that
-  # differs from a refused one only by merges of the base is not read again: the refused
-  # head's blocking findings still stand and it is revised for them. If the
+  # differs from a refused one only by merges of the base is not read again until a revision
+  # has answered on it: the refused head's blocking findings still stand and it is revised
+  # for them. If the
   # reviews cannot be asked for, the ticket waits: it is not done on the strength of
   # checks alone when a review was meant to happen.
   defp reviews(workload, %{state: :open} = pull, number, :done) do
     if Reviews.enabled?(workload.repository) and not pull.merged do
-      case StandingFindings.check(workload, number, pull.head_sha) do
-        {:stands, findings} -> reviewed(workload, pull, number, {:revise, findings})
-        {:error, message} -> {:waiting, message}
-        :none -> read_afresh(workload, pull, number)
-      end
+      standing_or_afresh(workload, pull, number)
     else
       {:ok, :done, nil}
     end
   end
 
   defp reviews(_workload, _pull, _number, verdict), do: {:ok, verdict, nil}
+
+  # A revision of this very head that pushed nothing answered the standing findings in the
+  # description, so the lenses read the head, each told what it had found before; without
+  # such an answer the findings stand and no lens is asked.
+  defp standing_or_afresh(workload, pull, number) do
+    if Reviews.revised_without_a_push?(workload, number, pull.head_sha) do
+      read_afresh(workload, pull, number)
+    else
+      case StandingFindings.check(workload, number, pull.head_sha) do
+        {:stands, findings} -> reviewed(workload, pull, number, {:revise, findings})
+        {:error, message} -> {:waiting, message}
+        :none -> read_afresh(workload, pull, number)
+      end
+    end
+  end
 
   defp read_afresh(workload, pull, number) do
     with {:ok, asked} <- Reviews.request(workload, pull.head_sha, number) do

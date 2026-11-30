@@ -525,14 +525,28 @@ defmodule ControlPlane.Reviews do
 
     blocked? and
       Repo.exists?(
-        from(w in Workload,
-          where:
-            w.repository == ^workload.repository and w.state == "completed" and
-              w.inserted_at > ^newest.inserted_at and
-              fragment("?->'revision'->>'pullRequestNumber' = ?", w.workload, ^to_string(number)) and
-              fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^sha)
+        from(w in revisions_ended_on(workload, number, sha),
+          where: w.inserted_at > ^newest.inserted_at
         )
       )
+  end
+
+  @doc """
+  Whether a revision of this pull request that began at `sha` has completed. When `sha` is
+  still the head, it pushed nothing: whatever it had to say is in the pull request's
+  description, which only a lens reading the head again can see.
+  """
+  @spec revised_without_a_push?(%Workload{}, String.t(), String.t()) :: boolean()
+  def revised_without_a_push?(%Workload{} = workload, number, sha),
+    do: Repo.exists?(revisions_ended_on(workload, number, sha))
+
+  defp revisions_ended_on(workload, number, sha) do
+    from(w in Workload,
+      where:
+        w.repository == ^workload.repository and w.state == "completed" and
+          fragment("?->'revision'->>'pullRequestNumber' = ?", w.workload, ^to_string(number)) and
+          fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^sha)
+    )
   end
 
   defp before_resume?(_review, nil), do: false

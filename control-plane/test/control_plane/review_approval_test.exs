@@ -392,6 +392,109 @@ defmodule ControlPlane.ReviewApprovalTest do
       assert labels(gh) == []
     end
 
+    # The base was merged in, the standing finding started a revision on the merged head,
+    # and that revision pushed nothing: it answered in the pull request's description.
+    defp answered_on_the_merged_head(gh, id) do
+      rid = refuse(id)
+
+      StandInGitHub.respond(gh, @pull, put_in(pull(), ["head", "sha"], @merged))
+
+      StandInGitHub.respond(
+        gh,
+        "repos/#{@repo}/commits/#{@merged}/check-runs?per_page=100",
+        runs([run(1, "ci", "completed", "success")])
+      )
+
+      StandInGitHub.respond_text(
+        gh,
+        "repos/#{@repo}/contents/.athenaeum/manifest.toml?ref=#{@merged}",
+        "schema_version = 0\n"
+      )
+
+      compared(gh, [commit(@base_commit, []), commit(@merged, [@sha, @base_commit])])
+      assert {:revising, 2} = result(rid)
+
+      revision =
+        Repo.one!(
+          from(w in Workload,
+            where:
+              w.parent_id == ^rid and is_nil(fragment("?->'review'", w.workload)) and
+                fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^@merged)
+          )
+        )
+
+      Repo.update_all(from(w in Workload, where: w.id == ^revision.id),
+        set: [
+          state: "completed",
+          record: %{"outcome" => "OUTCOME_COMPLETED", "pullRequest" => %{"url" => @pr_url}}
+        ]
+      )
+
+      revision.id
+    end
+
+    defp reviews_of_head(sha) do
+      Repo.all(
+        from(w in Workload,
+          where:
+            fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^sha) and
+              not is_nil(fragment("?->'review'", w.workload))
+        )
+      )
+    end
+
+    defp answer_head(sha, verdict_of) do
+      for w <- reviews_of_head(sha) do
+        lens = w.workload["review"]["lens"]
+
+        Repo.update_all(from(x in Workload, where: x.id == ^w.id),
+          set: [state: "completed", record: %{"review" => verdict_of.(lens)}]
+        )
+      end
+    end
+
+    test "a description-only answer on the merged head is read, and its approval stands",
+         %{gh: gh, id: id} do
+      rid = answered_on_the_merged_head(gh, id)
+
+      assert {:waiting, message} = result(rid)
+      assert message =~ "waiting for reviews"
+      asked = reviews_of_head(@merged)
+      assert length(asked) == length(@packs)
+
+      refused = Enum.find(asked, &(&1.workload["review"]["lens"] == "typescript"))
+
+      assert [%{"name" => "typescript review: A finding"}] =
+               refused.workload["review"]["earlierFindings"]
+
+      answer_head(@merged, &said(&1, "approved", [], @merged))
+
+      assert {:waiting, message} = result(rid)
+      assert message =~ "approved on GitHub"
+      assert [fields] = approvals(gh)
+      assert "commit_id=#{@merged}" in fields
+    end
+
+    test "a lens that still blocks after the answer revises again and is not approved",
+         %{gh: gh, id: id} do
+      rid = answered_on_the_merged_head(gh, id)
+      assert {:waiting, _} = result(rid)
+
+      answer_head(@merged, fn
+        "typescript" -> said("typescript", "needs_revision", [finding(true)], @merged)
+        lens -> said(lens, "approved", [], @merged)
+      end)
+
+      Application.put_env(:control_plane, :settle,
+        reviews: [@repo],
+        athenaeum_ref: @ref,
+        revisions: 3
+      )
+
+      assert {:revising, 3} = result(rid)
+      assert approvals(gh) == []
+    end
+
     test "the lenses are not even asked to read it again", %{gh: gh, id: id} do
       rid = refuse(id)
 
