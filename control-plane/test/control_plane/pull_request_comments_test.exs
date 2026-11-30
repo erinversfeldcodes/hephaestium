@@ -374,6 +374,70 @@ defmodule ControlPlane.PullRequestCommentsTest do
     assert [_] = writes(gh, @ticket_comments)
   end
 
+  # The contract's own case, read from the file.
+  @accounts Path.expand(
+              "../../../cases/runtime/RunRecord/valid/revision-with-finding-accounts.json",
+              __DIR__
+            )
+            |> File.read!()
+            |> Jason.decode!()
+            |> Map.fetch!("findingAccounts")
+
+  defp revision_with_accounts(parent, outcome) do
+    revision =
+      parent.workload
+      |> Map.put("id", Ecto.UUID.generate())
+      |> Map.put("revision", %{
+        "pullRequestNumber" => "52",
+        "pullRequestUrl" => @pr_url,
+        "branch" => "heph/12-x",
+        "attempt" => 1,
+        "failures" => []
+      })
+
+    {:ok, record} = Workloads.create(revision, parent: parent.id)
+    {:ok, _} = Events.append(record.id, event(record.id, 1, started()))
+    {:ok, _} = Events.append(record.id, event(record.id, 2, finished(outcome, "x")))
+    Workloads.keep_record(record.id, %{"outcome" => outcome, "findingAccounts" => @accounts})
+    Tickets.ended(Workloads.get(record.id))
+  end
+
+  test "a revision's comment says, for each finding, what was changed or why it cannot be",
+       %{gh: gh, parent: parent} do
+    revision_with_accounts(parent, "OUTCOME_COMPLETED")
+
+    assert [body] = pr_comments(gh)
+    assert body =~ "spec review: Item 4 is not done"
+    assert body =~ "added the missing step"
+    assert body =~ "cargo test step: 1 passed"
+    assert body =~ "cannot be met: it needs a decision the ticket does not make"
+  end
+
+  test "a revision that pushed what it could and then asked has its account on the pull request",
+       %{gh: gh, parent: parent} do
+    revision_with_accounts(parent, "OUTCOME_BLOCKED")
+
+    assert [body] = pr_comments(gh)
+    assert body =~ "needs a person"
+    assert body =~ "added the missing step"
+  end
+
+  test "with a dashboard address the accounts are not on the pull request", %{
+    gh: gh,
+    parent: parent
+  } do
+    previous = Application.get_env(:control_plane, :dashboard)
+    on_exit(fn -> Application.put_env(:control_plane, :dashboard, previous || []) end)
+    Application.put_env(:control_plane, :dashboard, url: "https://heph.example")
+
+    revision_with_accounts(parent, "OUTCOME_COMPLETED")
+
+    assert [body] = pr_comments(gh)
+    refute body =~ "added the missing step"
+    refute body =~ "Item 4"
+    assert body =~ "https://heph.example"
+  end
+
   test "a revision that stopped to ask, or was cancelled, writes no account on the pull request",
        %{gh: gh, parent: parent} do
     for outcome <- ["OUTCOME_BLOCKED", "OUTCOME_CANCELLED"] do

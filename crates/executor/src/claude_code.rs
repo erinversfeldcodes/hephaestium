@@ -266,6 +266,13 @@ fn revision_section(revision: &contracts::v1alpha1::Revision, workspace: &Path) 
             "since the pull request was opened, and they are already merged into the working tree",
         ));
     }
+    let expected = crate::findings::of(&revision.failures);
+    if !expected.is_empty() {
+        text.push_str(&crate::findings::instruction(
+            &crate::deliver::at(workspace, crate::findings::FILE),
+            &expected,
+        ));
+    }
     let _ = write!(
         text,
         "When you finish, the pull request's title is rewritten from `{message}`'s subject, and its description from `{description}` and `{resolution}`, and what they said before is replaced. Write the description again as the whole account of the change as it now stands, not only what this revision changed, in the same sections: `## What the ticket asked for`, `## What this changes` (each claim with how it was shown) and `## Risks and shortcomings` (what could not be confirmed, and any known risk). {proof} What is still owed comes from `{resolution}`, as `## What remains`. The reviews read the description as the change's own account, and a description that says less than the last one loses what the earlier revisions found.\n\n",

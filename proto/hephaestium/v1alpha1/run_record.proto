@@ -86,6 +86,21 @@ message RunRecord {
   // For a run that ended with its branch pushed and no pull request open: what the control
   // plane needs to open it.
   PushedBranch pushed_branch = 25;
+
+  // For a revision started by blocking review findings: what it says of each.
+  repeated FindingAccount finding_accounts = 26;
+}
+
+// What a revision says of one blocking finding: what it changed and what shows it, or why it
+// cannot be met.
+message FindingAccount {
+  // The finding's name, as the revision was given it.
+  string finding = 1;
+  // What was changed, and what shows the finding is met. Both empty where it cannot be.
+  string changed = 2;
+  string evidence = 3;
+  // Why it cannot be met. Empty where it was.
+  string cannot = 4;
 }
 
 // What the events of a run say of where its time went, so a run that failed or timed out can be

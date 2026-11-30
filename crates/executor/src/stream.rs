@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::adapter::Limit;
 use crate::redact::Redactor;
 use crate::timing::Timing;
+use contracts::v1alpha1::FindingAccount;
 use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::finished::Outcome;
 use contracts::v1alpha1::{
@@ -100,6 +101,7 @@ pub struct Stream<'a, W: Write> {
     continued_attempt: String,
     timing: Timing,
     pushed_branch: Option<PushedBranch>,
+    finding_accounts: Vec<FindingAccount>,
     /// The usage limit that refused a request of this run, if one did.
     limit: Option<Limit>,
 }
@@ -124,6 +126,7 @@ impl<'a, W: Write> Stream<'a, W> {
             timing: Timing::default(),
             limit: None,
             pushed_branch: None,
+            finding_accounts: Vec::new(),
         }
     }
 
@@ -139,6 +142,17 @@ impl<'a, W: Write> Stream<'a, W> {
     }
 
     /// Count the time since `began` as spent in `phase`.
+    /// What the revision says of each blocking finding it was started by.
+    pub fn keep_accounts(&mut self, accounts: Vec<FindingAccount>) {
+        self.finding_accounts = accounts;
+    }
+
+    /// What a person is to be asked about findings that cannot be met, if any.
+    #[must_use]
+    pub fn unmet_question(&self) -> Option<String> {
+        crate::findings::question(&self.finding_accounts)
+    }
+
     /// The branch is pushed and its pull request could not be opened: the record keeps what
     /// is needed to open it.
     pub fn keep_pushed(&mut self, pushed: PushedBranch) {
@@ -349,6 +363,7 @@ impl<'a, W: Write> Stream<'a, W> {
             continued_attempt: self.continued_attempt,
             time_spent: self.timing.finish(millis_of(&finished_at), &self.redactor),
             pushed_branch: self.pushed_branch,
+            finding_accounts: self.finding_accounts,
         })
     }
 }

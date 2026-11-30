@@ -204,3 +204,17 @@ fn a_run_that_pushed_without_a_pull_request_keeps_its_branch_through_a_round_tri
         serde_json::from_str(&serde_json::to_string(&event).expect("written")).expect("read");
     assert_eq!(again, event);
 }
+
+#[test]
+fn a_revisions_account_of_each_finding_survives_a_round_trip() {
+    let case = cases_root().join("RunRecord/valid/revision-with-finding-accounts.json");
+    let record: RunRecord =
+        serde_json::from_str(&fs::read_to_string(case).expect("a case")).expect("a record");
+    assert_eq!(record.finding_accounts.len(), 2);
+    assert_eq!(record.finding_accounts[0].changed, "added the missing step");
+    assert_ne!(record.finding_accounts[1].cannot, "");
+
+    let again: RunRecord =
+        serde_json::from_str(&serde_json::to_string(&record).expect("written")).expect("read");
+    assert_eq!(again, record);
+}

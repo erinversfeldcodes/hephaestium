@@ -20,7 +20,7 @@ defmodule ControlPlane.PullRequestComments do
 
   require Logger
 
-  alias ControlPlane.{Account, CodeHost, Finding, Workload, Workloads}
+  alias ControlPlane.{Dashboard, Account, CodeHost, Finding, Workload, Workloads}
 
   @verdicts ["approved", "needs_revision", "failed"]
 
@@ -33,15 +33,26 @@ defmodule ControlPlane.PullRequestComments do
   def review(_workload), do: :ok
 
   @doc """
-  Write a revision's account on its pull request, once. A revision that stopped to ask a
-  question, or was cancelled, has no account to give, and a workload that is not a
-  revision has nothing here.
+  Write a revision's account on its pull request, once. A revision that was cancelled, or that
+  stopped to ask before doing anything, has no account to give; one that says what it did about
+  each finding and then asks about the rest has. A workload that is not a revision has nothing
+  here.
   """
   @spec revision(%Workload{}) :: :ok | {:error, String.t()}
   def revision(%Workload{state: state, workload: %{"revision" => revision}} = workload)
       when state in ["completed", "failed", "timed_out"] do
     post(workload, revision["pullRequestNumber"], fn -> revision_body(workload, revision) end)
   end
+
+  def revision(
+        %Workload{
+          state: "blocked",
+          workload: %{"revision" => revision},
+          record: %{"findingAccounts" => [_ | _]}
+        } = workload
+      ),
+      do:
+        post(workload, revision["pullRequestNumber"], fn -> revision_body(workload, revision) end)
 
   def revision(_workload), do: :ok
 
@@ -198,10 +209,43 @@ defmodule ControlPlane.PullRequestComments do
 
     [
       "**Hephaestium, revision #{attempt}:** #{ended_as(workload)}",
+      findings_section(workload),
       Account.public_section(workload)
     ]
+    |> Enum.reject(&is_nil/1)
     |> Enum.join("\n\n")
   end
+
+  # What the revision says of each finding it was started by. It is the agent's text, so where
+  # there is a dashboard it is read there and not here, and otherwise it is cleaned and fenced.
+  defp findings_section(%Workload{record: %{"findingAccounts" => [_ | _] = accounts}} = workload) do
+    case Dashboard.run_link(workload) do
+      nil ->
+        text =
+          Enum.map_join(accounts, "\n", fn account ->
+            what =
+              case account["cannot"] do
+                why when is_binary(why) and why != "" ->
+                  "cannot be met: #{why}"
+
+                _ ->
+                  "changed: #{account["changed"]}; shown by: #{account["evidence"]}"
+              end
+
+            "- #{account["finding"]}: #{what}"
+          end)
+
+        "What it says of each finding:\n\n" <> Account.block(text)
+
+      _link ->
+        nil
+    end
+  end
+
+  defp findings_section(_workload), do: nil
+
+  defp ended_as(%Workload{state: "blocked"}),
+    do: "it pushed what it could; the rest needs a person, who is asked on the ticket."
 
   defp ended_as(%Workload{state: "completed"}), do: "it pushed to this branch."
   defp ended_as(%Workload{state: "failed"}), do: "it ended without a change to push."

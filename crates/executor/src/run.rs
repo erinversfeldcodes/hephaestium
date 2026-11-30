@@ -32,7 +32,7 @@ use crate::redact::Redactor;
 use crate::review;
 use crate::secrets::{self, Secrets};
 use crate::stream::{Phase, Spent, Stream};
-use crate::{toolenv, transcript, workload};
+use crate::{findings, toolenv, transcript, workload};
 
 /// How long cloning and checking out may take.
 const CLONE_TIMEOUT: Duration = Duration::from_secs(600);
@@ -624,6 +624,31 @@ fn ask_for_message<W: Write>(
     if !deliver::tree_changed(workspace).unwrap_or(false) || heph::process::cancelled() {
         return Ok(());
     }
+    ask_again(
+        asking,
+        workload,
+        workspace,
+        stream,
+        &asking.asked,
+        "commit message",
+        format!(
+            "{problem}. Change no file. Write a conventional commit subject to {}.",
+            deliver::MESSAGE_FILE
+        ),
+    )
+}
+
+/// Ask the agent, once for each thing, for something it was to leave and did not, within what
+/// the run has left of its time and budget. What it leaves is judged by the caller.
+fn ask_again<W: Write>(
+    asking: &Asking<'_>,
+    workload: &Workload,
+    workspace: &Path,
+    stream: &mut Stream<'_, W>,
+    already: &Cell<bool>,
+    name: &str,
+    excerpt: String,
+) -> Result<(), Refused> {
     let mut asked = workload.clone();
     let limits = asked.limits.get_or_insert_with(Default::default);
     let allowed = limits.timeout.as_ref().map_or(Duration::ZERO, |timeout| {
@@ -640,7 +665,7 @@ fn ask_for_message<W: Write>(
     if left.is_zero() || budget_spent {
         return Ok(());
     }
-    asking.asked.set(true);
+    already.set(true);
     if let Some(timeout) = limits.timeout.as_mut() {
         timeout.seconds = i64::try_from(left.as_secs()).unwrap_or(i64::MAX);
         timeout.nanos = i32::try_from(left.subsec_nanos()).unwrap_or(0);
@@ -651,12 +676,9 @@ fn ask_for_message<W: Write>(
     });
     revision.base_moved = None;
     revision.failures = vec![contracts::v1alpha1::FailedCheck {
-        name: "commit message".to_owned(),
+        name: name.to_owned(),
         result: "failure".to_owned(),
-        excerpt: format!(
-            "{problem}. Change no file. Write a conventional commit subject to {}.",
-            deliver::MESSAGE_FILE
-        ),
+        excerpt,
     }];
     asked.review = None;
     asked.completeness = None;
@@ -697,6 +719,64 @@ fn ask_for_message<W: Write>(
     Ok(())
 }
 
+/// Take the account a revision gives of each blocking finding it was started by, asking once
+/// for one that is missing. The inner error is how the run ends instead of delivering: a
+/// finding still has no account, or none could be met and there is nothing to push.
+fn account_for_findings<W: Write>(
+    asking: &Asking<'_>,
+    workload: &Workload,
+    workspace: &Path,
+    stream: &mut Stream<'_, W>,
+) -> Result<Result<(), (Outcome, String)>, Refused> {
+    let expected = findings::expected(workload);
+    if expected.is_empty() {
+        return Ok(Ok(()));
+    }
+    let mut read = findings::read(workspace, &expected);
+    if let Err(missing) = &read {
+        let file = deliver::at(workspace, findings::FILE);
+        let excerpt = format!(
+            "{} of the findings have no account. Change no file for this. {}",
+            missing.len(),
+            findings::instruction(&file, &expected)
+        );
+        let already = Cell::new(false);
+        ask_again(
+            asking,
+            workload,
+            workspace,
+            stream,
+            &already,
+            "finding accounts",
+            excerpt,
+        )?;
+        read = findings::read(workspace, &expected);
+    }
+    match read {
+        Err(missing) => Ok(Err((
+            Outcome::Failed,
+            format!(
+                "nothing was pushed: there is no account of {}",
+                missing.join("; ")
+            ),
+        ))),
+        Ok(accounts) => {
+            let question = findings::question(&accounts);
+            stream.keep_accounts(accounts);
+            // With nothing changed and nothing said anew there is nothing to push, and only
+            // the question is left.
+            if let Some(question) = question
+                && !deliver::tree_changed(workspace).unwrap_or(true)
+                && !workspace.join(deliver::DESCRIPTION_FILE).exists()
+            {
+                stream.ask(&question);
+                return Ok(Err((Outcome::Blocked, blocked_reason(workload))));
+            }
+            Ok(Ok(()))
+        }
+    }
+}
+
 /// Open the pull request when the run was asked to and holds the token to, and say how
 /// the workload ended. The outer error is a failure to write an event.
 fn deliver_if_asked<W: Write>(
@@ -711,6 +791,9 @@ fn deliver_if_asked<W: Write>(
         return Ok((Outcome::Completed, String::new()));
     };
     ask_for_message(asking, workload, workspace, stream)?;
+    if let Err(ended) = account_for_findings(asking, workload, workspace, stream)? {
+        return Ok(ended);
+    }
     let committed = match deliver::commit_locally(workload, workspace) {
         Ok(committed) => committed,
         Err(reason) => return Ok((Outcome::Failed, reason)),
@@ -764,6 +847,14 @@ fn finish_delivery<W: Write>(
     match delivered {
         deliver::Delivered::Open(pull_request) => {
             stream.emit(Kind::PullRequestOpened(pull_request))?;
+            // What could be fixed is on the pull request; what could not is a person's.
+            if let Some(question) = stream.unmet_question() {
+                stream.ask(&question);
+                return Ok((
+                    Outcome::Blocked,
+                    "what could be fixed is pushed; some findings need a person".to_owned(),
+                ));
+            }
             Ok((Outcome::Completed, String::new()))
         }
         deliver::Delivered::PushedOnly {
@@ -1191,6 +1282,9 @@ fn read_before_push<W: Write>(
     };
 
     ask_for_message(asking, workload, workspace, stream)?;
+    if let Err(ended) = account_for_findings(asking, workload, workspace, stream)? {
+        return Ok(ended);
+    }
     let committed = match deliver::commit_locally(workload, workspace) {
         Ok(committed) => committed,
         Err(reason) => return Ok((Outcome::Failed, reason)),
@@ -2053,6 +2147,8 @@ fn clone(
     text.push_str(completeness::VERDICT_FILE);
     text.push('\n');
     text.push_str(gap::STEP_FILE);
+    text.push('\n');
+    text.push_str(findings::FILE);
     text.push('\n');
     fs::write(&exclude, text)
         .map_err(|e| format!("could not keep the commit message out of the changes: {e}"))

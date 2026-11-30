@@ -239,6 +239,10 @@ and `--deliver` pushes to the pull request's own branch with a plain push, never
 and opens nothing. The branch must be one the runtime made (`heph/...`), and a revision
 that names no failing check, no pull request or an attempt of zero is refused.
 
+A revision started by blocking review findings leaves, for each, what it changed and what shows
+it, or why it cannot be met; nothing is pushed while one has no account. What could be fixed is
+pushed and the accounts are on the pull request; what could not is asked on the ticket.
+
 An agent that cannot go on, or that finds nothing to change, ends the run `blocked` and not
 `failed`, with what a person needs in the `finished` event's and the run record's `question`; the
 workspace is kept and nothing is pushed. The agent is told that no person will answer in the middle
