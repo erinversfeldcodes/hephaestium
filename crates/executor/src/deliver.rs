@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use contracts::v1alpha1::{PullRequestOpened, Workload};
+use contracts::v1alpha1::{PullRequestOpened, PushedBranch, Workload};
 use heph::process::{Go, Streamed, Tail, Tick, stream_with_tail};
 
 use crate::redact::Redactor;
@@ -865,7 +865,7 @@ pub fn push_and_open(
     deferred: &[Deferred],
     committed: &Committed,
     tick: &mut Tick<'_>,
-) -> Result<PullRequestOpened, String> {
+) -> Result<Delivered, String> {
     let branch = committed.branch.clone();
 
     if committed.made.get() {
@@ -884,12 +884,12 @@ pub fn push_and_open(
     if committed.kind != Kind::Work {
         // The pull request is as it was, with the merge on it.
         let revision = workload.revision.as_ref().expect("a revision made it");
-        return Ok(PullRequestOpened {
+        return Ok(Delivered::Open(PullRequestOpened {
             url: revision.pull_request_url.clone(),
             number: revision.pull_request_number,
             head_branch: branch,
             nothing_pushed: false,
-        });
+        }));
     }
     let message = read_message(workspace)?;
 
@@ -910,15 +910,41 @@ pub fn push_and_open(
     // the head the pull request still has.
     if let Some(revision) = workload.revision.as_ref() {
         update_pull_request(workload, workspace, gh, token, revision, &description, tick)?;
-        return Ok(PullRequestOpened {
+        return Ok(Delivered::Open(PullRequestOpened {
             url: revision.pull_request_url.clone(),
             number: revision.pull_request_number,
             head_branch: branch,
             nothing_pushed: !committed.made.get(),
-        });
+        }));
     }
 
-    open_pull_request(workload, workspace, gh, token, &branch, &description, tick)
+    match open_pull_request(workload, workspace, gh, token, &branch, &description, tick) {
+        Ok(opened) => Ok(Delivered::Open(opened)),
+        // The host kept failing in a way that passes: the work is on the host, and only the
+        // pull request is missing, which can be opened later. A refusal says the same again
+        // however often it is asked, so it still fails the run.
+        Err(why) if is_passing(&why) => {
+            let body = std::fs::read_to_string(write_body(workload, workspace, &description)?)
+                .map_err(|e| format!("{why}; and the description could not be read back: {e}"))?;
+            Ok(Delivered::PushedOnly {
+                pushed: PushedBranch {
+                    branch,
+                    title: message.lines().next().unwrap_or_default().to_owned(),
+                    body,
+                },
+                why,
+            })
+        }
+        Err(why) => Err(why),
+    }
+}
+
+/// What delivering a run's work came to.
+pub enum Delivered {
+    /// The pull request is open.
+    Open(PullRequestOpened),
+    /// The branch is pushed and its pull request could not be opened.
+    PushedOnly { pushed: PushedBranch, why: String },
 }
 
 /// Whether a refused push said that the branch has commits this one lacks.

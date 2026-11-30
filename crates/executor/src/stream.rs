@@ -11,8 +11,8 @@ use crate::timing::Timing;
 use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::finished::Outcome;
 use contracts::v1alpha1::{
-    CostTotal, Event, Finished, GateFinished, GateRun, PullRequestOpened, RunRecord, SkillLoaded,
-    TokenBreakdown, Workload,
+    CostTotal, Event, Finished, GateFinished, GateRun, PullRequestOpened, PushedBranch, RunRecord,
+    SkillLoaded, TokenBreakdown, Workload,
 };
 use pbjson_types::Timestamp;
 
@@ -99,6 +99,7 @@ pub struct Stream<'a, W: Write> {
     // The earlier workload whose change this run started from.
     continued_attempt: String,
     timing: Timing,
+    pushed_branch: Option<PushedBranch>,
     /// The usage limit that refused a request of this run, if one did.
     limit: Option<Limit>,
 }
@@ -122,6 +123,7 @@ impl<'a, W: Write> Stream<'a, W> {
             continued_attempt: String::new(),
             timing: Timing::default(),
             limit: None,
+            pushed_branch: None,
         }
     }
 
@@ -137,6 +139,12 @@ impl<'a, W: Write> Stream<'a, W> {
     }
 
     /// Count the time since `began` as spent in `phase`.
+    /// The branch is pushed and its pull request could not be opened: the record keeps what
+    /// is needed to open it.
+    pub fn keep_pushed(&mut self, pushed: PushedBranch) {
+        self.pushed_branch = Some(pushed);
+    }
+
     /// A usage limit refused a request. A reset once given is kept over a later refusal that
     /// names none.
     pub fn limited(&mut self, limit: Limit) {
@@ -340,7 +348,7 @@ impl<'a, W: Write> Stream<'a, W> {
             review_ms: millis(self.spent_time[Phase::Review as usize]),
             continued_attempt: self.continued_attempt,
             time_spent: self.timing.finish(millis_of(&finished_at), &self.redactor),
-            pushed_branch: None,
+            pushed_branch: self.pushed_branch,
         })
     }
 }

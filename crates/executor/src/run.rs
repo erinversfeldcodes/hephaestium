@@ -751,11 +751,29 @@ fn deliver_if_asked<W: Write>(
         )
     })?;
     match delivered {
-        Ok(pull_request) => {
+        Ok(delivered) => finish_delivery(delivered, stream),
+        Err(reason) => Ok((Outcome::Failed, reason)),
+    }
+}
+
+/// How a run ends whose work reached the code host.
+fn finish_delivery<W: Write>(
+    delivered: deliver::Delivered,
+    stream: &mut Stream<'_, W>,
+) -> Result<(Outcome, String), Refused> {
+    match delivered {
+        deliver::Delivered::Open(pull_request) => {
             stream.emit(Kind::PullRequestOpened(pull_request))?;
             Ok((Outcome::Completed, String::new()))
         }
-        Err(reason) => Ok((Outcome::Failed, reason)),
+        deliver::Delivered::PushedOnly { pushed, why } => {
+            let reason = format!(
+                "the branch {} is pushed and its pull request is not open: {why}",
+                pushed.branch
+            );
+            stream.keep_pushed(pushed);
+            Ok((Outcome::PushedWithoutPullRequest, reason))
+        }
     }
 }
 
@@ -1390,10 +1408,7 @@ fn read_before_push<W: Write>(
         )
     })?;
     match pushed {
-        Ok(pull_request) => {
-            stream.emit(Kind::PullRequestOpened(pull_request))?;
-            Ok((Outcome::Completed, String::new()))
-        }
+        Ok(delivered) => finish_delivery(delivered, stream),
         Err(reason) => Ok((Outcome::Failed, reason)),
     }
 }
