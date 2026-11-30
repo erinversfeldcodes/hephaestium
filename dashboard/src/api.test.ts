@@ -379,6 +379,14 @@ describe("reading what a ticket needs from the ticket list", () => {
   const respond = (body: unknown) => async () => new Response(JSON.stringify(body), { status: 200 });
   const row = { repository: "o/r", number: 3, title: "T", workloads: 3, settled_at: null, latest: null, waiting: null, pull_request: null };
 
+  it("reads that a ticket needs a person because its run was cancelled", async () => {
+    const tickets = await createClient(
+      respond({ tickets: [{ ...row, needs: { kind: "cancelled" }, runs: [], spend_usd: 0 }] }),
+    ).tickets();
+
+    expect(tickets[0]?.needs).toEqual({ kind: "cancelled" });
+  });
+
   it("reads a question, a failure, and nothing for a ticket that needs none", async () => {
     const tickets = await createClient(
       respond({

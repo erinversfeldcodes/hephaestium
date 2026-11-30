@@ -278,14 +278,68 @@ defmodule ControlPlane.SettleTest do
     end
   end
 
-  test "a pull request closed without merging is abandoned", %{gh: gh, id: id} do
+  test "a pull request closed without merging is abandoned, and nothing is said", %{
+    gh: gh,
+    id: id
+  } do
     StandInGitHub.respond(gh, @pull, pull(%{"state" => "closed"}))
 
     assert result(id) == :abandoned
     assert labels(gh) == []
     assert removed(gh) == ["heph%3Arunning"]
-    assert hd(comments(gh)) =~ "closed"
+    assert comments(gh) == []
     assert Workloads.get(id).settled_at
+  end
+
+  test "a closed ticket gets no comment, and its labels are still set", %{gh: gh, id: id} do
+    StandInGitHub.respond(gh, @issue, %{
+      "number" => 12,
+      "state" => "closed",
+      "labels" => [%{"name" => "heph:running"}]
+    })
+
+    assert result(id) == :done
+    assert comments(gh) == []
+    assert labels(gh) == ["labels[]=heph:done"]
+    assert removed(gh) == ["heph%3Arunning"]
+    assert Workloads.get(id).settled_at
+  end
+
+  test "a closed ticket whose checks fail is neither revised nor commented on", %{gh: gh, id: id} do
+    previous = Application.get_env(:control_plane, :settle)
+    on_exit(fn -> Application.put_env(:control_plane, :settle, previous) end)
+    Application.put_env(:control_plane, :settle, revisions: 2)
+
+    StandInGitHub.respond(gh, @issue, %{"number" => 12, "state" => "closed"})
+    StandInGitHub.respond(gh, @runs, runs([run(1, "ci", "completed", "failure")]))
+
+    # A branch the runtime would otherwise revise: only the closed ticket stops it.
+    StandInGitHub.respond(
+      gh,
+      @pull,
+      pull(%{
+        "head" => %{"sha" => @sha, "ref" => "heph/12-x", "repo" => %{"full_name" => @repo}}
+      })
+    )
+
+    StandInGitHub.respond_text(gh, "repos/#{@repo}/actions/jobs/1/logs", "FAILED: a test\n")
+
+    assert {:failed, ["ci"], why} = result(id)
+    assert why =~ "the ticket is closed"
+    assert comments(gh) == []
+    assert Workloads.get(id).settled_at
+
+    assert Workloads.for_ticket(@repo, 12) |> Enum.map(& &1.id) == [id],
+           "no revision was started"
+  end
+
+  test "a revision is handed on once, however many passes decide it at once", %{id: id} do
+    workload = Workloads.get(id)
+    revision = fn -> Map.put(workload.workload, "id", Ecto.UUID.generate()) end
+
+    assert {:ok, _child} = Workloads.hand_on(workload, revision.())
+    assert Workloads.hand_on(workload, revision.()) == {:error, :already_handed_on}
+    assert length(Workloads.for_ticket(@repo, 12)) == 2
   end
 
   test "a merged pull request is done", %{gh: gh, id: id} do

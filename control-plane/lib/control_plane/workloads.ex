@@ -552,26 +552,32 @@ defmodule ControlPlane.Workloads do
   end
 
   @doc """
-  The tickets of these repositories whose newest workload failed or timed out and has not been
-  settled: the ones a board lists as needing a person.
+  The tickets of these repositories whose newest workload has ended and has not been settled,
+  however it ended, save one that completed with a pull request, which settling that pull
+  request is for. A board shows them until they are settled.
   """
-  @spec unsettled_failures([String.t()]) :: [{String.t(), integer()}]
-  def unsettled_failures(repositories) do
+  @spec unsettled_ended([String.t()]) :: [{String.t(), integer()}]
+  def unsettled_ended(repositories) do
     latest =
       from w in Workload,
-        where: w.repository in ^repositories,
+        # A review reads the change and does none of the ticket's work, so it is never the
+        # ticket's newest run.
+        where: w.repository in ^repositories and is_nil(fragment("?->'review'", w.workload)),
         distinct: [w.repository, w.ticket_number],
         order_by: [w.repository, w.ticket_number, desc: w.inserted_at, desc: w.id],
         select: %{
           repository: w.repository,
           number: w.ticket_number,
           state: w.state,
-          settled_at: w.settled_at
+          settled_at: w.settled_at,
+          has_pull_request: fragment("coalesce(?->'pullRequest'->>'url', '') <> ''", w.record)
         }
 
     Repo.all(
       from l in subquery(latest),
-        where: l.state in ["failed", "timed_out"] and is_nil(l.settled_at),
+        where:
+          l.state in ^terminal_states() and is_nil(l.settled_at) and
+            not (l.state == "completed" and l.has_pull_request),
         select: {l.repository, l.number}
     )
   end
@@ -705,7 +711,9 @@ defmodule ControlPlane.Workloads do
   @spec hand_on(%Workload{}, map(), DateTime.t() | nil) :: {:ok, %Workload{}} | {:error, term()}
   def hand_on(%Workload{} = workload, revision, told \\ nil) do
     Repo.transaction(fn ->
-      with {:ok, child} <-
+      # Taken first, so that of two passes deciding at once only one goes on.
+      with :ok <- take_for_hand_on(workload.id),
+           {:ok, child} <-
              create(revision,
                parent: workload.id,
                budget_base: workload.budget_base,
@@ -713,11 +721,19 @@ defmodule ControlPlane.Workloads do
                edit_told_at: told || edit_told_at(workload)
              ),
            {:ok, _job} <- ControlPlane.Runner.enqueue(child.id) do
-        settle(workload.id)
         child
       else
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
+  end
+
+  defp take_for_hand_on(id) do
+    case Repo.update_all(from(w in Workload, where: w.id == ^id and is_nil(w.settled_at)),
+           set: [settled_at: DateTime.utc_now(), updated_at: DateTime.utc_now()]
+         ) do
+      {1, _} -> :ok
+      {0, _} -> {:error, :already_handed_on}
+    end
   end
 end

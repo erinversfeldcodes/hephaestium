@@ -13,6 +13,19 @@ const pull = (state: "open" | "merged" | "closed") => ({ number: 7, url: "https:
 const failed = ticket({ needs: { kind: "failure", step: "format-rust", runs: 3 } }, "failed");
 const asking = ticket({ needs: { kind: "question", text: "Which database should the guards be stored in?" } }, "blocked");
 
+describe("a ticket whose run was cancelled", () => {
+  const cancelled = ticket({ needs: { kind: "cancelled" } }, "cancelled");
+
+  it("is in Needs you and not in flight", () => {
+    expect(groupOf(cancelled, now)).toBe("needs");
+  });
+
+  it("says that nothing is queued and what a person can do", () => {
+    expect(needsText({ kind: "cancelled" }, 2)).toBe("Cancelled: nothing is queued. Run it again, or close it.");
+    expect(lastEvent(cancelled, now)).toMatch(/^cancelled /);
+  });
+});
+
 describe("which group a ticket is in", () => {
   it("puts a ticket with a question, or a failure nothing has restarted, in Needs you", () => {
     expect(groupOf(asking, now)).toBe("needs");

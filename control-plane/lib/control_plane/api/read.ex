@@ -39,7 +39,8 @@ defmodule ControlPlane.Api.Read do
 
   Each carries `runs` (its workloads, oldest first, with kind, state, lens and time: what the
   board draws a track from), `spend_usd`, and `needs`: `%{kind: "question", text: ...}` for a
-  question waiting, `%{kind: "failure", step: ..., runs: n}` for a ticket whose latest run
+  question waiting, `%{kind: "cancelled"}` for one whose newest run was cancelled with nothing
+  else queued or going, `%{kind: "failure", step: ..., runs: n}` for a ticket whose latest run
   failed and nothing has restarted (the gate it stopped at, or the run's kind, and how many runs
   in a row stopped there), or nil when it needs no person.
   """
@@ -139,8 +140,17 @@ defmodule ControlPlane.Api.Read do
 
         %{kind: "failure", step: latest.failed_gate || latest.kind, runs: 1 + length(same)}
 
-      _ ->
-        nil
+      {_, newest_first} ->
+        if cancelled_and_stopped?(newest_first), do: %{kind: "cancelled"}, else: nil
+    end
+  end
+
+  # A cancelled run restarts nothing by itself, so when the newest of the ticket's own runs
+  # was cancelled and none is queued or going, only a person moves it on.
+  defp cancelled_and_stopped?(runs) do
+    case Enum.reject(runs, &(&1.kind == "review")) do
+      [%{state: "cancelled"} | _] -> Enum.all?(runs, &(&1.state in Workloads.terminal_states()))
+      _ -> false
     end
   end
 

@@ -72,7 +72,8 @@ export interface TrackRun {
 /** What a ticket needs from a person: its question, or the step its runs failed at. */
 export type Needs =
   | { readonly kind: "question"; readonly text: string }
-  | { readonly kind: "failure"; readonly step: string; readonly runs: number };
+  | { readonly kind: "failure"; readonly step: string; readonly runs: number }
+  | { readonly kind: "cancelled" };
 
 /** A ticket waiting for work to start. `since` is null where the control plane does not hold the time. */
 export interface Waiting {
@@ -483,6 +484,7 @@ function parseNeeds(raw: unknown): Needs | null {
   if (raw === null || raw === undefined) return null;
   const needs = fields(raw);
   if (needs["kind"] === "question") return { kind: "question", text: text(needs["text"]) };
+  if (needs["kind"] === "cancelled") return { kind: "cancelled" };
   if (needs["kind"] === "failure") return { kind: "failure", step: text(needs["step"]), runs: count(needs["runs"]) };
   throw new Error("a need of a kind this dashboard does not know");
 }

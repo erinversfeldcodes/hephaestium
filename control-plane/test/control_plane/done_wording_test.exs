@@ -82,6 +82,29 @@ defmodule ControlPlane.DoneWordingTest do
     assert body =~ @pr
   end
 
+  test "reviews that were asked are never denied, though the notes hold no verdict", %{
+    gh: gh,
+    workload: workload
+  } do
+    # The pull request was reviewed and then merged by a person: the pass that sees it
+    # merged reads no verdicts, and what it has to say is only what was left to CI.
+    asked =
+      workload()
+      |> Map.put("id", Ecto.UUID.generate())
+      |> Map.put("review", %{"pullRequestNumber" => "52", "lens" => "spec"})
+
+    {:ok, _} = Workloads.create(asked)
+
+    notes = "Left to CI (not run in the workspace):\n- `test-elixir`, left to the check `ci`"
+
+    assert :ok = Tickets.settled(workload, :done, notes)
+
+    body = comment(gh)
+    refute body =~ "No review was asked for"
+    refute body =~ "reviews approved"
+    assert body =~ "Reviews were asked for"
+  end
+
   test "the label is still heph:done, and the running label still goes", %{
     gh: gh,
     workload: workload

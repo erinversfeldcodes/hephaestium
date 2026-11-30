@@ -65,6 +65,7 @@ export function lastEvent(ticket: TicketSummary, now: Date): string {
   const needs = ticket.needs;
   if (needs?.kind === "failure") return `failed ${when} after ${needs.runs} ${needs.runs === 1 ? "run" : "runs"}`;
   if (needs?.kind === "question") return `asked ${when}`;
+  if (needs?.kind === "cancelled") return `cancelled ${when}`;
   if (ticket.settledAt !== null) return `closed ${when}`;
   if (ticket.pullRequest?.state === "merged") return `merged, last run ${when}`;
   if (ticket.pullRequest?.state === "closed") return `pull request closed, last run ${when}`;
@@ -75,6 +76,7 @@ export function lastEvent(ticket: TicketSummary, now: Date): string {
 /** What a ticket asks of a person, in a sentence. A failure says whether it was all of the ticket's runs. */
 export function needsText(needs: Needs, runs: number): string {
   if (needs.kind === "question") return `Asks: “${needs.text}”`;
+  if (needs.kind === "cancelled") return "Cancelled: nothing is queued. Run it again, or close it.";
   const times = needs.runs >= runs ? `all ${needs.runs} runs` : `the last ${needs.runs} ${needs.runs === 1 ? "run" : "runs"}`;
   return `Failed: ${needs.step} on ${times}. Fix it, or run it again.`;
 }

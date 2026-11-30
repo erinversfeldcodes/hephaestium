@@ -607,6 +607,20 @@ defmodule ControlPlane.ApiTest do
       assert ticket["workloads"] == 3
     end
 
+    test "an open ticket whose newest run was cancelled, with nothing queued, needs a person" do
+      seed_kind(63_001, %{}, "failed")
+      seed_kind(63_001, %{}, "cancelled")
+
+      assert tickets_by_number()[63_001]["needs"] == %{"kind" => "cancelled"}
+    end
+
+    test "a cancelled run with another queued or running asks nothing of a person" do
+      seed_kind(63_002, %{}, "queued")
+      seed_kind(63_002, %{}, "cancelled")
+
+      assert tickets_by_number()[63_002]["needs"] == nil
+    end
+
     test "a failure that a later run has replaced is not what the ticket needs" do
       seed_kind(62, %{}, "failed")
       seed_kind(62, %{}, "running")
@@ -635,6 +649,16 @@ defmodule ControlPlane.ApiTest do
 
       assert tickets_by_number()[71]["needs"] == nil
       assert Workloads.get(id).settled_at != nil
+    end
+
+    test "a closed ticket whose newest run was cancelled is settled, and leaves the board" do
+      id = seed_kind(63_003, %{}, "cancelled")
+      StandInSystems.answer(:tracker, :ticket, {:ok, %Ticket{key: 63_003, state: :closed}})
+
+      ControlPlane.Settle.closed_tickets()
+
+      assert Workloads.get(id).settled_at != nil
+      assert tickets_by_number()[63_003]["needs"] == nil
     end
 
     test "a ticket whose pull request merged needs nothing for an earlier failure" do

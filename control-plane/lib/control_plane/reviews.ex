@@ -531,6 +531,18 @@ defmodule ControlPlane.Reviews do
       )
   end
 
+  @doc "Whether any review of this pull request was ever asked for."
+  @spec asked?(%Workload{}, String.t() | integer()) :: boolean()
+  def asked?(%Workload{} = workload, number) do
+    Repo.exists?(
+      from(w in Workload,
+        where:
+          w.repository == ^workload.repository and
+            fragment("?->'review'->>'pullRequestNumber' = ?", w.workload, ^to_string(number))
+      )
+    )
+  end
+
   @doc """
   Whether a revision of this pull request that began at `sha` has completed. When `sha` is
   still the head, it pushed nothing: whatever it had to say is in the pull request's

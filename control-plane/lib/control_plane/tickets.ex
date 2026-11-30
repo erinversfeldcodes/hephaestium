@@ -19,10 +19,11 @@ defmodule ControlPlane.Tickets do
     Dashboard,
     Evaluations,
     Gaps,
-    Tracker,
     PullRequestComments,
+    Reviews,
     RevisionNeeded,
     Spend,
+    Tracker,
     Workload,
     Workloads
   }
@@ -284,12 +285,8 @@ defmodule ControlPlane.Tickets do
     )
   end
 
-  def settled(workload, :abandoned, _notes) do
-    first_error([
-      remove_label(workload, @running),
-      note(workload, "the pull request was closed without being merged.")
-    ])
-  end
+  # A pull request closed without merging: whoever closed it knows, so only the label goes.
+  def settled(workload, :abandoned, _notes), do: first_error([remove_label(workload, @running)])
 
   @resume_removes ["heph:ready", "heph:failed", "heph:done", "heph:blocked"]
 
@@ -390,16 +387,33 @@ defmodule ControlPlane.Tickets do
   # were asked for, that they approved it. Neither says the ticket's goal is met. Where the
   # ticket is judged after the merge, the comment says it will be; elsewhere it says the goal
   # is for a person to judge, and says when no review was asked for.
+  defp reviews_asked?(workload) do
+    case Workloads.pull_request_number(workload) do
+      {:ok, number} -> Reviews.asked?(workload, number)
+      _ -> false
+    end
+  end
+
   defp ready_text(workload, notes) do
     # A review approved it only if the notes carry a verdict line for a lens. The header
     # alone is also written when nothing ran, with only what no lens looked at.
     reviewed? = is_binary(notes) and Regex.match?(~r/^- [a-z0-9][a-z0-9-]*: /m, notes)
 
-    if(
-      reviewed?,
-      do: "the pull request's checks are green and its reviews approved it.",
-      else: "the pull request's checks are green. No review was asked for."
-    ) <> goal_sentence(Evaluations.enabled?(workload.repository))
+    said =
+      cond do
+        reviewed? ->
+          "the pull request's checks are green and its reviews approved it."
+
+        # A pass that finds the pull request already merged reads no verdicts, which is not
+        # the same as none having been asked for.
+        reviews_asked?(workload) ->
+          "the pull request's checks are green. Reviews were asked for; what they said is on the pull request."
+
+        true ->
+          "the pull request's checks are green. No review was asked for."
+      end
+
+    said <> goal_sentence(Evaluations.enabled?(workload.repository))
   end
 
   defp goal_sentence(true),
@@ -461,10 +475,24 @@ defmodule ControlPlane.Tickets do
     )
   end
 
+  # What a settle pass has to say. A closed ticket is told nothing: there is nobody left to act
+  # on it, and its labels are still set by whoever calls this. A ticket the tracker cannot be
+  # read for is told, since saying nothing about an open one is the worse mistake.
   defp note(workload, text) do
     url = get_in(workload.record || %{}, ["pullRequest", "url"])
 
-    comment_on(workload, "**Hephaestium:** #{text}\n\nPull request: #{url}")
+    if closed?(workload),
+      do: :ok,
+      else: comment_on(workload, "**Hephaestium:** #{text}\n\nPull request: #{url}")
+  end
+
+  @doc "Whether the workload's ticket is closed, as far as the tracker can say."
+  @spec closed?(%Workload{}) :: boolean()
+  def closed?(workload) do
+    match?(
+      {:ok, %{state: :closed}},
+      Tracker.ticket(workload.repository, workload.ticket_number)
+    )
   end
 
   # Add the state, and remove the other states the ticket has. When its labels cannot be

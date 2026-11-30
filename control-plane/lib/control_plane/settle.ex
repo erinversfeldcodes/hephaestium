@@ -87,7 +87,7 @@ defmodule ControlPlane.Settle do
   end
 
   @doc """
-  Settle the workloads of a ticket whose newest workload failed when the ticket has closed or
+  Settle the workloads of a ticket whose newest workload has ended when the ticket has closed or
   its pull request has merged or closed: nothing is left for a person to do on it, so the board
   must not ask. A ticket that is still open with nothing restarted is left, and a ticket the
   tracker cannot be read for is looked at again next time.
@@ -95,10 +95,10 @@ defmodule ControlPlane.Settle do
   @spec closed_tickets() :: [%{ticket: {String.t(), integer()}, result: term()}]
   def closed_tickets do
     repositories = Application.get_env(:control_plane, :intake, [])[:repositories] || []
-    failed = Workloads.unsettled_failures(repositories)
-    pulls = PullRequests.for_tickets(failed)
+    ended = Workloads.unsettled_ended(repositories)
+    pulls = PullRequests.for_tickets(ended)
 
-    for {repository, number} = ticket <- failed do
+    for {repository, number} = ticket <- ended do
       result =
         if pulls[ticket] && pulls[ticket].state in ["merged", "closed"],
           do: :pull_request_ended,
@@ -654,6 +654,11 @@ defmodule ControlPlane.Settle do
 
         :ok
 
+      # Another pass, scheduled or from a webhook, decided the same at the same moment: it
+      # started the revision and says so.
+      {:error, :already_handed_on} ->
+        :ok
+
       {:error, reason} ->
         {:error, "could not start a revision: #{inspect(reason)}"}
     end
@@ -994,6 +999,10 @@ defmodule ControlPlane.Settle do
 
       pull.head_repository != workload.repository ->
         {:no, "its branch is in another repository"}
+
+      # Closing a ticket says not to do it, so nothing more is spent on its pull request.
+      Tickets.closed?(workload) ->
+        {:no, "the ticket is closed"}
 
       true ->
         :yes
