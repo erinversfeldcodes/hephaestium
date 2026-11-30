@@ -9,6 +9,11 @@ defmodule ControlPlane.Jobs.SettleTickets do
       ControlPlane.Backpressure.watch(fn ->
         results = ControlPlane.Settle.run()
         ControlPlane.Settle.closed_tickets()
+
+        Application.get_env(:control_plane, :intake, [])
+        |> Keyword.get(:repositories, [])
+        |> ControlPlane.DoubleLabels.correct()
+
         {results, Enum.any?(results, &match?(%{result: {:error, _}}, &1))}
       end)
 

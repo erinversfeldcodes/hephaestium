@@ -284,6 +284,12 @@ A run whose branch is pushed and whose pull request could not be opened ends `pu
 and the next settle pass opens the pull request from what the record keeps, once. Where the code host refused, the run ends failed and
 keeps the same: approving the ticket again opens the pull request without running the agent.
 
+## Two state labels on one ticket
+
+Each pass looks for tickets, open or closed, with two state labels and leaves the one the newest
+run and the settling of its pull request say: six calls per repository, at most ten tickets for
+each pair. Where that cannot be told the ticket is left as it is. `heph:ready` is never removed.
+
 ## Calling work off
 
 Closing a ticket cancels its queued workloads, and removing `heph:ready` cancels the run still

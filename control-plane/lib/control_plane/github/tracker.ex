@@ -37,6 +37,15 @@ defmodule ControlPlane.GitHub.Tracker do
     end
   end
 
+  @impl true
+  def tickets_labelled(project, labels) do
+    endpoint = "repos/#{project}/issues?labels=#{Enum.join(labels, ",")}&state=all&per_page=10"
+
+    with {:ok, issues} <- GitHub.get(endpoint) do
+      {:ok, for(issue <- issues, is_nil(issue["pull_request"]), do: ticket_of(issue))}
+    end
+  end
+
   defp open_issue?(issue), do: issue["state"] == "open" and is_nil(issue["pull_request"])
 
   @impl true

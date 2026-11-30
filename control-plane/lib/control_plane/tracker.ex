@@ -23,6 +23,9 @@ defmodule ControlPlane.Tracker do
 
   @callback capabilities() :: MapSet.t(capability())
   @callback approved_tickets(project, label :: String.t()) :: {:ok, [Ticket.t()]} | error
+
+  @doc "Tickets, open or closed, that have every one of these labels; a bounded page of them."
+  @callback tickets_labelled(project, labels :: [String.t()]) :: {:ok, [Ticket.t()]} | error
   @callback ticket(project, key) :: {:ok, Ticket.t()} | error
   @callback parent(project, key) :: {:ok, Ticket.t() | nil} | error
   @callback ticket_history(project, key, keyword()) :: {:ok, [TicketEvent.t()]} | error
@@ -51,6 +54,7 @@ defmodule ControlPlane.Tracker do
   end
 
   def approved_tickets(repository, label), do: call(repository, :approved_tickets, [label])
+  def tickets_labelled(repository, labels), do: call(repository, :tickets_labelled, [labels])
   def ticket(repository, key), do: call(repository, :ticket, [key])
 
   @doc "The ticket this one is a sub-ticket of, or `{:ok, nil}` when it has none."

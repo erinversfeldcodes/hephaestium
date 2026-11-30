@@ -38,6 +38,9 @@ defmodule ControlPlane.StandInTracker do
   def capabilities, do: MapSet.new()
   @impl true
   def approved_tickets(p, label), do: S.ask(:tracker, :approved_tickets, [p, label])
+
+  @impl true
+  def tickets_labelled(p, labels), do: S.ask(:tracker, :tickets_labelled, [p, labels])
   @impl true
   def ticket(p, k), do: S.ask(:tracker, :ticket, [p, k])
   @impl true

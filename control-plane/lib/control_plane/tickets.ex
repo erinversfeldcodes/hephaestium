@@ -41,6 +41,30 @@ defmodule ControlPlane.Tickets do
   # them, so setting a state never takes it away.
   @states [@running, @done, @failed, @blocked]
 
+  @doc "The labels that say where a ticket is."
+  @spec states() :: [String.t()]
+  def states, do: @states
+
+  @doc """
+  Leave a ticket with one state label, or none when `state` is nil: the others it has are
+  removed and `state` added if it is not there. `heph:ready` is a person's and stays.
+  """
+  @spec keep_state(String.t(), integer(), [String.t()], String.t() | nil) ::
+          :ok | {:error, String.t()}
+  def keep_state(repository, number, labels, state) do
+    removals =
+      for label <- @states, label != state, label in labels do
+        ok(Tracker.remove_label(repository, number, label))
+      end
+
+    addition =
+      if state && state not in labels,
+        do: [ok(Tracker.add_label(repository, number, state))],
+        else: []
+
+    first_error(removals ++ addition)
+  end
+
   @units ["COST_UNIT_USD", "COST_UNIT_TOKENS", "COST_UNIT_CREDITS"]
 
   @doc """
