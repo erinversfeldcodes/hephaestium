@@ -461,7 +461,7 @@ defmodule ControlPlane.Reviews do
     |> Map.put("id", Ecto.UUID.generate())
     # A review is a read of its own: it neither revises nor reads under lenses, and nothing
     # of how the change was read before it was pushed is given to it.
-    |> Map.drop(["revision", "lenses", "prepushRounds"])
+    |> Map.drop(["revision", "lenses", "prepushRounds", "diagnose", "knownCauses"])
     |> put_in(["repository", "baseCommit"], sha)
     |> Map.put("review", review_of(workload.repository, number, pack, text, earlier))
   end

@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use contracts::v1alpha1::event::Kind;
-use contracts::v1alpha1::{Heartbeat, Workload};
-use heph::process::{Go, Streamed, stream_with_input};
+use contracts::v1alpha1::{Cost, Heartbeat, LaunchPlan, Workload};
+use heph::process::{Go, Streamed, Tick, stream_with_input};
 
 use crate::adapter::Adapter;
 use crate::run::{Refused, say};
@@ -158,6 +158,63 @@ pub fn run<W: Write>(
     );
     stream_out.add_time(phase, began);
     ended
+}
+
+/// Make one call of the runtime for its answer alone: what it says and what it cost, with
+/// nothing written to any stream. `tick` is called while it is waited for.
+///
+/// # Errors
+///
+/// Returns why the call gave no answer.
+pub fn answer(
+    adapter: &dyn Adapter,
+    workload: &Workload,
+    plan: &LaunchPlan,
+    secrets: &Secrets,
+    tick: &mut Tick<'_>,
+) -> Result<(String, Vec<Cost>), String> {
+    let timeout = workload
+        .limits
+        .as_ref()
+        .and_then(|limits| limits.timeout.as_ref())
+        .map_or(Duration::ZERO, |t| {
+            Duration::from_secs(u64::try_from(t.seconds).unwrap_or(0))
+        });
+    let mut environment = environment_for(&plan.env_names, workload, secrets);
+    environment.extend(crate::toolenv::environment(
+        workload,
+        Path::new(&plan.working_directory),
+        |name| std::env::var(name).ok(),
+    ));
+    let mut said = String::new();
+    let mut costs = Vec::new();
+    let ended = stream_with_input(
+        &plan.command,
+        Path::new(&plan.working_directory),
+        &environment,
+        &plan.stdin,
+        timeout,
+        tick.every,
+        |line| {
+            for kind in adapter.translate(line).unwrap_or_default() {
+                match kind {
+                    Kind::AgentMessage(message) => said = message.text,
+                    Kind::Cost(cost) => costs.push(cost),
+                    _ => {}
+                }
+            }
+            Go::On
+        },
+        || (tick.call)(),
+        say,
+    )
+    .map_err(|error| error.to_string())?;
+    match ended {
+        Streamed::Exited(0) => Ok((said, costs)),
+        Streamed::Exited(code) => Err(format!("the call exited with code {code}")),
+        Streamed::TimedOut => Err("the call timed out".to_owned()),
+        _ => Err("the call did not end by itself".to_owned()),
+    }
 }
 
 fn run_untimed<W: Write>(

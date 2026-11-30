@@ -89,6 +89,20 @@ message RunRecord {
 
   // For a revision started by blocking review findings: what it says of each.
   repeated FindingAccount finding_accounts = 26;
+
+  // For a run that failed or timed out and was asked to be diagnosed: what stopped it.
+  Diagnosis diagnosis = 27;
+}
+
+// What stopped a run, as one short call of the runtime read it. A finding, not a fact.
+message Diagnosis {
+  // A short name of lower-case words joined by hyphens, the same for the same cause. Empty
+  // where the answer gave none.
+  string cause = 1;
+  // One or two sentences a person can act on.
+  string said = 2;
+  // Whether the cause is in the system that runs the work and not in the ticket or its code.
+  bool harness = 3;
 }
 
 // What a revision says of one blocking finding: what it changed and what shows it, or why it
@@ -195,6 +209,8 @@ message Step {
     KIND_REVIEW = 2;
     // The implementing agent again, told what a review found.
     KIND_REVISION = 3;
+    // The short call that says what stopped a run that failed or timed out.
+    KIND_DIAGNOSIS = 4;
   }
   Kind kind = 1;
   // For a review: the lens it read under. Empty otherwise.

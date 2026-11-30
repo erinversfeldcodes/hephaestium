@@ -349,6 +349,16 @@ prepush_rounds =
       end
   end
 
+# A failed run is diagnosed unless HEPH_DIAGNOSE says "off". A cause that stops several
+# tickets is proposed as a ticket in HEPH_HARNESS_REPOSITORY, else in the repository of the
+# run that made it the third.
+if System.get_env("HEPH_DIAGNOSE") == "off", do: config(:control_plane, :diagnose, false)
+
+case System.get_env("HEPH_HARNESS_REPOSITORY", "") do
+  "" -> :ok
+  repository -> config(:control_plane, :harness_repository, String.trim(repository))
+end
+
 settle =
   settle ++
     prepush_rounds ++

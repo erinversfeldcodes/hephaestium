@@ -218,3 +218,17 @@ fn a_revisions_account_of_each_finding_survives_a_round_trip() {
         serde_json::from_str(&serde_json::to_string(&record).expect("written")).expect("read");
     assert_eq!(again, record);
 }
+
+#[test]
+fn a_runs_diagnosis_survives_a_round_trip() {
+    let case = cases_root().join("RunRecord/valid/failed-with-a-diagnosis.json");
+    let record: RunRecord =
+        serde_json::from_str(&fs::read_to_string(case).expect("a case")).expect("a record");
+    let found = record.diagnosis.as_ref().expect("a diagnosis");
+    assert_eq!(found.cause, "tests-too-slow");
+    assert!(found.harness);
+
+    let again: RunRecord =
+        serde_json::from_str(&serde_json::to_string(&record).expect("written")).expect("read");
+    assert_eq!(again, record);
+}

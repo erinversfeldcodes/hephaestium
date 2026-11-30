@@ -61,6 +61,12 @@ message Workload {
   // Why earlier attempts at this ticket ended, newest first. The agent is shown them as data
   // about what happened, so it does not repeat what failed. Empty: this is the first attempt.
   repeated EarlierAttempt earlier_attempts = 16;
+  // Set when a run that fails or times out is to be diagnosed by one short call of the
+  // runtime before it ends.
+  bool diagnose = 17;
+  // The names of causes that stopped recent runs, so that the same cause is named the same
+  // way again and repeats can be counted.
+  repeated string known_causes = 18;
 }
 
 // How an earlier attempt at the ticket ended, and why.

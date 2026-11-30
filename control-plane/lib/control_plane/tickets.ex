@@ -17,6 +17,7 @@ defmodule ControlPlane.Tickets do
     Amounts,
     CompletenessComment,
     Dashboard,
+    Diagnoses,
     Evaluations,
     Events,
     Gaps,
@@ -223,6 +224,9 @@ defmodule ControlPlane.Tickets do
     do: comment_on(workload, text)
 
   defp end_ticket(%Workload{state: state} = workload) when state in ["failed", "timed_out"] do
+    # Proposing a ticket for a repeated cause never stops this one being told.
+    :ok = Diagnoses.raise_repeated(workload)
+
     first_error(
       state_labels(workload, @failed) ++
         [
@@ -594,6 +598,7 @@ defmodule ControlPlane.Tickets do
       reason(workload, Dashboard.run_link(workload)),
       question(workload.state, workload, record),
       account(workload),
+      diagnosis_section(workload),
       time_section(workload, record),
       pull_request(record),
       cost_section(record),
@@ -641,6 +646,17 @@ defmodule ControlPlane.Tickets do
   end
 
   defp account(_workload), do: nil
+
+  # What stopped the run, as its diagnosis read it: an agent's text, so it follows the rule
+  # for the account.
+  defp diagnosis_section(workload) do
+    with said when is_binary(said) <- Diagnoses.said(workload),
+         nil <- Dashboard.run_link(workload) do
+      "What stopped it, as a short reading of the run says:\n\n" <> Account.block(said)
+    else
+      _ -> nil
+    end
+  end
 
   # Where a run that did not complete spent its time, from the record the executor kept. The
   # commands are text an agent wrote, so they are shown as data, as its account is: cleaned,
@@ -832,7 +848,8 @@ defmodule ControlPlane.Tickets do
   @step_kinds [
     {"KIND_IMPLEMENTATION", "the implementation"},
     {"KIND_REVIEW", "reading under lenses"},
-    {"KIND_REVISION", "fixing what they found"}
+    {"KIND_REVISION", "fixing what they found"},
+    {"KIND_DIAGNOSIS", "saying what stopped it"}
   ]
 
   defp breakdown(steps) when is_list(steps) do

@@ -284,6 +284,14 @@ A run whose branch is pushed and whose pull request could not be opened ends `pu
 and the next settle pass opens the pull request from what the record keeps, once. Where the code host refused, the run ends failed and
 keeps the same: approving the ticket again opens the pull request without running the agent.
 
+## Diagnosing failures
+
+A run that fails or times out says what stopped it
+([ADR 0044](../docs/adr/0044-a-failed-run-is-diagnosed-by-one-short-call-with-no-tools.md)). The
+ticket shows it, the next attempt is given it with where the time went, and a cause in the system
+that stops three tickets in seven days is proposed once as an unapproved ticket.
+`HEPH_DIAGNOSE=off` turns it off; `HEPH_HARNESS_REPOSITORY` says where the proposal goes.
+
 ## Running it hosted
 
 The control plane is also built as a release in a container, for Fly with Neon as the

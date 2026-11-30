@@ -26,6 +26,7 @@ use crate::claude_code::ClaudeCode;
 use crate::cli::Options;
 use crate::completeness;
 use crate::deliver;
+use crate::diagnosis;
 use crate::gap;
 use crate::prepush::{self, Reading};
 use crate::redact::Redactor;
@@ -33,6 +34,7 @@ use crate::review;
 use crate::secrets::{self, Secrets};
 use crate::stream::{Phase, Spent, Stream};
 use crate::{findings, toolenv, transcript, workload};
+use contracts::v1alpha1::{Budget, CostUnit};
 
 /// How long cloning and checking out may take.
 const CLONE_TIMEOUT: Duration = Duration::from_secs(600);
@@ -106,22 +108,18 @@ pub fn run(
             let workload = with_conflict(&workload, conflict.as_ref());
             // A review or an evaluation is held to changing nothing, so what the
             // workspace is before the agent runs is kept to compare with what it is after.
-            let before = if read_only(&workload) {
-                match review::snapshot(&workspace) {
-                    Ok(before) => Some(before),
-                    Err(reason) => {
-                        return finish_failed(
-                            stream,
-                            &workload,
-                            &reason,
-                            options,
-                            executor_version,
-                            &redactor,
-                        );
-                    }
+            let before = match snapshot_if_read_only(&workload, &workspace) {
+                Ok(before) => before,
+                Err(reason) => {
+                    return finish_failed(
+                        stream,
+                        &workload,
+                        &reason,
+                        options,
+                        executor_version,
+                        &redactor,
+                    );
                 }
-            } else {
-                None
             };
             let ended = run_first_agent(
                 adapter.as_ref(),
@@ -171,11 +169,123 @@ pub fn run(
     };
 
     let (outcome, reason) = or_cancelled(outcome, reason);
+    let with = Diagnosing {
+        adapter: adapter.as_ref(),
+        workload: &workload,
+        workspace: &workspace,
+        options,
+        secrets,
+    };
+    diagnose_if_asked(&with, outcome, &reason, &steps, &mut stream)?;
     clean_up(&workspace);
     let mut record = stream.finish(&workload, outcome, &reason, executor_version)?;
     record.steps = steps.into_inner();
     keep(&mut record, verdict)?;
     write_record(&options.record, &record, &redactor)
+}
+
+/// What the call that diagnoses a run is made with.
+struct Diagnosing<'a> {
+    adapter: &'a dyn Adapter,
+    workload: &'a Workload,
+    workspace: &'a Path,
+    options: &'a Options,
+    secrets: &'a Secrets,
+}
+
+/// Diagnose a run that asked for it and failed or timed out. A review or an evaluation is
+/// asked again by what asked for it, and a run the usage limit stopped needs no diagnosis and
+/// has nothing to ask one with.
+fn diagnose_if_asked<W: Write>(
+    with: &Diagnosing<'_>,
+    outcome: Outcome,
+    reason: &str,
+    steps: &RefCell<Vec<Step>>,
+    stream: &mut Stream<'_, W>,
+) -> Result<(), Refused> {
+    if with.workload.diagnose
+        && matches!(outcome, Outcome::Failed | Outcome::TimedOut)
+        && !read_only(with.workload)
+        && !stream.met_limit()
+    {
+        diagnose(with, reason, steps, stream)?;
+    }
+    Ok(())
+}
+
+/// Ask the runtime what stopped the run, in one short call whose words are not written to the
+/// stream, so that the agent's own account stays the last thing it said. Its cost is the
+/// run's, as a step of its own. A call that fails leaves the run as it was, and says so.
+fn diagnose<W: Write>(
+    with: &Diagnosing<'_>,
+    reason: &str,
+    steps: &RefCell<Vec<Step>>,
+    stream: &mut Stream<'_, W>,
+) -> Result<(), Refused> {
+    // Where the clone failed there is no workspace, and the call needs none.
+    let directory = if with.workspace.is_dir() {
+        with.workspace
+    } else {
+        &with.options.work_dir
+    };
+    let mut asked = with.workload.clone();
+    let limits = asked.limits.get_or_insert_with(Default::default);
+    limits.timeout = Some(pbjson_types::Duration {
+        seconds: diagnosis::TIMEOUT_SECONDS,
+        nanos: 0,
+    });
+    limits.budget = Some(Budget {
+        unit: CostUnit::Usd as i32,
+        amount: diagnosis::BUDGET_USD,
+    });
+    let prompt = diagnosis::prompt(
+        reason,
+        &stream.time_so_far(),
+        stream.account().unwrap_or("It said nothing."),
+        &with.workload.known_causes,
+    );
+    if let Err(error) = with.adapter.prepare(&asked, directory) {
+        say(&format!("the run was not diagnosed: {error}"));
+        return Ok(());
+    }
+    let plan = with.adapter.answer_plan(&asked, directory, &prompt);
+    let before = stream.costs().clone();
+    let answered = beating(with.options.heartbeat, stream, |tick| {
+        agent::answer(with.adapter, &asked, &plan, with.secrets, tick)
+    })?;
+    let (answer, costs) = match answered {
+        Ok(answered) => answered,
+        Err(why) => {
+            say(&format!("the run was not diagnosed: {why}"));
+            return Ok(());
+        }
+    };
+    // What the run spent before this is the implementation's, which a record that lists steps
+    // has to say.
+    if steps.borrow().is_empty() && !before.is_empty() {
+        steps.borrow_mut().push(Step {
+            kind: StepKind::Implementation as i32,
+            lens: String::new(),
+            round: 0,
+            verdict: String::new(),
+            costs: spent_between(&BTreeMap::new(), &before),
+        });
+    }
+    for cost in costs {
+        stream.emit(Kind::Cost(cost))?;
+    }
+    let now = stream.costs().clone();
+    steps.borrow_mut().push(Step {
+        kind: StepKind::Diagnosis as i32,
+        lens: String::new(),
+        round: 0,
+        verdict: String::new(),
+        costs: spent_between(&before, &now),
+    });
+    if let Some(found) = diagnosis::read(&answer) {
+        stream.keep_diagnosis(found);
+    }
+    Ok(())
 }
 
 /// Told to stop while it was still working: whatever else went wrong in the stopping, this is
@@ -258,6 +368,17 @@ enum Said {
 /// Whether the workload is held to changing nothing and ends with a verdict.
 fn read_only(workload: &Workload) -> bool {
     workload.review.is_some() || workload.completeness.is_some() || workload.gap.is_some()
+}
+
+/// The workspace as it is before the agent of a run that must change nothing, for the
+/// comparison after; nothing for a run that may change it.
+fn snapshot_if_read_only(
+    workload: &Workload,
+    workspace: &Path,
+) -> Result<Option<review::Snapshot>, String> {
+    read_only(workload)
+        .then(|| review::snapshot(workspace))
+        .transpose()
 }
 
 /// What a read-only run has to show for itself once the agent is done: the workspace is

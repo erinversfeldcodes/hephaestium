@@ -18,6 +18,7 @@ defmodule ControlPlane.Intake do
     Answers,
     Backpressure,
     CodeHost,
+    Diagnoses,
     EarlierAttempts,
     Evaluations,
     Prepush,
@@ -173,6 +174,7 @@ defmodule ControlPlane.Intake do
              workload
              |> Answers.add(repo, number)
              |> EarlierAttempts.add(repo, number)
+             |> Diagnoses.ask()
              |> judged_afterwards(repo),
              repo
            ),

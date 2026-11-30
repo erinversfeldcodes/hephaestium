@@ -33,6 +33,14 @@ pub trait Adapter {
     /// Returns why the line cannot be understood.
     fn translate(&self, line: &str) -> Result<Vec<Kind>, String>;
 
+    /// How to start the runtime for a call that only answers `prompt`: no tools and nothing
+    /// changed. By default, the ordinary plan with that on its standard input.
+    fn answer_plan(&self, workload: &Workload, workspace: &Path, prompt: &str) -> LaunchPlan {
+        let mut plan = self.plan(workload, workspace);
+        prompt.clone_into(&mut plan.stdin);
+        plan
+    }
+
     /// Whether this line says the account's usage limit refused the work. Nothing by
     /// default.
     fn limit(&self, _line: &str) -> Option<Limit> {

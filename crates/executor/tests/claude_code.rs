@@ -716,3 +716,18 @@ fn a_result_that_says_the_limit_was_hit_is_a_limit_with_no_reset_known() {
     assert!(ClaudeCode.limit(&other.to_string()).is_none());
     assert!(ClaudeCode.limit(&quoted.to_string()).is_none());
 }
+
+#[test]
+fn a_call_for_an_answer_alone_is_allowed_no_tool() {
+    let workload = a_workload(|_| {});
+    let plan = ClaudeCode.answer_plan(&workload, Path::new("/work/w"), "what stopped it?");
+
+    let at = plan
+        .command
+        .iter()
+        .position(|word| word == "--allowedTools")
+        .expect("the flag");
+    assert_eq!(plan.command[at + 1], "");
+    assert!(plan.command.contains(&"dontAsk".to_owned()));
+    assert_eq!(plan.stdin, "what stopped it?");
+}

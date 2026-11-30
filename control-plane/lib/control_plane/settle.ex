@@ -31,6 +31,7 @@ defmodule ControlPlane.Settle do
     Backpressure,
     Check,
     CodeHost,
+    Diagnoses,
     Evaluations,
     Finding,
     LogExcerpt,
@@ -696,6 +697,7 @@ defmodule ControlPlane.Settle do
         |> Map.merge(extra)
       )
 
+    revision = Diagnoses.ask(revision)
     edited = Tickets.unused_edit(workload)
 
     case Workloads.hand_on(workload, revision, edited) do

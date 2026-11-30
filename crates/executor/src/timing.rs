@@ -22,6 +22,7 @@ const MODEL: &str = "model";
 const EDITING: &str = "reading and editing";
 const OTHER: &str = "other";
 
+#[derive(Clone)]
 struct Pending {
     name: String,
     command: String,
@@ -29,7 +30,7 @@ struct Pending {
 }
 
 /// What has been seen of a run's calls so far.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Timing {
     pending: BTreeMap<String, Pending>,
     // The kinds of time, in milliseconds.

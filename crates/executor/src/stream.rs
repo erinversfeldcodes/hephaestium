@@ -8,13 +8,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::adapter::Limit;
 use crate::redact::Redactor;
 use crate::timing::Timing;
-use contracts::v1alpha1::FindingAccount;
 use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::finished::Outcome;
 use contracts::v1alpha1::{
     CostTotal, Event, Finished, GateFinished, GateRun, PullRequestOpened, PushedBranch, RunRecord,
     SkillLoaded, TokenBreakdown, Workload,
 };
+use contracts::v1alpha1::{Diagnosis, FindingAccount};
 use pbjson_types::Timestamp;
 
 /// The name a kind has in the contract.
@@ -102,6 +102,7 @@ pub struct Stream<'a, W: Write> {
     timing: Timing,
     pushed_branch: Option<PushedBranch>,
     finding_accounts: Vec<FindingAccount>,
+    diagnosis: Option<Diagnosis>,
     /// The usage limit that refused a request of this run, if one did.
     limit: Option<Limit>,
 }
@@ -127,6 +128,7 @@ impl<'a, W: Write> Stream<'a, W> {
             limit: None,
             pushed_branch: None,
             finding_accounts: Vec::new(),
+            diagnosis: None,
         }
     }
 
@@ -142,6 +144,52 @@ impl<'a, W: Write> Stream<'a, W> {
     }
 
     /// Count the time since `began` as spent in `phase`.
+    /// Where the time of the run's calls has gone so far, in a few lines.
+    #[must_use]
+    pub fn time_so_far(&self) -> String {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        let now_ms = i64::try_from(now.as_millis()).unwrap_or(i64::MAX);
+        let Some(spent) = self.timing.clone().finish(now_ms, &self.redactor) else {
+            return "No tool was called.".to_owned();
+        };
+        let minutes = |ms: u64| ms / 60_000;
+        let mut lines: Vec<String> = spent
+            .by_kind
+            .iter()
+            .map(|kind| format!("{}: {} min", kind.kind, minutes(kind.ms)))
+            .collect();
+        for (label, calls) in [
+            ("longest", &spent.longest),
+            ("never returned", &spent.unreturned),
+        ] {
+            lines.extend(
+                calls
+                    .iter()
+                    .map(|call| format!("{label}: {} min, {}", minutes(call.ms), call.command)),
+            );
+        }
+        lines.extend(
+            spent
+                .repeated_commands
+                .iter()
+                .map(|c| format!("run {} times: {}", c.times, c.command)),
+        );
+        lines.join("\n")
+    }
+
+    /// Whether a usage limit refused a request of this run.
+    #[must_use]
+    pub fn met_limit(&self) -> bool {
+        self.limit.is_some()
+    }
+
+    /// What stopped the run.
+    pub fn keep_diagnosis(&mut self, diagnosis: Diagnosis) {
+        self.diagnosis = Some(diagnosis);
+    }
+
     /// What the revision says of each blocking finding it was started by.
     pub fn keep_accounts(&mut self, accounts: Vec<FindingAccount>) {
         self.finding_accounts = accounts;
@@ -364,6 +412,7 @@ impl<'a, W: Write> Stream<'a, W> {
             time_spent: self.timing.finish(millis_of(&finished_at), &self.redactor),
             pushed_branch: self.pushed_branch,
             finding_accounts: self.finding_accounts,
+            diagnosis: self.diagnosis,
         })
     }
 }

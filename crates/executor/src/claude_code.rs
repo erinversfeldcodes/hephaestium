@@ -469,6 +469,21 @@ impl Adapter for ClaudeCode {
     fn limit(&self, line: &str) -> Option<Limit> {
         limit_of(line)
     }
+
+    fn answer_plan(&self, workload: &Workload, workspace: &Path, prompt: &str) -> LaunchPlan {
+        let mut plan = self.plan(workload, workspace);
+        // Nothing is allowed, and under `dontAsk` what is not allowed is refused.
+        if let Some(at) = plan
+            .command
+            .iter()
+            .position(|word| word == "--allowedTools")
+            && let Some(allowed) = plan.command.get_mut(at + 1)
+        {
+            allowed.clear();
+        }
+        prompt.clone_into(&mut plan.stdin);
+        plan
+    }
 }
 
 /// What a line of Claude Code's output says about a usage limit that refused a request: its

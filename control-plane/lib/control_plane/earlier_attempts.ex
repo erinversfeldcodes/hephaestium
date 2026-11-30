@@ -9,6 +9,7 @@ defmodule ControlPlane.EarlierAttempts do
   has none, so its request is unchanged.
   """
 
+  alias ControlPlane.Diagnoses
   alias ControlPlane.Workloads
 
   @attempts 3
@@ -36,18 +37,39 @@ defmodule ControlPlane.EarlierAttempts do
 
   defp attempt(%{state: "failed"} = workload) do
     case failed_gate(workload.record) do
-      nil -> [item("failed", workload.reason)]
-      gate -> [item("a failed gate: #{gate["name"]}", gate_text(gate, workload.reason))]
+      nil ->
+        [item("failed", with_diagnosis(workload.reason, workload))]
+
+      gate ->
+        why = with_diagnosis(gate_text(gate, workload.reason), workload)
+        [item("a failed gate: #{gate["name"]}", why)]
     end
   end
 
   defp attempt(%{state: "timed_out"} = workload),
-    do: [item("timed out in #{step(workload.record)}", workload.reason)]
+    do: [item("timed out in #{step(workload.record)}", with_diagnosis(workload.reason, workload))]
 
   defp attempt(%{state: "completed", reason: reason}) when is_binary(reason) and reason != "",
     do: [item("refused by the review lenses", reason)]
 
   defp attempt(_workload), do: []
+
+  # The text of why is kept from its end, so what a diagnosis adds goes last.
+  defp with_diagnosis(why, workload) do
+    [why, Diagnoses.said(workload) && "Diagnosis: #{Diagnoses.said(workload)}", time(workload)]
+    |> Enum.reject(&(&1 in [nil, false, ""]))
+    |> Enum.join("\n")
+  end
+
+  defp time(%{record: %{"diagnosis" => _, "timeSpent" => %{"byKind" => [_ | _] = kinds}}}) do
+    "Time by kind: " <>
+      Enum.map_join(kinds, ", ", fn %{"kind" => kind} = spent ->
+        ms = spent["ms"] |> to_string() |> Integer.parse()
+        "#{kind} #{if match?({_, ""}, ms), do: div(elem(ms, 0), 60_000), else: 0} min"
+      end)
+  end
+
+  defp time(_workload), do: nil
 
   defp item(ended, why), do: %{"ended" => ended, "why" => tail(to_string(why || ""), @each)}
 
@@ -86,6 +108,7 @@ defmodule ControlPlane.EarlierAttempts do
         "KIND_REVIEW" -> "review"
         "KIND_REVISION" -> "revision"
         "KIND_IMPLEMENTATION" -> "implementation"
+        "KIND_DIAGNOSIS" -> "diagnosis"
         _ -> "an unnamed step"
       end
 
