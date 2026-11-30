@@ -18,6 +18,19 @@ defmodule ControlPlane.Finding do
 
   def location_line(_), do: nil
 
+  @doc "What a blocking finding says, as text to hand to an agent that must answer it."
+  @spec text(map()) :: String.t()
+  def text(finding) do
+    [
+      "[#{finding["severity"]}] #{finding["title"]}",
+      location_line(finding["location"]),
+      "Evidence: #{finding["evidence"]}",
+      if(finding["revision"], do: "What to revise: #{finding["revision"]}")
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join("\n")
+  end
+
   @doc """
   Where a finding is, for the API: a path and a line, either of which is nil when the
   lens did not give it. A location that is a plain string is the path alone.

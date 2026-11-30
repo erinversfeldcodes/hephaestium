@@ -358,6 +358,51 @@ defmodule ControlPlane.ReviewsTest do
            |> length() == 2
   end
 
+  test "a review of a revised head is given the earlier blocking findings of its own lens only",
+       %{gh: gh, id: id} do
+    {:ok, _} = request(id)
+
+    finding = %{
+      "severity" => "high",
+      "title" => "unwrap on input",
+      "evidence" => "EVIDENCE-RUST",
+      "revision" => "return an error",
+      "blocking" => true
+    }
+
+    said = %{
+      "lens" => "rust",
+      "commit" => @sha,
+      "verdict" => "needs_revision",
+      "findings" => [finding]
+    }
+
+    end_review(id, "rust", "completed", %{"review" => said})
+
+    other = String.duplicate("b", 40)
+
+    StandInGitHub.respond(
+      gh,
+      "repos/#{@repo}/contents/.athenaeum/manifest.toml?ref=#{other}",
+      @manifest_text
+    )
+
+    assert {:ok, %{requested: ["elixir", "rust"]}} =
+             Reviews.request(Workloads.get(id), other, "52")
+
+    [first, second] = of_lens(id, "rust")
+    refute Map.has_key?(first.workload["review"], "earlierFindings")
+
+    assert [%{"name" => "rust review: unwrap on input", "excerpt" => excerpt}] =
+             second.workload["review"]["earlierFindings"]
+
+    assert excerpt =~ "EVIDENCE-RUST"
+
+    [elixir_first, elixir_second] = of_lens(id, "elixir")
+    refute Map.has_key?(elixir_first.workload["review"], "earlierFindings")
+    refute Map.has_key?(elixir_second.workload["review"], "earlierFindings")
+  end
+
   test "a lens that cannot be found is said, and the others are still asked for", %{
     gh: gh,
     id: id

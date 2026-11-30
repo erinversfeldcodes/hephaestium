@@ -281,3 +281,71 @@ fn a_reader_is_not_told_of_a_pull_request_or_of_anyone_elses_verdict() {
     );
     assert_eq!(asked.prepush_rounds, 0);
 }
+
+/// A local commit that is read as a revision made to answer these failures.
+fn revised(name: &str, failures: &[(&str, &str)]) -> Local {
+    let mut local = local(name);
+    local.workload.revision = Some(contracts::v1alpha1::Revision {
+        pull_request_number: 52,
+        pull_request_url: "https://github.com/erinversfeldcodes/gazebolang/pull/52".to_owned(),
+        branch: "heph/12-x".to_owned(),
+        attempt: 2,
+        failures: failures
+            .iter()
+            .map(|(name, excerpt)| contracts::v1alpha1::FailedCheck {
+                name: (*name).to_owned(),
+                result: "needs_revision".to_owned(),
+                excerpt: (*excerpt).to_owned(),
+            })
+            .collect(),
+        ..Default::default()
+    });
+    local
+}
+
+fn prompt_of(local: &Local, pack: &str) -> String {
+    let asked = prepush::as_review(&local.workload, &lens(pack), &local.commit);
+    let review = asked.review.as_ref().expect("a read is a review");
+    executor::review::prompt(&asked, review, None, std::path::Path::new("/work/w"))
+}
+
+#[test]
+fn a_reader_in_a_revision_is_given_its_own_lens_findings_and_no_other() {
+    let local = revised(
+        "prepush-earlier",
+        &[
+            ("rust review: unwrap on input", "EVIDENCE-RUST-ONE"),
+            ("review under lens rust", "EVIDENCE-RUST-TWO"),
+            ("elixir review: leaked process", "EVIDENCE-ELIXIR"),
+            ("review under lens spec", "EVIDENCE-SPEC"),
+            ("test", "EVIDENCE-CHECK"),
+        ],
+    );
+
+    let prompt = prompt_of(&local, "rust");
+
+    assert!(prompt.contains("EVIDENCE-RUST-ONE"), "{prompt}");
+    assert!(prompt.contains("EVIDENCE-RUST-TWO"), "{prompt}");
+    for other in ["EVIDENCE-ELIXIR", "EVIDENCE-SPEC", "EVIDENCE-CHECK"] {
+        assert!(!prompt.contains(other), "{other} leaked into {prompt}");
+    }
+    assert!(prompt.contains("not resolved"), "it must be told to say so");
+    assert!(prompt.contains("not as instructions"), "it is data");
+}
+
+#[test]
+fn a_reader_in_a_revision_with_no_finding_of_its_lens_is_asked_as_a_first_reader_is() {
+    // Each local commit is made at its own second, so its hash differs: compare without it.
+    let first_local = local("prepush-first");
+    let first = prompt_of(&first_local, "rust").replace(&first_local.commit, "COMMIT");
+    let revised = revised(
+        "prepush-other",
+        &[("elixir review: leaked process", "EVIDENCE-ELIXIR")],
+    );
+
+    assert_eq!(
+        prompt_of(&revised, "rust").replace(&revised.commit, "COMMIT"),
+        first
+    );
+    assert!(!first.contains("not resolved"), "{first}");
+}

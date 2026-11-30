@@ -18,7 +18,7 @@ defmodule ControlPlane.Reviews do
 
   import Ecto.Query
 
-  alias ControlPlane.{CodeHost, Programs, Repo, Workload, Workloads}
+  alias ControlPlane.{CodeHost, Finding, Programs, Repo, Workload, Workloads}
 
   @athenaeum "erinversfeldcodes/athenaeum"
 
@@ -411,10 +411,14 @@ defmodule ControlPlane.Reviews do
     {existing, wanted} =
       Enum.split_with(texts, fn {pack, _} -> settled?(workload, number, sha, pack) end)
 
+    earlier = earlier_findings(workload, number, sha)
+
     results =
       for {pack, text} <- wanted do
         {pack,
-         Workloads.start_review(workload, review(workload, sha, number, pack, text),
+         Workloads.start_review(
+           workload,
+           review(workload, sha, number, pack, text, Map.get(earlier, pack, [])),
            athenaeum_ref: ref
          )}
       end
@@ -435,19 +439,43 @@ defmodule ControlPlane.Reviews do
     end
   end
 
-  defp review(workload, sha, number, pack, text) do
+  # What each lens found that blocked an earlier head of this pull request, as the checks a
+  # revision is told, so a review of a revised head can be asked whether each was resolved.
+  defp earlier_findings(workload, number, sha) do
+    for {_head, findings} <- refused_heads(workload, number, sha),
+        %{lens: lens, finding: finding} <- findings,
+        reduce: %{} do
+      acc ->
+        check = %{
+          "name" => "#{lens} review: #{finding["title"]}",
+          "result" => "needs_revision",
+          "excerpt" => Finding.text(finding)
+        }
+
+        Map.update(acc, lens, [check], &(&1 ++ [check]))
+    end
+  end
+
+  defp review(workload, sha, number, pack, text, earlier) do
     workload.workload
     |> Map.put("id", Ecto.UUID.generate())
     # A review is a read of its own: it neither revises nor reads under lenses, and nothing
     # of how the change was read before it was pushed is given to it.
     |> Map.drop(["revision", "lenses", "prepushRounds"])
     |> put_in(["repository", "baseCommit"], sha)
-    |> Map.put("review", %{
+    |> Map.put("review", review_of(workload.repository, number, pack, text, earlier))
+  end
+
+  # The earlier findings are left out when there are none, so a first review is as it was.
+  defp review_of(repository, number, pack, text, earlier) do
+    review = %{
       "pullRequestNumber" => to_string(number),
-      "pullRequestUrl" => "https://github.com/#{workload.repository}/pull/#{number}",
+      "pullRequestUrl" => "https://github.com/#{repository}/pull/#{number}",
       "lens" => pack,
       "lensDocument" => text
-    })
+    }
+
+    if earlier == [], do: review, else: Map.put(review, "earlierFindings", earlier)
   end
 
   # A lens at a commit needs no new ask when a review of it is under way or gave a verdict, or
