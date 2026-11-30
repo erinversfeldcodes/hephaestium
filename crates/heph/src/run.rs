@@ -16,6 +16,7 @@ use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 
 use crate::process::cancelled as heph_cancelled;
+use crate::run_database::{self, Given, Without};
 use crate::workload::{self, Built};
 use crate::workspaces;
 
@@ -211,8 +212,23 @@ pub fn run(options: &Options) -> Result<Ended, String> {
 
     let log_file = std::fs::File::create(&log)
         .map_err(|e| format!("could not make {}: {e}", log.display()))?;
+    // Dropped, with its role, when this run ends.
+    let database = match Given::to(&workload.id, &runs, environment) {
+        Ok(database) => Some(database),
+        Err(Without::Unavailable(why)) => {
+            eprintln!("heph: warning: this run has no database: {why}");
+            None
+        }
+        Err(Without::Unsafe(why)) => return Err(why),
+    };
     let mut command = executor_command(&executor, &workload_file, &work, &record, offered, None);
-    command.stderr(Stdio::from(log_file));
+    command
+        .env_remove(run_database::URL_VARIABLE)
+        .env_remove(run_database::FORMER_SERVER_VARIABLE)
+        .stderr(Stdio::from(log_file));
+    if let Some(database) = &database {
+        command.env(run_database::URL_VARIABLE, database.url());
+    }
     let mut child = command.spawn().map_err(|error| {
         format!(
             "could not start the executor ({}): {error}",

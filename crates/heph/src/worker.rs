@@ -24,6 +24,7 @@ use serde_json::Value;
 
 use crate::link::{Claim, Client, Failure, Token};
 use crate::run;
+use crate::run_database::{self, Given, Without};
 use crate::run_lock;
 use crate::workspaces;
 
@@ -471,6 +472,12 @@ pub fn run(
     // Found out before anything is claimed, so that a worker that could not deliver does not
     // take work it will only fail.
     run::secret_files()?;
+    if run::environment(run_database::FORMER_SERVER_VARIABLE).is_some() {
+        eprintln!(
+            "heph: worker: {} is no longer used; runs are given databases on a Postgres of the worker's own",
+            run_database::FORMER_SERVER_VARIABLE
+        );
+    }
 
     // Set when one slot finds the worker cannot go on, which ends the others too.
     let halted = AtomicBool::new(false);
@@ -636,6 +643,71 @@ fn slot_reading(
     Ok(())
 }
 
+/// The command that runs a claimed workload: it continues the earlier change this worker
+/// kept for the ticket, if any, and is given the run's database and nothing that speaks for
+/// this machine to the control plane, which neither it nor the agent and scripts under it
+/// may hold.
+fn executor_for(
+    executor: &Path,
+    directory: &Path,
+    id: &str,
+    offered: Vec<(String, PathBuf)>,
+    database: Option<&Given>,
+    log: std::fs::File,
+) -> std::process::Command {
+    let continued = earlier_change_of(directory, id);
+    let mut command = run::executor_command(
+        executor,
+        &directory.join("workload.json"),
+        &directory.join("work"),
+        &directory.join("record.json"),
+        offered,
+        continued.as_ref(),
+    );
+    command
+        .env_remove(TOKEN_VARIABLE)
+        .env_remove(TOKEN_FILE_VARIABLE)
+        .env_remove(run_database::URL_VARIABLE)
+        .env_remove(run_database::FORMER_SERVER_VARIABLE)
+        .stderr(Stdio::from(log));
+    if let Some(database) = database {
+        command.env(run_database::URL_VARIABLE, database.url());
+    }
+    command
+}
+
+/// The database a workload is run against, dropped when what is returned is. A run that only
+/// reads is given none. A machine with no Postgres server runs without one, and the agent is
+/// told it has none.
+///
+/// # Errors
+///
+/// Returns why the run is not to be started: the role made for it could drop what it did not.
+fn database_for(claim: &Claim, directory: &Path) -> Result<Option<Given>, String> {
+    let reads_only = ["review", "completeness", "gap"]
+        .iter()
+        .any(|key| !claim.workload[*key].is_null());
+    if reads_only {
+        return Ok(None);
+    }
+    // A run's directory is `<runs>/<repository>/<ticket>-<id>`.
+    let runs = directory
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("the run's directory has no runs directory above it")?;
+    match Given::to(&claim.id, runs, run::environment) {
+        Ok(database) => Ok(Some(database)),
+        Err(Without::Unavailable(why)) => {
+            eprintln!(
+                "heph: worker: workload {} is run with no database: {why}",
+                claim.id
+            );
+            Ok(None)
+        }
+        Err(Without::Unsafe(why)) => Err(format!("not started: {why}")),
+    }
+}
+
 /// A name that is safe to make a directory of.
 fn safe(text: &str) -> Option<&str> {
     let ok = !text.is_empty()
@@ -699,7 +771,6 @@ fn serve_in(
     stop: &dyn Fn() -> bool,
     directory: &Path,
 ) -> Result<(), String> {
-    let workload_file = directory.join("workload.json");
     let offered = run::secret_files()?;
     let work = directory.join("work");
     let record = directory.join("record.json");
@@ -715,21 +786,15 @@ fn serve_in(
         options.executor.as_deref(),
         this_program.as_deref().and_then(Path::parent),
     );
-    let continued = earlier_change_of(directory, &claim.id);
-    let mut command = run::executor_command(
+    let database = database_for(claim, directory)?;
+    let mut command = executor_for(
         &executor,
-        &workload_file,
-        &work,
-        &record,
+        directory,
+        &claim.id,
         offered,
-        continued.as_ref(),
+        database.as_ref(),
+        log,
     );
-    // The executor, and the agent and the scripts under it, are not given the token that
-    // speaks for this machine to the control plane.
-    command
-        .env_remove(TOKEN_VARIABLE)
-        .env_remove(TOKEN_FILE_VARIABLE)
-        .stderr(Stdio::from(log));
     let mut child = command.spawn().map_err(|error| {
         format!(
             "could not start the executor ({}): {error}",

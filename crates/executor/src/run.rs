@@ -91,7 +91,6 @@ pub fn run(
     stream.emit(Kind::Started(Started {
         executor_version: executor_version.to_owned(),
     }))?;
-    let database = toolenv::Owned::of(&workload, &workspace, environment);
     let mut verdict: Option<Said> = None;
     // What the workload has spent on every agent it has run, so that asking the agent a
     // second time spends from the budget the first left and not from a new one.
@@ -172,7 +171,7 @@ pub fn run(
     };
 
     let (outcome, reason) = or_cancelled(outcome, reason);
-    clean_up(&workspace, database.as_ref());
+    clean_up(&workspace);
     let mut record = stream.finish(&workload, outcome, &reason, executor_version)?;
     record.steps = steps.into_inner();
     keep(&mut record, verdict)?;
@@ -196,16 +195,9 @@ fn or_cancelled(outcome: Outcome, reason: String) -> (Outcome, String) {
 }
 
 /// End what the run started: a gate or a script may have left something running, and nothing
-/// the run started outlives it. With nothing connected any more the workspace's test database
-/// can be dropped. A run that finished its work is not failed for a database it could not
-/// drop; it says so instead.
-fn clean_up(workspace: &Path, database: Option<&toolenv::Owned>) {
+/// the run started outlives it.
+fn clean_up(workspace: &Path) {
     let _ = heph::process::stop_processes_under(workspace);
-    if let Some(Err(why)) = database.map(toolenv::Owned::drop_now) {
-        say(&format!(
-            "the workspace's test database could not be dropped: {why}"
-        ));
-    }
 }
 
 /// Run the agent that makes the change. A run that reads its own change says which agent is

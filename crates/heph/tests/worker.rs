@@ -81,13 +81,19 @@ struct Rig {
     home: Scratch,
     /// Where run directories are made: the home's own, unless another worker's is shared.
     runs: PathBuf,
+    /// The Postgres binaries the worker is told of, for a test about the runs' databases.
+    postgres: Option<PathBuf>,
 }
 
 impl Rig {
     fn new(name: &str) -> Self {
         let home = Scratch::new(&format!("worker-{name}"));
         let runs = home.0.join("runs");
-        let rig = Self { home, runs };
+        let rig = Self {
+            home,
+            runs,
+            postgres: None,
+        };
         std::fs::create_dir_all(rig.seen()).expect("a directory");
         rig
     }
@@ -259,6 +265,14 @@ echo "$$" > "$d/pid-$id"
         .env_remove("HEPH_GITHUB_TOKEN_FILE")
         .env_remove("CLAUDE_CODE_OAUTH_TOKEN")
         .env("CLAUDE_CODE_OAUTH_TOKEN_FILE", claude)
+        // Most tests here are not about databases, and a cluster for each would be slow:
+        // a directory that holds no server means no run is given one.
+        .env(
+            "HEPH_POSTGRES_BIN",
+            self.postgres
+                .clone()
+                .unwrap_or_else(|| "/nonexistent".into()),
+        )
         .stdin(Stdio::null())
         .stdout(std::fs::File::create(&out).expect("a file"))
         .stderr(std::fs::File::create(&err).expect("a file"))
@@ -1417,4 +1431,39 @@ fn a_worker_claims_again_once_the_limit_has_reset() {
             .is_empty()
     });
     assert!(worker.stops().success(), "{}", worker.output());
+}
+
+/// With the real Postgres server binaries, which must be installed: the cluster is made
+/// beside the test's own run directories and nothing else is connected to.
+#[test]
+fn a_run_is_given_a_database_of_its_own_which_is_dropped_when_it_ends() {
+    let bin = heph::run_database::find_bin(|name| std::env::var(name).ok())
+        .expect("the Postgres server binaries are installed");
+    let mut rig = Rig::new("database");
+    rig.postgres = Some(bin.clone());
+    let server = gives_once(FIRST, 1);
+    let mut worker = rig.start(&server.address, &Executor::Completes);
+
+    server.wait_for("the record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+    let given = std::fs::read_to_string(rig.seen().join(format!("env-{FIRST}"))).expect("env");
+    let url = given
+        .lines()
+        .find_map(|line| line.strip_prefix("HEPH_RUN_DATABASE_URL="))
+        .unwrap_or_else(|| panic!("no database given: {}", worker.output()));
+    assert!(url.starts_with("postgres://heph_0d7a1c3e"), "{url}");
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    // Beside the runs directory, with no server left running and nothing left in it.
+    let state = rig.home.0.join("postgres");
+    assert!(
+        !state.join("data").join("postmaster.pid").exists(),
+        "the server was left running"
+    );
+    let cluster = heph::run_database::Server::start(&bin, &state).expect("the cluster");
+    let left = cluster.runs().expect("the runs");
+    cluster.stop().expect("stopped");
+    assert_eq!(left, Vec::<String>::new(), "{}", worker.output());
 }

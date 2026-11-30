@@ -202,11 +202,18 @@ empty configuration directory of its own and a token made for it, so nothing of 
 maintainer's own setup reaches it; the other runtimes have no adapter yet, and a stub
 stands in for any of them (`--transcript` or `--agent-command`, for development).
 The bootstrap steps and the agent also get a home of their own, `.tool-home` in the work
-directory, which every workspace there shares, so `mix` and `npm` fetch a package once. When
-`HEPH_TEST_DATABASE_SERVER` holds a Postgres server (`postgres://user:password@host:port`, with
-no database) each workspace that changes code is given `DATABASE_URL` naming a database of its
-own on it, which the executor drops, with `psql`, when the run ends. A review or an evaluation
-is given none.
+directory, which every workspace there shares, so `mix` and `npm` fetch a package once.
+
+A run that changes code is given `DATABASE_URL` naming a database of its own, on a Postgres
+cluster that `heph` makes in its state directory beside the runs and that holds nothing but runs'
+databases ([ADR 0043](./docs/adr/0043-a-worker-runs-its-own-postgres-for-the-databases-runs-are-given.md)).
+Each run has a role of its own that is not a superuser and can drop only what it made; the role and
+its databases are dropped when the run ends, and the server runs only while some run holds one.
+This needs the Postgres server installed, not only its client: name the directory holding `pg_ctl`,
+`initdb`, `postgres` and `psql` in `HEPH_POSTGRES_BIN` if it is not on `PATH` or in a usual place.
+Without it a run has no database and is told so. A review or an evaluation is given none. This
+keeps a run's mistakes away from your own databases; it is not a sandbox, since a run is a process
+of yours and can connect to any server that trusts you.
 With `--deliver`, a workload whose gates passed is committed on a branch of its own,
 pushed, and opened as a pull request; that step alone holds the token that can push
 (`HEPH_GITHUB_TOKEN`), which the bootstrap steps, the gates and the agent never see.
