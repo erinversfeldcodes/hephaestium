@@ -472,7 +472,8 @@ impl Adapter for ClaudeCode {
 
     fn answer_plan(&self, workload: &Workload, workspace: &Path, prompt: &str) -> LaunchPlan {
         let mut plan = self.plan(workload, workspace);
-        // Nothing is allowed, and under `dontAsk` what is not allowed is refused.
+        // `--tools ""` takes every built-in tool away. Allowing none would not: what only
+        // reads needs no permission. No server of tools and no skill is loaded either.
         if let Some(at) = plan
             .command
             .iter()
@@ -481,6 +482,15 @@ impl Adapter for ClaudeCode {
         {
             allowed.clear();
         }
+        plan.command.extend(
+            [
+                "--tools",
+                "",
+                "--strict-mcp-config",
+                "--disable-slash-commands",
+            ]
+            .map(str::to_owned),
+        );
         prompt.clone_into(&mut plan.stdin);
         plan
     }

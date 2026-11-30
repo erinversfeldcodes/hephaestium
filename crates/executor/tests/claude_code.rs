@@ -722,12 +722,17 @@ fn a_call_for_an_answer_alone_is_allowed_no_tool() {
     let workload = a_workload(|_| {});
     let plan = ClaudeCode.answer_plan(&workload, Path::new("/work/w"), "what stopped it?");
 
-    let at = plan
-        .command
-        .iter()
-        .position(|word| word == "--allowedTools")
-        .expect("the flag");
-    assert_eq!(plan.command[at + 1], "");
+    // `--tools ""` is what takes the built-in tools away; `--allowedTools` only says which
+    // need no permission, and reading tools need none.
+    let after = |flag: &str| {
+        plan.command
+            .iter()
+            .position(|word| word == flag)
+            .map(|at| plan.command[at + 1].clone())
+    };
+    assert_eq!(after("--tools"), Some(String::new()), "{:?}", plan.command);
+    assert_eq!(after("--allowedTools"), Some(String::new()));
+    assert!(plan.command.contains(&"--strict-mcp-config".to_owned()));
     assert!(plan.command.contains(&"dontAsk".to_owned()));
     assert_eq!(plan.stdin, "what stopped it?");
 }

@@ -800,6 +800,25 @@ defmodule ControlPlane.SettleTest do
       assert revision_of(id) == nil
     end
 
+    test "a revision is told what stopped an earlier run of the ticket", %{id: id} do
+      # An earlier run of this ticket failed and was diagnosed.
+      document = Map.put(Workloads.get(id).workload, "id", Ecto.UUID.generate())
+      {:ok, earlier} = Workloads.create(document)
+      {:ok, _} = Events.append(earlier.id, event(earlier.id, 1, started()))
+
+      {:ok, _} =
+        Events.append(earlier.id, event(earlier.id, 2, finished("OUTCOME_FAILED", "it stopped")))
+
+      Workloads.keep_record(earlier.id, %{
+        "diagnosis" => %{"cause" => "x", "said" => "The suite never finished.", "harness" => true}
+      })
+
+      assert result(id) == {:revising, 1}
+
+      assert [%{"why" => why}] = revision_of(id).workload["earlierAttempts"]
+      assert why =~ "The suite never finished."
+    end
+
     test "a failed matrix job's test name reaches the revision request", %{gh: gh, id: id} do
       StandInGitHub.respond(
         gh,

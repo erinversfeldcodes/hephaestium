@@ -32,6 +32,7 @@ defmodule ControlPlane.Settle do
     Check,
     CodeHost,
     Diagnoses,
+    EarlierAttempts,
     Evaluations,
     Finding,
     Leases,
@@ -708,7 +709,13 @@ defmodule ControlPlane.Settle do
         |> Map.merge(extra)
       )
 
-    revision = Diagnoses.ask(revision)
+    # Read as the ticket stands now, not as the first run was given it.
+    revision =
+      revision
+      |> Map.delete("earlierAttempts")
+      |> EarlierAttempts.add(workload.repository, workload.ticket_number)
+      |> Diagnoses.ask()
+
     edited = Tickets.unused_edit(workload)
 
     case Workloads.hand_on(workload, revision, edited) do
