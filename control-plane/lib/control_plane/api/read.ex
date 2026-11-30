@@ -345,6 +345,7 @@ defmodule ControlPlane.Api.Read do
       finished_at: w.finished_at,
       settled_at: w.settled_at,
       created_at: w.inserted_at,
+      ticket_sha256: get_in(w.record || %{}, ["ticketSha256"]),
       provenance: provenance(w)
     }
   end

@@ -712,6 +712,22 @@ defmodule ControlPlane.ApiTest do
       assert %{"kind" => "failure"} = tickets_by_number()[75]["needs"]
     end
 
+    test "each of a ticket's runs says which text of the ticket it was given" do
+      first = seed_kind(63_100, %{}, "failed")
+      second = seed_kind(63_100, %{}, "completed")
+      :ok = Workloads.keep_record(first, %{"ticketSha256" => String.duplicate("a", 64)})
+      :ok = Workloads.keep_record(second, %{"ticketSha256" => String.duplicate("b", 64)})
+
+      ticket =
+        get_as("/api/tickets/#{@repository}/63100")
+        |> json()
+
+      assert Enum.map(ticket["workloads"], & &1["ticket_sha256"]) == [
+               String.duplicate("a", 64),
+               String.duplicate("b", 64)
+             ]
+    end
+
     test "a ticket that needs nothing carries no needs, and says what each run was and its cost" do
       import ControlPlane.SpendFixtures
       %{id: id} = spent(63, [usd(1.5)])

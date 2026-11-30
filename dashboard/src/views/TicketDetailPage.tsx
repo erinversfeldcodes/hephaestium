@@ -32,6 +32,7 @@ function RunWords({ client, run }: { readonly client: Client; readonly run: Run 
     <div role="group" id={`run-${run.id}`} aria-label={`${run.kind} run ${run.id}`}>
       <h4>
         {run.kind} <small>{when(run.createdAt)}</small>
+        {run.ticketText ? <small title={run.ticketText}> · ticket text {run.ticketText.slice(0, 7)}</small> : null}
       </h4>
       {words.kind === "closed" && (
         <button type="button" onClick={read}>

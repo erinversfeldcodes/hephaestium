@@ -413,8 +413,31 @@ impl<'a, W: Write> Stream<'a, W> {
             pushed_branch: self.pushed_branch,
             finding_accounts: self.finding_accounts,
             diagnosis: self.diagnosis,
+            ticket_sha256: ticket_sha256(workload),
         })
     }
+}
+
+/// The hash of the ticket text a workload carries. The zero byte keeps a title and a body
+/// from being read as one another's.
+fn ticket_sha256(workload: &Workload) -> String {
+    use std::fmt::Write as _;
+    let Some(ticket) = workload.ticket.as_ref() else {
+        return String::new();
+    };
+    let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+    context.update(ticket.title.as_bytes());
+    context.update(&[0]);
+    context.update(ticket.body.as_bytes());
+    context
+        .finish()
+        .as_ref()
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            // Writing into a string cannot fail.
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }
 
 /// Why a limited run says it ended: the limit, when it resets, and what the step made of it.

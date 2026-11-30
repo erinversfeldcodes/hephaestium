@@ -93,6 +93,8 @@ export interface Run {
   readonly finishedAt: string | null;
   /** The lens of a review run, when the control plane says it. */
   readonly lens?: string | null;
+  /** The hash of the ticket text the run was given, when its record keeps one. */
+  readonly ticketText?: string | null;
 }
 
 /** One run, as the run's page shows it. Its `reason` is not here: see the note at the top. */
@@ -522,6 +524,7 @@ function parseTicket(body: unknown): TicketDetail {
         startedAt: maybeText(run["started_at"]),
         finishedAt: maybeText(run["finished_at"]),
         ...(run["lens"] === undefined ? {} : { lens: maybeText(run["lens"]) }),
+        ...(run["ticket_sha256"] === undefined ? {} : { ticketText: maybeText(run["ticket_sha256"]) }),
       };
     }),
     spend: {

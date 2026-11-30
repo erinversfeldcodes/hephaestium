@@ -92,6 +92,10 @@ message RunRecord {
 
   // For a run that failed or timed out and was asked to be diagnosed: what stopped it.
   Diagnosis diagnosis = 27;
+
+  // The SHA-256, in hex, of the ticket's title, a zero byte and its body, as this run was
+  // given them: two runs with different hashes worked from different texts.
+  string ticket_sha256 = 28;
 }
 
 // What stopped a run, as one short call of the runtime read it. A finding, not a fact.
