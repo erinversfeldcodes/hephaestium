@@ -281,7 +281,8 @@ at thirty seconds, doubles with each failure to ten minutes, and ends at the fir
 gets through.
 
 A run whose branch is pushed and whose pull request could not be opened ends `pushed`, not failed,
-and the next settle pass opens the pull request from what the record keeps, once.
+and the next settle pass opens the pull request from what the record keeps, once. Where the code host refused, the run ends failed and
+keeps the same: approving the ticket again opens the pull request without running the agent.
 
 ## Running it hosted
 

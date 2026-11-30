@@ -626,4 +626,84 @@ defmodule ControlPlane.ResumeTest do
       assert note =~ "2 of 2"
     end
   end
+
+  describe "a ticket whose branch is pushed and whose pull request was never opened" do
+    @pushed_list "repos/#{@repo}/pulls?state=open&head=erinversfeldcodes:#{@branch}&per_page=1"
+    @pulls "repos/#{@repo}/pulls"
+
+    # A later run than the original's pushed its branch and ended without a pull request.
+    defp pushed_run(gh) do
+      {:ok, run} = Workloads.create(workload_approved(@earlier))
+
+      completed(run.id, "OUTCOME_FAILED", %{
+        "pushedBranch" => %{"branch" => @branch, "title" => "feat: a thing", "body" => "why"}
+      })
+
+      Workloads.settle(run.id)
+      StandInGitHub.respond(gh, @pushed_list, [])
+
+      StandInGitHub.respond_write(gh, "POST", @pulls, %{
+        "html_url" => "https://github.com/#{@repo}/pull/61",
+        "number" => 61
+      })
+
+      run
+    end
+
+    defp opened(gh), do: Enum.filter(StandInGitHub.writes(gh), &(elem(&1, 1) == @pulls))
+
+    test "re-approving it opens the pull request, and runs no agent", %{gh: gh} do
+      run = pushed_run(gh)
+      before = length(Workloads.for_ticket(@repo, 12))
+
+      assert [%{ticket: 12, result: :resumed}] = Run.run(@repo)
+
+      assert [{"POST", @pulls, sent}] = opened(gh)
+      assert "head=#{@branch}" in sent
+
+      assert %{state: "completed", record: %{"pullRequest" => %{"url" => url}}} =
+               Workloads.get(run.id)
+
+      assert url =~ "pull/61"
+      assert length(Workloads.for_ticket(@repo, 12)) == before, "no new workload"
+      assert StandInGitHub.heph_calls(gh) == []
+    end
+
+    test "a second pass opens nothing more", %{gh: gh} do
+      pushed_run(gh)
+
+      Run.run(@repo)
+      Run.run(@repo)
+
+      assert [_] = opened(gh)
+    end
+
+    test "a pull request already open for the branch is taken, not a second made", %{gh: gh} do
+      run = pushed_run(gh)
+
+      StandInGitHub.respond(gh, @pushed_list, [
+        %{"html_url" => "https://github.com/#{@repo}/pull/60", "number" => 60}
+      ])
+
+      assert [%{result: :resumed}] = Run.run(@repo)
+
+      assert opened(gh) == []
+      assert Workloads.get(run.id).record["pullRequest"]["number"] == 60
+    end
+
+    test "when it still cannot be opened, the ticket is told and it is tried at later passes",
+         %{gh: gh} do
+      run = pushed_run(gh)
+      StandInGitHub.fail_write(gh, "POST", @pulls, "gh: HTTP 502")
+
+      assert [%{result: :resumed}] = Run.run(@repo)
+
+      assert Workloads.get(run.id).state == "pushed"
+
+      assert Enum.any?(StandInGitHub.writes(gh), fn {_, endpoint, fields} ->
+               endpoint == @issue <> "/comments" and
+                 Enum.any?(fields, &(&1 =~ "could not be opened"))
+             end)
+    end
+  end
 end

@@ -766,13 +766,23 @@ fn finish_delivery<W: Write>(
             stream.emit(Kind::PullRequestOpened(pull_request))?;
             Ok((Outcome::Completed, String::new()))
         }
-        deliver::Delivered::PushedOnly { pushed, why } => {
-            let reason = format!(
+        deliver::Delivered::PushedOnly {
+            pushed,
+            why,
+            passing,
+        } => {
+            let mut reason = format!(
                 "the branch {} is pushed and its pull request is not open: {why}",
                 pushed.branch
             );
             stream.keep_pushed(pushed);
-            Ok((Outcome::PushedWithoutPullRequest, reason))
+            if passing {
+                return Ok((Outcome::PushedWithoutPullRequest, reason));
+            }
+            reason.push_str(
+                "; once that is put right, approving the ticket again opens the pull request from the branch without running the agent",
+            );
+            Ok((Outcome::Failed, reason))
         }
     }
 }

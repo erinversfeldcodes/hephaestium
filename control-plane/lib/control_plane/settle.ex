@@ -69,6 +69,13 @@ defmodule ControlPlane.Settle do
     end
   end
 
+  @doc """
+  Open the pull request of one workload whose branch is pushed: `:ok` when it is open,
+  `:not_waiting` when it is not waiting or another pass has it, else why it could not be.
+  """
+  @spec open_pushed(%Workload{}) :: :ok | :not_waiting | {:error, String.t()}
+  def open_pushed(%Workload{} = workload), do: open_safely(workload)
+
   defp open_safely(workload) do
     with :ok <- Workloads.finish_pushed(workload.id, &open_pull_request/1) do
       # The run's ending said nothing to the ticket while the pull request was not open; now

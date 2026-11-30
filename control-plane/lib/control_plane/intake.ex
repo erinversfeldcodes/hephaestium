@@ -23,6 +23,7 @@ defmodule ControlPlane.Intake do
     Prepush,
     Programs,
     Runner,
+    Settle,
     TicketLabels,
     Tickets,
     Tracker,
@@ -109,7 +110,16 @@ defmodule ControlPlane.Intake do
   # A new workload, unless the ticket's pull request is open: then that pull request is
   # resumed (#131). A ticket whose pull request is merged, closed, or not one the runtime
   # made is left to a person: a new run would collide with its branch.
+  # A branch that was pushed and has no pull request comes first: opening it needs no agent.
   defp plan(repo, number) do
+    case Workloads.unopened_pull_request(repo, number) do
+      nil -> plan_for_pull_request(repo, number)
+      %{state: "opening"} -> {:skip, :pull_request_being_opened}
+      workload -> {:ok, {:open, workload}}
+    end
+  end
+
+  defp plan_for_pull_request(repo, number) do
     case Workloads.pull_request_workload(repo, number) do
       nil ->
         {:ok, :build}
@@ -177,6 +187,28 @@ defmodule ControlPlane.Intake do
       {:could_not_build, message} -> {:skipped, {:could_not_build, message}}
       other -> {:skipped, {:unexpected, inspect(other)}}
     end
+  end
+
+  # What was pushed is opened as it is, and the approval is spent on doing so. When the code
+  # host still will not, the ticket is told once and each settle pass tries again.
+  defp act({:open, workload}, repo, ticket, approval) do
+    :ok = WaitingTickets.clear(repo, ticket.key)
+    :ok = Workloads.await_opening(workload, approval.at)
+
+    case Settle.open_pushed(Workloads.get(workload.id)) do
+      :ok ->
+        url = get_in(Workloads.get(workload.id).record, ["pullRequest", "url"])
+        _ = Tickets.resumed(workload, ticket.labels, approval.login, url)
+
+      {:error, message} ->
+        _ = Tickets.not_opened(workload, ticket.labels, message)
+
+      # A settle pass took it at this moment, and says what comes of it.
+      :not_waiting ->
+        :ok
+    end
+
+    :resumed
   end
 
   # The ticket is read again here, as it reads at this approval, so the revisions and reviews

@@ -135,13 +135,15 @@ fn a_pull_request_that_still_cannot_be_opened_after_the_tries_leaves_the_branch_
 }
 
 #[test]
-fn a_refusal_to_open_the_pull_request_still_fails_the_run() {
+fn a_refusal_to_open_the_pull_request_fails_the_run_and_keeps_the_branch_for_a_re_approval() {
     let (ran, _, _) = deliver(
         "retry-refused-kept",
         "echo 'HTTP 422: Validation Failed' >&2; exit 1",
         "exit 0",
     );
 
-    assert_eq!(finished(&ran.events()).0, Outcome::Failed);
-    assert!(ran.record().pushed_branch.is_none());
+    let (outcome, reason) = finished(&ran.events());
+    assert_eq!(outcome, Outcome::Failed);
+    assert!(reason.contains("without running the agent"), "{reason}");
+    assert!(ran.record().pushed_branch.is_some());
 }

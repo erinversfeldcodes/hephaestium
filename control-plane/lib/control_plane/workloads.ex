@@ -510,6 +510,47 @@ defmodule ControlPlane.Workloads do
   end
 
   @doc """
+  The ticket's newest run, when it pushed its branch and opened no pull request: its record
+  keeps what to open one from. Nil when the newest run did anything else.
+  """
+  @spec unopened_pull_request(String.t(), integer()) :: %Workload{} | nil
+  def unopened_pull_request(repository, number) do
+    newest =
+      Repo.one(
+        from w in Workload,
+          where:
+            w.repository == ^repository and w.ticket_number == ^number and
+              is_nil(fragment("?->'review'", w.workload)),
+          order_by: [desc: w.inserted_at, desc: w.id],
+          limit: 1
+      )
+
+    with %Workload{state: state, record: %{"pushedBranch" => %{"branch" => branch}} = record}
+         when state in ["failed", "pushed", "opening"] and is_binary(branch) <- newest,
+         nil <- get_in(record, ["pullRequest", "url"]) do
+      newest
+    else
+      _ -> nil
+    end
+  end
+
+  @doc "Put a workload with a pushed branch back to waiting for its pull request, as approved at `approved_at`."
+  @spec await_opening(%Workload{}, DateTime.t()) :: :ok
+  def await_opening(%Workload{} = workload, approved_at) do
+    Repo.update_all(
+      from(w in Workload, where: w.id == ^workload.id and w.state in ["failed", "pushed"]),
+      set: [
+        state: "pushed",
+        settled_at: nil,
+        resumed_for: approved_at,
+        updated_at: DateTime.utc_now()
+      ]
+    )
+
+    :ok
+  end
+
+  @doc """
   The workloads that ended with their branch pushed and no pull request open, oldest first.
   A claimed one is not among them: a claim left by a control plane that stopped is released
   when the next one starts.

@@ -340,6 +340,24 @@ defmodule ControlPlane.Tickets do
   end
 
   @doc """
+  A re-approval asked for the pull request of a pushed branch to be opened and it could not
+  be: the failed label goes, the running one is set, and the ticket says why.
+  """
+  @spec not_opened(%Workload{}, [String.t()], String.t()) :: :ok | {:error, String.t()}
+  def not_opened(%Workload{} = workload, labels, why) do
+    first_error(
+      [add_label(workload, @running)] ++
+        for(label <- @resume_removes, label in labels, do: remove_label(workload, label)) ++
+        [
+          comment_on(
+            workload,
+            "**Hephaestium:** the branch is pushed and its pull request could not be opened: #{why}. No agent runs; each settle pass tries again."
+          )
+        ]
+    )
+  end
+
+  @doc """
   The pull request's checks really failed and a revision has been started: the ticket
   says which, and that the agent will investigate on the same branch. The labels do
   not change: the ticket is still being worked on.

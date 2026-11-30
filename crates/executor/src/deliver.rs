@@ -920,10 +920,9 @@ pub fn push_and_open(
 
     match open_pull_request(workload, workspace, gh, token, &branch, &description, tick) {
         Ok(opened) => Ok(Delivered::Open(opened)),
-        // The host kept failing in a way that passes: the work is on the host, and only the
-        // pull request is missing, which can be opened later. A refusal says the same again
-        // however often it is asked, so it still fails the run.
-        Err(why) if is_passing(&why) => {
+        // The work is on the host and only the pull request is missing, so what it takes to
+        // open one is kept either way.
+        Err(why) => {
             let body = std::fs::read_to_string(write_body(workload, workspace, &description)?)
                 .map_err(|e| format!("{why}; and the description could not be read back: {e}"))?;
             Ok(Delivered::PushedOnly {
@@ -932,10 +931,10 @@ pub fn push_and_open(
                     title: message.lines().next().unwrap_or_default().to_owned(),
                     body,
                 },
+                passing: is_passing(&why),
                 why,
             })
         }
-        Err(why) => Err(why),
     }
 }
 
@@ -943,8 +942,14 @@ pub fn push_and_open(
 pub enum Delivered {
     /// The pull request is open.
     Open(PullRequestOpened),
-    /// The branch is pushed and its pull request could not be opened.
-    PushedOnly { pushed: PushedBranch, why: String },
+    /// The branch is pushed and its pull request could not be opened. `passing` says the
+    /// failure is one that passes by itself, so opening it later is expected to work; a
+    /// refusal says the same again until a person changes something.
+    PushedOnly {
+        pushed: PushedBranch,
+        why: String,
+        passing: bool,
+    },
 }
 
 /// Whether a refused push said that the branch has commits this one lacks.
