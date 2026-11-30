@@ -18,6 +18,7 @@ defmodule ControlPlane.Tickets do
     CompletenessComment,
     Dashboard,
     Evaluations,
+    Events,
     Gaps,
     PullRequestComments,
     Reviews,
@@ -63,10 +64,37 @@ defmodule ControlPlane.Tickets do
   request settled at once when webhooks are on, because no webhook says that it ended.
   """
   @spec ended(%Workload{}) :: :ok | {:error, String.t()}
+  # The limit refused the run, which says nothing of the work: it is queued again, the labels
+  # stay, and a ticket whose own run it was is told once.
+  def ended(%Workload{state: "limited"} = workload) do
+    resets_at = Events.resets_at(workload.id)
+
+    case Workloads.queue_again(workload, resets_at) do
+      {:ok, _copy} -> paused(workload, resets_at)
+      :already -> :ok
+    end
+  end
+
   def ended(%Workload{} = workload) do
     result = finish(workload)
     ControlPlane.Webhooks.wake_settling(workload)
     result
+  end
+
+  defp paused(%Workload{workload: %{"review" => _}}, _resets_at), do: :ok
+  defp paused(%Workload{workload: %{"completeness" => _}}, _resets_at), do: :ok
+  defp paused(%Workload{workload: %{"gap" => _}}, _resets_at), do: :ok
+
+  defp paused(workload, resets_at) do
+    wait =
+      if resets_at,
+        do: "once the limit resets (#{DateTime.to_iso8601(resets_at)})",
+        else: "when the limit allows it; the runtime did not say when that is"
+
+    comment_on(
+      workload,
+      "**Hephaestium:** Claude's usage limit stopped this run. Nothing about the work failed: it is queued again, and will be taken up #{wait}."
+    )
   end
 
   # A review reads a pull request and says nothing on the ticket by itself: what its

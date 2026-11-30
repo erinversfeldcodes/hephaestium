@@ -32,6 +32,19 @@ pub trait Adapter {
     ///
     /// Returns why the line cannot be understood.
     fn translate(&self, line: &str) -> Result<Vec<Kind>, String>;
+
+    /// Whether this line says the account's usage limit refused the work. Nothing by
+    /// default.
+    fn limit(&self, _line: &str) -> Option<Limit> {
+        None
+    }
+}
+
+/// The account's usage limit refused a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limit {
+    /// When it resets, in seconds since 1970, where the runtime said.
+    pub resets_at: Option<i64>,
 }
 
 /// An adapter for development and tests: it runs the command it was given, with
@@ -52,6 +65,15 @@ impl Adapter for Stub {
     }
 
     fn translate(&self, line: &str) -> Result<Vec<Kind>, String> {
+        // The stand-in can be made to say a limit as Claude Code says it, which is not an
+        // event of its own.
+        if crate::claude_code::limit_of(line).is_some() {
+            return Ok(Vec::new());
+        }
         transcript::kind_of(line).map(|kind| vec![kind])
+    }
+
+    fn limit(&self, line: &str) -> Option<Limit> {
+        crate::claude_code::limit_of(line)
     }
 }

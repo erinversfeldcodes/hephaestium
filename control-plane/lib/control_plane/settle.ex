@@ -27,16 +27,17 @@ defmodule ControlPlane.Settle do
   require Logger
 
   alias ControlPlane.{
-    LogExcerpt,
     Account,
+    Backpressure,
     Check,
     CodeHost,
     Evaluations,
     Finding,
+    LogExcerpt,
     PullRequests,
     ReviewApproval,
-    SettleAnnouncement,
     Reviews,
+    SettleAnnouncement,
     StandingFindings,
     Tickets,
     Tracker,
@@ -81,6 +82,7 @@ defmodule ControlPlane.Settle do
     settle(workload)
   rescue
     exception ->
+      Backpressure.failed(exception)
       message = "could not settle #{workload.id}: " <> Exception.message(exception)
       Logger.error(message)
       {:error, message}

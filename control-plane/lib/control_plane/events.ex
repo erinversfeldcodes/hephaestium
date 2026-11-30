@@ -17,7 +17,8 @@ defmodule ControlPlane.Events do
     "OUTCOME_FAILED" => "failed",
     "OUTCOME_BLOCKED" => "blocked",
     "OUTCOME_TIMED_OUT" => "timed_out",
-    "OUTCOME_CANCELLED" => "cancelled"
+    "OUTCOME_CANCELLED" => "cancelled",
+    "OUTCOME_LIMITED" => "limited"
   }
 
   @envelope ["workloadId", "sequence", "time"]
@@ -35,6 +36,18 @@ defmodule ControlPlane.Events do
   @spec list(Ecto.UUID.t()) :: [%Event{}]
   def list(workload_id) do
     Repo.all(from e in Event, where: e.workload_id == ^workload_id, order_by: e.sequence)
+  end
+
+  @doc "When the usage limit that ended a workload resets, as its finished event said."
+  @spec resets_at(Ecto.UUID.t()) :: DateTime.t() | nil
+  def resets_at(workload_id) do
+    with %Event{event: %{"finished" => %{"resetsAt" => at}}} <-
+           Repo.get_by(Event, workload_id: workload_id, kind: "finished"),
+         {:ok, at, _offset} <- DateTime.from_iso8601(to_string(at)) do
+      at
+    else
+      _ -> nil
+    end
   end
 
   @doc "Keep the next event of a workload's stream, given as the contract's JSON mapping."

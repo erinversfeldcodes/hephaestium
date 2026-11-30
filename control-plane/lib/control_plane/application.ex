@@ -18,6 +18,7 @@ defmodule ControlPlane.Application do
 
     children = [
       ControlPlane.Repo,
+      ControlPlane.Backpressure,
       {Registry, keys: :unique, name: ControlPlane.RunnerRegistry},
       {Oban, oban}
     ]

@@ -13,12 +13,14 @@ defmodule ControlPlane.Runner do
   for the executor of the person who approved it to claim it, so nothing here can start it on
   this machine.
   """
-  @spec enqueue(Ecto.UUID.t()) :: {:ok, Oban.Job.t() | :waiting_for_executor} | {:error, term()}
-  def enqueue(workload_id) do
+  @spec enqueue(Ecto.UUID.t(), DateTime.t() | nil) ::
+          {:ok, Oban.Job.t() | :waiting_for_executor} | {:error, term()}
+  def enqueue(workload_id, not_before \\ nil) do
     if ControlPlane.ExecutorLink.enabled?() do
       {:ok, :waiting_for_executor}
     else
-      %{"workload_id" => workload_id} |> RunWorkload.new() |> Oban.insert()
+      at = if not_before, do: [scheduled_at: not_before], else: []
+      %{"workload_id" => workload_id} |> RunWorkload.new(at) |> Oban.insert()
     end
   end
 

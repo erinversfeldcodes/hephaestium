@@ -257,7 +257,7 @@ pub struct Continuation {
 }
 
 /// Find the newest earlier run of the same ticket in this run's repository directory that
-/// ended failed or timed out and still has its checkout, and write the change it left as
+/// ended failed, timed out or stopped by a usage limit and still has its checkout, and write the change it left as
 /// `continued.patch` in `run`. `Ok(None)` is no such run on this worker: another worker has
 /// it, or the checkout is gone, and the run starts from the base. `Err` says why a run that
 /// was found could not be continued.
@@ -336,7 +336,12 @@ fn newest_unfinished(
                 .ok()
                 .and_then(|text| serde_json::from_str::<Value>(&text).ok())
                 .and_then(|value| value["outcome"].as_str().map(str::to_owned))
-                .is_some_and(|o| o == "OUTCOME_FAILED" || o == "OUTCOME_TIMED_OUT");
+                .is_some_and(|o| {
+                    matches!(
+                        o.as_str(),
+                        "OUTCOME_FAILED" | "OUTCOME_TIMED_OUT" | "OUTCOME_LIMITED"
+                    )
+                });
         let checkout = earlier.join("work").join(id);
         let is_checkout = fs::symlink_metadata(&checkout).is_ok_and(|m| m.is_dir());
         if ended_unfinished

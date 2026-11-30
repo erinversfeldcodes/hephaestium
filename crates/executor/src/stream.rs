@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::adapter::Limit;
 use crate::redact::Redactor;
 use crate::timing::Timing;
 use contracts::v1alpha1::event::Kind;
@@ -98,6 +99,8 @@ pub struct Stream<'a, W: Write> {
     // The earlier workload whose change this run started from.
     continued_attempt: String,
     timing: Timing,
+    /// The usage limit that refused a request of this run, if one did.
+    limit: Option<Limit>,
 }
 
 impl<'a, W: Write> Stream<'a, W> {
@@ -118,6 +121,7 @@ impl<'a, W: Write> Stream<'a, W> {
             spent_time: [Duration::ZERO; 3],
             continued_attempt: String::new(),
             timing: Timing::default(),
+            limit: None,
         }
     }
 
@@ -133,6 +137,15 @@ impl<'a, W: Write> Stream<'a, W> {
     }
 
     /// Count the time since `began` as spent in `phase`.
+    /// A usage limit refused a request. A reset once given is kept over a later refusal that
+    /// names none.
+    pub fn limited(&mut self, limit: Limit) {
+        let known = self.limit.and_then(|earlier| earlier.resets_at);
+        self.limit = Some(Limit {
+            resets_at: limit.resets_at.or(known),
+        });
+    }
+
     pub fn add_time(&mut self, phase: Phase, began: Instant) {
         self.spent_time[phase as usize] += began.elapsed();
     }
@@ -267,10 +280,25 @@ impl<'a, W: Write> Stream<'a, W> {
         reason: &str,
         executor_version: &str,
     ) -> std::io::Result<RunRecord> {
+        // A run that did not get where it was going because the limit refused it is limited,
+        // whatever the step it was in made of the refusal. One that completed anyway, or that a
+        // person stopped, ended as it did.
+        let stopped_by_limit = self
+            .limit
+            .filter(|_| matches!(outcome, Outcome::Failed | Outcome::TimedOut));
+        let (outcome, reason) = match stopped_by_limit {
+            Some(limit) => (Outcome::Limited, limited_reason(limit, reason)),
+            None => (outcome, reason.to_owned()),
+        };
+        let reason = reason.as_str();
+        let resets_at = stopped_by_limit
+            .and_then(|limit| limit.resets_at)
+            .map(|seconds| Timestamp { seconds, nanos: 0 });
         self.emit(Kind::Finished(Finished {
             outcome: outcome as i32,
             reason: reason.to_owned(),
             question: self.question.clone(),
+            resets_at,
         }))?;
         let finished_at = Timestamp {
             seconds: self.last.0,
@@ -314,6 +342,19 @@ impl<'a, W: Write> Stream<'a, W> {
             time_spent: self.timing.finish(millis_of(&finished_at), &self.redactor),
         })
     }
+}
+
+/// Why a limited run says it ended: the limit, when it resets, and what the step made of it.
+fn limited_reason(limit: Limit, made_of_it: &str) -> String {
+    let reset = limit.resets_at.map_or_else(
+        || "the runtime did not say when it resets".to_owned(),
+        |seconds| {
+            // A timestamp is written as the contract writes one, which is a quoted string.
+            let at = serde_json::to_string(&Timestamp { seconds, nanos: 0 }).unwrap_or_default();
+            format!("it resets at {}", at.trim_matches('"'))
+        },
+    );
+    format!("Claude's usage limit stopped this run; {reset}. The step it was in said: {made_of_it}")
 }
 
 fn millis(time: Duration) -> u64 {

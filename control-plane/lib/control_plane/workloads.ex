@@ -321,7 +321,7 @@ defmodule ControlPlane.Workloads do
 
   defp ticket_number(_), do: :error
 
-  @terminal ~w(completed failed blocked timed_out cancelled not_needed)
+  @terminal ~w(completed failed blocked timed_out cancelled not_needed limited)
 
   @doc "The states a workload does not leave."
   def terminal_states, do: @terminal
@@ -726,6 +726,48 @@ defmodule ControlPlane.Workloads do
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
+  end
+
+  @doc """
+  Queue the work of a limited workload again, as a workload of its own: the same request under
+  a new id, a child of the one the limit stopped, so each attempt keeps its own events and
+  spend. One copy however often it is asked, which `:already` says. A workload this machine
+  runs is held until `resets_at`; an executor's worker holds itself back.
+  """
+  @spec queue_again(%Workload{}, DateTime.t() | nil) :: {:ok, %Workload{}} | :already
+  def queue_again(%Workload{state: "limited"} = limited, resets_at) do
+    result =
+      Repo.transaction(fn ->
+        # The row is locked, so that of two asking at once only one finds no copy.
+        Repo.one(
+          from(w in Workload, where: w.id == ^limited.id, select: w.id, lock: "FOR UPDATE")
+        )
+
+        # A limited run opened nothing that could have children, so any child is the copy.
+        if Repo.exists?(from(w in Workload, where: w.parent_id == ^limited.id)),
+          do: Repo.rollback(:already)
+
+        document = Map.put(limited.workload, "id", Ecto.UUID.generate())
+
+        with {:ok, copy} <-
+               create(document,
+                 parent: limited.id,
+                 budget_base: limited.budget_base,
+                 athenaeum_ref: get_in(limited.provenance || %{}, ["athenaeumRef"]),
+                 ticket_read_at: ticket_read_at(limited),
+                 edit_told_at: edit_told_at(limited)
+               ),
+             {:ok, _job} <- ControlPlane.Runner.enqueue(copy.id, resets_at) do
+          copy
+        else
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
+
+    case result do
+      {:ok, copy} -> {:ok, copy}
+      {:error, :already} -> :already
+    end
   end
 
   defp take_for_hand_on(id) do

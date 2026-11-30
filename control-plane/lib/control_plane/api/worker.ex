@@ -24,11 +24,25 @@ defmodule ControlPlane.Api.Worker do
 
   import Plug.Conn
 
-  alias ControlPlane.{DeviceTokens, ExecutorLink, Leases, Workloads}
+  alias ControlPlane.{Backpressure, DeviceTokens, ExecutorLink, Leases, Workloads}
 
   @max_body 32_000_000
 
-  def claim(conn, _params, settings, token) do
+  # While the database is struggling a claim is turned away before it asks anything of it;
+  # the worker waits longer after each refusal.
+  def claim(conn, params, settings, token) do
+    case Backpressure.wait_seconds() do
+      0 ->
+        Backpressure.watch(fn -> claim_now(conn, params, settings, token) end)
+
+      seconds ->
+        conn
+        |> put_resp_header("retry-after", Integer.to_string(seconds))
+        |> json(503, %{error: "the database is struggling; try again later"})
+    end
+  end
+
+  defp claim_now(conn, _params, settings, token) do
     DeviceTokens.seen(token)
     {conn, slots} = slots(conn)
     DeviceTokens.slots(token, slots)

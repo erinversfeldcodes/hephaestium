@@ -565,6 +565,20 @@ defmodule ControlPlane.ReviewApprovalTest do
     end
   end
 
+  describe "reviews the usage limit refused" do
+    test "do not use up the times a lens is asked", %{id: id} do
+      for _ <- 1..3 do
+        Repo.update_all(from(w in Workload, where: w.id == ^review(id, "typescript").id),
+          set: [state: "limited"]
+        )
+
+        {:ok, _} = Reviews.request(Workloads.get(id), @sha, "52")
+      end
+
+      assert asks_of(id, "typescript") == 4
+    end
+  end
+
   describe "a revision that pushed nothing, only the description changed" do
     defp refused_then_described(id) do
       approve(id, Enum.take(@packs, 4))

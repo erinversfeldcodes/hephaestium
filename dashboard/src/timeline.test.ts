@@ -71,6 +71,7 @@ describe("a run's words", () => {
     ["failed", "failed"],
     ["cancelled", "stopped"],
     ["timed_out", "timed out"],
+    ["limited", "paused"],
   ])("calls %s %s", (state, word) => {
     expect(runWord(state).word).toBe(word);
     expect(runWord(state).meaning).not.toBe("");

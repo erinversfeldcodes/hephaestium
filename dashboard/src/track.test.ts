@@ -70,6 +70,18 @@ const cases: readonly Case[] = [
   { name: "a settled ticket", input: { workloads: [run("completed"), judge("completed")], pullRequest: pull("merged"), settled: true }, steps: [D, D, D, D, D, D], words: "Closed" },
 ];
 
+describe("a review the usage limit stopped", () => {
+  it("does not hold the ticket in review once the lens has been read again", () => {
+    const track = trackOf({
+      workloads: [run("completed"), review("spec", "limited"), review("spec", "completed")],
+      pullRequest: pull("open", "passing"),
+      settled: false,
+    });
+
+    expect(track.stage).toBe("Ready to merge");
+  });
+});
+
 describe("a ticket's track", () => {
   it.each(cases)("for $name is $words", ({ input, steps, words }) => {
     const track = trackOf(input);

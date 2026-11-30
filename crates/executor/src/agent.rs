@@ -216,6 +216,9 @@ fn run_untimed<W: Write>(
         heartbeat,
         |line| {
             line_number.set(line_number.get() + 1);
+            if let Some(limit) = adapter.limit(line) {
+                out.borrow_mut().limited(limit);
+            }
             let kinds = match adapter.translate(line) {
                 Ok(kinds) => kinds,
                 Err(error) => {

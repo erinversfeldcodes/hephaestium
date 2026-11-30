@@ -268,6 +268,18 @@ port 5432 (thestacks' `scripts/test-elixir.sh` does, and stopped the control pla
 times in a day): a socket connection is not one. Postgres shows it by a connection with no
 client address in `pg_stat_activity`.
 
+## Limits and trouble
+
+A run that Claude's usage limit refused ends `limited`, not failed. The same work is queued again
+as a workload of its own, and the worker that ran it claims nothing until the limit resets, or for
+fifteen minutes at a time where the runtime did not say when that is. There is no fallback model or
+provider.
+
+While the database is struggling (a connection that cannot be had in time, a statement cancelled
+for time, too many connections) intake starts nothing and a claim is answered 503. The wait begins
+at thirty seconds, doubles with each failure to ten minutes, and ends at the first settle pass that
+gets through.
+
 ## Running it hosted
 
 The control plane is also built as a release in a container, for Fly with Neon as the

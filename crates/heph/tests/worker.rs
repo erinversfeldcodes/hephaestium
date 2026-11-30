@@ -58,6 +58,8 @@ fn events_of(request: &Request) -> Vec<Value> {
 enum Executor {
     /// Three events and a record that says it completed.
     Completes,
+    /// Ends because the usage limit refused it, saying the limit resets at the given time.
+    Limited(&'static str),
     /// One event, then nothing until it is stopped.
     Hangs,
     /// As `Hangs`, with the process that waits working in its run's directory, where a sweep
@@ -130,7 +132,16 @@ ev() { printf '{"workloadId":"%s","sequence":"%s","time":"2026-11-22T10:00:0%sZ"
 record() { printf '{"workloadId":"%s","outcome":"%s","eventCount":"%s"}' "$id" "$1" "$2" > "$rec"; }
 "#;
         let building;
+        let limited;
         let body = match mode {
+            Executor::Limited(resets_at) => {
+                limited = format!(
+                    r#"ev 1 '"started":{{"executorVersion":"0.0.0"}}'
+ev 2 '"finished":{{"outcome":"OUTCOME_LIMITED","resetsAt":"{resets_at}"}}'
+record OUTCOME_LIMITED 2"#
+                );
+                &limited
+            }
             Executor::BuildsThenEnds(outcome) => {
                 building = format!(
                     r#"ev 1 '"started":{{"executorVersion":"0.0.0"}}'
@@ -1364,4 +1375,46 @@ fn a_retry_on_another_worker_starts_from_the_base_and_its_record_continues_nothi
         worker.output()
     );
     worker.stops();
+}
+
+#[test]
+fn a_worker_whose_run_hit_the_usage_limit_claims_nothing_until_it_resets() {
+    let rig = Rig::new("limited");
+    let server = gives_two();
+    let mut worker = rig.start(&server.address, &Executor::Limited("2100-01-01T00:00:00Z"));
+
+    server.wait_for("the record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+    // What it said is sent as any run's is: the control plane queues the work again.
+    assert_eq!(sequences(&server), ["1", "2"]);
+    let claims = server.to("/worker/claim").len();
+    std::thread::sleep(Duration::from_secs(4));
+
+    assert_eq!(
+        server.to("/worker/claim").len(),
+        claims,
+        "it claimed while the limit held: {}",
+        worker.output()
+    );
+    assert!(
+        worker.output().contains("2100-01-01"),
+        "it says until when: {}",
+        worker.output()
+    );
+    assert!(worker.stops().success(), "{}", worker.output());
+}
+
+#[test]
+fn a_worker_claims_again_once_the_limit_has_reset() {
+    let rig = Rig::new("limit-past");
+    let server = gives_two();
+    let mut worker = rig.start(&server.address, &Executor::Limited("2000-01-01T00:00:00Z"));
+
+    server.wait_for("the second workload", |s| {
+        !s.to(&format!("/worker/workloads/{SECOND}/record"))
+            .is_empty()
+    });
+    assert!(worker.stops().success(), "{}", worker.output());
 }

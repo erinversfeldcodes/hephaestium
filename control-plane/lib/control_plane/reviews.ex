@@ -500,7 +500,12 @@ defmodule ControlPlane.Reviews do
 
       reviews ->
         newest = List.last(reviews)
-        since = Enum.reject(reviews, &before_resume?(&1, workload.resumed_for))
+        # A review the usage limit refused was never an ask the lens could answer.
+        since =
+          Enum.reject(
+            reviews,
+            &(&1.state == "limited" or before_resume?(&1, workload.resumed_for))
+          )
 
         cond do
           answered_by_revision?(workload, number, sha, newest, pack) -> false

@@ -20,7 +20,7 @@ use contracts::v1alpha1::{
 };
 use serde_json::{Value, json};
 
-use crate::adapter::Adapter;
+use crate::adapter::{Adapter, Limit};
 
 /// The tools the agent may use. Anything else is denied, never prompted for, so
 /// a run cannot wait on a person.
@@ -458,6 +458,32 @@ impl Adapter for ClaudeCode {
             Some("result") => result(&value),
             _ => Vec::new(),
         })
+    }
+
+    fn limit(&self, line: &str) -> Option<Limit> {
+        limit_of(line)
+    }
+}
+
+/// What a line of Claude Code's output says about a usage limit that refused a request: its
+/// own event for it, which carries the reset, or else the run ending with the refusal as its
+/// result, whose time is words in the person's own zone and is not read.
+#[must_use]
+pub fn limit_of(line: &str) -> Option<Limit> {
+    // Most lines are neither, and are not parsed to learn it.
+    if !line.contains("rate_limit_event") && !line.contains("hit your") {
+        return None;
+    }
+    let value: Value = serde_json::from_str(line).ok()?;
+    match value["type"].as_str()? {
+        "rate_limit_event" if value["rate_limit_info"]["status"] == "rejected" => Some(Limit {
+            resets_at: value["rate_limit_info"]["resetsAt"].as_i64(),
+        }),
+        "result" if value["is_error"] == true => value["result"]
+            .as_str()
+            .filter(|said| said.starts_with("You've hit your ") && said.contains("limit"))
+            .map(|_| Limit { resets_at: None }),
+        _ => None,
     }
 }
 

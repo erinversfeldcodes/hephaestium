@@ -16,6 +16,7 @@ defmodule ControlPlane.Intake do
 
   alias ControlPlane.{
     Answers,
+    Backpressure,
     CodeHost,
     EarlierAttempts,
     Evaluations,
@@ -35,7 +36,15 @@ defmodule ControlPlane.Intake do
 
   @doc "Check every approved ticket of a repository, and start a workload for each that stands."
   @spec run(String.t()) :: [%{ticket: integer(), result: result()}] | {:error, String.t()}
+  # While the database is struggling nothing is started: the ticket is still approved, and the
+  # next pass takes it up.
   def run(repo) do
+    if Backpressure.wait_seconds() > 0,
+      do: [],
+      else: Backpressure.watch(fn -> consider_all(repo) end)
+  end
+
+  defp consider_all(repo) do
     case Tracker.approved_tickets(repo, @label) do
       {:ok, tickets} ->
         results =

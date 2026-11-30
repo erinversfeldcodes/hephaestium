@@ -686,3 +686,33 @@ fn a_prepush_fix_prompt_requires_the_failing_and_passing_output_in_the_descripti
     assert!(plan.stdin.contains("has not been pushed"), "{}", plan.stdin);
     proof_is_required(&plan.stdin, 2);
 }
+
+#[test]
+fn a_rejected_rate_limit_event_is_a_limit_with_its_reset_and_an_allowed_one_is_not() {
+    let rejected = json!({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1_764_069_000, "rateLimitType": "five_hour"}});
+    let allowed = json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 1_764_069_000}});
+
+    assert_eq!(
+        ClaudeCode
+            .limit(&rejected.to_string())
+            .map(|limit| limit.resets_at),
+        Some(Some(1_764_069_000))
+    );
+    assert!(ClaudeCode.limit(&allowed.to_string()).is_none());
+}
+
+#[test]
+fn a_result_that_says_the_limit_was_hit_is_a_limit_with_no_reset_known() {
+    let said = json!({"type": "result", "is_error": true, "result": "You've hit your 5-hour limit · resets 1:10pm (Africa/Johannesburg)"});
+    let other = json!({"type": "result", "is_error": true, "result": "API Error: 500"});
+    let quoted = json!({"type": "result", "is_error": false, "result": "You've hit your 5-hour limit is what the log said"});
+
+    assert_eq!(
+        ClaudeCode
+            .limit(&said.to_string())
+            .map(|limit| limit.resets_at),
+        Some(None)
+    );
+    assert!(ClaudeCode.limit(&other.to_string()).is_none());
+    assert!(ClaudeCode.limit(&quoted.to_string()).is_none());
+}

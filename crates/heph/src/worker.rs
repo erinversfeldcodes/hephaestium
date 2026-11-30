@@ -15,9 +15,9 @@ use std::os::unix::fs::DirBuilderExt as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
@@ -49,6 +49,56 @@ const BACKOFF_IN_A_RUN: Duration = Duration::from_secs(5);
 /// A claim that is answered with none sooner than this after it was asked is not a long poll
 /// that waited, so the next one is not made at once.
 const SHORTEST_POLL: Duration = Duration::from_secs(1);
+
+/// How long claiming waits after a usage limit whose reset the runtime did not give. A run the
+/// limit refuses ends within seconds, so trying once more this often costs little, and the
+/// shortest of the limits is five hours long.
+const LIMIT_UNKNOWN_RESET: Duration = Duration::from_mins(15);
+
+/// When claiming may start again after a usage limit, in seconds since 1970; zero for no
+/// limit. One for the whole process: every slot spends the same account.
+static CLAIM_AGAIN_AT: AtomicI64 = AtomicI64::new(0);
+
+fn seconds_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+        })
+}
+
+/// Take note of a run that ended because the usage limit refused it, and stop claiming until
+/// the limit resets. The line is the run's own `finished` event.
+fn note_limit(line: &str) {
+    if !line.contains("OUTCOME_LIMITED") {
+        return;
+    }
+    let Ok(event) = serde_json::from_str::<contracts::v1alpha1::Event>(line) else {
+        return;
+    };
+    let Some(contracts::v1alpha1::event::Kind::Finished(finished)) = event.kind else {
+        return;
+    };
+    if finished.outcome != contracts::v1alpha1::finished::Outcome::Limited as i32 {
+        return;
+    }
+    let until = finished.resets_at.map_or_else(
+        || seconds_now() + i64::try_from(LIMIT_UNKNOWN_RESET.as_secs()).unwrap_or(0),
+        |at| at.seconds,
+    );
+    CLAIM_AGAIN_AT.fetch_max(until, Ordering::SeqCst);
+    if until > seconds_now() {
+        let said = serde_json::to_string(&pbjson_types::Timestamp {
+            seconds: until,
+            nanos: 0,
+        })
+        .unwrap_or_default();
+        eprintln!(
+            "heph: worker: Claude's usage limit was reached; claiming nothing until {}",
+            said.trim_matches('"')
+        );
+    }
+}
 
 /// How long an executor that has been told to stop is given before it is killed.
 const GRACE: Duration = Duration::from_secs(10);
@@ -536,6 +586,10 @@ fn slot_reading(
     let mut refusing = false;
     while !stop() {
         stop_what_finished_runs_left(options);
+        if seconds_now() < CLAIM_AGAIN_AT.load(Ordering::SeqCst) {
+            pause(SHORTEST_POLL, stop);
+            continue;
+        }
         // Looked at when the worker would next ask for work, on the pace it already keeps.
         if !has_room(reading, options.min_free, &mut refusing, log) {
             pause(SHORTEST_POLL, stop);
@@ -928,6 +982,7 @@ impl Sending<'_> {
                     batch.drain(..).map(|line| self.numbered(&line)).collect();
                 for line in &numbered {
                     show(line, self.started);
+                    note_limit(line);
                 }
                 if let Delivered::Gone(why) = self.deliver(|| {
                     client
