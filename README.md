@@ -202,7 +202,12 @@ empty configuration directory of its own and a token made for it, so nothing of 
 maintainer's own setup reaches it; the other runtimes have no adapter yet, and a stub
 stands in for any of them (`--transcript` or `--agent-command`, for development).
 The bootstrap steps and the agent also get a home of their own, `.tool-home` in the work
-directory, which every workspace there shares, so `mix` and `npm` fetch a package once.
+directory, which every workspace there shares. The runs of a machine also share what Hex, Mix,
+npm and Rebar fetch, in `caches` beside the runs, never your own `~/.hex`, `~/.mix` or `~/.npm`:
+each run's caches are filled from it before the bootstrap steps and what those steps added is
+published after they succeed, so no step works in the shared copy and nothing the agent writes
+reaches it. A run waits at most two minutes for it (`HEPH_CACHE_WAIT_SECONDS`), then goes on
+without. Nothing removes old packages from it yet; delete the directory to start again.
 
 A run that changes code is given `DATABASE_URL` naming a database of its own, on a Postgres
 cluster that `heph` makes in its state directory beside the runs and that holds nothing but runs'

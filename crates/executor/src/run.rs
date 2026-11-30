@@ -35,6 +35,7 @@ use crate::secrets::{self, Secrets};
 use crate::stream::{Phase, Spent, Stream};
 use crate::{findings, toolenv, transcript, workload};
 use contracts::v1alpha1::{Budget, CostUnit};
+use heph::caches;
 
 /// How long cloning and checking out may take.
 const CLONE_TIMEOUT: Duration = Duration::from_secs(600);
@@ -580,13 +581,43 @@ fn prepare<W: Write>(
     fs::create_dir_all(toolenv::home(workspace))
         .map_err(|e| format!("the home for the workspace's tools could not be made: {e}"))?;
     beating(options.heartbeat, stream, |tick| {
-        for (index, step) in manifest.bootstrap.iter().enumerate() {
-            bootstrap(&manifest, index + 1, step, workspace, &tools, tick)?;
-        }
-        Ok::<_, String>(())
+        bootstrap_with_caches(&manifest, workspace, &tools, tick)
     })
     .map_err(|e| format!("the event could not be written: {e}"))??;
     Ok((manifest, commit, conflict))
+}
+
+/// Run the manifest's bootstrap steps with the tools' caches filled from the shared ones, and
+/// publish what the steps added when they all succeeded. A run that cannot have the shared
+/// caches says so and fetches for itself: that is slower and no worse.
+fn bootstrap_with_caches(
+    manifest: &Manifest,
+    workspace: &Path,
+    tools: &[(String, String)],
+    tick: &mut Tick<'_>,
+) -> Result<(), String> {
+    let home = toolenv::home(workspace);
+    let shared = std::env::var_os(caches::DIRECTORY_VARIABLE)
+        .map(PathBuf::from)
+        .filter(|directory| !directory.as_os_str().is_empty() && !manifest.bootstrap.is_empty());
+    let wait = std::env::var(caches::WAIT_VARIABLE)
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .map_or(caches::DEFAULT_WAIT, Duration::from_secs);
+    if let Some(shared) = &shared
+        && let Err(why) = caches::fill(shared, &home, wait, tick)
+    {
+        say(&format!("running without the shared caches: {why}"));
+    }
+    for (index, step) in manifest.bootstrap.iter().enumerate() {
+        bootstrap(manifest, index + 1, step, workspace, tools, tick)?;
+    }
+    if let Some(shared) = &shared
+        && let Err(why) = caches::publish(&home, shared, wait, tick)
+    {
+        say(&format!("what was fetched was not shared: {why}"));
+    }
+    Ok(())
 }
 
 /// A revision works on the branch as it is and on the base branch as it is now,

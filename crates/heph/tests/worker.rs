@@ -1538,3 +1538,22 @@ fn a_worker_drops_at_start_the_database_a_killed_worker_left_behind() {
         worker.output()
     );
 }
+
+#[test]
+fn a_run_is_told_of_the_caches_beside_the_runs_which_are_never_the_persons_own() {
+    let rig = Rig::new("cache-dir");
+    let server = gives_once(FIRST, 1);
+    let mut worker = rig.start(&server.address, &Executor::Completes);
+    server.wait_for("the record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    let env = std::fs::read_to_string(rig.seen().join(format!("env-{FIRST}"))).expect("env");
+    let given = env
+        .lines()
+        .find_map(|line| line.strip_prefix("HEPH_CACHE_DIR="))
+        .expect("a cache directory");
+    assert_eq!(std::path::Path::new(given), rig.home.0.join("caches"));
+}
