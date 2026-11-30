@@ -284,6 +284,13 @@ A run whose branch is pushed and whose pull request could not be opened ends `pu
 and the next settle pass opens the pull request from what the record keeps, once. Where the code host refused, the run ends failed and
 keeps the same: approving the ticket again opens the pull request without running the agent.
 
+## Calling work off
+
+Closing a ticket cancels its queued workloads, and removing `heph:ready` cancels the run still
+waiting on it. A running workload is stopped by neither; `POST /api/workloads/:id/cancel` does
+that. A label removed while a workload of the ticket is held is taken to be the control plane's
+own removal and cancels nothing.
+
 ## Diagnosing failures
 
 A run that fails or times out says what stopped it

@@ -712,6 +712,29 @@ defmodule ControlPlane.Workloads do
     )
   end
 
+  @doc "Whether a workload of the ticket is held: being prepared, run or gated."
+  @spec held?(String.t(), integer()) :: boolean()
+  def held?(repository, number) do
+    Repo.exists?(
+      from(w in Workload,
+        where:
+          w.repository == ^repository and w.ticket_number == ^number and w.state in ^@in_flight
+      )
+    )
+  end
+
+  @doc "The tickets of these repositories with a workload waiting to be taken."
+  @spec queued_tickets([String.t()]) :: [{String.t(), integer()}]
+  def queued_tickets(repositories) do
+    Repo.all(
+      from(w in Workload,
+        where: w.repository in ^repositories and w.state == "queued",
+        distinct: true,
+        select: {w.repository, w.ticket_number}
+      )
+    )
+  end
+
   @doc "Settle every workload of a ticket that is not settled: nothing is left for anyone to do on it."
   @spec settle_ticket(String.t(), integer()) :: :ok
   def settle_ticket(repository, number) do

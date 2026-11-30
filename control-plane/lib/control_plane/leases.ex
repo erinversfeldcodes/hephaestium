@@ -386,6 +386,37 @@ defmodule ControlPlane.Leases do
     end
   end
 
+  @doc """
+  Cancel the queued workloads of a ticket that hold no lease and that `called_off?` picks,
+  keeping `reason` on each. Each is taken under its row's lock, so a claim made at the same
+  moment either has it first, and it runs, or finds it cancelled. Returns the ones cancelled.
+  """
+  @spec cancel_queued(String.t(), integer(), String.t(), (%Workload{} -> boolean())) ::
+          [Ecto.UUID.t()]
+  def cancel_queued(repository, number, reason, called_off? \\ fn _ -> true end) do
+    repository
+    |> Workloads.for_ticket(number)
+    |> Enum.filter(&(&1.state == "queued" and called_off?.(&1)))
+    |> Enum.filter(fn queued ->
+      cancelled =
+        Repo.transaction(fn ->
+          lock!(queued.id)
+          workload = Repo.get!(Workload, queued.id)
+          lease = Repo.get(WorkloadLease, queued.id)
+
+          if workload.state != "queued" or (lease && lease.active), do: Repo.rollback(:taken)
+
+          Workloads.cancel(queued.id, reason)
+        end)
+
+      match?({:ok, _}, cancelled)
+    end)
+    |> Enum.map(fn queued ->
+      Tickets.ended(Workloads.get(queued.id))
+      queued.id
+    end)
+  end
+
   @doc "Whether a person has asked the executor that holds the workload to stop."
   @spec cancel_requested?(Ecto.UUID.t()) :: boolean()
   def cancel_requested?(workload_id) do

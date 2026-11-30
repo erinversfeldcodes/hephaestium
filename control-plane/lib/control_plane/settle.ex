@@ -34,6 +34,7 @@ defmodule ControlPlane.Settle do
     Diagnoses,
     Evaluations,
     Finding,
+    Leases,
     LogExcerpt,
     PullRequests,
     ReviewApproval,
@@ -153,6 +154,7 @@ defmodule ControlPlane.Settle do
   @spec closed_tickets() :: [%{ticket: {String.t(), integer()}, result: term()}]
   def closed_tickets do
     repositories = Application.get_env(:control_plane, :intake, [])[:repositories] || []
+    cancel_called_off(repositories)
     ended = Workloads.unsettled_ended(repositories)
     pulls = PullRequests.for_tickets(ended)
 
@@ -166,6 +168,15 @@ defmodule ControlPlane.Settle do
         do: Workloads.settle_ticket(repository, number)
 
       %{ticket: ticket, result: result}
+    end
+  end
+
+  # The backstop for a lost delivery: work still waiting on a ticket that has closed would run
+  # for nothing.
+  defp cancel_called_off(repositories) do
+    for {repository, number} <- Workloads.queued_tickets(repositories),
+        ticket_state(repository, number) == :ticket_closed do
+      Leases.cancel_queued(repository, number, "the ticket was closed")
     end
   end
 

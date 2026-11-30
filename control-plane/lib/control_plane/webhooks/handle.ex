@@ -16,6 +16,7 @@ defmodule ControlPlane.Webhooks.Handle do
     Evaluations,
     Gaps,
     Intake,
+    Leases,
     PullRequests,
     Settle,
     Tracker,
@@ -72,13 +73,16 @@ defmodule ControlPlane.Webhooks.Handle do
 
   # An edit, or the label coming off, matters to a ticket the control plane has met: one whose
   # workload may still be waiting. A running workload is untouched, as intake leaves it.
-  defp handle(%Event{kind: :ticket_edited} = event) do
+  defp handle(%Event{kind: :ticket_edited, cause: cause} = event) do
+    if cause == :unapproved, do: unapproved(event.repository, event.number)
+
     if Workloads.for_ticket(event.repository, event.number) == [],
       do: :unknown_ticket,
       else: Intake.ticket(event.repository, event.number)
   end
 
   defp handle(%Event{kind: :ticket_closed} = event) do
+    _ = Leases.cancel_queued(event.repository, event.number, "the ticket was closed")
     :ok = Workloads.settle_ticket(event.repository, event.number)
     :ok = WaitingTickets.clear(event.repository, event.number)
 
@@ -136,4 +140,21 @@ defmodule ControlPlane.Webhooks.Handle do
   defp change(:change_merged, workload), do: Evaluations.merged_workload(workload)
   defp change(:change_updated, workload), do: Settle.keep_current(workload)
   defp change(_kind, _workload), do: :settled
+
+  # The ready label stands for a run that has not started, so taking it off calls that run off.
+  # A revision, a review or a judgement was never waiting on the label. The control plane takes
+  # the label off itself as it starts a run, with the approver's own login, so the removal does
+  # not say who made it: it is its own whenever a workload of the ticket is held, and then
+  # nothing is cancelled.
+  defp unapproved(repository, number) do
+    unless Workloads.held?(repository, number) do
+      _ =
+        Leases.cancel_queued(repository, number, "the ready label was removed", fn workload ->
+          not Enum.any?(
+            ["revision", "review", "completeness", "gap"],
+            &Map.has_key?(workload.workload, &1)
+          )
+        end)
+    end
+  end
 end
