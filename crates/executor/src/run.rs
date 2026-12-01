@@ -587,13 +587,20 @@ fn prepare<W: Write>(
     Ok((manifest, commit, conflict))
 }
 
-/// How many bytes the shared caches may hold.
-fn cache_limit() -> u64 {
-    std::env::var(caches::LIMIT_VARIABLE)
-        .ok()
-        .and_then(|text| text.parse::<u64>().ok())
-        .map_or(caches::DEFAULT_LIMIT, |gigabytes| {
-            gigabytes.saturating_mul(1_000_000_000)
+/// A cache setting that is a whole number, none when it is not set, and refused by its name
+/// when it is anything else.
+fn whole_number_setting(name: &str) -> Result<Option<u64>, String> {
+    let Some(text) = std::env::var_os(name).filter(|text| !text.is_empty()) else {
+        return Ok(None);
+    };
+    text.to_str()
+        .and_then(|text| text.trim().parse().ok())
+        .map(Some)
+        .ok_or_else(|| {
+            format!(
+                "{name} must be a whole number, not '{}'",
+                text.to_string_lossy()
+            )
         })
 }
 
@@ -610,10 +617,12 @@ fn bootstrap_with_caches(
     let shared = std::env::var_os(caches::DIRECTORY_VARIABLE)
         .map(PathBuf::from)
         .filter(|directory| !directory.as_os_str().is_empty() && !manifest.bootstrap.is_empty());
-    let wait = std::env::var(caches::WAIT_VARIABLE)
-        .ok()
-        .and_then(|text| text.parse().ok())
+    let wait = whole_number_setting(caches::WAIT_VARIABLE)?
         .map_or(caches::DEFAULT_WAIT, Duration::from_secs);
+    let limit = whole_number_setting(caches::LIMIT_VARIABLE)?
+        .map_or(caches::DEFAULT_LIMIT, |gigabytes| {
+            gigabytes.saturating_mul(1_000_000_000)
+        });
     if let Some(shared) = &shared
         && let Err(why) = caches::fill(shared, &home, wait, tick)
     {
@@ -623,7 +632,7 @@ fn bootstrap_with_caches(
         bootstrap(manifest, index + 1, step, workspace, tools, tick)?;
     }
     if let Some(shared) = &shared
-        && let Err(why) = caches::publish(&home, shared, cache_limit(), wait, tick)
+        && let Err(why) = caches::publish(&home, shared, limit, wait, tick)
     {
         say(&format!("what was fetched was not shared: {why}"));
     }

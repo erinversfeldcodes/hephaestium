@@ -214,3 +214,25 @@ fn a_run_with_no_shared_caches_named_keeps_to_itself() {
     assert_eq!(run_once("caches-none-first"), all);
     assert_eq!(run_once("caches-none-second"), all);
 }
+
+// A mistake in a setting is said, not read as if nothing had been set.
+#[test]
+fn a_cache_setting_that_is_not_a_whole_number_is_refused_by_name() {
+    for (name, value) in [
+        ("HEPH_CACHE_LIMIT_GB", "5GB"),
+        ("HEPH_CACHE_WAIT_SECONDS", "-1"),
+    ] {
+        let at = shared(&format!("bad-{}", name.to_lowercase()));
+        let ran = run(
+            &format!("caches-bad-{}", name.to_lowercase()),
+            &at,
+            FETCH,
+            "true",
+            &[(name, value)],
+        );
+
+        let (outcome, reason) = finished(&ran.events());
+        assert_eq!(outcome, Outcome::Failed, "{name}: {}", ran.stderr());
+        assert!(reason.contains(name) && reason.contains(value), "{reason}");
+    }
+}
