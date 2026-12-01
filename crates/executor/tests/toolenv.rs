@@ -137,3 +137,53 @@ fn mix_npm_and_npx_run_inside_the_agents_environment() {
         assert_eq!(code.trim(), "0", "{tool} said: {said}");
     }
 }
+
+/// The whole prompt a run gives Claude Code, kept by a stand-in `claude` on the path.
+fn prompt_received(name: &str, database: &str) -> String {
+    use std::os::unix::fs::PermissionsExt as _;
+    let rig = common::rig(name, &common::manifest(&[]));
+    let kept = rig.scratch.path("asked");
+    let claude = rig.scratch.write(
+        "bin/claude",
+        &format!(
+            "#!/bin/sh\ncat > '{}'\necho '{{\"type\":\"result\",\"is_error\":false,\"result\":\"done\"}}'\n",
+            kept.display()
+        ),
+    );
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = format!(
+        "{}:{}",
+        claude.parent().expect("a directory").display(),
+        std::env::var("PATH").expect("a path")
+    );
+    let workload = common::workload(&rig.commit.clone());
+    let ran = common::run_with_env(
+        rig.scratch,
+        &workload,
+        None,
+        &[],
+        &[
+            ("PATH", &path),
+            ("CLAUDE_CODE_OAUTH_TOKEN", "not-a-token"),
+            ("HEPH_RUN_DATABASE_URL", database),
+        ],
+    );
+    std::fs::read_to_string(ran.scratch.path("asked"))
+        .unwrap_or_else(|e| panic!("no prompt was kept: {e}\n{}", ran.stderr()))
+}
+
+#[test]
+fn the_prompt_an_agent_receives_says_to_use_its_database_and_make_no_other() {
+    let with = prompt_received("prompt-database", "postgres://u:p@127.0.0.1:1/heph_x");
+    let without = prompt_received("prompt-no-database", "");
+
+    assert!(
+        with.contains("Use it, and make no database of your own"),
+        "{with}"
+    );
+    assert!(
+        !without.contains("make no database of your own"),
+        "{without}"
+    );
+    assert!(without.contains("No database was given"), "{without}");
+}
