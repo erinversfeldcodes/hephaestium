@@ -25,19 +25,26 @@ defmodule ControlPlane.BackpressureTest do
     refute Backpressure.database_trouble?(%ArgumentError{message: "a bug"})
   end
 
-  test "the delay grows with each failure, to a limit, and one success ends it" do
+  # Several requests fail in one blip. It is one failure of the database, and the wait grows
+  # only when the database is asked again after a wait and fails again.
+  test "the delay grows once for each wait that has run out, to a limit, and a success ends it" do
     assert Backpressure.wait_seconds(1_000) == 0
 
-    Backpressure.failed(@trouble, 1_000)
+    for _ <- 1..5, do: Backpressure.failed(@trouble, 1_000)
     assert Backpressure.wait_seconds(1_000) == 30
 
-    Backpressure.failed(@trouble, 1_000)
-    assert Backpressure.wait_seconds(1_000) == 60
+    Backpressure.failed(@trouble, 1_029)
+    assert Backpressure.wait_seconds(1_029) == 1, "a failure inside the wait changes nothing"
 
-    for _ <- 1..10, do: Backpressure.failed(@trouble, 1_000)
-    assert Backpressure.wait_seconds(1_000) == 600
+    Backpressure.failed(@trouble, 1_030)
+    assert Backpressure.wait_seconds(1_030) == 60
 
-    assert Backpressure.wait_seconds(1_700) == 0, "the wait runs out by itself"
+    Enum.reduce(1..10, 1_030, fn _, at ->
+      now = at + Backpressure.wait_seconds(at)
+      Backpressure.failed(@trouble, now)
+      now
+    end)
+    |> then(fn at -> assert Backpressure.wait_seconds(at) == 600 end)
 
     Backpressure.succeeded()
     assert Backpressure.wait_seconds(1_000) == 0

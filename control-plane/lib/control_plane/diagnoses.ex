@@ -15,7 +15,9 @@ defmodule ControlPlane.Diagnoses do
   alias ControlPlane.{Account, Dashboard, Repo, Tracker, Workload}
 
   # Three different tickets stopped by one cause in a week: one ticket failing again and again
-  # is that ticket's trouble, and two can be chance.
+  # is that ticket's trouble, and two can be chance. Not measured: production had diagnosed no
+  # run when this was set (2026-12-01). Too low costs a proposal a person closes; too high
+  # leaves a repeated cause unraised.
   @tickets 3
   @days 7
   # Enough names for the causes of a bad week, and few enough to read at a glance.

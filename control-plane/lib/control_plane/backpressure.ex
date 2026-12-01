@@ -2,8 +2,9 @@ defmodule ControlPlane.Backpressure do
   @moduledoc """
   Holding back while the database is struggling. When work meets a database that cannot be
   had in time, nothing new is taken on for a while: intake starts nothing and a claim is
-  turned away. The while grows with each failure in a row and one success ends it, so that a
-  database which has recovered is used at once and one which has not is asked less and less.
+  turned away. The while grows when work fails again after a while has run out, and one
+  success ends it, so that a database which has recovered is used at once and one which has
+  not is asked less and less. Failures that arrive together are one failure.
 
   Passes that finish work already taken on are not held back: they are what shows the
   database is well again, and they hold what is waiting on them.
@@ -13,11 +14,12 @@ defmodule ControlPlane.Backpressure do
 
   require Logger
 
-  # Long enough that a pool that timed out has drained before it is asked again, and short
-  # enough that a blip costs less than a scheduled minute.
+  # Neither wait is measured: no outage of the database has been timed, since what would time
+  # it is kept in that database. They are set by what they cost. The first delays work by half
+  # a minute after a blip. The longest leaves work waiting at most ten minutes after a
+  # database has recovered, unless a settle pass succeeds sooner, and asks a database that is
+  # still down six times an hour.
   @first_seconds 30
-  # The hourly pass is the backstop for everything intake does, so waiting much less than
-  # that loses nothing; ten minutes is six tries in an hour of trouble.
   @longest_seconds 600
 
   # What Postgres says when it is struggling, as opposed to refusing a statement.
@@ -45,13 +47,24 @@ defmodule ControlPlane.Backpressure do
   @spec failed(Exception.t(), integer()) :: :ok
   def failed(error, now \\ now()) do
     if database_trouble?(error) do
-      delay =
-        Agent.get_and_update(__MODULE__, fn %{delay: delay} ->
+      Agent.get_and_update(__MODULE__, fn
+        # Inside a wait, this is more of the failure that began it.
+        %{until: until} = state when is_integer(until) and now < until ->
+          {nil, state}
+
+        %{delay: delay} ->
           delay = min(max(delay * 2, @first_seconds), @longest_seconds)
           {delay, %{delay: delay, until: now + delay}}
-        end)
+      end)
+      |> case do
+        nil ->
+          :ok
 
-      Logger.warning("the database is struggling; nothing new is taken on for #{delay} seconds")
+        delay ->
+          Logger.warning(
+            "the database is struggling; nothing new is taken on for #{delay} seconds"
+          )
+      end
     end
 
     :ok

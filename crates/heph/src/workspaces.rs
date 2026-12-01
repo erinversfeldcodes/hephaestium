@@ -20,8 +20,11 @@ use serde_json::Value;
 
 use crate::layout;
 
-/// How long a run that ended keeps its checkout when nothing says: an hour, which is long
-/// enough to look at a failure as it happens. A retry after that starts from the base.
+/// How long a run that ended keeps its checkout when nothing says: an hour, which a person
+/// chose, to look at a failure as it happens and free the disk soon after. A retry after that
+/// starts from the base. What that costs, from the hosted database on 2026-12-01: of 202
+/// failed runs that were tried again, 135 were within the hour (the median after 14 minutes),
+/// and 193 within a day.
 pub const DEFAULT_KEEP_HOURS: u64 = 1;
 
 /// What a sweep did.

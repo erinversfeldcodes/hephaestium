@@ -18,8 +18,11 @@ defmodule ControlPlane.Webhooks do
 
   require Logger
 
-  # Reviews of one head end within seconds of one another; ten delays a merge by no more
-  # than that.
+  # From the hosted database on 2026-12-01: of 323 reviews that ended after another of the
+  # same pull request, 54 (17%) did so within ten seconds and 248 (77%) within a minute. Ten
+  # seconds therefore folds about one in six into one pass and delays a merge by no more than
+  # ten seconds. A wider window would fold more; the extra pass it saves is a few reads of the
+  # code host against its limit of 5,000 an hour, at about forty reviews a day.
   @settle_after 10
 
   @default_max_body_bytes 1_000_000
