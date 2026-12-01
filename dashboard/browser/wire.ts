@@ -73,7 +73,7 @@ export function wireTickets(tickets: readonly TicketSummary[]) {
         approved_by: t.waiting.approvedBy,
         no_worker: t.waiting.noWorker,
       },
-      held: t.held ?? null,
+      ...(t.held === undefined ? {} : { held: t.held }),
       pull_request: t.pullRequest,
       runs: t.runs.map((r) => ({ kind: r.kind, state: r.state, lens: r.lens, at: r.at, failed_gate: r.failedGate })),
       spend_usd: t.spendUsd,
