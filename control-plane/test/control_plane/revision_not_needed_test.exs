@@ -254,5 +254,38 @@ defmodule ControlPlane.RevisionNotNeededTest do
       assert {:ok, %Workload{id: ^id}} = Leases.claim(token)
       assert ControlPlane.Repo.get(WorkloadLease, id).active
     end
+
+    # A review queued while the pull request was open may be given after it merged.
+    defp a_review_alone(id) do
+      ControlPlane.Repo.update_all(from(w in Workload, where: w.id == ^id),
+        set: [
+          workload:
+            %{
+              workload()
+              | "id" => id
+            }
+            |> Map.put("review", %{"pullRequestNumber" => "52", "lens" => "spec"})
+        ]
+      )
+    end
+
+    test "a review of a pull request that merged is ended as not needed, not started",
+         %{gh: gh, id: id, token: token} do
+      a_review_alone(id)
+      pull(gh, "closed", true)
+
+      assert :none = Leases.claim(token)
+
+      assert %{state: "not_needed", reason: reason} = Workloads.get(id)
+      assert reason =~ "merged before the review could run"
+      assert ticket_writes(gh) == []
+    end
+
+    test "a review of an open pull request is given", %{gh: gh, id: id, token: token} do
+      a_review_alone(id)
+      pull(gh, "open", false)
+
+      assert {:ok, %Workload{id: ^id}} = Leases.claim(token)
+    end
   end
 end

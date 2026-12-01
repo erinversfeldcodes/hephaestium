@@ -22,6 +22,8 @@ export interface TrackWorkload {
   readonly lens?: string | null;
   /** The gate a failed run stopped at, when it stopped at one. */
   readonly failedGate?: string | null;
+  /** What a judging said: met, owed, not met or cannot judge. */
+  readonly verdict?: string | null;
 }
 
 export interface TrackInput {
@@ -81,13 +83,21 @@ export function trackOf({ workloads, pullRequest, settled }: TrackInput): Track 
     detail: null,
   });
 
-  if (settled && pullRequest?.state !== "closed") return finished("Closed");
+  const judged = workloads.filter(isJudging).at(-1);
+  const verdict = judged?.state === "completed" ? (judged.verdict ?? null) : null;
+  const said = (word: string): string => word.replaceAll("_", " ");
+
+  if (settled && pullRequest?.state !== "closed") return finished(verdict === null ? "Closed" : `Closed, judged ${said(verdict)}`);
   if (pullRequest?.state === "closed") return at("merged", "bad", "Closed without merging");
 
   if (pullRequest?.state === "merged") {
     const judging = workloads.filter(isJudging).at(-1);
     if (judging !== undefined && failedStates.includes(judging.state)) return at("judged", "bad", "Judging failed");
     if (judging === undefined || judging.state === "queued") return at("judged", "now", "Waiting to be judged");
+    // A judging that has ended is not still being judged: it says what it found.
+    if (verdict === "owed") return at("judged", "now", "Owed to you");
+    if (verdict === "cannot_judge") return at("judged", "now", "Could not be judged");
+    if (verdict !== null) return at("judged", "now", `Judged: ${said(verdict)}`);
     return at("judged", "now", "Being judged");
   }
 

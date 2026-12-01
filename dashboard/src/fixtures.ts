@@ -10,7 +10,7 @@ export const summary: TicketSummary = {
   waiting: null,
   pullRequest: null,
   runs: [
-    { kind: "implementation", state: "running", lens: null, at: "2026-11-19T09:00:00Z", failedGate: null },
+    { kind: "implementation", state: "running", lens: null, at: "2026-11-19T09:00:00Z", failedGate: null, verdict: null },
   ],
   spendUsd: 1.5,
   needs: null,

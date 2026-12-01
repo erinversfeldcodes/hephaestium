@@ -279,11 +279,11 @@ function Header({ detail, now }: { readonly detail: TicketDetail; readonly now: 
           <a className="chip pull-request" href={pull.url} rel="noreferrer noopener">
             <span
               className="checks-dot"
-              data-checks={pull.checks}
+              data-checks={pull.state === "open" ? pull.checks : "none"}
               role="img"
-              aria-label={`checks ${pull.checks}, pull request ${pull.state}`}
+              aria-label={pull.state === "open" ? `checks ${pull.checks}, pull request ${pull.state}` : `pull request ${pull.state}`}
             />
-            {`PR #${pull.number} · checks ${pull.checks} ↗`}
+            {pull.state === "open" ? `PR #${pull.number} · checks ${pull.checks} ↗` : `PR #${pull.number} · ${pull.state} ↗`}
           </a>
         )}
       </div>

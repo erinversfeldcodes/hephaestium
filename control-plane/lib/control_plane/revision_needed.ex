@@ -1,6 +1,6 @@
 defmodule ControlPlane.RevisionNeeded do
   @moduledoc """
-  Whether a revision still has a pull request to revise.
+  Whether a revision still has a pull request to revise, or a review one to read.
 
   A revision is queued while its pull request is open, and may start only after a person
   has merged the pull request (and its branch is gone) or closed it. Revising it then is
@@ -32,6 +32,23 @@ defmodule ControlPlane.RevisionNeeded do
 
       {:error, message} ->
         Logger.warning("could not ask whether #{repository}##{number} is open: #{message}")
+        :needed
+    end
+  end
+
+  # A review reads a pull request that may have merged or closed while the review waited.
+  def check(%Workload{
+        repository: repository,
+        workload: %{"review" => %{"pullRequestNumber" => number}}
+      }) do
+    case CodeHost.change(repository, number) do
+      {:ok, %{merged: true}} ->
+        {:not_needed, "the pull request merged before the review could run"}
+
+      {:ok, %{state: :closed}} ->
+        {:not_needed, "the pull request was closed before the review could run"}
+
+      _ ->
         :needed
     end
   end

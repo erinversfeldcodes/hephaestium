@@ -97,6 +97,8 @@ export interface TrackRun {
   readonly at: string;
   /** The gate a failed run stopped at, or null when it stopped at none. */
   readonly failedGate: string | null;
+  /** What a judging said, or null for a run that is not one or has not said. */
+  readonly verdict: string | null;
 }
 
 /** What a ticket needs from a person: its question, or the step its runs failed at. */
@@ -126,6 +128,8 @@ export interface Run {
   readonly lens?: string | null;
   /** The hash of the ticket text the run was given, when its record keeps one. */
   readonly ticketText?: string | null;
+  /** What a judging said, when the control plane says it. */
+  readonly verdict?: string | null;
 }
 
 /** One run, as the run's page shows it. Its `reason` is not here: see the note at the top. */
@@ -548,6 +552,7 @@ function parseTickets(body: unknown): readonly TicketSummary[] {
           lens: maybeText(run["lens"]),
           at: text(run["at"]),
           failedGate: maybeText(run["failed_gate"]),
+          verdict: maybeText(run["verdict"]),
         };
       }),
       spendUsd: typeof row["spend_usd"] === "number" ? row["spend_usd"] : 0,
@@ -602,6 +607,7 @@ function parseTicket(body: unknown): TicketDetail {
         finishedAt: maybeText(run["finished_at"]),
         ...(run["lens"] === undefined ? {} : { lens: maybeText(run["lens"]) }),
         ...(run["ticket_sha256"] === undefined ? {} : { ticketText: maybeText(run["ticket_sha256"]) }),
+        ...(run["verdict"] === undefined ? {} : { verdict: maybeText(run["verdict"]) }),
       };
     }),
     spend: {

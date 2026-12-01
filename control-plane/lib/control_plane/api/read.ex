@@ -81,7 +81,7 @@ defmodule ControlPlane.Api.Read do
       |> Map.delete(:sort_at)
       |> Map.update!(:waiting, &worker_known(&1, connected))
       |> Map.put(:pull_request, pulls[key])
-      |> Map.put(:runs, Enum.map(row_runs, &Map.drop(&1, [:verdict, :settled])))
+      |> Map.put(:runs, Enum.map(row_runs, &Map.drop(&1, [:settled])))
       |> Map.put(:spend_usd, Map.get(spent, key, 0.0))
       |> Map.put(:needs, needs(row, asked[key], row_runs, pulls[key]))
       |> Map.put(:held, held[key])
@@ -460,6 +460,7 @@ defmodule ControlPlane.Api.Read do
       settled_at: w.settled_at,
       created_at: w.inserted_at,
       ticket_sha256: get_in(w.record || %{}, ["ticketSha256"]),
+      verdict: get_in(w.record || %{}, ["completeness", "verdict"]),
       provenance: provenance(w),
       agent: agent(w)
     }

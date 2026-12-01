@@ -365,7 +365,7 @@ describe("a question waiting for a person", () => {
 describe("the board", () => {
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   const at = (state: string, minutes: number) => ({ id: "w", kind: "implementation", state, at: ago(minutes) });
-  const runs = (state: string) => [{ kind: "implementation", state, lens: null, at: ago(10), failedGate: null }];
+  const runs = (state: string) => [{ kind: "implementation", state, lens: null, at: ago(10), failedGate: null, verdict: null }];
   const inFlight = { ...summary, number: 13, title: "Moving one", latest: at("running", 10), runs: runs("running") };
   const asking = {
     ...summary,
