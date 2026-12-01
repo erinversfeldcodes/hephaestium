@@ -50,6 +50,8 @@ defmodule ControlPlane.Settle do
 
   @good ["success", "skipped", "neutral"]
 
+  @repeated "the same error again after a revision for it, so a person is asked"
+
   @doc "Look at every workload awaiting settlement. Returns what became of each."
   @spec run() :: [%{workload_id: String.t(), result: term()}]
   def run do
@@ -508,7 +510,7 @@ defmodule ControlPlane.Settle do
       read_afresh(workload, pull, number)
     else
       case StandingFindings.check(workload, number, pull.head_sha) do
-        {:stands, findings} -> reviewed(workload, pull, number, {:revise, findings})
+        {:stands, findings} -> reviewed(workload, pull, number, {:standing, findings})
         {:error, message} -> {:waiting, message}
         :none -> read_afresh(workload, pull, number)
       end
@@ -548,17 +550,31 @@ defmodule ControlPlane.Settle do
     {:ok, {:failed, lenses, Enum.join(lines, "\n"), :review}, nil}
   end
 
+  # A verdict given now, after whatever revision was made, so one that raises what the
+  # revision was made for is the same failure met again. A finding is the same when the same
+  # lens raises it under the same title: what it says of it is written afresh by each reading.
   defp reviewed(workload, pull, number, {:revise, findings}) do
-    case revisable(workload, {pull, number}) do
-      :yes ->
-        {:ok, {:revise_review, findings, pull, number}, nil}
+    same =
+      for %{lens: lens, finding: finding} <- findings, do: {finding_name(lens, finding), nil}
 
-      why ->
-        lenses = findings |> Enum.map(& &1.lens) |> Enum.uniq()
+    why = revisable(workload, {pull, number})
+    why = if why == :yes and repeated?(workload, same), do: {:no, @repeated}, else: why
+    revise_for(workload, pull, number, findings, why)
+  end
 
-        {:ok, {:failed, lenses, not_revised(workload, why) <> "\n\n" <> found(findings), :review},
-         nil}
-    end
+  # Findings that stand on a head which only merged the base were not looked for again since
+  # the revision, so they are not a failure met twice.
+  defp reviewed(workload, pull, number, {:standing, findings}),
+    do: revise_for(workload, pull, number, findings, revisable(workload, {pull, number}))
+
+  defp revise_for(_workload, pull, number, findings, :yes),
+    do: {:ok, {:revise_review, findings, pull, number}, nil}
+
+  defp revise_for(workload, _pull, _number, findings, why) do
+    lenses = findings |> Enum.map(& &1.lens) |> Enum.uniq()
+
+    {:ok, {:failed, lenses, not_revised(workload, why) <> "\n\n" <> found(findings), :review},
+     nil}
   end
 
   defp found(findings) do
@@ -566,6 +582,36 @@ defmodule ControlPlane.Settle do
       "- #{lens} [#{finding["severity"]}] #{finding["title"]}: #{finding["evidence"]}" <>
         if(finding["revision"], do: " Revise: #{finding["revision"]}", else: "")
     end)
+  end
+
+  defp finding_name(lens, finding), do: "#{lens} review: #{finding["title"]}"
+
+  # Whether the run settled here was itself a revision for exactly these failures, which
+  # another revision would only try again. A person who has re-approved the ticket since that
+  # revision was made has asked for a fresh try.
+  defp repeated?(%{workload: %{"revision" => %{"failures" => [_ | _] = before}}} = workload, now) do
+    not resumed_since?(workload) and
+      MapSet.new(before, &signature(&1["name"], &1["excerpt"])) ==
+        MapSet.new(now, fn {name, text} -> signature(name, text) end)
+  end
+
+  defp repeated?(_workload, _now), do: false
+
+  defp resumed_since?(%{resumed_for: %DateTime{} = resumed, inserted_at: made}),
+    do: DateTime.after?(resumed, made)
+
+  defp resumed_since?(_), do: false
+
+  # A check's error, with what differs between two runs of one failure taken out: colour codes,
+  # and every run of digits, which covers times, durations, seeds, process ids and line
+  # numbers. A finding is told by its name alone.
+  defp signature(name, text) do
+    if String.contains?(name, " review: ") do
+      {name, nil}
+    else
+      {name,
+       text |> to_string() |> strip_colours() |> String.replace(~r/\d+/, "#") |> String.trim()}
+    end
   end
 
   defp not_revised(_workload, :off), do: "It was not revised: revisions are off."
@@ -678,7 +724,7 @@ defmodule ControlPlane.Settle do
     failures =
       for %{lens: lens, finding: finding} <- findings do
         %{
-          "name" => "#{lens} review: #{finding["title"]}",
+          "name" => finding_name(lens, finding),
           "result" => "needs_revision",
           "excerpt" => Finding.text(finding)
         }
@@ -807,7 +853,15 @@ defmodule ControlPlane.Settle do
     unreadable = for {name, run, {:unreadable, why}} <- read, do: {name, run, why}
 
     if unreadable == [] do
-      {:ok, {:revise, for({name, run, {:ok, text}} <- read, do: {name, run, text}), pull, number}}
+      runs = for({name, run, {:ok, text}} <- read, do: {name, run, text})
+      failures = for {name, _run, text} <- runs, do: {name, text}
+
+      if repeated?(workload, failures) do
+        names = failures |> Enum.map(&elem(&1, 0)) |> Enum.sort()
+        {:ok, {:failed, names, not_revised(workload, {:no, @repeated})}}
+      else
+        {:ok, {:revise, runs, pull, number}}
+      end
     else
       unread_logs = workload.unread_logs || %{}
 

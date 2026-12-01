@@ -94,7 +94,11 @@ and the design in [the walking skeleton](../docs/design/walking-skeleton.md).
   not change and a comment says revision k of N has started. A pull request that is not
   on a `heph/` branch of the same repository is never revised. When no revisions are
   left, the ticket is labelled `heph:failed` and the comment says what each revision
-  did. When a revision ends, its comment carries the agent's last message, as the
+  did. Nor is
+  another revision made when one meets the same error it was made for: the same check failing
+  with the same output, numbers, times and colour codes aside, or a review raising the same
+  finding after it. The ticket is labelled `heph:failed` and a person is asked; approving the
+  ticket again allows a fresh try. When a revision ends, its comment carries the agent's last message, as the
   agent's account of what it found and did (or says it gave none): cleaned of control
   characters, cut at 2,000 characters, and in a fenced block its own text cannot end,
   so a mention or a command in it does nothing. So does the comment of a first run that

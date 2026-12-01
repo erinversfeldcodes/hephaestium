@@ -54,7 +54,7 @@ A ticket has at most one queued or running implementation or revision. A newer r
 
 ### A failure that repeats
 
-When a ticket's latest two runs of a change stopped at the same step with the same kind of work, no further run of it is queued by the control plane itself: the ticket is held and a person is told. A person's re-approval releases it.
+When a revision ends and meets the same error it was started for, no further revision is queued: the ticket is held and a person is told. The same error is the same check failing with the same output, numbers, times and colour codes aside, or the same lens raising the same finding. A person's re-approval releases it. (Decided 2026-12-01.)
 
 ### What is recorded
 
@@ -94,7 +94,7 @@ The order is close to what happened that morning. The difference is later: a rev
 - A pinned run stays pinned through a recalculation.
 - A ticket that unblocks seven is due eight times sooner.
 - Recalculation never moves a due time later.
-- The same failure twice holds the ticket and tells a person.
+- The same error twice holds the ticket and tells a person; another error from the same check is revised.
 - The waiting time of each run and the idle time of each slot are recorded.
 
 **The reserved slot**: one slot; several slots; the reviewing slot's worker lost; the last pull request closing.

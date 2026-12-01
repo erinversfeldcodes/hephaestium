@@ -809,6 +809,40 @@ defmodule ControlPlane.SettleTest do
       assert %{"revision" => %{"attempt" => 2}} = revision_of(first.id).workload
     end
 
+    # A revision made for a check settles again. `error` is what the log then says.
+    defp revised_for_ci_then(gh, id, error) do
+      StandInGitHub.respond_text(gh, @logs, "FAILED: reset spec at reset.rs:40 in 12ms\n")
+      assert result(id) == {:revising, 1}
+      revision = revision_of(id)
+
+      Workloads.keep_record(revision.id, %{
+        "outcome" => "OUTCOME_COMPLETED",
+        "pullRequest" => %{"url" => @pr_url}
+      })
+
+      complete(revision.id)
+      StandInGitHub.respond_text(gh, @logs, error)
+      {revision, Enum.find(Settle.run(), &(&1.workload_id == revision.id)).result}
+    end
+
+    # Numbers and times differ from run to run of one and the same failure.
+    test "the same error again after a revision for it holds the ticket and says so",
+         %{gh: gh, id: id} do
+      {revision, result} =
+        revised_for_ci_then(gh, id, "FAILED: reset spec at reset.rs:44 in 9ms\n")
+
+      assert {:failed, ["ci"], note} = result
+      assert note =~ "the same error again"
+      assert revision_of(revision.id) == nil
+      assert Enum.any?(comments(gh), &(&1 =~ "the same error again"))
+    end
+
+    test "the same check failing with another error is revised again", %{gh: gh, id: id} do
+      {_, result} = revised_for_ci_then(gh, id, "FAILED: login spec cannot find the button\n")
+
+      assert result == {:revising, 2}
+    end
+
     test "by default nothing is revised", %{id: id} do
       Application.delete_env(:control_plane, :settle)
 

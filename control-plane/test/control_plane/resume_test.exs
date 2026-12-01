@@ -599,7 +599,9 @@ defmodule ControlPlane.ResumeTest do
 
       assert [_] = told.()
 
-      # The next revision, for the same edit, says nothing more.
+      # The next revision, for the same edit, says nothing more. The check fails another way
+      # this time, so it is revised and not held as the same error.
+      StandInGitHub.respond_text(gh, "repos/#{@repo}/actions/jobs/1/logs", "FAILED: login\n")
       completed(first.id, "OUTCOME_COMPLETED", %{"pullRequest" => %{"url" => @pr_url}})
       assert result(first.id) == {:revising, 2}
       assert [_] = told.()
@@ -614,13 +616,17 @@ defmodule ControlPlane.ResumeTest do
       assert [%{result: :resumed}] = Run.run(@repo)
       assert result(revision.id) == {:revising, 3}
 
-      # Revision 3 (the resume's first) pushes and fails again, then revision 4 does too.
+      # Revision 3 (the resume's first) pushes and fails again, then revision 4 does too,
+      # each another way, so that it is the budget that stops them and not a repeated error.
+      logs = "repos/#{@repo}/actions/jobs/1/logs"
       first = Enum.find(Workloads.for_ticket(@repo, 12), &(&1.parent_id == revision.id))
       completed(first.id, "OUTCOME_COMPLETED", %{"pullRequest" => %{"url" => @pr_url}})
+      StandInGitHub.respond_text(gh, logs, "FAILED: login\n")
       assert result(first.id) == {:revising, 4}
 
       second = Enum.find(Workloads.for_ticket(@repo, 12), &(&1.parent_id == first.id))
       completed(second.id, "OUTCOME_COMPLETED", %{"pullRequest" => %{"url" => @pr_url}})
+      StandInGitHub.respond_text(gh, logs, "FAILED: signup\n")
 
       assert {:failed, ["ci"], note} = result(second.id)
       assert note =~ "2 of 2"
