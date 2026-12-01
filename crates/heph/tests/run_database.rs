@@ -8,6 +8,13 @@ use std::process::Command;
 
 use heph::run_database::{Given, Server, drop_strays, find_bin};
 
+/// Remove a directory a test made, or may have left from an earlier process.
+fn clear(directory: &std::path::Path) {
+    // There being nothing to remove is the usual case, and what cannot be removed is in the
+    // temporary directory, which the system clears.
+    let _ = std::fs::remove_dir_all(directory);
+}
+
 struct Cluster {
     state: PathBuf,
     server: Server,
@@ -16,7 +23,7 @@ struct Cluster {
 impl Cluster {
     fn new(name: &str) -> Self {
         let state = std::env::temp_dir().join(format!("heph-db-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&state);
+        clear(&state);
         let bin = find_bin(|name| std::env::var(name).ok())
             .expect("the Postgres server binaries (pg_ctl, initdb, postgres) are installed");
         let server = Server::start(&bin, &state).expect("a cluster");
@@ -47,8 +54,9 @@ impl Cluster {
 
 impl Drop for Cluster {
     fn drop(&mut self) {
+        // A test may have stopped it already; the next line removes what it served from.
         let _ = self.server.stop();
-        let _ = std::fs::remove_dir_all(&self.state);
+        clear(&self.state);
     }
 }
 
@@ -206,7 +214,7 @@ fn running(bin: &std::path::Path, state: &std::path::Path) -> bool {
 #[test]
 fn the_server_runs_only_while_a_run_holds_a_database_in_it() {
     let home = std::env::temp_dir().join(format!("heph-db-idle-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
+    clear(&home);
     let (runs, state) = (home.join("runs"), home.join("runs-postgres"));
     let bin = find_bin(|name| std::env::var(name).ok()).expect("the server binaries");
     let lookup = |name: &str| std::env::var(name).ok();
@@ -223,13 +231,13 @@ fn the_server_runs_only_while_a_run_holds_a_database_in_it() {
         "nothing holds one, so nothing is left running"
     );
 
-    let _ = std::fs::remove_dir_all(&home);
+    clear(&home);
 }
 
 #[test]
 fn only_the_databases_of_runs_that_are_over_are_dropped_and_others_are_named() {
     let home = std::env::temp_dir().join(format!("heph-db-strays-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
+    clear(&home);
     let (runs, state) = (home.join("runs"), home.join("runs-postgres"));
     let bin = find_bin(|name| std::env::var(name).ok()).expect("the server binaries");
     let lookup = |name: &str| std::env::var(name).ok();
@@ -277,8 +285,9 @@ fn only_the_databases_of_runs_that_are_over_are_dropped_and_others_are_named() {
     );
     assert_eq!(swept.left_alone, vec!["hephaestium_test47"]);
     assert_eq!(server.runs().expect("the runs"), vec![live.name]);
+    // The assertions are done: a server that will not stop is the system's to end.
     let _ = server.stop();
-    let _ = std::fs::remove_dir_all(&home);
+    clear(&home);
 }
 
 /// Run a statement as the cluster's superuser, which is all a test has to make a role that no
@@ -333,7 +342,7 @@ fn a_role_that_could_drop_a_database_it_did_not_make_is_refused() {
 #[test]
 fn two_runs_directories_beside_each_other_do_not_share_a_server() {
     let home = std::env::temp_dir().join(format!("heph-db-beside-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
+    clear(&home);
     let (first, second) = (home.join("first"), home.join("second"));
     for runs in [&first, &second] {
         std::fs::create_dir_all(runs).expect("a runs directory");
@@ -355,5 +364,5 @@ fn two_runs_directories_beside_each_other_do_not_share_a_server() {
     );
     drop(other);
     drop(live);
-    let _ = std::fs::remove_dir_all(&home);
+    clear(&home);
 }

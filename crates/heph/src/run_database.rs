@@ -32,6 +32,10 @@ const ADMIN: &str = "heph_admin";
 /// What the name of every run's role and database starts with.
 const PREFIX: &str = "heph_";
 
+/// How many seconds `psql` waits to connect. The server is on this machine and answers at
+/// once when it is up, so one that has not answered by then is not going to.
+const CONNECT_SECONDS: &str = "10";
+
 /// The longest a Postgres name may be.
 const NAME_LIMIT: usize = 63;
 
@@ -70,6 +74,7 @@ fn usual_places() -> Vec<PathBuf> {
             .into_iter()
             .flatten()
             .flatten()
+            // An entry whose name is not text or is not a version is not an installation.
             .filter_map(|entry| {
                 let name = entry.file_name().into_string().ok()?;
                 let version = name.strip_prefix(prefix)?.parse().ok()?;
@@ -300,6 +305,7 @@ impl Server {
             .stderr(Stdio::null())
             .status()
             .is_ok_and(|status| status.success());
+        // A port file that cannot be read or holds no number is the one error said below.
         let port = if running {
             std::fs::read_to_string(&port_file)
                 .ok()
@@ -462,7 +468,7 @@ impl Server {
             // The password goes by the environment and the statement by standard input, so
             // neither is in the list of processes.
             .env("PGPASSWORD", &self.password)
-            .env("PGCONNECT_TIMEOUT", "10")
+            .env("PGCONNECT_TIMEOUT", CONNECT_SECONDS)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
