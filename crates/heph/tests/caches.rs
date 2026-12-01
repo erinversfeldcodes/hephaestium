@@ -112,13 +112,12 @@ fn a_long_copy_keeps_sending_heartbeats_and_stops_when_told_to() {
     ended.expect("published");
     assert!(sent >= 5, "one chance for each file: {sent}");
 
-    let mut call = || Go::On;
     let (other, _) = scratch("beats-filled");
     let mut counted = 0;
     {
         let mut counting = || {
             counted += 1;
-            call()
+            Go::On
         };
         let mut tick = Tick {
             every: Duration::ZERO,
