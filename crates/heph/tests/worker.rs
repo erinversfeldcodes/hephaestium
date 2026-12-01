@@ -1186,13 +1186,19 @@ fn the_period_is_set_by_a_flag_and_a_bad_one_is_refused_before_anything_is_claim
     let rig = Rig::new("retention-flag");
     // Two days old: a period of 24 hours removes it, and one of 96 keeps it.
     let run = left_behind(&rig, 12, OLD, 2);
+    let older = left_behind(&rig, 13, RECENT, 10);
     let server = holds(&[]);
     let mut longer = rig.start_with(
         &server.address,
         &Executor::Completes,
-        &["--keep-runs-for", "96"],
+        &["--keep-runs-hours", "96"],
     );
-    std::thread::sleep(Duration::from_secs(2));
+    // The older one going shows that the clearing ran.
+    let until = Instant::now() + Duration::from_secs(20);
+    while older.join("work").exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!older.join("work").exists(), "{}", longer.output());
     assert!(
         run.join("work").exists(),
         "96 hours keeps it: {}",
@@ -1202,7 +1208,7 @@ fn the_period_is_set_by_a_flag_and_a_bad_one_is_refused_before_anything_is_claim
     let mut worker = rig.start_with(
         &server.address,
         &Executor::Completes,
-        &["--keep-runs-for", "24"],
+        &["--keep-runs-hours", "24"],
     );
     let until = Instant::now() + Duration::from_secs(20);
     while run.join("work").exists() && Instant::now() < until {
@@ -1214,12 +1220,12 @@ fn the_period_is_set_by_a_flag_and_a_bad_one_is_refused_before_anything_is_claim
     let mut refused = rig.start_with(
         &server.address,
         &Executor::Completes,
-        &["--keep-runs-for", "soon"],
+        &["--keep-runs-hours", "soon"],
     );
     let status = refused.ends();
     assert_eq!(status.code(), Some(3), "{}", refused.output());
     assert!(
-        refused.output().contains("--keep-runs-for"),
+        refused.output().contains("--keep-runs-hours"),
         "{}",
         refused.output()
     );
@@ -1489,7 +1495,7 @@ fn a_run_is_given_a_database_of_its_own_which_is_dropped_when_it_ends() {
     assert!(worker.stops().success(), "{}", worker.output());
 
     // Beside the runs directory, with no server left running and nothing left in it.
-    let state = rig.home.0.join("postgres");
+    let state = rig.home.0.join("runs-postgres");
     assert!(
         !state.join("data").join("postmaster.pid").exists(),
         "the server was left running"
@@ -1511,8 +1517,8 @@ fn rig_with_postgres(name: &str) -> (Rig, PathBuf) {
 
 /// The databases the runs of this rig still hold, and the cluster stopped again.
 fn held_databases(rig: &Rig, bin: &std::path::Path) -> Vec<String> {
-    let cluster =
-        heph::run_database::Server::start(bin, &rig.home.0.join("postgres")).expect("the cluster");
+    let cluster = heph::run_database::Server::start(bin, &rig.home.0.join("runs-postgres"))
+        .expect("the cluster");
     let left = cluster.runs().expect("the runs");
     cluster.stop().expect("stopped");
     left
@@ -1642,7 +1648,10 @@ fn a_run_whose_role_could_drop_what_it_did_not_make_is_not_started_and_nothing_i
         "the executor was started: {output}"
     );
     assert!(
-        !rig.home.0.join("postgres/data/postmaster.pid").exists(),
+        !rig.home
+            .0
+            .join("runs-postgres/data/postmaster.pid")
+            .exists(),
         "the server was left running: {output}"
     );
     assert_eq!(
@@ -1737,4 +1746,126 @@ fn a_run_says_what_it_removed_of_its_own_workspace() {
         assert!(output.contains(said), "{outcome}: {output}");
         assert!(output.contains("and freed"), "{outcome}: {output}");
     }
+}
+
+/// An attempt of ticket 12 that the usage limit stopped two hours ago, which is past the hour
+/// a finished run keeps its checkout.
+fn a_limited_attempt_on(rig: &Rig) -> String {
+    let base = a_failed_attempt_on(rig);
+    let record = rig
+        .runs
+        .join("acme-widgets")
+        .join(EARLIER)
+        .join("record.json");
+    std::fs::write(&record, r#"{"outcome":"OUTCOME_LIMITED"}"#).expect("a record");
+    let then = std::time::SystemTime::now() - Duration::from_secs(7200);
+    std::fs::File::options()
+        .write(true)
+        .open(&record)
+        .and_then(|file| file.set_modified(then))
+        .expect("an old time");
+    base
+}
+
+#[test]
+fn a_limited_run_that_is_still_held_is_continued_however_long_ago_it_stopped() {
+    let rig = Rig::new("continues-limited");
+    let base = a_limited_attempt_on(&rig);
+    let given = Arc::new(Mutex::new(false));
+    let server = Server::start(move |request| {
+        if request.path == "/worker/workloads/held" {
+            return Answer::Json(200, json!({ "held": [&EARLIER[3..]] }).to_string());
+        }
+        if is_claim(request) {
+            let mut done = given.lock().expect("a lock");
+            if *done {
+                return Answer::NoContent;
+            }
+            *done = true;
+            let mut retry = workload(FIRST);
+            retry["repository"]["baseCommit"] = json!(base);
+            return Answer::Json(
+                200,
+                json!({"workload": retry, "lease": {"seconds": 120}, "nextSequence": 1})
+                    .to_string(),
+            );
+        }
+        ok()
+    });
+    let mut worker = rig.start(&server.address, &Executor::RecordsWhatItContinued);
+
+    let record = the_record_sent(&server);
+    assert_eq!(
+        record["continuedAttempt"],
+        EARLIER[3..],
+        "{}",
+        worker.output()
+    );
+    worker.stops();
+}
+
+#[test]
+fn nothing_is_removed_before_a_claim_when_the_control_plane_cannot_say_what_it_holds() {
+    let rig = Rig::new("sweep-unknown");
+    let old = just_completed(&rig, OLD);
+    let given_already = std::sync::atomic::AtomicBool::new(false);
+    let server = Server::start(move |request| {
+        if request.path == "/worker/workloads/held" {
+            return Answer::Json(500, "{}".to_owned());
+        }
+        if is_claim(request) {
+            if given_already.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                return Answer::NoContent;
+            }
+            return given(FIRST, 1, 120);
+        }
+        ok()
+    });
+    let mut worker = rig.start(&server.address, &Executor::Completes);
+    after_the_record(&server);
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    assert!(old.join("work/target/big").is_file(), "{}", worker.output());
+    assert!(
+        worker.output().contains("none was removed"),
+        "{}",
+        worker.output()
+    );
+}
+
+#[test]
+fn the_sweep_before_a_claim_keeps_runs_for_as_long_as_the_flag_says() {
+    let rig = Rig::new("sweep-window");
+    // Failed two hours ago: past the default hour, and inside the 96 the flag gives.
+    a_limited_attempt_on(&rig);
+    let kept = rig.runs.join("acme-widgets").join(EARLIER).join("work");
+    let server = gives_once_and_holds(&[]);
+    let mut worker = rig.start_with(
+        &server.address,
+        &Executor::Completes,
+        &["--keep-runs-hours", "96"],
+    );
+    after_the_record(&server);
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    assert!(kept.is_dir(), "{}", worker.output());
+}
+
+// The old name took hours where it once took days, so a setting made for days is refused
+// rather than read as hours and acted on by deleting.
+#[test]
+fn the_former_names_of_the_retention_setting_are_refused() {
+    let rig = Rig::new("retention-former");
+    let server = holds(&[]);
+    let mut flag = rig.start_with(
+        &server.address,
+        &Executor::Completes,
+        &["--keep-runs-for", "7"],
+    );
+    assert_eq!(flag.ends().code(), Some(3), "{}", flag.output());
+    assert!(
+        flag.output().contains("--keep-runs-hours"),
+        "{}",
+        flag.output()
+    );
 }

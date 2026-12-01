@@ -184,13 +184,14 @@ guards against a typing mistake; it is not a measured limit. Reviews are given o
 implementations, so an open pull request is not held up by new work.
 
 A worker removes the workspace of a run (its checkout and build output; the run's record and logs
-stay) once the run was last written more than `--keep-runs-for HOURS` ago (or
-`HEPH_WORKER_KEEP_RUNS`; one hour if neither is set). A retry after that starts from the base. It
-deletes the checkout of a run that completed as soon as the run ends, and drops the build output of one
-that did not. Before each claim it also clears what is due (completed runs, and others past
-`HEPH_WORKSPACE_KEEP_HOURS`, else 1). Both that and the timed clearing ask the control plane first,
-keep the workspace of a workload that is still leased or whose pull request is open, and remove nothing
-if they cannot ask. Every removal is logged with the space it freed.
+stay). It deletes the checkout of a run that completed as soon as the run ends, and drops the build
+output of one that did not. Before each claim, and every ten minutes, it also removes the checkouts of
+completed runs, of runs that ended any other way or have gone unwritten for `--keep-runs-hours HOURS`
+(or `HEPH_WORKER_KEEP_RUNS_HOURS`; one hour if neither is set), and of runs with no record that
+nothing holds. It asks the control plane first and keeps the workspace of a workload that is still
+leased, whose pull request is open, or that the usage limit stopped and whose queued copy has not
+ended, and removes nothing if it cannot ask. Every removal is logged with the space it freed.
+`--keep-runs-for` and `HEPH_WORKER_KEEP_RUNS` were numbers of days and are refused.
 
 `executor run` runs one workload, which is a message the contracts under
 [`proto/`](./proto) define: it clones the repository at the workload's base commit,

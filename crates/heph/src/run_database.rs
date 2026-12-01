@@ -85,10 +85,14 @@ fn usual_places() -> Vec<PathBuf> {
 }
 
 /// Where the cluster is kept: beside the directory the runs are kept in, not inside it, so
-/// that clearing old runs never reaches it.
+/// that clearing old runs never reaches it, and named after that directory, so that two runs
+/// directories side by side never share one. A sweep knows only the runs of its own
+/// directory, and would take another's for ones that are over.
 #[must_use]
 pub fn state_beside(runs: &Path) -> PathBuf {
-    runs.parent().unwrap_or(runs).join("postgres")
+    let mut name = runs.file_name().unwrap_or_default().to_os_string();
+    name.push("-postgres");
+    runs.parent().unwrap_or(runs).join(name)
 }
 
 /// Why a run has no database.

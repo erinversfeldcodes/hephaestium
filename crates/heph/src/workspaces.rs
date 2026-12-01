@@ -147,31 +147,61 @@ pub struct Due {
     abandoned: bool,
 }
 
-/// The checkouts that are due: those of runs that completed, and those of runs that ended any
-/// other way more than `keep` ago.
-///
-/// Only a real directory named `<ticket>-<workload id>`, under a real directory of a
-/// repository, with a record that says how the run ended, is looked at. A link is never
-/// entered. A run with no record is also due when nothing holds it.
+/// The checkouts that are due by what their runs say: those of runs that completed, and those
+/// of runs that ended any other way more than `keep` ago. A run with no record is also due
+/// when nothing holds it.
 #[must_use]
 pub fn due_for_sweep(runs: &Path, keep: Duration, now: SystemTime) -> Vec<Due> {
-    let mut found = Vec::new();
-    for repository in directories(runs) {
-        for run in directories(&repository) {
-            let Some(name) = run.file_name().and_then(|name| name.to_str()) else {
-                continue;
-            };
-            if !is_run_name(name) || fs::symlink_metadata(run.join("work")).is_err() {
-                continue;
-            }
-            let id = name.split_once('-').map_or("", |(_, id)| id).to_owned();
+    checkouts(runs)
+        .filter_map(|(id, run)| {
             let abandoned = !has_record(&run) && !in_use(&run);
-            if abandoned || due(&run, keep, now) {
-                found.push(Due { id, run, abandoned });
+            (abandoned || due(&run, keep, now)).then_some(Due { id, run, abandoned })
+        })
+        .collect()
+}
+
+/// As [`due_for_sweep`], and also those that have gone unwritten for `keep`, whatever their
+/// record says or whether they have one. Only for a caller that can ask which are still
+/// needed: nothing here says whether such a run has ended.
+#[must_use]
+pub fn due_for_worker(runs: &Path, keep: Duration, now: SystemTime) -> Vec<Due> {
+    checkouts(runs)
+        .filter_map(|(id, run)| {
+            let abandoned = !has_record(&run) && !in_use(&run);
+            (abandoned || due(&run, keep, now) || idle(&run, keep, now)).then_some(Due {
+                id,
+                run,
+                abandoned,
+            })
+        })
+        .collect()
+}
+
+/// The runs under `runs` that have a checkout, each with its workload's id. Only a real
+/// directory named `<ticket>-<workload id>`, under a real directory of a repository, is one:
+/// a link is never entered.
+fn checkouts(runs: &Path) -> impl Iterator<Item = (String, std::path::PathBuf)> {
+    directories(runs)
+        .into_iter()
+        .flat_map(|repository| directories(&repository))
+        .filter_map(|run| {
+            let name = run.file_name()?.to_str()?;
+            if !is_run_name(name) || fs::symlink_metadata(run.join("work")).is_err() {
+                return None;
             }
-        }
-    }
-    found
+            let id = name.split_once('-')?.1.to_owned();
+            Some((id, run))
+        })
+}
+
+/// Whether the newest of what a run wrote about itself is `keep` old.
+fn idle(run: &Path, keep: Duration, now: SystemTime) -> bool {
+    ["record.json", "executor.log", "workload.json"]
+        .iter()
+        .filter_map(|file| fs::symlink_metadata(run.join(file)).ok()?.modified().ok())
+        .max()
+        .and_then(|written| now.duration_since(written).ok())
+        .is_some_and(|idle| idle >= keep)
 }
 
 /// Remove these checkouts, leaving what each run said.
@@ -512,76 +542,6 @@ fn change_since(checkout: &Path, base: &str) -> Result<Vec<u8>, String> {
     // A scratch index left in the temporary directory costs nothing and is of no use to anyone.
     let _ = fs::remove_file(&scratch);
     result
-}
-
-/// A run's checkout that has gone unwritten for longer than a worker keeps one, and
-/// that a control plane may still need.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Old {
-    /// The workload's id, from the run's directory name.
-    pub id: String,
-    /// The run's directory.
-    pub run: std::path::PathBuf,
-}
-
-/// What a worker's clearing of old checkouts did.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Cleared {
-    /// How many checkouts were removed.
-    pub removed: usize,
-    /// The disk space they held, in bytes.
-    pub freed: u64,
-    /// What could not be done, one line each.
-    pub warnings: Vec<String>,
-}
-
-/// The runs under `runs` that have a checkout and whose newest file is older than `keep`.
-/// Whether the run has ended is not said here: a worker's directory has no database, and
-/// the control plane is the one that knows which workloads it still holds a lease on or
-/// has a pull request open for. Only a real directory named `<ticket>-<workload id>`
-/// under a real directory is looked at.
-#[must_use]
-pub fn old_checkouts(runs: &Path, keep: Duration, now: SystemTime) -> Vec<Old> {
-    let mut found = Vec::new();
-    for repository in directories(runs) {
-        for run in directories(&repository) {
-            let Some(name) = run.file_name().and_then(|name| name.to_str()) else {
-                continue;
-            };
-            if !is_run_name(name) || fs::symlink_metadata(run.join("work")).is_err() {
-                continue;
-            }
-            let last_written = ["record.json", "executor.log", "workload.json"]
-                .iter()
-                .filter_map(|file| fs::symlink_metadata(run.join(file)).ok()?.modified().ok())
-                .max();
-            let idle = last_written.and_then(|written| now.duration_since(written).ok());
-            if idle.is_some_and(|idle| idle >= keep) {
-                let id = name.split_once('-').map_or("", |(_, id)| id).to_owned();
-                found.push(Old { id, run });
-            }
-        }
-    }
-    found
-}
-
-/// Remove the checkout of each of these runs, and say how many and how much space that
-/// freed. What a run said (its record, events and logs) is left.
-#[must_use]
-pub fn clear(old: &[Old]) -> Cleared {
-    let mut cleared = Cleared::default();
-    for run in old {
-        let size = disk_use(&run.run.join("work"));
-        match delete_checkout(&run.run) {
-            Ok(true) => {
-                cleared.removed += 1;
-                cleared.freed += size;
-            }
-            Ok(false) => {}
-            Err(warning) => cleared.warnings.push(warning),
-        }
-    }
-    cleared
 }
 
 /// The disk space a tree uses, counting a link and not what it points to.

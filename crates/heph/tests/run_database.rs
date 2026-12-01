@@ -207,7 +207,7 @@ fn running(bin: &std::path::Path, state: &std::path::Path) -> bool {
 fn the_server_runs_only_while_a_run_holds_a_database_in_it() {
     let home = std::env::temp_dir().join(format!("heph-db-idle-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
-    let (runs, state) = (home.join("runs"), home.join("postgres"));
+    let (runs, state) = (home.join("runs"), home.join("runs-postgres"));
     let bin = find_bin(|name| std::env::var(name).ok()).expect("the server binaries");
     let lookup = |name: &str| std::env::var(name).ok();
 
@@ -230,7 +230,7 @@ fn the_server_runs_only_while_a_run_holds_a_database_in_it() {
 fn only_the_databases_of_runs_that_are_over_are_dropped_and_others_are_named() {
     let home = std::env::temp_dir().join(format!("heph-db-strays-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
-    let (runs, state) = (home.join("runs"), home.join("postgres"));
+    let (runs, state) = (home.join("runs"), home.join("runs-postgres"));
     let bin = find_bin(|name| std::env::var(name).ok()).expect("the server binaries");
     let lookup = |name: &str| std::env::var(name).ok();
     let server = Server::start(&bin, &state).expect("a cluster");
@@ -328,4 +328,32 @@ fn a_role_that_could_drop_a_database_it_did_not_make_is_refused() {
             .expect_err(name);
         assert!(refused.contains("is not given it"), "{name}: {refused}");
     }
+}
+
+#[test]
+fn two_runs_directories_beside_each_other_do_not_share_a_server() {
+    let home = std::env::temp_dir().join(format!("heph-db-beside-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let (first, second) = (home.join("first"), home.join("second"));
+    for runs in [&first, &second] {
+        std::fs::create_dir_all(runs).expect("a runs directory");
+    }
+    let lookup = |name: &str| std::env::var(name).ok();
+    let live =
+        heph::run_database::Given::to("aaaaaaaa-1111-4222-8333-444455556666", &first, lookup)
+            .expect("a database");
+    // The second has a server of its own to sweep, which a run of its own has left.
+    let other =
+        heph::run_database::Given::to("bbbbbbbb-1111-4222-8333-444455556666", &second, lookup)
+            .expect("another");
+
+    let swept = drop_strays(&second, lookup).expect("swept");
+
+    assert!(
+        !swept.dropped.iter().any(|name| name.contains("aaaaaaaa")),
+        "the first worker's live database was dropped: {swept:?}"
+    );
+    drop(other);
+    drop(live);
+    let _ = std::fs::remove_dir_all(&home);
 }

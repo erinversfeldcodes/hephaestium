@@ -88,7 +88,7 @@ Commands:
                          be run.
 
   worker --control-plane URL [--runs-dir PATH] [--executor PATH]
-         [--workloads N] [--keep-runs-for HOURS] [--min-free-gb GB]
+         [--workloads N] [--keep-runs-hours HOURS] [--min-free-gb GB]
                          Do the work a hosted control plane gives this machine:
                          ask it for a workload, run the executor on it as `run`
                          does, send the events and the run record back, and ask
@@ -110,8 +110,8 @@ Commands:
                          disk and a model session. A run's
                          workspace (its checkout and build output, not its
                          record or logs) is removed once the run was last
-                         written more than --keep-runs-for hours ago [default:
-                         HEPH_WORKER_KEEP_RUNS, or 1], unless the control plane
+                         written more than --keep-runs-hours hours ago [default:
+                         HEPH_WORKER_KEEP_RUNS_HOURS, or 1], unless the control plane
                          still holds a lease on its workload or has a pull
                          request open for it; what was removed and the space
                          freed is logged. Below --min-free-gb gigabytes free
@@ -1107,6 +1107,8 @@ struct Worker {
     executor: Option<String>,
     workloads: Option<String>,
     keep_runs_for: Option<String>,
+    /// The flag that took days was given, which is refused rather than read as hours.
+    former_keep_flag: bool,
     min_free_gb: Option<String>,
 }
 
@@ -1119,6 +1121,7 @@ impl Worker {
         let mut executor = None;
         let mut workloads = None;
         let mut keep_runs_for = None;
+        let mut former_keep_flag = false;
         let mut min_free_gb = None;
         let mut remaining = arguments.iter();
         while let Some(argument) = remaining.next() {
@@ -1129,7 +1132,8 @@ impl Worker {
                 "--runs-dir" => runs_dir = Some(value),
                 "--executor" => executor = Some(value),
                 "--workloads" => workloads = Some(value),
-                "--keep-runs-for" => keep_runs_for = Some(value),
+                "--keep-runs-hours" => keep_runs_for = Some(value),
+                "--keep-runs-for" => former_keep_flag = true,
                 _ => return None,
             }
         }
@@ -1139,6 +1143,7 @@ impl Worker {
             executor,
             workloads,
             keep_runs_for,
+            former_keep_flag,
             min_free_gb,
         })
     }
@@ -1146,7 +1151,7 @@ impl Worker {
 
 fn worker_usage_error() -> ExitCode {
     eprintln!(
-        "heph: expected 'worker --control-plane URL [--runs-dir PATH] [--executor PATH] [--workloads N] [--keep-runs-for HOURS] [--min-free-gb GB]'\n\n{USAGE}"
+        "heph: expected 'worker --control-plane URL [--runs-dir PATH] [--executor PATH] [--workloads N] [--keep-runs-hours HOURS] [--min-free-gb GB]'\n\n{USAGE}"
     );
     ExitCode::from(USAGE_ERROR)
 }
@@ -1161,6 +1166,11 @@ fn run_worker(request: &Worker) -> ExitCode {
         Ok(workloads) => workloads,
         Err(message) => return could_not_run(&message),
     };
+    if request.former_keep_flag {
+        return could_not_run(
+            "--keep-runs-for was a number of days and is gone: give --keep-runs-hours a number of hours",
+        );
+    }
     let keep_runs_for = match worker::keep_runs_for(request.keep_runs_for.as_deref()) {
         Ok(keep) => keep,
         Err(message) => return could_not_run(&message),

@@ -227,7 +227,11 @@ fn has_room(
 }
 
 /// The variable that sets how many hours a finished run keeps its workspace, when no flag does.
-pub const KEEP_RUNS_VARIABLE: &str = "HEPH_WORKER_KEEP_RUNS";
+pub const KEEP_RUNS_VARIABLE: &str = "HEPH_WORKER_KEEP_RUNS_HOURS";
+
+/// The name it had when it was a number of days. A value set under it is refused: read as
+/// hours it would delete what the person meant to keep.
+pub const FORMER_KEEP_RUNS_VARIABLE: &str = "HEPH_WORKER_KEEP_RUNS";
 
 /// How often the worker looks for workspaces to clear. A workspace is kept an hour by
 /// default, so looking six times as often removes one within ten minutes of its time.
@@ -240,12 +244,17 @@ const CLEAR_EVERY: Duration = Duration::from_mins(10);
 ///
 /// Returns why the setting is refused: it is not a whole number of hours.
 pub fn keep_runs_for(flag: Option<&str>) -> Result<Duration, String> {
+    if run::environment(FORMER_KEEP_RUNS_VARIABLE).is_some() {
+        return Err(format!(
+            "{FORMER_KEEP_RUNS_VARIABLE} was a number of days and is no longer read: set {KEEP_RUNS_VARIABLE} to a number of hours"
+        ));
+    }
     keep_runs_from(flag, run::environment(KEEP_RUNS_VARIABLE).as_deref())
 }
 
 fn keep_runs_from(flag: Option<&str>, variable: Option<&str>) -> Result<Duration, String> {
     let (text, from) = match (flag, variable) {
-        (Some(text), _) => (text, "--keep-runs-for".to_owned()),
+        (Some(text), _) => (text, "--keep-runs-hours".to_owned()),
         (None, Some(text)) => (text, KEEP_RUNS_VARIABLE.to_owned()),
         (None, None) => return Ok(Duration::from_secs(workspaces::DEFAULT_KEEP_HOURS * 3600)),
     };
@@ -256,47 +265,11 @@ fn keep_runs_from(flag: Option<&str>, variable: Option<&str>) -> Result<Duration
     Ok(Duration::from_secs(hours.saturating_mul(3600)))
 }
 
-/// Remove the workspaces of runs that were last written more than `keep` ago, except those
-/// the control plane says it still needs. When it cannot say, nothing is removed.
-fn clear_old_workspaces(client: &Client, runs: &Path, keep: Duration) {
-    let old = workspaces::old_checkouts(runs, keep, std::time::SystemTime::now());
-    if old.is_empty() {
-        return;
-    }
-    let ids: Vec<String> = old.iter().map(|run| run.id.clone()).collect();
-    let held = match client.held(&ids) {
-        Ok(held) => held,
-        Err(failure) => {
-            eprintln!(
-                "heph: worker: could not ask which workspaces are still needed ({failure}); none was removed"
-            );
-            return;
-        }
-    };
-    let due: Vec<workspaces::Old> = old
-        .into_iter()
-        .filter(|run| !held.contains(&run.id))
-        .collect();
-    let cleared = workspaces::clear(&due);
-    for warning in &cleared.warnings {
-        eprintln!("heph: warning: {warning}");
-    }
-    if cleared.removed > 0 {
-        println!(
-            "heph: worker: removed {} workspace{} of runs finished more than {} hours ago, and freed {}",
-            cleared.removed,
-            if cleared.removed == 1 { "" } else { "s" },
-            keep.as_secs() / 3600,
-            workspaces::show_size(cleared.freed)
-        );
-    }
-}
-
-/// Make room before a run: remove the checkouts of runs that completed, and of ones that ended
-/// otherwise long enough ago, except those the control plane says it still needs. When it
-/// cannot say, nothing is removed.
-fn sweep_before_a_run(client: &Client, runs: &Path, keep: Duration) {
-    let due = workspaces::due_for_sweep(runs, keep, std::time::SystemTime::now());
+/// Remove the checkouts that are due, except those the control plane says it still needs.
+/// When it cannot say, nothing is removed. Done on a timer and again before each run, to make
+/// room for it.
+fn clear_checkouts(client: &Client, runs: &Path, keep: Duration) {
+    let due = workspaces::due_for_worker(runs, keep, std::time::SystemTime::now());
     if due.is_empty() {
         return;
     }
@@ -519,7 +492,7 @@ pub fn run(
         // Clearing never ends the worker: what it cannot do is said and tried again later.
         let clearing = scope.spawn(|| {
             loop {
-                clear_old_workspaces(&client, &runs, options.keep_runs_for);
+                clear_checkouts(&client, &runs, options.keep_runs_for);
                 if !pause(CLEAR_EVERY, &stopping) {
                     break;
                 }
@@ -801,10 +774,10 @@ fn serve(
     options: &Options,
     stop: &dyn Fn() -> bool,
 ) -> Result<(), String> {
-    sweep_before_a_run(
+    clear_checkouts(
         client,
         &run::runs_dir(options.runs_dir.as_deref())?,
-        run::keep_window(None)?,
+        options.keep_runs_for,
     );
     let directory = make_run_directory(claim, options)?;
     // Held until this run ends, so that no sweep takes its processes for a finished run's.
