@@ -428,6 +428,6 @@ describe("the ticket's text each run was given", () => {
 
     const ticket = await createClient(respond(200, body)).ticket("o/r", 12);
 
-    expect(ticket.workloads.map((w) => w.ticketText)).toEqual(["abc123", undefined]);
+    expect(ticket?.workloads.map((w) => w.ticketText)).toEqual(["abc123", undefined]);
   });
 });
