@@ -32,6 +32,7 @@ function RunWords({ client, run }: { readonly client: Client; readonly run: Run 
     <div role="group" id={`run-${run.id}`} aria-label={`${run.kind} run ${run.id}`}>
       <h4>
         {run.kind} <small>{when(run.createdAt)}</small>
+        {run.ticketText ? <small title={run.ticketText}> · ticket text {run.ticketText.slice(0, 7)}</small> : null}
       </h4>
       {words.kind === "closed" && (
         <button type="button" onClick={read}>
@@ -46,11 +47,34 @@ function RunWords({ client, run }: { readonly client: Client; readonly run: Run 
 }
 
 function Said({ text }: { readonly text: AgentText }) {
-  if (text.account === null && text.question === null) {
+  if (text.account === null && text.question === null && text.diagnosis === null && text.findings.length === 0) {
     return <p>The agent said nothing in this run.</p>;
   }
   return (
     <>
+      {text.diagnosis !== null && (
+        <>
+          <h5>What stopped the run</h5>
+          <pre className="agent-text">{text.diagnosis}</pre>
+        </>
+      )}
+      {text.findings.length > 0 && (
+        <>
+          <h5>What it says of each finding</h5>
+          <ul aria-label="What it says of each finding">
+            {text.findings.map((account) => (
+              <li key={account.finding}>
+                <strong>{account.finding}</strong>
+                <pre className="agent-text">
+                  {account.cannot !== ""
+                    ? `Cannot be met: ${account.cannot}`
+                    : `Changed: ${account.changed}\nShown by: ${account.evidence}`}
+                </pre>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {text.question !== null && (
         <>
           <h5>The agent's question</h5>

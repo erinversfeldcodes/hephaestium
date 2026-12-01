@@ -26,13 +26,16 @@ use crate::claude_code::ClaudeCode;
 use crate::cli::Options;
 use crate::completeness;
 use crate::deliver;
+use crate::diagnosis;
 use crate::gap;
 use crate::prepush::{self, Reading};
 use crate::redact::Redactor;
 use crate::review;
 use crate::secrets::{self, Secrets};
 use crate::stream::{Phase, Spent, Stream};
-use crate::{toolenv, transcript, workload};
+use crate::{findings, toolenv, transcript, workload};
+use contracts::v1alpha1::{Budget, CostUnit};
+use heph::caches;
 
 /// How long cloning and checking out may take.
 const CLONE_TIMEOUT: Duration = Duration::from_secs(600);
@@ -91,7 +94,6 @@ pub fn run(
     stream.emit(Kind::Started(Started {
         executor_version: executor_version.to_owned(),
     }))?;
-    let database = toolenv::Owned::of(&workload, &workspace, environment);
     let mut verdict: Option<Said> = None;
     // What the workload has spent on every agent it has run, so that asking the agent a
     // second time spends from the budget the first left and not from a new one.
@@ -107,22 +109,18 @@ pub fn run(
             let workload = with_conflict(&workload, conflict.as_ref());
             // A review or an evaluation is held to changing nothing, so what the
             // workspace is before the agent runs is kept to compare with what it is after.
-            let before = if read_only(&workload) {
-                match review::snapshot(&workspace) {
-                    Ok(before) => Some(before),
-                    Err(reason) => {
-                        return finish_failed(
-                            stream,
-                            &workload,
-                            &reason,
-                            options,
-                            executor_version,
-                            &redactor,
-                        );
-                    }
+            let before = match snapshot_if_read_only(&workload, &workspace) {
+                Ok(before) => before,
+                Err(reason) => {
+                    return finish_failed(
+                        stream,
+                        &workload,
+                        &reason,
+                        options,
+                        executor_version,
+                        &redactor,
+                    );
                 }
-            } else {
-                None
             };
             let ended = run_first_agent(
                 adapter.as_ref(),
@@ -172,11 +170,123 @@ pub fn run(
     };
 
     let (outcome, reason) = or_cancelled(outcome, reason);
-    clean_up(&workspace, database.as_ref());
+    let with = Diagnosing {
+        adapter: adapter.as_ref(),
+        workload: &workload,
+        workspace: &workspace,
+        options,
+        secrets,
+    };
+    diagnose_if_asked(&with, outcome, &reason, &steps, &mut stream)?;
+    clean_up(&workspace);
     let mut record = stream.finish(&workload, outcome, &reason, executor_version)?;
     record.steps = steps.into_inner();
     keep(&mut record, verdict)?;
     write_record(&options.record, &record, &redactor)
+}
+
+/// What the call that diagnoses a run is made with.
+struct Diagnosing<'a> {
+    adapter: &'a dyn Adapter,
+    workload: &'a Workload,
+    workspace: &'a Path,
+    options: &'a Options,
+    secrets: &'a Secrets,
+}
+
+/// Diagnose a run that asked for it and failed or timed out. A review or an evaluation is
+/// asked again by what asked for it, and a run the usage limit stopped needs no diagnosis and
+/// has nothing to ask one with.
+fn diagnose_if_asked<W: Write>(
+    with: &Diagnosing<'_>,
+    outcome: Outcome,
+    reason: &str,
+    steps: &RefCell<Vec<Step>>,
+    stream: &mut Stream<'_, W>,
+) -> Result<(), Refused> {
+    if with.workload.diagnose
+        && matches!(outcome, Outcome::Failed | Outcome::TimedOut)
+        && !read_only(with.workload)
+        && !stream.met_limit()
+    {
+        diagnose(with, reason, steps, stream)?;
+    }
+    Ok(())
+}
+
+/// Ask the runtime what stopped the run, in one short call whose words are not written to the
+/// stream, so that the agent's own account stays the last thing it said. Its cost is the
+/// run's, as a step of its own. A call that fails leaves the run as it was, and says so.
+fn diagnose<W: Write>(
+    with: &Diagnosing<'_>,
+    reason: &str,
+    steps: &RefCell<Vec<Step>>,
+    stream: &mut Stream<'_, W>,
+) -> Result<(), Refused> {
+    // Where the clone failed there is no workspace, and the call needs none.
+    let directory = if with.workspace.is_dir() {
+        with.workspace
+    } else {
+        &with.options.work_dir
+    };
+    let mut asked = with.workload.clone();
+    let limits = asked.limits.get_or_insert_with(Default::default);
+    limits.timeout = Some(pbjson_types::Duration {
+        seconds: diagnosis::TIMEOUT_SECONDS,
+        nanos: 0,
+    });
+    limits.budget = Some(Budget {
+        unit: CostUnit::Usd as i32,
+        amount: diagnosis::BUDGET_USD,
+    });
+    let prompt = diagnosis::prompt(
+        reason,
+        &stream.time_so_far(),
+        stream.account().unwrap_or("It said nothing."),
+        &with.workload.known_causes,
+    );
+    if let Err(error) = with.adapter.prepare(&asked, directory) {
+        say(&format!("the run was not diagnosed: {error}"));
+        return Ok(());
+    }
+    let plan = with.adapter.answer_plan(&asked, directory, &prompt);
+    let before = stream.costs().clone();
+    let answered = beating(with.options.heartbeat, stream, |tick| {
+        agent::answer(with.adapter, &asked, &plan, with.secrets, tick)
+    })?;
+    let (answer, costs) = match answered {
+        Ok(answered) => answered,
+        Err(why) => {
+            say(&format!("the run was not diagnosed: {why}"));
+            return Ok(());
+        }
+    };
+    // What the run spent before this is the implementation's, which a record that lists steps
+    // has to say.
+    if steps.borrow().is_empty() && !before.is_empty() {
+        steps.borrow_mut().push(Step {
+            kind: StepKind::Implementation as i32,
+            lens: String::new(),
+            round: 0,
+            verdict: String::new(),
+            costs: spent_between(&BTreeMap::new(), &before),
+        });
+    }
+    for cost in costs {
+        stream.emit(Kind::Cost(cost))?;
+    }
+    let now = stream.costs().clone();
+    steps.borrow_mut().push(Step {
+        kind: StepKind::Diagnosis as i32,
+        lens: String::new(),
+        round: 0,
+        verdict: String::new(),
+        costs: spent_between(&before, &now),
+    });
+    if let Some(found) = diagnosis::read(&answer) {
+        stream.keep_diagnosis(found);
+    }
+    Ok(())
 }
 
 /// Told to stop while it was still working: whatever else went wrong in the stopping, this is
@@ -196,16 +306,9 @@ fn or_cancelled(outcome: Outcome, reason: String) -> (Outcome, String) {
 }
 
 /// End what the run started: a gate or a script may have left something running, and nothing
-/// the run started outlives it. With nothing connected any more the workspace's test database
-/// can be dropped. A run that finished its work is not failed for a database it could not
-/// drop; it says so instead.
-fn clean_up(workspace: &Path, database: Option<&toolenv::Owned>) {
+/// the run started outlives it.
+fn clean_up(workspace: &Path) {
     let _ = heph::process::stop_processes_under(workspace);
-    if let Some(Err(why)) = database.map(toolenv::Owned::drop_now) {
-        say(&format!(
-            "the workspace's test database could not be dropped: {why}"
-        ));
-    }
 }
 
 /// Run the agent that makes the change. A run that reads its own change says which agent is
@@ -266,6 +369,17 @@ enum Said {
 /// Whether the workload is held to changing nothing and ends with a verdict.
 fn read_only(workload: &Workload) -> bool {
     workload.review.is_some() || workload.completeness.is_some() || workload.gap.is_some()
+}
+
+/// The workspace as it is before the agent of a run that must change nothing, for the
+/// comparison after; nothing for a run that may change it.
+fn snapshot_if_read_only(
+    workload: &Workload,
+    workspace: &Path,
+) -> Result<Option<review::Snapshot>, String> {
+    read_only(workload)
+        .then(|| review::snapshot(workspace))
+        .transpose()
 }
 
 /// What a read-only run has to show for itself once the agent is done: the workspace is
@@ -467,13 +581,53 @@ fn prepare<W: Write>(
     fs::create_dir_all(toolenv::home(workspace))
         .map_err(|e| format!("the home for the workspace's tools could not be made: {e}"))?;
     beating(options.heartbeat, stream, |tick| {
-        for (index, step) in manifest.bootstrap.iter().enumerate() {
-            bootstrap(&manifest, index + 1, step, workspace, &tools, tick)?;
-        }
-        Ok::<_, String>(())
+        bootstrap_with_caches(&manifest, workspace, &tools, tick)
     })
     .map_err(|e| format!("the event could not be written: {e}"))??;
     Ok((manifest, commit, conflict))
+}
+
+/// How many bytes the shared caches may hold.
+fn cache_limit() -> u64 {
+    std::env::var(caches::LIMIT_VARIABLE)
+        .ok()
+        .and_then(|text| text.parse::<u64>().ok())
+        .map_or(caches::DEFAULT_LIMIT, |gigabytes| {
+            gigabytes.saturating_mul(1_000_000_000)
+        })
+}
+
+/// Run the manifest's bootstrap steps with the tools' caches filled from the shared ones, and
+/// publish what the steps added when they all succeeded. A run that cannot have the shared
+/// caches says so and fetches for itself: that is slower and no worse.
+fn bootstrap_with_caches(
+    manifest: &Manifest,
+    workspace: &Path,
+    tools: &[(String, String)],
+    tick: &mut Tick<'_>,
+) -> Result<(), String> {
+    let home = toolenv::home(workspace);
+    let shared = std::env::var_os(caches::DIRECTORY_VARIABLE)
+        .map(PathBuf::from)
+        .filter(|directory| !directory.as_os_str().is_empty() && !manifest.bootstrap.is_empty());
+    let wait = std::env::var(caches::WAIT_VARIABLE)
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .map_or(caches::DEFAULT_WAIT, Duration::from_secs);
+    if let Some(shared) = &shared
+        && let Err(why) = caches::fill(shared, &home, wait, tick)
+    {
+        say(&format!("running without the shared caches: {why}"));
+    }
+    for (index, step) in manifest.bootstrap.iter().enumerate() {
+        bootstrap(manifest, index + 1, step, workspace, tools, tick)?;
+    }
+    if let Some(shared) = &shared
+        && let Err(why) = caches::publish(&home, shared, cache_limit(), wait, tick)
+    {
+        say(&format!("what was fetched was not shared: {why}"));
+    }
+    Ok(())
 }
 
 /// A revision works on the branch as it is and on the base branch as it is now,
@@ -632,6 +786,31 @@ fn ask_for_message<W: Write>(
     if !deliver::tree_changed(workspace).unwrap_or(false) || heph::process::cancelled() {
         return Ok(());
     }
+    ask_again(
+        asking,
+        workload,
+        workspace,
+        stream,
+        &asking.asked,
+        "commit message",
+        format!(
+            "{problem}. Change no file. Write a conventional commit subject to {}.",
+            deliver::MESSAGE_FILE
+        ),
+    )
+}
+
+/// Ask the agent, once for each thing, for something it was to leave and did not, within what
+/// the run has left of its time and budget. What it leaves is judged by the caller.
+fn ask_again<W: Write>(
+    asking: &Asking<'_>,
+    workload: &Workload,
+    workspace: &Path,
+    stream: &mut Stream<'_, W>,
+    already: &Cell<bool>,
+    name: &str,
+    excerpt: String,
+) -> Result<(), Refused> {
     let mut asked = workload.clone();
     let limits = asked.limits.get_or_insert_with(Default::default);
     let allowed = limits.timeout.as_ref().map_or(Duration::ZERO, |timeout| {
@@ -648,7 +827,7 @@ fn ask_for_message<W: Write>(
     if left.is_zero() || budget_spent {
         return Ok(());
     }
-    asking.asked.set(true);
+    already.set(true);
     if let Some(timeout) = limits.timeout.as_mut() {
         timeout.seconds = i64::try_from(left.as_secs()).unwrap_or(i64::MAX);
         timeout.nanos = i32::try_from(left.subsec_nanos()).unwrap_or(0);
@@ -659,12 +838,9 @@ fn ask_for_message<W: Write>(
     });
     revision.base_moved = None;
     revision.failures = vec![contracts::v1alpha1::FailedCheck {
-        name: "commit message".to_owned(),
+        name: name.to_owned(),
         result: "failure".to_owned(),
-        excerpt: format!(
-            "{problem}. Change no file. Write a conventional commit subject to {}.",
-            deliver::MESSAGE_FILE
-        ),
+        excerpt,
     }];
     asked.review = None;
     asked.completeness = None;
@@ -705,6 +881,70 @@ fn ask_for_message<W: Write>(
     Ok(())
 }
 
+/// Take the account a revision gives of each blocking finding it was started by, asking once
+/// for one that is missing. The inner error is how the run ends instead of delivering: a
+/// finding still has no account, or none could be met and there is nothing to push.
+fn account_for_findings<W: Write>(
+    asking: &Asking<'_>,
+    workload: &Workload,
+    workspace: &Path,
+    stream: &mut Stream<'_, W>,
+) -> Result<Result<(), (Outcome, String)>, Refused> {
+    let expected = findings::expected(workload);
+    if expected.is_empty() {
+        return Ok(Ok(()));
+    }
+    let mut read = findings::read(workspace, &expected);
+    if let Err(missing) = &read {
+        let file = deliver::at(workspace, findings::FILE);
+        let excerpt = format!(
+            "{} of the findings have no account. Change no file for this. {}",
+            missing.len(),
+            findings::instruction(&file, &expected)
+        );
+        let already = Cell::new(false);
+        ask_again(
+            asking,
+            workload,
+            workspace,
+            stream,
+            &already,
+            "finding accounts",
+            excerpt,
+        )?;
+        read = findings::read(workspace, &expected);
+    }
+    match read {
+        Err(missing) => {
+            let missing = missing.join("; ");
+            // With no change and no new account, the missing accounts are not the fault to
+            // look for.
+            let untouched = !deliver::tree_changed(workspace).unwrap_or(true)
+                && !workspace.join(deliver::DESCRIPTION_FILE).exists();
+            let reason = if untouched {
+                format!("the revision ended without a change, and gave no account of {missing}")
+            } else {
+                format!("nothing was pushed: there is no account of {missing}")
+            };
+            Ok(Err((Outcome::Failed, reason)))
+        }
+        Ok(accounts) => {
+            let question = findings::question(&accounts);
+            stream.keep_accounts(accounts);
+            // With nothing changed and nothing said anew there is nothing to push, and only
+            // the question is left.
+            if let Some(question) = question
+                && !deliver::tree_changed(workspace).unwrap_or(true)
+                && !workspace.join(deliver::DESCRIPTION_FILE).exists()
+            {
+                stream.ask(&question);
+                return Ok(Err((Outcome::Blocked, blocked_reason(workload))));
+            }
+            Ok(Ok(()))
+        }
+    }
+}
+
 /// Open the pull request when the run was asked to and holds the token to, and say how
 /// the workload ended. The outer error is a failure to write an event.
 fn deliver_if_asked<W: Write>(
@@ -719,6 +959,9 @@ fn deliver_if_asked<W: Write>(
         return Ok((Outcome::Completed, String::new()));
     };
     ask_for_message(asking, workload, workspace, stream)?;
+    if let Err(ended) = account_for_findings(asking, workload, workspace, stream)? {
+        return Ok(ended);
+    }
     let committed = match deliver::commit_locally(workload, workspace) {
         Ok(committed) => committed,
         Err(reason) => return Ok((Outcome::Failed, reason)),
@@ -759,11 +1002,47 @@ fn deliver_if_asked<W: Write>(
         )
     })?;
     match delivered {
-        Ok(pull_request) => {
+        Ok(delivered) => finish_delivery(delivered, stream),
+        Err(reason) => Ok((Outcome::Failed, reason)),
+    }
+}
+
+/// How a run ends whose work reached the code host.
+fn finish_delivery<W: Write>(
+    delivered: deliver::Delivered,
+    stream: &mut Stream<'_, W>,
+) -> Result<(Outcome, String), Refused> {
+    match delivered {
+        deliver::Delivered::Open(pull_request) => {
             stream.emit(Kind::PullRequestOpened(pull_request))?;
+            // What could be fixed is on the pull request; what could not is a person's.
+            if let Some(question) = stream.unmet_question() {
+                stream.ask(&question);
+                return Ok((
+                    Outcome::Blocked,
+                    "what could be fixed is pushed; some findings need a person".to_owned(),
+                ));
+            }
             Ok((Outcome::Completed, String::new()))
         }
-        Err(reason) => Ok((Outcome::Failed, reason)),
+        deliver::Delivered::PushedOnly {
+            pushed,
+            why,
+            passing,
+        } => {
+            let mut reason = format!(
+                "the branch {} is pushed and its pull request is not open: {why}",
+                pushed.branch
+            );
+            stream.keep_pushed(pushed);
+            if passing {
+                return Ok((Outcome::PushedWithoutPullRequest, reason));
+            }
+            reason.push_str(
+                "; once that is put right, approving the ticket again opens the pull request from the branch without running the agent",
+            );
+            Ok((Outcome::Failed, reason))
+        }
     }
 }
 
@@ -1171,6 +1450,9 @@ fn read_before_push<W: Write>(
     };
 
     ask_for_message(asking, workload, workspace, stream)?;
+    if let Err(ended) = account_for_findings(asking, workload, workspace, stream)? {
+        return Ok(ended);
+    }
     let committed = match deliver::commit_locally(workload, workspace) {
         Ok(committed) => committed,
         Err(reason) => return Ok((Outcome::Failed, reason)),
@@ -1398,10 +1680,7 @@ fn read_before_push<W: Write>(
         )
     })?;
     match pushed {
-        Ok(pull_request) => {
-            stream.emit(Kind::PullRequestOpened(pull_request))?;
-            Ok((Outcome::Completed, String::new()))
-        }
+        Ok(delivered) => finish_delivery(delivered, stream),
         Err(reason) => Ok((Outcome::Failed, reason)),
     }
 }
@@ -2036,6 +2315,8 @@ fn clone(
     text.push_str(completeness::VERDICT_FILE);
     text.push('\n');
     text.push_str(gap::STEP_FILE);
+    text.push('\n');
+    text.push_str(findings::FILE);
     text.push('\n');
     fs::write(&exclude, text)
         .map_err(|e| format!("could not keep the commit message out of the changes: {e}"))

@@ -530,3 +530,63 @@ fn a_command_run_more_than_twice_is_listed() {
     assert_eq!(spent.repeated_commands[0].times, 3);
     assert!(spent.by_kind.iter().any(|k| k.kind == "tests"), "{spent:?}");
 }
+
+/// The line Claude Code prints when the account's usage limit refuses a request.
+fn refused_by_the_limit(resets_at: Option<i64>) -> String {
+    let mut info = json!({"status": "rejected", "rateLimitType": "five_hour"});
+    if let Some(at) = resets_at {
+        info["resetsAt"] = json!(at);
+    }
+    format!(
+        "echo '{}'",
+        json!({"type": "rate_limit_event", "rate_limit_info": info})
+    )
+}
+
+fn finished_event(ran: &Ran) -> contracts::v1alpha1::Finished {
+    ran.events()
+        .iter()
+        .find_map(|event| match &event.kind {
+            Some(Kind::Finished(finished)) => Some(finished.clone()),
+            _ => None,
+        })
+        .expect("a finished event")
+}
+
+#[test]
+fn a_run_the_usage_limit_stopped_ends_limited_and_says_when_it_resets() {
+    let script = format!("{}; exit 1", refused_by_the_limit(Some(4_102_444_800)));
+
+    let ran = ran("limited", |_| {}, &script, &[]);
+
+    let finished = finished_event(&ran);
+    assert_eq!(finished.outcome, Outcome::Limited as i32, "{finished:?}");
+    assert_eq!(
+        finished.resets_at.map(|at| at.seconds),
+        Some(4_102_444_800),
+        "the reset the runtime gave"
+    );
+    assert!(
+        finished.reason.contains("usage limit"),
+        "{}",
+        finished.reason
+    );
+    assert!(
+        finished.reason.contains("2100-01-01"),
+        "the reason says when: {}",
+        finished.reason
+    );
+}
+
+#[test]
+fn a_run_that_completed_after_a_refused_request_is_completed() {
+    let script = format!(
+        "{}; echo change > changed.txt; {}",
+        refused_by_the_limit(Some(4_102_444_800)),
+        say("done")
+    );
+
+    let ran = ran("limited-then-fine", |_| {}, &script, &[]);
+
+    assert_eq!(finished_event(&ran).outcome, Outcome::Completed as i32);
+}

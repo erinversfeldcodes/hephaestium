@@ -72,7 +72,8 @@ export interface TrackRun {
 /** What a ticket needs from a person: its question, or the step its runs failed at. */
 export type Needs =
   | { readonly kind: "question"; readonly text: string }
-  | { readonly kind: "failure"; readonly step: string; readonly runs: number };
+  | { readonly kind: "failure"; readonly step: string; readonly runs: number }
+  | { readonly kind: "cancelled" };
 
 /** A ticket waiting for work to start. `since` is null where the control plane does not hold the time. */
 export interface Waiting {
@@ -92,6 +93,8 @@ export interface Run {
   readonly finishedAt: string | null;
   /** The lens of a review run, when the control plane says it. */
   readonly lens?: string | null;
+  /** The hash of the ticket text the run was given, when its record keeps one. */
+  readonly ticketText?: string | null;
 }
 
 /** One run, as the run's page shows it. Its `reason` is not here: see the note at the top. */
@@ -195,10 +198,20 @@ export interface ReplyResult {
   readonly error: string | null;
 }
 
-/** What an agent wrote in one run: its last message, and the question it stopped to ask. */
+/** What a revision says of one finding it was started by: what it changed and what shows it, or why it cannot. */
+export interface FindingAccount {
+  readonly finding: string;
+  readonly changed: string;
+  readonly evidence: string;
+  readonly cannot: string;
+}
+
+/** What an agent wrote in one run: its last message, the question it stopped to ask, what stopped it and what it says of each finding. */
 export interface AgentText {
   readonly account: string | null;
   readonly question: string | null;
+  readonly diagnosis: string | null;
+  readonly findings: readonly FindingAccount[];
 }
 
 /** One of a person's device tokens. The token itself is never here: it is shown once, on making. */
@@ -483,6 +496,7 @@ function parseNeeds(raw: unknown): Needs | null {
   if (raw === null || raw === undefined) return null;
   const needs = fields(raw);
   if (needs["kind"] === "question") return { kind: "question", text: text(needs["text"]) };
+  if (needs["kind"] === "cancelled") return { kind: "cancelled" };
   if (needs["kind"] === "failure") return { kind: "failure", step: text(needs["step"]), runs: count(needs["runs"]) };
   throw new Error("a need of a kind this dashboard does not know");
 }
@@ -520,6 +534,7 @@ function parseTicket(body: unknown): TicketDetail {
         startedAt: maybeText(run["started_at"]),
         finishedAt: maybeText(run["finished_at"]),
         ...(run["lens"] === undefined ? {} : { lens: maybeText(run["lens"]) }),
+        ...(run["ticket_sha256"] === undefined ? {} : { ticketText: maybeText(run["ticket_sha256"]) }),
       };
     }),
     spend: {
@@ -570,7 +585,20 @@ function parseQuestions(body: unknown): readonly Question[] {
 
 function parseAgentText(body: unknown): AgentText {
   const text_ = fields(body);
-  return { account: maybeText(text_["account"]), question: maybeText(text_["question"]) };
+  return {
+    account: maybeText(text_["account"]),
+    question: maybeText(text_["question"]),
+    diagnosis: maybeText(text_["diagnosis"]),
+    findings: list(text_["findings"] ?? []).map((raw) => {
+      const row = fields(raw);
+      return {
+        finding: text(row["finding"]),
+        changed: text(row["changed"]),
+        evidence: text(row["evidence"]),
+        cannot: text(row["cannot"]),
+      };
+    }),
+  };
 }
 
 function maybeCount(value: unknown): number | null {

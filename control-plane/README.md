@@ -268,6 +268,43 @@ port 5432 (thestacks' `scripts/test-elixir.sh` does, and stopped the control pla
 times in a day): a socket connection is not one. Postgres shows it by a connection with no
 client address in `pg_stat_activity`.
 
+## Limits and trouble
+
+A run that Claude's usage limit refused ends `limited`, not failed. The same work is queued again
+as a workload of its own, and the worker that ran it claims nothing until the limit resets, or for
+fifteen minutes at a time where the runtime did not say when that is. There is no fallback model or
+provider.
+
+While the database is struggling (a connection that cannot be had in time, a statement cancelled
+for time, too many connections) intake starts nothing and a claim is answered 503. The wait begins
+at thirty seconds, doubles with each failure to ten minutes, and ends at the first settle pass that
+gets through.
+
+A run whose branch is pushed and whose pull request could not be opened ends `pushed`, not failed,
+and the next settle pass opens the pull request from what the record keeps, once. Where the code host refused, the run ends failed and
+keeps the same: approving the ticket again opens the pull request without running the agent.
+
+## Two state labels on one ticket
+
+Each pass looks for tickets, open or closed, with two state labels and leaves the one the newest
+run and the settling of its pull request say: six calls per repository, one page of ten tickets
+for each pair, each pass reading the page after the last pass's and then starting again. Where that cannot be told the ticket is left as it is. `heph:ready` is never removed.
+
+## Calling work off
+
+Closing a ticket cancels its queued workloads, and removing `heph:ready` cancels the run still
+waiting on it. A running workload is stopped by neither; `POST /api/workloads/:id/cancel` does
+that. A label removed while a workload of the ticket is held is taken to be the control plane's
+own removal and cancels nothing.
+
+## Diagnosing failures
+
+A run that fails or times out says what stopped it
+([ADR 0044](../docs/adr/0044-a-failed-run-is-diagnosed-by-one-short-call-with-no-tools.md)). The
+ticket shows it, the next attempt is given it with where the time went, and a cause in the system
+that stops three tickets in seven days is proposed once as an unapproved ticket.
+`HEPH_DIAGNOSE=off` turns it off; `HEPH_HARNESS_REPOSITORY` says where the proposal goes.
+
 ## Running it hosted
 
 The control plane is also built as a release in a container, for Fly with Neon as the
@@ -322,7 +359,7 @@ the app, the Neon project and the secrets is done by hand once, and is not part 
 | `HEPH_API_STATIC_DIR` | A directory holding the built dashboard (`index.html` and its assets), which the API then serves on its own listener. The image sets it. Off if not set: the API then answers exactly as it did without it. The control plane does not start if it is set to a directory with no `index.html`. |
 | `HEPH_WEBHOOK_SECRET` | The webhook secret itself, for a platform that keeps secrets as variables (Fly). Turns on `POST /webhooks/github` as the file variable does, is read for each delivery, and is refused together with `HEPH_WEBHOOK_SECRET_FILE`. |
 | `HEPH_WEBHOOK_SECRET_FILE` | The path of a file holding the webhook secret, which turns on `POST /webhooks/github` (see below). Off if not set; it needs `HEPH_API_PORT`, and the control plane does not start if the file is empty or cannot be read. The file is read again for each delivery, so the secret can be rotated without a restart. |
-| `HEPH_DASHBOARD_URL` | The dashboard's public address, such as `https://heph.example`. Set, the comments on a ticket and a pull request carry the outcome, the spend and a link to the run, and not what the agent wrote (its account and its question), which is read on the run's page behind the login. Not set, those comments carry the agent's words as they always did. Separate from `HEPH_API_BASE_URL` on purpose: a laptop sets that for the login and has no public address to point to. |
+| `HEPH_DASHBOARD_URL` | The dashboard's public address, such as `https://heph.example`. Set, the comments on a ticket and a pull request carry the outcome, the spend and a link to the run, and not what the agent wrote (its account, its question, the diagnosis of a failed run and what a revision says of each finding), which is read on the run's page behind the login. Not set, those comments carry the agent's words as they always did. Separate from `HEPH_API_BASE_URL` on purpose: a laptop sets that for the login and has no public address to point to. |
 | `HEPH_API_BASE_URL` | The address the API is served at, such as `https://heph.example`. The callback is `<base>/auth/callback`. Cookies are marked secure unless this is `http://`. |
 
 `GET /health` answers `200` with `{"status":"ok"}` when the database answers a query, and `503`

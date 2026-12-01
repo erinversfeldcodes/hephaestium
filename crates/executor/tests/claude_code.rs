@@ -686,3 +686,62 @@ fn a_prepush_fix_prompt_requires_the_failing_and_passing_output_in_the_descripti
     assert!(plan.stdin.contains("has not been pushed"), "{}", plan.stdin);
     proof_is_required(&plan.stdin, 2);
 }
+
+#[test]
+fn a_rejected_rate_limit_event_is_a_limit_with_its_reset_and_an_allowed_one_is_not() {
+    let rejected = json!({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1_764_069_000, "rateLimitType": "five_hour"}});
+    let allowed = json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 1_764_069_000}});
+
+    assert_eq!(
+        ClaudeCode
+            .limit(&rejected.to_string())
+            .map(|limit| limit.resets_at),
+        Some(Some(1_764_069_000))
+    );
+    assert!(ClaudeCode.limit(&allowed.to_string()).is_none());
+}
+
+#[test]
+fn a_result_that_says_the_limit_was_hit_is_a_limit_with_no_reset_known() {
+    let said = json!({"type": "result", "is_error": true, "result": "You've hit your 5-hour limit · resets 1:10pm (Africa/Johannesburg)"});
+    let other = json!({"type": "result", "is_error": true, "result": "API Error: 500"});
+    let quoted = json!({"type": "result", "is_error": false, "result": "You've hit your 5-hour limit is what the log said"});
+
+    assert_eq!(
+        ClaudeCode
+            .limit(&said.to_string())
+            .map(|limit| limit.resets_at),
+        Some(None)
+    );
+    assert!(ClaudeCode.limit(&other.to_string()).is_none());
+    assert!(ClaudeCode.limit(&quoted.to_string()).is_none());
+}
+
+#[test]
+fn a_call_for_an_answer_alone_is_allowed_no_tool() {
+    let workload = a_workload(|_| {});
+    let plan = ClaudeCode.answer_plan(&workload, Path::new("/work/w"), "what stopped it?");
+
+    // `--tools ""` is what takes the built-in tools away; `--allowedTools` only says which
+    // need no permission, and reading tools need none.
+    let after = |flag: &str| {
+        plan.command
+            .iter()
+            .position(|word| word == flag)
+            .map(|at| plan.command[at + 1].clone())
+    };
+    assert_eq!(after("--tools"), Some(String::new()), "{:?}", plan.command);
+    assert_eq!(after("--allowedTools"), Some(String::new()));
+    assert!(plan.command.contains(&"--strict-mcp-config".to_owned()));
+    assert!(plan.command.contains(&"dontAsk".to_owned()));
+    assert_eq!(plan.stdin, "what stopped it?");
+}
+
+/// As Claude Code said it on 2026-12-01 to a call that was answered. A part of it reads
+/// "rejected" while the call is allowed, so only the call's own status says there is a limit.
+#[test]
+fn an_allowed_call_that_rejects_overage_is_no_limit() {
+    let line = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796083200,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"out_of_credits","isUsingOverage":false}}"#;
+
+    assert!(executor::claude_code::limit_of(line).is_none());
+}

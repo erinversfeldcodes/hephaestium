@@ -18,5 +18,6 @@
   "pullRequest": { "url": "https://github.com/o/r/pull/60", "number": "60", "headBranch": "heph/12-a-fix" },
   "eventCount": "148",
   "executorVersion": "0.14.0",
-  "configurationSha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+  "configurationSha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+  "ticketSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 }

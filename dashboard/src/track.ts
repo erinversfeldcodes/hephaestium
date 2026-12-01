@@ -102,6 +102,11 @@ export function trackOf({ workloads, pullRequest, settled }: TrackInput): Track 
       return at("gates", "now", "Running gates");
     case "blocked":
       return at("run", "now", "Needs your answer");
+    case "limited":
+      return at("run", "now", "Paused at the usage limit");
+    case "pushed":
+    case "opening":
+      return at("review", "now", "Pushed, no pull request yet");
     case "failed":
     case "timed_out":
     case "cancelled": {
@@ -117,7 +122,8 @@ export function trackOf({ workloads, pullRequest, settled }: TrackInput): Track 
   const read = new Set(keyed.filter((k) => k.r.state === "completed").map((k) => k.key));
   const tally = `${read.size} of ${lenses.size} lenses read`;
   if (reviews.some((r) => failedStates.includes(r.state))) return at("review", "bad", "A review failed", tally);
-  if (reviews.some((r) => !["completed", "not_needed", "blocked"].includes(r.state))) {
+  // A review the usage limit stopped is replaced by the one queued for it.
+  if (reviews.some((r) => !["completed", "not_needed", "blocked", "limited"].includes(r.state))) {
     return at("review", "now", "In review", tally);
   }
   const checks = pullRequest?.checks ?? "none";

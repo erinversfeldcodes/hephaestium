@@ -24,3 +24,6 @@ config :control_plane, refuse_real_programs: true
 config :control_plane, recover_on_start: false
 
 config :logger, level: :error
+
+# Tests that are about diagnoses turn them on; the others compare workloads without them.
+config :control_plane, :diagnose, false

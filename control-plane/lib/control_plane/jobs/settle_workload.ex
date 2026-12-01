@@ -4,7 +4,14 @@ defmodule ControlPlane.Jobs.SettleWorkload do
   plane, so no webhook announces them and waiting for the backstop would be an hour's delay.
   """
 
-  use Oban.Worker, queue: :intake, max_attempts: 1, unique: [keys: [:workload_id], period: 30]
+  # One pass is queued for a workload however many wake it before it starts. A pass that is
+  # running or has run absorbs nothing: what woke after it started may be what it did not see.
+  # Reviews of one pull request end seconds apart, and the last must not be lost to the pass
+  # an earlier one queued.
+  use Oban.Worker,
+    queue: :intake,
+    max_attempts: 1,
+    unique: [keys: [:workload_id], period: 60, states: [:available, :scheduled]]
 
   alias ControlPlane.{PullRequests, Settle, Workloads}
 

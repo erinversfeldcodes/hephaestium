@@ -15,15 +15,16 @@ use std::os::unix::fs::DirBuilderExt as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 
 use crate::link::{Claim, Client, Failure, Token};
 use crate::run;
+use crate::run_database::{self, Given, Without};
 use crate::run_lock;
 use crate::workspaces;
 
@@ -49,6 +50,56 @@ const BACKOFF_IN_A_RUN: Duration = Duration::from_secs(5);
 /// A claim that is answered with none sooner than this after it was asked is not a long poll
 /// that waited, so the next one is not made at once.
 const SHORTEST_POLL: Duration = Duration::from_secs(1);
+
+/// How long claiming waits after a usage limit whose reset the runtime did not give. A run the
+/// limit refuses ends within seconds, so trying once more this often costs little, and the
+/// shortest of the limits is five hours long.
+const LIMIT_UNKNOWN_RESET: Duration = Duration::from_mins(15);
+
+/// When claiming may start again after a usage limit, in seconds since 1970; zero for no
+/// limit. One for the whole process: every slot spends the same account.
+static CLAIM_AGAIN_AT: AtomicI64 = AtomicI64::new(0);
+
+fn seconds_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+        })
+}
+
+/// Take note of a run that ended because the usage limit refused it, and stop claiming until
+/// the limit resets. The line is the run's own `finished` event.
+fn note_limit(line: &str) {
+    if !line.contains("OUTCOME_LIMITED") {
+        return;
+    }
+    let Ok(event) = serde_json::from_str::<contracts::v1alpha1::Event>(line) else {
+        return;
+    };
+    let Some(contracts::v1alpha1::event::Kind::Finished(finished)) = event.kind else {
+        return;
+    };
+    if finished.outcome != contracts::v1alpha1::finished::Outcome::Limited as i32 {
+        return;
+    }
+    let until = finished.resets_at.map_or_else(
+        || seconds_now() + i64::try_from(LIMIT_UNKNOWN_RESET.as_secs()).unwrap_or(0),
+        |at| at.seconds,
+    );
+    CLAIM_AGAIN_AT.fetch_max(until, Ordering::SeqCst);
+    if until > seconds_now() {
+        let said = serde_json::to_string(&pbjson_types::Timestamp {
+            seconds: until,
+            nanos: 0,
+        })
+        .unwrap_or_default();
+        eprintln!(
+            "heph: worker: Claude's usage limit was reached; claiming nothing until {}",
+            said.trim_matches('"')
+        );
+    }
+}
 
 /// How long an executor that has been told to stop is given before it is killed.
 const GRACE: Duration = Duration::from_secs(10);
@@ -175,46 +226,54 @@ fn has_room(
     true
 }
 
-/// The variable that sets how many days a finished run keeps its workspace, when no flag does.
-pub const KEEP_RUNS_VARIABLE: &str = "HEPH_WORKER_KEEP_RUNS";
+/// The variable that sets how many hours a finished run keeps its workspace, when no flag does.
+pub const KEEP_RUNS_VARIABLE: &str = "HEPH_WORKER_KEEP_RUNS_HOURS";
 
-/// How many days a finished run keeps its workspace when nothing says.
-pub const DEFAULT_KEEP_DAYS: u64 = 7;
+/// The name it had when it was a number of days. A value set under it is refused: read as
+/// hours it would delete what the person meant to keep.
+pub const FORMER_KEEP_RUNS_VARIABLE: &str = "HEPH_WORKER_KEEP_RUNS";
 
-/// How often the worker looks for workspaces to clear.
-const CLEAR_EVERY: Duration = Duration::from_secs(3600);
+/// How often the worker looks for workspaces to clear. A workspace is kept an hour by
+/// default, so looking six times as often removes one within ten minutes of its time.
+const CLEAR_EVERY: Duration = Duration::from_mins(10);
 
-/// How long finished runs keep their workspaces: the flag's number of days, else the
-/// variable's, else seven.
+/// How long finished runs keep their workspaces: the flag's number of hours, else the
+/// variable's, else [`workspaces::DEFAULT_KEEP_HOURS`].
 ///
 /// # Errors
 ///
-/// Returns why the setting is refused: it is not a whole number of days.
+/// Returns why the setting is refused: it is not a whole number of hours.
 pub fn keep_runs_for(flag: Option<&str>) -> Result<Duration, String> {
+    if run::environment(FORMER_KEEP_RUNS_VARIABLE).is_some() {
+        return Err(format!(
+            "{FORMER_KEEP_RUNS_VARIABLE} was a number of days and is no longer read: set {KEEP_RUNS_VARIABLE} to a number of hours"
+        ));
+    }
     keep_runs_from(flag, run::environment(KEEP_RUNS_VARIABLE).as_deref())
 }
 
 fn keep_runs_from(flag: Option<&str>, variable: Option<&str>) -> Result<Duration, String> {
     let (text, from) = match (flag, variable) {
-        (Some(text), _) => (text, "--keep-runs-for".to_owned()),
+        (Some(text), _) => (text, "--keep-runs-hours".to_owned()),
         (None, Some(text)) => (text, KEEP_RUNS_VARIABLE.to_owned()),
-        (None, None) => return Ok(Duration::from_secs(DEFAULT_KEEP_DAYS * 86_400)),
+        (None, None) => return Ok(Duration::from_secs(workspaces::DEFAULT_KEEP_HOURS * 3600)),
     };
-    let days: u64 = text
+    let hours: u64 = text
         .trim()
         .parse()
-        .map_err(|_| format!("{from}: {text:?} is not a whole number of days"))?;
-    Ok(Duration::from_secs(days.saturating_mul(86_400)))
+        .map_err(|_| format!("{from}: {text:?} is not a whole number of hours"))?;
+    Ok(Duration::from_secs(hours.saturating_mul(3600)))
 }
 
-/// Remove the workspaces of runs that were last written more than `keep` ago, except those
-/// the control plane says it still needs. When it cannot say, nothing is removed.
-fn clear_old_workspaces(client: &Client, runs: &Path, keep: Duration) {
-    let old = workspaces::old_checkouts(runs, keep, std::time::SystemTime::now());
-    if old.is_empty() {
+/// Remove the checkouts that are due, except those the control plane says it still needs.
+/// When it cannot say, nothing is removed. Done on a timer and again before each run, to make
+/// room for it.
+fn clear_checkouts(client: &Client, runs: &Path, keep: Duration) {
+    let due = workspaces::due_for_worker(runs, keep, std::time::SystemTime::now());
+    if due.is_empty() {
         return;
     }
-    let ids: Vec<String> = old.iter().map(|run| run.id.clone()).collect();
+    let ids: Vec<String> = due.iter().map(|run| run.id.clone()).collect();
     let held = match client.held(&ids) {
         Ok(held) => held,
         Err(failure) => {
@@ -224,22 +283,16 @@ fn clear_old_workspaces(client: &Client, runs: &Path, keep: Duration) {
             return;
         }
     };
-    let due: Vec<workspaces::Old> = old
+    let due: Vec<workspaces::Due> = due
         .into_iter()
         .filter(|run| !held.contains(&run.id))
         .collect();
-    let cleared = workspaces::clear(&due);
-    for warning in &cleared.warnings {
+    let swept = workspaces::remove(&due);
+    for warning in &swept.warnings {
         eprintln!("heph: warning: {warning}");
     }
-    if cleared.removed > 0 {
-        println!(
-            "heph: worker: removed {} workspace{} of runs finished more than {} days ago, and freed {}",
-            cleared.removed,
-            if cleared.removed == 1 { "" } else { "s" },
-            keep.as_secs() / 86_400,
-            workspaces::show_size(cleared.freed)
-        );
+    if let Some(said) = swept.said() {
+        println!("heph: worker: {said}");
     }
 }
 
@@ -421,6 +474,14 @@ pub fn run(
     // Found out before anything is claimed, so that a worker that could not deliver does not
     // take work it will only fail.
     run::secret_files()?;
+    if run::environment(run_database::FORMER_SERVER_VARIABLE).is_some() {
+        eprintln!(
+            "heph: worker: {} is no longer used; runs are given databases on a Postgres of the worker's own",
+            run_database::FORMER_SERVER_VARIABLE
+        );
+    }
+
+    drop_stray_databases(&run::runs_dir(options.runs_dir.as_deref())?);
 
     // Set when one slot finds the worker cannot go on, which ends the others too.
     let halted = AtomicBool::new(false);
@@ -431,7 +492,7 @@ pub fn run(
         // Clearing never ends the worker: what it cannot do is said and tried again later.
         let clearing = scope.spawn(|| {
             loop {
-                clear_old_workspaces(&client, &runs, options.keep_runs_for);
+                clear_checkouts(&client, &runs, options.keep_runs_for);
                 if !pause(CLEAR_EVERY, &stopping) {
                     break;
                 }
@@ -536,6 +597,10 @@ fn slot_reading(
     let mut refusing = false;
     while !stop() {
         stop_what_finished_runs_left(options);
+        if seconds_now() < CLAIM_AGAIN_AT.load(Ordering::SeqCst) {
+            pause(SHORTEST_POLL, stop);
+            continue;
+        }
         // Looked at when the worker would next ask for work, on the pace it already keeps.
         if !has_room(reading, options.min_free, &mut refusing, log) {
             pause(SHORTEST_POLL, stop);
@@ -582,6 +647,87 @@ fn slot_reading(
     Ok(())
 }
 
+/// The command that runs a claimed workload: it continues the earlier change this worker
+/// kept for the ticket, if any, and is given the run's database and nothing that speaks for
+/// this machine to the control plane, which neither it nor the agent and scripts under it
+/// may hold.
+fn executor_for(
+    executor: &Path,
+    directory: &Path,
+    id: &str,
+    offered: Vec<(String, PathBuf)>,
+    database: Option<&Given>,
+    log: std::fs::File,
+) -> std::process::Command {
+    let continued = earlier_change_of(directory, id);
+    let mut command = run::executor_command(
+        executor,
+        &directory.join("workload.json"),
+        &directory.join("work"),
+        &directory.join("record.json"),
+        offered,
+        continued.as_ref(),
+    );
+    command
+        .env_remove(TOKEN_VARIABLE)
+        .env_remove(TOKEN_FILE_VARIABLE)
+        .env_remove(run_database::URL_VARIABLE)
+        .env_remove(run_database::FORMER_SERVER_VARIABLE)
+        .stderr(Stdio::from(log));
+    if let Some(database) = database {
+        command.env(run_database::URL_VARIABLE, database.url());
+    }
+    command
+}
+
+/// The database a workload is run against, dropped when what is returned is. A run that only
+/// reads is given none. A machine with no Postgres server runs without one, and the agent is
+/// told it has none.
+///
+/// # Errors
+///
+/// Returns why the run is not to be started: the role made for it could drop what it did not.
+fn database_for(claim: &Claim, directory: &Path) -> Result<Option<Given>, String> {
+    let reads_only = ["review", "completeness", "gap"]
+        .iter()
+        .any(|key| !claim.workload[*key].is_null());
+    if reads_only {
+        return Ok(None);
+    }
+    // A run's directory is `<runs>/<repository>/<ticket>-<id>`.
+    let runs = directory
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("the run's directory has no runs directory above it")?;
+    match Given::to(&claim.id, runs, run::environment) {
+        Ok(database) => Ok(Some(database)),
+        Err(Without::Unavailable(why)) => {
+            eprintln!(
+                "heph: worker: workload {} is run with no database: {why}",
+                claim.id
+            );
+            Ok(None)
+        }
+        Err(Without::Unsafe(why)) => Err(format!("not started: {why}")),
+    }
+}
+
+/// Drop the databases of runs that are over, and say which, and which databases are no
+/// run's and are left. What cannot be done is said and the worker goes on.
+fn drop_stray_databases(runs: &Path) {
+    match run_database::drop_strays(runs, run::environment) {
+        Ok(swept) => {
+            for name in &swept.dropped {
+                println!("heph: worker: dropped the database {name}, left by a run that is over");
+            }
+            for name in &swept.left_alone {
+                println!("heph: worker: the database {name} is no run's, and is left alone");
+            }
+        }
+        Err(why) => eprintln!("heph: worker: could not look for databases left behind: {why}"),
+    }
+}
+
 /// A name that is safe to make a directory of.
 fn safe(text: &str) -> Option<&str> {
     let ok = !text.is_empty()
@@ -606,11 +752,7 @@ fn make_run_directory(claim: &Claim, options: &Options) -> Result<PathBuf, Strin
     );
     let ticket = safe(workload["ticket"]["number"].as_str().unwrap_or("0")).unwrap_or("0");
 
-    let keep = run::keep_window(None)?;
     let runs = run::runs_dir(options.runs_dir.as_deref())?;
-    for warning in &workspaces::sweep(&runs, keep, std::time::SystemTime::now()).warnings {
-        eprintln!("heph: warning: {warning}");
-    }
     let directory = runs.join(repository).join(format!("{ticket}-{id}"));
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -632,6 +774,11 @@ fn serve(
     options: &Options,
     stop: &dyn Fn() -> bool,
 ) -> Result<(), String> {
+    clear_checkouts(
+        client,
+        &run::runs_dir(options.runs_dir.as_deref())?,
+        options.keep_runs_for,
+    );
     let directory = make_run_directory(claim, options)?;
     // Held until this run ends, so that no sweep takes its processes for a finished run's.
     let _held = run_lock::hold(&directory)?;
@@ -645,7 +792,6 @@ fn serve_in(
     stop: &dyn Fn() -> bool,
     directory: &Path,
 ) -> Result<(), String> {
-    let workload_file = directory.join("workload.json");
     let offered = run::secret_files()?;
     let work = directory.join("work");
     let record = directory.join("record.json");
@@ -661,21 +807,15 @@ fn serve_in(
         options.executor.as_deref(),
         this_program.as_deref().and_then(Path::parent),
     );
-    let continued = earlier_change_of(directory, &claim.id);
-    let mut command = run::executor_command(
+    let database = database_for(claim, directory)?;
+    let mut command = executor_for(
         &executor,
-        &workload_file,
-        &work,
-        &record,
+        directory,
+        &claim.id,
         offered,
-        continued.as_ref(),
+        database.as_ref(),
+        log,
     );
-    // The executor, and the agent and the scripts under it, are not given the token that
-    // speaks for this machine to the control plane.
-    command
-        .env_remove(TOKEN_VARIABLE)
-        .env_remove(TOKEN_FILE_VARIABLE)
-        .stderr(Stdio::from(log));
     let mut child = command.spawn().map_err(|error| {
         format!(
             "could not start the executor ({}): {error}",
@@ -768,10 +908,8 @@ fn clean_up_after(id: &str, value: &Value, directory: &Path) {
         .trim_start_matches("OUTCOME_")
         .to_lowercase();
     println!("workload {id}: {outcome}");
-    if outcome == "completed"
-        && let Err(warning) = workspaces::delete_checkout(directory)
-    {
-        eprintln!("heph: warning: {warning}");
+    if outcome == "completed" {
+        say_removed(workspaces::delete_completed(directory));
     }
     discard_build_output_of_an_unfinished_run(&outcome, directory);
 }
@@ -803,11 +941,17 @@ fn earlier_change_of(directory: &Path, id: &str) -> Option<workspaces::Continuat
 /// A run that ended without completing keeps its source to be looked at, and drops its
 /// build output, which is most of the disk and which nobody reads.
 fn discard_build_output_of_an_unfinished_run(outcome: &str, directory: &Path) {
-    if outcome != "completed"
-        && outcome != "unspecified"
-        && let Err(warning) = workspaces::discard_build_output(directory)
-    {
-        eprintln!("heph: warning: {warning}");
+    if outcome != "completed" && outcome != "unspecified" {
+        say_removed(workspaces::discard_unfinished(directory));
+    }
+}
+
+/// Say what was removed, or what could not be.
+fn say_removed(removed: Result<Option<String>, String>) {
+    match removed {
+        Ok(Some(said)) => println!("heph: worker: {said}"),
+        Ok(None) => {}
+        Err(warning) => eprintln!("heph: warning: {warning}"),
     }
 }
 
@@ -928,6 +1072,7 @@ impl Sending<'_> {
                     batch.drain(..).map(|line| self.numbered(&line)).collect();
                 for line in &numbered {
                     show(line, self.started);
+                    note_limit(line);
                 }
                 if let Delivered::Gone(why) = self.deliver(|| {
                     client

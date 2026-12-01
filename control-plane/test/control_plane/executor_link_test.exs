@@ -381,6 +381,27 @@ defmodule ControlPlane.ExecutorLinkTest do
       assert Workloads.get(id).state == "queued"
     end
 
+    test "is turned away while the database is struggling, and given once it is not", ctx do
+      id = queued()
+      on_exit(fn -> ControlPlane.Backpressure.succeeded() end)
+
+      ControlPlane.Backpressure.failed(%DBConnection.ConnectionError{message: "no connection"})
+
+      conn =
+        conn(:post, "/worker/claim")
+        |> put_req_header("authorization", "Bearer " <> ctx.mine)
+        |> Router.call(Router.init(settings: settings()))
+
+      assert conn.status == 503
+      assert [seconds] = get_resp_header(conn, "retry-after")
+      assert String.to_integer(seconds) > 0
+      assert Workloads.get(id).state == "queued"
+
+      ControlPlane.Backpressure.succeeded()
+      assert StandInWorker.claim(ctx.port, ctx.mine)
+      assert Workloads.get(id).state == "preparing"
+    end
+
     test "of a login that has left the allowlist is refused", ctx do
       id = queued()
       narrow = settings(allowed_logins: [@other])

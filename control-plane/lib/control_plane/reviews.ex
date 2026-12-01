@@ -461,7 +461,7 @@ defmodule ControlPlane.Reviews do
     |> Map.put("id", Ecto.UUID.generate())
     # A review is a read of its own: it neither revises nor reads under lenses, and nothing
     # of how the change was read before it was pushed is given to it.
-    |> Map.drop(["revision", "lenses", "prepushRounds"])
+    |> Map.drop(["revision", "lenses", "prepushRounds", "diagnose", "knownCauses"])
     |> put_in(["repository", "baseCommit"], sha)
     |> Map.put("review", review_of(workload.repository, number, pack, text, earlier))
   end
@@ -483,14 +483,14 @@ defmodule ControlPlane.Reviews do
   # (it crashed, left no file, hit a usage limit, timed out) told us nothing about the change,
   # so it is asked again, and only a person's cancel is left as it is.
   #
-  # One ask and two more, a figure chosen and not measured: the stored reviews do not record why
-  # a review had no verdict or what a run cost, so the share of failed lenses that later gave a
-  # verdict cannot be read from them. The reasoning is that a failure with an outside cause (a
-  # crash, a timeout, a usage limit) may pass on another run, so more than one retry is allowed,
-  # while a lens that fails for a reason of its own costs at most two extra agent sessions for
-  # that lens at that commit, not one on every settle pass. The count is of the reviews stored,
-  # so it survives a restart, and of those since the ticket was last resumed, so a person who
-  # resumes it is asking for a fresh try.
+  # One ask and two more. From the hosted database, 2026-11-24 05:27 to 2026-11-29 03:30
+  # UTC: 372 review runs, 11 of which failed or timed out (3%), and for 3 of those 11 a later
+  # run of the same lens at the same commit completed. So the extra cost is at most two review
+  # runs for about 3% of reviews. A failure with an outside cause (a crash, a timeout) may pass
+  # on another run, so more than one retry is allowed, while a lens that fails for a reason of
+  # its own costs at most two extra agent sessions at that commit, not one on every settle
+  # pass. The count is of the reviews stored, so it survives a restart, and of those since the
+  # ticket was last resumed, so a person who resumes it is asking for a fresh try.
   @asks 3
 
   defp settled?(workload, number, sha, pack) do
@@ -500,7 +500,12 @@ defmodule ControlPlane.Reviews do
 
       reviews ->
         newest = List.last(reviews)
-        since = Enum.reject(reviews, &before_resume?(&1, workload.resumed_for))
+        # A review the usage limit refused was never an ask the lens could answer.
+        since =
+          Enum.reject(
+            reviews,
+            &(&1.state == "limited" or before_resume?(&1, workload.resumed_for))
+          )
 
         cond do
           answered_by_revision?(workload, number, sha, newest, pack) -> false
@@ -525,14 +530,40 @@ defmodule ControlPlane.Reviews do
 
     blocked? and
       Repo.exists?(
-        from(w in Workload,
-          where:
-            w.repository == ^workload.repository and w.state == "completed" and
-              w.inserted_at > ^newest.inserted_at and
-              fragment("?->'revision'->>'pullRequestNumber' = ?", w.workload, ^to_string(number)) and
-              fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^sha)
+        from(w in revisions_ended_on(workload, number, sha),
+          where: w.inserted_at > ^newest.inserted_at
         )
       )
+  end
+
+  @doc "Whether any review of this pull request was ever asked for."
+  @spec asked?(%Workload{}, String.t() | integer()) :: boolean()
+  def asked?(%Workload{} = workload, number) do
+    Repo.exists?(
+      from(w in Workload,
+        where:
+          w.repository == ^workload.repository and
+            fragment("?->'review'->>'pullRequestNumber' = ?", w.workload, ^to_string(number))
+      )
+    )
+  end
+
+  @doc """
+  Whether a revision of this pull request that began at `sha` has completed. When `sha` is
+  still the head, it pushed nothing: whatever it had to say is in the pull request's
+  description, which only a lens reading the head again can see.
+  """
+  @spec revised_without_a_push?(%Workload{}, String.t(), String.t()) :: boolean()
+  def revised_without_a_push?(%Workload{} = workload, number, sha),
+    do: Repo.exists?(revisions_ended_on(workload, number, sha))
+
+  defp revisions_ended_on(workload, number, sha) do
+    from(w in Workload,
+      where:
+        w.repository == ^workload.repository and w.state == "completed" and
+          fragment("?->'revision'->>'pullRequestNumber' = ?", w.workload, ^to_string(number)) and
+          fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^sha)
+    )
   end
 
   defp before_resume?(_review, nil), do: false

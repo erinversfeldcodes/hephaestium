@@ -1,0 +1,1 @@
+{ "workloadId": "0d7a1c3e-6f2b-4b8a-9a31-2f6c9e1d4b55", "sequence": "12", "time": "2026-11-25T09:22:00Z", "finished": { "outcome": "OUTCOME_LIMITED", "reason": "Claude's usage limit stopped this run.", "resetsAt": "2026-11-25T11:10:00Z" } }

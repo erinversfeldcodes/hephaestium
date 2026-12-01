@@ -175,3 +175,22 @@ describe("the runs panel's states and axis", () => {
     expect(within(where).queryByText("Done")).toBeNull();
   });
 });
+
+describe("which text of the ticket a run was given", () => {
+  it("is shown for each run that kept it, so that two versions can be told apart", async () => {
+    page({
+      ticket: async () => ({
+        ...detail,
+        workloads: [
+          { ...run("a", "implementation", "failed", 0, 40), ticketText: "a".repeat(64) },
+          { ...run("b", "implementation", "completed", 50, 90), ticketText: "b".repeat(64) },
+          run("c", "review", "completed", 91, 95),
+        ],
+      }),
+    });
+
+    expect(await screen.findByRole("group", { name: "implementation run a" })).toHaveTextContent("ticket text aaaaaaa");
+    expect(screen.getByRole("group", { name: "implementation run b" })).toHaveTextContent("ticket text bbbbbbb");
+    expect(screen.getByRole("group", { name: "review run c" })).not.toHaveTextContent("ticket text");
+  });
+});

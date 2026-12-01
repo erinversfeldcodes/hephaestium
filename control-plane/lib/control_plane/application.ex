@@ -18,6 +18,7 @@ defmodule ControlPlane.Application do
 
     children = [
       ControlPlane.Repo,
+      ControlPlane.Backpressure,
       {Registry, keys: :unique, name: ControlPlane.RunnerRegistry},
       {Oban, oban}
     ]
@@ -31,6 +32,7 @@ defmodule ControlPlane.Application do
       if recover_on_start?(Application.get_env(:control_plane, :recover_on_start)) do
         Task.start(fn ->
           ControlPlane.Recovery.run(started_at)
+          ControlPlane.Recovery.release_claims(started_at)
           ControlPlane.Recovery.end_stale_jobs(started_at)
           ControlPlane.Ledger.backfill()
         end)

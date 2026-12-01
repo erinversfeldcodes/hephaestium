@@ -20,7 +20,7 @@ use contracts::v1alpha1::{
 };
 use serde_json::{Value, json};
 
-use crate::adapter::Adapter;
+use crate::adapter::{Adapter, Limit};
 
 /// The tools the agent may use. Anything else is denied, never prompted for, so
 /// a run cannot wait on a person.
@@ -113,9 +113,8 @@ fn prompt(workload: &Workload, workspace: &Path) -> String {
         "If the change needs a database migration, make it with `mix ecto.gen.migration`, which stamps the version with the time to the second, and never write or edit a migration's version by hand: agents working at once who each pick a round number pick the same one, and a repeated version stops the migrations from running.\n\n",
     );
     text.push_str(&time_section(workload, workspace));
-    let server = std::env::var(crate::toolenv::SERVER).ok();
     text.push_str(&crate::toolenv::prompt_section(
-        crate::toolenv::database_url(server.as_deref(), workspace).is_some(),
+        crate::toolenv::has_database(|name| std::env::var(name).ok()),
     ));
     text.push_str(
         "Do not start a background process that outlives the command that started it, and do not generate artificial CPU load on the machine: other workloads share it, and a loop left running slows all of them past their timeouts. A proof that something fails before a change and passes after it under load is made with a bounded command that exits.\n\n",
@@ -265,6 +264,13 @@ fn revision_section(revision: &contracts::v1alpha1::Revision, workspace: &Path) 
         text.push_str(&base_moved_section(
             moved,
             "since the pull request was opened, and they are already merged into the working tree",
+        ));
+    }
+    let expected = crate::findings::of(&revision.failures);
+    if !expected.is_empty() {
+        text.push_str(&crate::findings::instruction(
+            &crate::deliver::at(workspace, crate::findings::FILE),
+            &expected,
         ));
     }
     let _ = write!(
@@ -458,6 +464,57 @@ impl Adapter for ClaudeCode {
             Some("result") => result(&value),
             _ => Vec::new(),
         })
+    }
+
+    fn limit(&self, line: &str) -> Option<Limit> {
+        limit_of(line)
+    }
+
+    fn answer_plan(&self, workload: &Workload, workspace: &Path, prompt: &str) -> LaunchPlan {
+        let mut plan = self.plan(workload, workspace);
+        // `--tools ""` takes every built-in tool away. Allowing none would not: what only
+        // reads needs no permission. No server of tools and no skill is loaded either.
+        if let Some(at) = plan
+            .command
+            .iter()
+            .position(|word| word == "--allowedTools")
+            && let Some(allowed) = plan.command.get_mut(at + 1)
+        {
+            allowed.clear();
+        }
+        plan.command.extend(
+            [
+                "--tools",
+                "",
+                "--strict-mcp-config",
+                "--disable-slash-commands",
+            ]
+            .map(str::to_owned),
+        );
+        prompt.clone_into(&mut plan.stdin);
+        plan
+    }
+}
+
+/// What a line of Claude Code's output says about a usage limit that refused a request: its
+/// own event for it, which carries the reset, or else the run ending with the refusal as its
+/// result, whose time is words in the person's own zone and is not read.
+#[must_use]
+pub fn limit_of(line: &str) -> Option<Limit> {
+    // Most lines are neither, and are not parsed to learn it.
+    if !line.contains("rate_limit_event") && !line.contains("hit your") {
+        return None;
+    }
+    let value: Value = serde_json::from_str(line).ok()?;
+    match value["type"].as_str()? {
+        "rate_limit_event" if value["rate_limit_info"]["status"] == "rejected" => Some(Limit {
+            resets_at: value["rate_limit_info"]["resetsAt"].as_i64(),
+        }),
+        "result" if value["is_error"] == true => value["result"]
+            .as_str()
+            .filter(|said| said.starts_with("You've hit your ") && said.contains("limit"))
+            .map(|_| Limit { resets_at: None }),
+        _ => None,
     }
 }
 

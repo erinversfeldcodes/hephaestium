@@ -38,6 +38,11 @@ defmodule ControlPlane.StandInTracker do
   def capabilities, do: MapSet.new()
   @impl true
   def approved_tickets(p, label), do: S.ask(:tracker, :approved_tickets, [p, label])
+
+  @impl true
+  def tickets_labelled(p, labels, page),
+    do: S.ask(:tracker, :tickets_labelled, [p, labels, page])
+
   @impl true
   def ticket(p, k), do: S.ask(:tracker, :ticket, [p, k])
   @impl true
@@ -94,6 +99,8 @@ defmodule ControlPlane.StandInCodeHost do
   def merge(r, n, c), do: S.ask(:code_host, :merge, [r, n, c])
   @impl true
   def update_change(r, n, h), do: S.ask(:code_host, :update_change, [r, n, h])
+  @impl true
+  def open_change(r, h, b, t, body), do: S.ask(:code_host, :open_change, [r, h, b, t, body])
   @impl true
   def reviews(r, n), do: S.ask(:code_host, :reviews, [r, n])
   @impl true

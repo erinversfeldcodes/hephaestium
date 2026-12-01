@@ -16,6 +16,7 @@ use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 
 use crate::process::cancelled as heph_cancelled;
+use crate::run_database::{self, Given, Without};
 use crate::workload::{self, Built};
 use crate::workspaces;
 
@@ -36,7 +37,7 @@ pub struct Options {
     pub runs_dir: Option<PathBuf>,
     pub executor: Option<PathBuf>,
     /// How long a run that did not complete keeps its checkout, in hours: the
-    /// option, else `HEPH_WORKSPACE_KEEP_HOURS`, else 72.
+    /// option, else `HEPH_WORKSPACE_KEEP_HOURS`, else 1.
     pub keep_hours: Option<u64>,
     /// The commit the project checkout is at, if it is one.
     pub local_head: Option<String>,
@@ -146,6 +147,14 @@ pub(crate) fn executor_command(
             .arg("--continued-attempt")
             .arg(&continued.attempt);
     }
+    // The runs of this machine share their package caches, kept beside the runs. A run's
+    // record is at `<runs>/<repository>/<run>/record.json`.
+    if let Some(runs) = record.ancestors().nth(3) {
+        command.env(
+            crate::caches::DIRECTORY_VARIABLE,
+            crate::caches::beside(runs),
+        );
+    }
     command
 }
 
@@ -183,6 +192,9 @@ pub fn run(options: &Options) -> Result<Ended, String> {
     for warning in &swept.warnings {
         eprintln!("heph: warning: {warning}");
     }
+    if let Some(said) = swept.said() {
+        eprintln!("heph: {said}");
+    }
     let directory = runs
         .join(options.repository.replace('/', "-"))
         .join(format!("{}-{}", options.ticket, workload.id));
@@ -211,8 +223,23 @@ pub fn run(options: &Options) -> Result<Ended, String> {
 
     let log_file = std::fs::File::create(&log)
         .map_err(|e| format!("could not make {}: {e}", log.display()))?;
+    // Dropped, with its role, when this run ends.
+    let database = match Given::to(&workload.id, &runs, environment) {
+        Ok(database) => Some(database),
+        Err(Without::Unavailable(why)) => {
+            eprintln!("heph: warning: this run has no database: {why}");
+            None
+        }
+        Err(Without::Unsafe(why)) => return Err(why),
+    };
     let mut command = executor_command(&executor, &workload_file, &work, &record, offered, None);
-    command.stderr(Stdio::from(log_file));
+    command
+        .env_remove(run_database::URL_VARIABLE)
+        .env_remove(run_database::FORMER_SERVER_VARIABLE)
+        .stderr(Stdio::from(log_file));
+    if let Some(database) = &database {
+        command.env(run_database::URL_VARIABLE, database.url());
+    }
     let mut child = command.spawn().map_err(|error| {
         format!(
             "could not start the executor ({}): {error}",
@@ -241,23 +268,19 @@ pub fn run(options: &Options) -> Result<Ended, String> {
 
     let ended = summarise(&record, &directory)?;
     // Its record is kept; a run that completed has no more use for its checkout.
-    if matches!(ended, Ended::Completed)
-        && let Err(warning) = workspaces::delete_checkout(&directory)
-    {
-        eprintln!("heph: warning: {warning}");
+    if matches!(ended, Ended::Completed) {
+        say_removed(workspaces::delete_completed(&directory));
     }
     // One that did not complete keeps its source to be looked at, but its build output
     // is the bulk of the disk and nobody reads it.
-    if matches!(ended, Ended::Otherwise)
-        && let Err(warning) = workspaces::discard_build_output(&directory)
-    {
-        eprintln!("heph: warning: {warning}");
+    if matches!(ended, Ended::Otherwise) {
+        say_removed(workspaces::discard_unfinished(&directory));
     }
     Ok(ended)
 }
 
 /// How long a run that did not complete keeps its checkout: the option, else the
-/// environment, else 72 hours. A setting that is not a whole number of hours is an
+/// environment, else one hour. A setting that is not a whole number of hours is an
 /// error, found before anything is made.
 pub(crate) fn keep_window(option: Option<u64>) -> Result<Duration, String> {
     let hours = match (option, environment("HEPH_WORKSPACE_KEEP_HOURS")) {
@@ -496,6 +519,15 @@ pub fn render(event: &Value) -> Option<String> {
         return Some(format!("pull request: {}", pull_request["url"].as_str()?));
     }
     None
+}
+
+/// Say what was removed, or what could not be.
+fn say_removed(removed: Result<Option<String>, String>) {
+    match removed {
+        Ok(Some(said)) => eprintln!("heph: {said}"),
+        Ok(None) => {}
+        Err(warning) => eprintln!("heph: warning: {warning}"),
+    }
 }
 
 #[cfg(test)]

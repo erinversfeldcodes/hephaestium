@@ -112,6 +112,8 @@ impl Rig {
              printf '%s\\n' \"${{CLAUDE_CODE_OAUTH_TOKEN_FILE:-none}}\" > $d/seen/claude-file.txt\n\
              printf '%s\\n' \"${{HEPH_GITHUB_TOKEN:+set}}\" > $d/seen/github-variable.txt\n\
              pwd > $d/seen/cwd.txt\n\
+             printf '%s\\n' \"${{HEPH_RUN_DATABASE_URL:-none}}\" > $d/seen/database.txt\n\
+             printf '%s\\n' \"${{HEPH_CACHE_DIR:-none}}\" > $d/seen/caches.txt\n\
              prev=''\n\
              for a in \"$@\"; do [ \"$prev\" = '--record' ] && rec=\"$a\"; prev=\"$a\"; done\n\
              prev=''\n\
@@ -726,6 +728,11 @@ fn a_run_that_completed_deletes_its_checkout_and_keeps_what_it_said() {
     let directory = rig.run_directory().expect("one run directory");
     assert!(!directory.join("work").exists(), "the checkout is deleted");
     assert!(
+        stderr(&output).contains("removed the workspace of"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
         rig.seen("args.txt").contains("--work-dir"),
         "the executor was given one to make"
     );
@@ -750,6 +757,11 @@ fn a_run_that_did_not_complete_keeps_its_checkout() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let directory = rig.run_directory().expect("one run directory");
     assert!(directory.join("work/repo/file").exists());
+    assert!(
+        stderr(&output).contains("removed the build output of"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]
@@ -758,13 +770,19 @@ fn the_next_run_deletes_the_checkouts_that_are_due_and_no_others() {
     rig.token_file("github-token");
     let failed = record("OUTCOME_FAILED", "a gate failed");
     let completed = record("OUTCOME_COMPLETED", "");
-    let old_failed = rig.earlier_run(&run_named(1), Some(&failed), 73);
-    let recent_failed = rig.earlier_run(&run_named(2), Some(&failed), 71);
+    // The window is an hour when nothing says.
+    let old_failed = rig.earlier_run(&run_named(1), Some(&failed), 2);
+    let recent_failed = rig.earlier_run(&run_named(2), Some(&failed), 0);
     let leftover_completed = rig.earlier_run(&run_named(3), Some(&completed), 0);
 
     let output = rig.run(&["12", "--repo", "acme/widgets"], &[]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("removed 2 workspaces of runs that are over, and freed"),
+        "{}",
+        stderr(&output)
+    );
     assert!(!old_failed.join("work").exists(), "past the window");
     assert!(recent_failed.join("work/repo/file").exists(), "inside it");
     assert!(
@@ -845,22 +863,22 @@ fn a_symlink_is_removed_and_never_followed() {
 }
 
 #[test]
-fn the_window_is_the_flag_else_the_environment_else_72_hours() {
+fn the_window_is_the_flag_else_the_environment_else_one_hour() {
     let rig = rig("cleanup-window");
     rig.token_file("github-token");
     let failed = record("OUTCOME_FAILED", "");
     let two_hours = rig.earlier_run(&run_named(1), Some(&failed), 2);
 
-    let output = rig.run(&["12", "--repo", "acme/widgets"], &[]);
-    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    assert!(two_hours.join("work").exists(), "72 hours by default");
-
     let output = rig.run(
         &["12", "--repo", "acme/widgets"],
-        &[("HEPH_WORKSPACE_KEEP_HOURS", "1")],
+        &[("HEPH_WORKSPACE_KEEP_HOURS", "5")],
     );
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    assert!(!two_hours.join("work").exists(), "the environment's window");
+    assert!(two_hours.join("work").exists(), "the environment's window");
+
+    let output = rig.run(&["12", "--repo", "acme/widgets"], &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(!two_hours.join("work").exists(), "one hour by default");
 
     let kept = rig.earlier_run(&run_named(2), Some(&failed), 2);
     let output = rig.run(
@@ -1112,4 +1130,49 @@ fn a_run_that_completed_is_not_asked_to_discard_its_build_output() {
     let shown = stderr(&output);
     assert!(shown.contains("could not delete the checkout"), "{shown}");
     assert!(!shown.contains("could not remove"), "{shown}");
+}
+
+/// With the real Postgres server binaries, which must be installed: the server is made beside
+/// this test's own runs directory and nothing else is connected to.
+#[test]
+fn a_run_by_hand_is_given_a_database_and_the_shared_caches_and_leaves_neither_server_nor_role() {
+    let bin = heph::run_database::find_bin(|name| std::env::var(name).ok())
+        .expect("the Postgres server binaries are installed");
+    let rig = rig("database");
+    rig.token_file("github-token");
+
+    let output = rig.run(
+        &["12", "--repo", "acme/widgets"],
+        &[("HEPH_POSTGRES_BIN", bin.to_str().expect("utf8"))],
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let url = rig.seen("database.txt");
+    assert!(
+        url.starts_with("postgres://heph_"),
+        "{url} {}",
+        stderr(&output)
+    );
+    let directory = rig.run_directory().expect("one run directory");
+    let runs = directory
+        .parent()
+        .and_then(Path::parent)
+        .expect("the runs directory");
+    let beside = runs.parent().expect("a parent");
+    assert_eq!(
+        Path::new(rig.seen("caches.txt").trim()),
+        beside.join("caches")
+    );
+
+    let mut state = runs.file_name().expect("a name").to_os_string();
+    state.push("-postgres");
+    let state = beside.join(state);
+    assert!(
+        !state.join("data").join("postmaster.pid").exists(),
+        "the server was left running"
+    );
+    let cluster = heph::run_database::Server::start(&bin, &state).expect("the cluster");
+    let left = cluster.runs().expect("the runs");
+    cluster.stop().expect("stopped");
+    assert_eq!(left, Vec::<String>::new());
 }

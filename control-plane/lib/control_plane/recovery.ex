@@ -60,6 +60,15 @@ defmodule ControlPlane.Recovery do
   end
 
   @doc """
+  Release the claims on pushed workloads that a control plane which stopped left while it was
+  calling the code host, so the next settle pass opens their pull requests. A pull request
+  already open for the branch is found first, so a call that did finish is not repeated.
+  """
+  @spec release_claims(DateTime.t()) :: non_neg_integer()
+  def release_claims(started_at \\ DateTime.utc_now()),
+    do: Workloads.release_claims(started_at)
+
+  @doc """
   End the jobs an earlier control plane left `executing`. A control plane that was killed
   leaves its running jobs as they were, and nothing else ends them: they stay `executing`
   for ever, and a job for a workload that is stuck there is what would stop it being queued

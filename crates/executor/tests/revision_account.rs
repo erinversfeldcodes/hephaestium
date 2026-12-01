@@ -111,6 +111,28 @@ fn a_revision_that_changed_nothing_and_says_what_the_head_already_says_is_still_
 }
 
 #[test]
+fn a_revision_that_changed_nothing_and_left_no_message_says_it_ended_without_a_change() {
+    let (rig, head) = rig_with_branch("account-silent");
+    let script = format!(
+        "echo '{}'",
+        json!({"agentMessage": {"text": "I could only guess."}})
+    );
+
+    let (ran, source) = run(rig, &revising(&head), &script);
+
+    assert_eq!(ran.code(), 0, "{}", ran.stderr());
+    let (outcome, reason) = finished(&ran.events());
+    assert_eq!(outcome, Outcome::Failed);
+    assert!(reason.contains("ended without a change"), "{reason}");
+    assert!(!reason.contains("commit message"), "{reason}");
+    assert_eq!(
+        git(&source, &["rev-parse", PR_BRANCH]),
+        head,
+        "nothing was pushed"
+    );
+}
+
+#[test]
 fn a_revision_that_only_rewrites_the_description_updates_the_pull_request_and_pushes_no_commit() {
     let (rig, head) = rig_with_branch("account-description");
     let script = format!(

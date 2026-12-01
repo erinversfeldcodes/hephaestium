@@ -5,8 +5,22 @@ defmodule ControlPlane.Jobs.SettleTickets do
 
   @impl Oban.Worker
   def perform(_job) do
-    results = ControlPlane.Settle.run()
-    ControlPlane.Settle.closed_tickets()
+    {results, troubled?} =
+      ControlPlane.Backpressure.watch(fn ->
+        results = ControlPlane.Settle.run()
+        ControlPlane.Settle.closed_tickets()
+
+        Application.get_env(:control_plane, :intake, [])
+        |> Keyword.get(:repositories, [])
+        |> ControlPlane.DoubleLabels.correct()
+
+        {results, Enum.any?(results, &match?(%{result: {:error, _}}, &1))}
+      end)
+
+    # A pass that got through ends any holding back. One that could not settle something may
+    # have met the same trouble, which settling has already noted.
+    unless troubled?, do: ControlPlane.Backpressure.succeeded()
+
     ControlPlane.Webhooks.missed(:checks_completed, Enum.count(results, &acted?/1))
     :ok
   end

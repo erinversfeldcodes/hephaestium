@@ -10,6 +10,7 @@ compile_error!(
 pub mod apply;
 pub mod apply_settings;
 pub mod baseline;
+pub mod caches;
 pub mod gate;
 pub mod github;
 pub mod lenses;
@@ -18,6 +19,7 @@ pub mod lock;
 pub mod manifest;
 pub mod process;
 pub mod run;
+pub mod run_database;
 pub mod run_lock;
 pub mod schema;
 pub mod sync;

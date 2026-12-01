@@ -101,9 +101,13 @@ defmodule ControlPlane.ReleaseTest do
       pool_size: 1
     )
 
+    # The server the suite was given, port included: without it the address means whatever
+    # listens on the default port, which need not be the same server.
+    port = if config[:port], do: ":#{config[:port]}", else: ""
+
     System.put_env(
       "HEPH_MIGRATION_DATABASE_URL",
-      "ecto://#{user}#{password}@localhost/#{config[:database]}"
+      "ecto://#{user}#{password}@localhost#{port}/#{config[:database]}"
     )
 
     assert :ok = Release.migrate(ScratchRepo)

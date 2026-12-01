@@ -5,14 +5,16 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::adapter::Limit;
 use crate::redact::Redactor;
 use crate::timing::Timing;
 use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::finished::Outcome;
 use contracts::v1alpha1::{
-    CostTotal, Event, Finished, GateFinished, GateRun, PullRequestOpened, RunRecord, SkillLoaded,
-    TokenBreakdown, Workload,
+    CostTotal, Event, Finished, GateFinished, GateRun, PullRequestOpened, PushedBranch, RunRecord,
+    SkillLoaded, TokenBreakdown, Workload,
 };
+use contracts::v1alpha1::{Diagnosis, FindingAccount};
 use pbjson_types::Timestamp;
 
 /// The name a kind has in the contract.
@@ -98,6 +100,11 @@ pub struct Stream<'a, W: Write> {
     // The earlier workload whose change this run started from.
     continued_attempt: String,
     timing: Timing,
+    pushed_branch: Option<PushedBranch>,
+    finding_accounts: Vec<FindingAccount>,
+    diagnosis: Option<Diagnosis>,
+    /// The usage limit that refused a request of this run, if one did.
+    limit: Option<Limit>,
 }
 
 impl<'a, W: Write> Stream<'a, W> {
@@ -118,6 +125,10 @@ impl<'a, W: Write> Stream<'a, W> {
             spent_time: [Duration::ZERO; 3],
             continued_attempt: String::new(),
             timing: Timing::default(),
+            limit: None,
+            pushed_branch: None,
+            finding_accounts: Vec::new(),
+            diagnosis: None,
         }
     }
 
@@ -130,6 +141,78 @@ impl<'a, W: Write> Stream<'a, W> {
             .unwrap_or_default();
         let now_ms = i64::try_from(now.as_millis()).unwrap_or(i64::MAX);
         self.timing.step(now_ms, &self.redactor)
+    }
+
+    /// Where the time of the run's calls has gone so far, in a few lines.
+    #[must_use]
+    pub fn time_so_far(&self) -> String {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        let now_ms = i64::try_from(now.as_millis()).unwrap_or(i64::MAX);
+        let Some(spent) = self.timing.clone().finish(now_ms, &self.redactor) else {
+            return "No tool was called.".to_owned();
+        };
+        let minutes = |ms: u64| ms / 60_000;
+        let mut lines: Vec<String> = spent
+            .by_kind
+            .iter()
+            .map(|kind| format!("{}: {} min", kind.kind, minutes(kind.ms)))
+            .collect();
+        for (label, calls) in [
+            ("longest", &spent.longest),
+            ("never returned", &spent.unreturned),
+        ] {
+            lines.extend(
+                calls
+                    .iter()
+                    .map(|call| format!("{label}: {} min, {}", minutes(call.ms), call.command)),
+            );
+        }
+        lines.extend(
+            spent
+                .repeated_commands
+                .iter()
+                .map(|c| format!("run {} times: {}", c.times, c.command)),
+        );
+        lines.join("\n")
+    }
+
+    /// Whether a usage limit refused a request of this run.
+    #[must_use]
+    pub fn met_limit(&self) -> bool {
+        self.limit.is_some()
+    }
+
+    /// What stopped the run.
+    pub fn keep_diagnosis(&mut self, diagnosis: Diagnosis) {
+        self.diagnosis = Some(diagnosis);
+    }
+
+    /// What the revision says of each blocking finding it was started by.
+    pub fn keep_accounts(&mut self, accounts: Vec<FindingAccount>) {
+        self.finding_accounts = accounts;
+    }
+
+    /// What a person is to be asked about findings that cannot be met, if any.
+    #[must_use]
+    pub fn unmet_question(&self) -> Option<String> {
+        crate::findings::question(&self.finding_accounts)
+    }
+
+    /// The branch is pushed and its pull request could not be opened: the record keeps what
+    /// is needed to open it.
+    pub fn keep_pushed(&mut self, pushed: PushedBranch) {
+        self.pushed_branch = Some(pushed);
+    }
+
+    /// A usage limit refused a request. A reset once given is kept over a later refusal that
+    /// names none.
+    pub fn limited(&mut self, limit: Limit) {
+        let known = self.limit.and_then(|earlier| earlier.resets_at);
+        self.limit = Some(Limit {
+            resets_at: limit.resets_at.or(known),
+        });
     }
 
     /// Count the time since `began` as spent in `phase`.
@@ -267,10 +350,25 @@ impl<'a, W: Write> Stream<'a, W> {
         reason: &str,
         executor_version: &str,
     ) -> std::io::Result<RunRecord> {
+        // A run that did not get where it was going because the limit refused it is limited,
+        // whatever the step it was in made of the refusal. One that completed anyway, or that a
+        // person stopped, ended as it did.
+        let stopped_by_limit = self
+            .limit
+            .filter(|_| matches!(outcome, Outcome::Failed | Outcome::TimedOut));
+        let (outcome, reason) = match stopped_by_limit {
+            Some(limit) => (Outcome::Limited, limited_reason(limit, reason)),
+            None => (outcome, reason.to_owned()),
+        };
+        let reason = reason.as_str();
+        let resets_at = stopped_by_limit
+            .and_then(|limit| limit.resets_at)
+            .map(|seconds| Timestamp { seconds, nanos: 0 });
         self.emit(Kind::Finished(Finished {
             outcome: outcome as i32,
             reason: reason.to_owned(),
             question: self.question.clone(),
+            resets_at,
         }))?;
         let finished_at = Timestamp {
             seconds: self.last.0,
@@ -312,8 +410,47 @@ impl<'a, W: Write> Stream<'a, W> {
             review_ms: millis(self.spent_time[Phase::Review as usize]),
             continued_attempt: self.continued_attempt,
             time_spent: self.timing.finish(millis_of(&finished_at), &self.redactor),
+            pushed_branch: self.pushed_branch,
+            finding_accounts: self.finding_accounts,
+            diagnosis: self.diagnosis,
+            ticket_sha256: ticket_sha256(workload),
         })
     }
+}
+
+/// The hash of the ticket text a workload carries. The zero byte keeps a title and a body
+/// from being read as one another's.
+fn ticket_sha256(workload: &Workload) -> String {
+    use std::fmt::Write as _;
+    let Some(ticket) = workload.ticket.as_ref() else {
+        return String::new();
+    };
+    let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+    context.update(ticket.title.as_bytes());
+    context.update(&[0]);
+    context.update(ticket.body.as_bytes());
+    context
+        .finish()
+        .as_ref()
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            // Writing into a string cannot fail.
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
+}
+
+/// Why a limited run says it ended: the limit, when it resets, and what the step made of it.
+fn limited_reason(limit: Limit, made_of_it: &str) -> String {
+    let reset = limit.resets_at.map_or_else(
+        || "the runtime did not say when it resets".to_owned(),
+        |seconds| {
+            // A timestamp is written as the contract writes one, which is a quoted string.
+            let at = serde_json::to_string(&Timestamp { seconds, nanos: 0 }).unwrap_or_default();
+            format!("it resets at {}", at.trim_matches('"'))
+        },
+    );
+    format!("Claude's usage limit stopped this run; {reset}. The step it was in said: {made_of_it}")
 }
 
 fn millis(time: Duration) -> u64 {

@@ -19,6 +19,9 @@ const words: Readonly<Record<string, RunWord>> = {
   failed: { word: "failed", meaning: "The run ended in failure.", tone: "bad" },
   cancelled: { word: "stopped", meaning: "The run was cancelled, or handed back when its worker stopped.", tone: "bad" },
   timed_out: { word: "timed out", meaning: "The run took longer than it was allowed.", tone: "bad" },
+  pushed: { word: "waiting", meaning: "The branch is pushed; its pull request will be opened at the next pass.", tone: "idle" },
+  opening: { word: "waiting", meaning: "The branch is pushed and its pull request is being opened.", tone: "idle" },
+  limited: { word: "paused", meaning: "Claude's usage limit stopped it, and the work was queued again.", tone: "idle" },
 };
 
 /** A run's state in run words; a state not known here is shown as it is, with no claim about it. */

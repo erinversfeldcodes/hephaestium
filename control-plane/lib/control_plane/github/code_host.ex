@@ -121,6 +121,36 @@ defmodule ControlPlane.GitHub.CodeHost do
     end
   end
 
+  # A pull request already open for the branch is the answer, so a pass that is repeated, or one
+  # that follows an executor whose call opened it after all, never opens a second.
+  @impl true
+  def open_change(repository, head, base, title, body) do
+    owner = repository |> String.split("/") |> hd()
+
+    with {:ok, existing} <-
+           GitHub.get("repos/#{repository}/pulls?state=open&head=#{owner}:#{head}&per_page=1") do
+      case existing do
+        [%{"html_url" => url, "number" => number} | _] ->
+          {:ok, %{url: url, number: number}}
+
+        _ ->
+          create_change(repository, head, base, title, body)
+      end
+    end
+  end
+
+  defp create_change(repository, head, base, title, body) do
+    with {:ok, pull} <-
+           GitHub.write("POST", "repos/#{repository}/pulls", [
+             "head=#{head}",
+             "base=#{base}",
+             "title=#{title}",
+             "body=#{body}"
+           ]) do
+      {:ok, %{url: pull["html_url"], number: pull["number"]}}
+    end
+  end
+
   @impl true
   def reviews(repository, number) do
     with {:ok, reviews} <- GitHub.get_all("repos/#{repository}/pulls/#{number}/reviews") do

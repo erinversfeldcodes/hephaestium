@@ -99,7 +99,7 @@ describe("a ticket", () => {
   });
 
   it("reads nothing of what the agent said until a person asks for a run's words", async () => {
-    const agentText = vi.fn(async () => ({ account: "It is in a.ex.", question: null }));
+    const agentText = vi.fn(async () => ({ account: "It is in a.ex.", question: null, diagnosis: null, findings: [] }));
     render(
       <TicketDetailPage
         client={fakeClient({ agentText })}
@@ -122,7 +122,7 @@ describe("a ticket", () => {
 
   it("shows a run's question as well as its account, as text and not as markup", async () => {
     const client = fakeClient({
-      agentText: async () => ({ account: "<b>bold</b> account", question: "Which database?" }),
+      agentText: async () => ({ account: "<b>bold</b> account", question: "Which database?", diagnosis: null, findings: [] }),
     });
     render(<TicketDetailPage client={client} repository="erinversfeldcodes/gazebolang" number={12} />);
 
@@ -135,10 +135,38 @@ describe("a ticket", () => {
     expect(within(run).getByText("The agent's question")).toBeInTheDocument();
   });
 
+  it("shows what stopped a run and what it says of each finding, as text", async () => {
+    const client = fakeClient({
+      agentText: async () => ({
+        account: null,
+        question: null,
+        diagnosis: "The <i>suite</i> never finished.",
+        findings: [
+          { finding: "spec review: Item 4", changed: "added the step", evidence: "test x passes", cannot: "" },
+          { finding: "rust review: An error is swallowed", changed: "", evidence: "", cannot: "the ticket forbids it" },
+        ],
+      }),
+    });
+    render(<TicketDetailPage client={client} repository="erinversfeldcodes/gazebolang" number={12} />);
+
+    const run = await screen.findByRole("group", { name: /implementation/ });
+    await userEvent.click(within(run).getByRole("button", { name: "Read what the agent said" }));
+
+    expect(await within(run).findByText("The <i>suite</i> never finished.")).toBeInTheDocument();
+    expect(within(run).getByText("What stopped the run")).toBeInTheDocument();
+    const answers = within(run).getByRole("list", { name: "What it says of each finding" });
+    const [met, unmet] = within(answers).getAllByRole("listitem");
+    expect(met).toHaveTextContent("spec review: Item 4");
+    expect(met).toHaveTextContent("Changed: added the step");
+    expect(met).toHaveTextContent("Shown by: test x passes");
+    expect(unmet).toHaveTextContent("Cannot be met: the ticket forbids it");
+    expect(within(run).queryByText("The agent said nothing in this run.")).not.toBeInTheDocument();
+  });
+
   it("says when a run said nothing and asked nothing", async () => {
     render(
       <TicketDetailPage
-        client={fakeClient({ agentText: async () => ({ account: null, question: null }) })}
+        client={fakeClient({ agentText: async () => ({ account: null, question: null, diagnosis: null, findings: [] }) })}
         repository="erinversfeldcodes/gazebolang"
         number={12}
       />,

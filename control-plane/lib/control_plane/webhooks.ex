@@ -18,6 +18,10 @@ defmodule ControlPlane.Webhooks do
 
   require Logger
 
+  # Reviews of one head end within seconds of one another; ten delays a merge by no more
+  # than that.
+  @settle_after 10
+
   @default_max_body_bytes 1_000_000
   @keep_seconds 7 * 86_400
 
@@ -183,13 +187,24 @@ defmodule ControlPlane.Webhooks do
   def wake_settling(%Workload{} = workload) do
     with true <- enabled?(),
          id when is_binary(id) <- settling_target(workload) do
-      %{"workload_id" => id} |> SettleWorkload.new() |> Oban.insert()
+      # Held a few seconds, so that what ends together is read by one pass.
+      %{"workload_id" => id} |> SettleWorkload.new(schedule_in: @settle_after) |> Oban.insert()
     end
 
     :ok
   end
 
-  defp settling_target(%Workload{workload: %{"review" => _}, parent_id: parent}), do: parent
+  # A review the usage limit stopped is the parent of the one queued for it, so the run that
+  # was reviewed is the first above that is not itself a review.
+  defp settling_target(%Workload{workload: %{"review" => _}, parent_id: parent})
+       when is_binary(parent) do
+    case ControlPlane.Workloads.get(parent) do
+      %Workload{workload: %{"review" => _}} = review -> settling_target(review)
+      _ -> parent
+    end
+  end
+
+  defp settling_target(%Workload{workload: %{"review" => _}}), do: nil
 
   defp settling_target(%Workload{record: %{"pullRequest" => %{"url" => url}}, id: id})
        when is_binary(url),

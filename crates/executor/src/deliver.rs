@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use contracts::v1alpha1::{PullRequestOpened, Workload};
+use contracts::v1alpha1::{PullRequestOpened, PushedBranch, Workload};
 use heph::process::{Go, Streamed, Tail, Tick, stream_with_tail};
 
 use crate::redact::Redactor;
@@ -501,15 +501,21 @@ pub fn commit_locally(workload: &Workload, workspace: &Path) -> Result<Committed
         });
     }
     settle_message(workload, workspace)?;
+    let tree_unchanged = !tree_changed(workspace)?;
+    // A revision that touched nothing and said nothing has no message because it has no
+    // change, and saying only that the message is missing sends a person looking for the
+    // wrong fault.
+    if workload.revision.is_some()
+        && tree_unchanged
+        && !workspace.join(MESSAGE_FILE).exists()
+        && written_description(workspace).is_none()
+    {
+        return Err(
+            "the revision ended without a change: the agent changed no file and gave no new account of the change, so there is nothing to deliver"
+                .to_owned(),
+        );
+    }
     let message = read_message(workspace)?;
-
-    let tree_unchanged = run(
-        &["git", "status", "--porcelain"],
-        workspace,
-        "",
-        "git status",
-    )?
-    .is_empty();
     // A review reads the commit message as part of the change, so a revision that only
     // corrects what the change says about itself is delivered as a commit with no file
     // changes. A revision that says what the head already says did nothing, and an empty
@@ -859,7 +865,7 @@ pub fn push_and_open(
     deferred: &[Deferred],
     committed: &Committed,
     tick: &mut Tick<'_>,
-) -> Result<PullRequestOpened, String> {
+) -> Result<Delivered, String> {
     let branch = committed.branch.clone();
 
     if committed.made.get() {
@@ -878,12 +884,12 @@ pub fn push_and_open(
     if committed.kind != Kind::Work {
         // The pull request is as it was, with the merge on it.
         let revision = workload.revision.as_ref().expect("a revision made it");
-        return Ok(PullRequestOpened {
+        return Ok(Delivered::Open(PullRequestOpened {
             url: revision.pull_request_url.clone(),
             number: revision.pull_request_number,
             head_branch: branch,
             nothing_pushed: false,
-        });
+        }));
     }
     let message = read_message(workspace)?;
 
@@ -904,15 +910,46 @@ pub fn push_and_open(
     // the head the pull request still has.
     if let Some(revision) = workload.revision.as_ref() {
         update_pull_request(workload, workspace, gh, token, revision, &description, tick)?;
-        return Ok(PullRequestOpened {
+        return Ok(Delivered::Open(PullRequestOpened {
             url: revision.pull_request_url.clone(),
             number: revision.pull_request_number,
             head_branch: branch,
             nothing_pushed: !committed.made.get(),
-        });
+        }));
     }
 
-    open_pull_request(workload, workspace, gh, token, &branch, &description, tick)
+    match open_pull_request(workload, workspace, gh, token, &branch, &description, tick) {
+        Ok(opened) => Ok(Delivered::Open(opened)),
+        // The work is on the host and only the pull request is missing, so what it takes to
+        // open one is kept either way.
+        Err(why) => {
+            let body = std::fs::read_to_string(write_body(workload, workspace, &description)?)
+                .map_err(|e| format!("{why}; and the description could not be read back: {e}"))?;
+            Ok(Delivered::PushedOnly {
+                pushed: PushedBranch {
+                    branch,
+                    title: message.lines().next().unwrap_or_default().to_owned(),
+                    body,
+                },
+                passing: is_passing(&why),
+                why,
+            })
+        }
+    }
+}
+
+/// What delivering a run's work came to.
+pub enum Delivered {
+    /// The pull request is open.
+    Open(PullRequestOpened),
+    /// The branch is pushed and its pull request could not be opened. `passing` says the
+    /// failure is one that passes by itself, so opening it later is expected to work; a
+    /// refusal says the same again until a person changes something.
+    PushedOnly {
+        pushed: PushedBranch,
+        why: String,
+        passing: bool,
+    },
 }
 
 /// Whether a refused push said that the branch has commits this one lacks.

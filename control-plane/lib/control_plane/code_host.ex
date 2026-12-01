@@ -37,6 +37,14 @@ defmodule ControlPlane.CodeHost do
               :ok | {:refused, String.t()} | error
   @callback update_change(repository, number :: term(), head :: String.t()) ::
               :ok | {:conflict, String.t()} | :stale | error
+  @callback open_change(
+              repository,
+              head :: String.t(),
+              base :: String.t(),
+              title :: String.t(),
+              body :: String.t()
+            ) ::
+              {:ok, %{url: String.t(), number: integer()}} | error
   @callback reviews(repository, number :: term()) :: {:ok, [ChangeReview.t()]} | error
   @callback approve(repository, number :: term(), commit :: String.t(), body :: String.t()) ::
               approval | error
@@ -70,6 +78,9 @@ defmodule ControlPlane.CodeHost do
 
   def update_change(repository, number, head),
     do: call(repository, :update_change, [number, head])
+
+  def open_change(repository, head, base, title, body),
+    do: call(repository, :open_change, [head, base, title, body])
 
   def reviews(repository, number), do: call(repository, :reviews, [number])
 

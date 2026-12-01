@@ -108,3 +108,42 @@ fn a_pull_request_opened_despite_an_error_is_found_and_not_opened_again() {
         77
     );
 }
+
+#[test]
+fn a_pull_request_that_still_cannot_be_opened_after_the_tries_leaves_the_branch_to_be_opened() {
+    let (ran, created, _) = deliver(
+        "retry-spent",
+        "echo 'HTTP 504: Gateway Timeout' >&2; exit 1",
+        "exit 0",
+    );
+
+    let (outcome, reason) = finished(&ran.events());
+    assert_eq!(
+        outcome,
+        Outcome::PushedWithoutPullRequest,
+        "{}",
+        ran.stderr()
+    );
+    assert!(reason.contains("504"), "{reason}");
+    assert_eq!(created, 3);
+    let record = ran.record();
+    assert!(record.pull_request.is_none());
+    let pushed = record.pushed_branch.expect("the branch is kept");
+    assert!(pushed.branch.starts_with("heph/"), "{}", pushed.branch);
+    assert_ne!(pushed.title, "");
+    assert!(pushed.body.contains("Approved by"), "{}", pushed.body);
+}
+
+#[test]
+fn a_refusal_to_open_the_pull_request_fails_the_run_and_keeps_the_branch_for_a_re_approval() {
+    let (ran, _, _) = deliver(
+        "retry-refused-kept",
+        "echo 'HTTP 422: Validation Failed' >&2; exit 1",
+        "exit 0",
+    );
+
+    let (outcome, reason) = finished(&ran.events());
+    assert_eq!(outcome, Outcome::Failed);
+    assert!(reason.contains("without running the agent"), "{reason}");
+    assert!(ran.record().pushed_branch.is_some());
+}

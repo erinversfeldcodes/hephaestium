@@ -75,7 +75,9 @@ pub fn without_heph_variables(command: &mut Command) -> &mut Command {
             command.env_remove(name);
         }
     }
-    command
+    // A directory with no Postgres server in it: a run a test starts is given no database
+    // and starts no server, unless the test is about that and says where one is.
+    command.env("HEPH_POSTGRES_BIN", "/nonexistent")
 }
 
 pub fn heph_with_env(directory: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {

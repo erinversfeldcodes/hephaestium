@@ -28,14 +28,19 @@ defmodule ControlPlane.Settle do
 
   alias ControlPlane.{
     Account,
+    Backpressure,
     Check,
     CodeHost,
+    Diagnoses,
+    EarlierAttempts,
     Evaluations,
     Finding,
+    Leases,
+    LogExcerpt,
     PullRequests,
     ReviewApproval,
-    SettleAnnouncement,
     Reviews,
+    SettleAnnouncement,
     StandingFindings,
     Tickets,
     Tracker,
@@ -48,10 +53,74 @@ defmodule ControlPlane.Settle do
   @doc "Look at every workload awaiting settlement. Returns what became of each."
   @spec run() :: [%{workload_id: String.t(), result: term()}]
   def run do
+    open_pending()
+
     for workload <- Workloads.awaiting_settlement() do
       %{workload_id: workload.id, result: settle_safely(workload)}
     end
   end
+
+  @doc """
+  Open the pull request of each workload that ended with its branch pushed and no pull request
+  open. A workload whose pull request still cannot be opened stays as it is and is tried at
+  the next pass. Returns what became of each.
+  """
+  @spec open_pending() :: [%{workload_id: String.t(), result: term()}]
+  def open_pending do
+    for workload <- Workloads.awaiting_pull_request() do
+      %{workload_id: workload.id, result: open_safely(workload)}
+    end
+  end
+
+  @doc """
+  Open the pull request of one workload whose branch is pushed: `:ok` when it is open,
+  `:not_waiting` when it is not waiting or another pass has it, else why it could not be.
+  """
+  @spec open_pushed(%Workload{}) :: :ok | :not_waiting | {:error, String.t()}
+  def open_pushed(%Workload{} = workload), do: open_safely(workload)
+
+  defp open_safely(workload) do
+    case Workloads.finish_pushed(workload.id, &open_pull_request/1) do
+      :ok ->
+        # The run's ending said nothing to the ticket while the pull request was not open; now
+        # that it is, the ticket is told as for any run that completed.
+        Tickets.ended(Workloads.get(workload.id))
+        :ok
+
+      {:error, message} ->
+        # Said each pass, so that a refusal which repeats is seen and not only retried.
+        Logger.error("could not open the pull request of #{workload.id}: #{message}")
+        {:error, message}
+
+      :not_waiting ->
+        :not_waiting
+    end
+  rescue
+    exception ->
+      message =
+        "could not open the pull request of #{workload.id}: " <> Exception.message(exception)
+
+      Logger.error(message)
+      {:error, message}
+  end
+
+  defp open_pull_request(%Workload{record: %{"pushedBranch" => %{"branch" => branch} = kept}} = w)
+       when is_binary(branch) and branch != "" do
+    base = get_in(w.workload, ["repository", "baseBranch"]) || "main"
+
+    with {:ok, %{url: url, number: number}} <-
+           CodeHost.open_change(
+             w.repository,
+             branch,
+             base,
+             kept["title"] || branch,
+             kept["body"] || ""
+           ) do
+      {:ok, %{"url" => url, "number" => number, "headBranch" => branch}}
+    end
+  end
+
+  defp open_pull_request(_workload), do: {:error, "the record keeps no pushed branch"}
 
   @doc """
   Settle one workload, if it still awaits settlement: what `run/0` does for each, for the one a
@@ -80,13 +149,14 @@ defmodule ControlPlane.Settle do
     settle(workload)
   rescue
     exception ->
+      Backpressure.failed(exception)
       message = "could not settle #{workload.id}: " <> Exception.message(exception)
       Logger.error(message)
       {:error, message}
   end
 
   @doc """
-  Settle the workloads of a ticket whose newest workload failed when the ticket has closed or
+  Settle the workloads of a ticket whose newest workload has ended when the ticket has closed or
   its pull request has merged or closed: nothing is left for a person to do on it, so the board
   must not ask. A ticket that is still open with nothing restarted is left, and a ticket the
   tracker cannot be read for is looked at again next time.
@@ -94,10 +164,11 @@ defmodule ControlPlane.Settle do
   @spec closed_tickets() :: [%{ticket: {String.t(), integer()}, result: term()}]
   def closed_tickets do
     repositories = Application.get_env(:control_plane, :intake, [])[:repositories] || []
-    failed = Workloads.unsettled_failures(repositories)
-    pulls = PullRequests.for_tickets(failed)
+    cancel_called_off(repositories)
+    ended = Workloads.unsettled_ended(repositories)
+    pulls = PullRequests.for_tickets(ended)
 
-    for {repository, number} = ticket <- failed do
+    for {repository, number} = ticket <- ended do
       result =
         if pulls[ticket] && pulls[ticket].state in ["merged", "closed"],
           do: :pull_request_ended,
@@ -107,6 +178,15 @@ defmodule ControlPlane.Settle do
         do: Workloads.settle_ticket(repository, number)
 
       %{ticket: ticket, result: result}
+    end
+  end
+
+  # The backstop for a lost delivery: work still waiting on a ticket that has closed would run
+  # for nothing.
+  defp cancel_called_off(repositories) do
+    for {repository, number} <- Workloads.queued_tickets(repositories),
+        ticket_state(repository, number) == :ticket_closed do
+      Leases.cancel_queued(repository, number, "the ticket was closed")
     end
   end
 
@@ -405,23 +485,35 @@ defmodule ControlPlane.Settle do
 
   # A pull request whose checks are all green is reviewed, for the repositories that
   # opted in, and what the verdicts say decides what becomes of it (ADR 0026). A head that
-  # differs from a refused one only by merges of the base is not read again: the refused
-  # head's blocking findings still stand and it is revised for them. If the
+  # differs from a refused one only by merges of the base is not read again until a revision
+  # has answered on it: the refused head's blocking findings still stand and it is revised
+  # for them. If the
   # reviews cannot be asked for, the ticket waits: it is not done on the strength of
   # checks alone when a review was meant to happen.
   defp reviews(workload, %{state: :open} = pull, number, :done) do
     if Reviews.enabled?(workload.repository) and not pull.merged do
-      case StandingFindings.check(workload, number, pull.head_sha) do
-        {:stands, findings} -> reviewed(workload, pull, number, {:revise, findings})
-        {:error, message} -> {:waiting, message}
-        :none -> read_afresh(workload, pull, number)
-      end
+      standing_or_afresh(workload, pull, number)
     else
       {:ok, :done, nil}
     end
   end
 
   defp reviews(_workload, _pull, _number, verdict), do: {:ok, verdict, nil}
+
+  # A revision of this very head that pushed nothing answered the standing findings in the
+  # description, so the lenses read the head, each told what it had found before; without
+  # such an answer the findings stand and no lens is asked.
+  defp standing_or_afresh(workload, pull, number) do
+    if Reviews.revised_without_a_push?(workload, number, pull.head_sha) do
+      read_afresh(workload, pull, number)
+    else
+      case StandingFindings.check(workload, number, pull.head_sha) do
+        {:stands, findings} -> reviewed(workload, pull, number, {:revise, findings})
+        {:error, message} -> {:waiting, message}
+        :none -> read_afresh(workload, pull, number)
+      end
+    end
+  end
 
   defp read_afresh(workload, pull, number) do
     with {:ok, asked} <- Reviews.request(workload, pull.head_sha, number) do
@@ -626,6 +718,13 @@ defmodule ControlPlane.Settle do
         |> Map.merge(extra)
       )
 
+    # Read as the ticket stands now, not as the first run was given it.
+    revision =
+      revision
+      |> Map.delete("earlierAttempts")
+      |> EarlierAttempts.add(workload.repository, workload.ticket_number)
+      |> Diagnoses.ask()
+
     edited = Tickets.unused_edit(workload)
 
     case Workloads.hand_on(workload, revision, edited) do
@@ -639,6 +738,11 @@ defmodule ControlPlane.Settle do
           revisions()
         )
 
+        :ok
+
+      # Another pass, scheduled or from a webhook, decided the same at the same moment: it
+      # started the revision and says so.
+      {:error, :already_handed_on} ->
         :ok
 
       {:error, reason} ->
@@ -742,10 +846,6 @@ defmodule ControlPlane.Settle do
   # failing lines of its job's log, cut to what fits.
   @excerpt_bytes 8_000
   @separator "\n--- the end of the job's log ---\n"
-  @context_before 1
-  @context_after 3
-  @failing ~r/(^|\s)\d+\) |\*\* \(|\bFAIL(ED|URES?)?\b|\bfail(ed|ure|ures)\b|\berror\b|\bpanicked\b|exit code [1-9]|##\[error\]/i
-
   defp read_excerpt(workload, run) do
     summary =
       [run.title, run.summary]
@@ -758,7 +858,7 @@ defmodule ControlPlane.Settle do
         log =
           text
           |> strip_colours()
-          |> failing_lines(@excerpt_bytes - byte_size(summary) - byte_size(@separator))
+          |> LogExcerpt.cut(@excerpt_bytes - byte_size(summary) - byte_size(@separator))
 
         cond do
           log == "" -> {:unreadable, "the log was empty"}
@@ -796,39 +896,6 @@ defmodule ControlPlane.Settle do
 
   defp cut_start(text, bytes),
     do: binary_part(text, 0, bytes) |> String.replace(~r/[^[:print:]\n]\z/u, "")
-
-  # A log that fits is quoted whole. A longer one is cut to the lines that say something
-  # failed and the few around each, because the end of a job's log is cleanup and the
-  # failure is above it; the last of those lines that fit are kept. A log with no such
-  # line is cut to its tail.
-  defp failing_lines(text, bytes) when byte_size(text) <= bytes, do: String.trim(text)
-
-  defp failing_lines(text, bytes) do
-    lines = text |> String.split("\n") |> Enum.with_index()
-    hits = for {line, index} <- lines, Regex.match?(@failing, line), do: index
-
-    keep =
-      hits
-      |> Enum.flat_map(&Range.to_list((&1 - @context_before)..(&1 + @context_after)))
-      |> MapSet.new()
-
-    selected =
-      for {line, index} <- lines, MapSet.member?(keep, index), do: line
-
-    if selected == [], do: tail(text, bytes), else: tail(Enum.join(selected, "\n"), bytes)
-  end
-
-  # The last `bytes` of the text, from the start of a line.
-  defp tail(text, bytes) when byte_size(text) <= bytes, do: String.trim(text)
-
-  defp tail(text, bytes) do
-    chunk = binary_part(text, byte_size(text) - bytes, bytes)
-
-    case :binary.split(chunk, "\n") do
-      [_partial, rest] -> String.trim(rest)
-      [whole] -> String.trim(whole)
-    end
-  end
 
   defp strip_colours(text), do: String.replace(text, ~r/\e\[[0-9;]*[A-Za-z]/, "")
 
@@ -1018,6 +1085,10 @@ defmodule ControlPlane.Settle do
 
       pull.head_repository != workload.repository ->
         {:no, "its branch is in another repository"}
+
+      # Closing a ticket says not to do it, so nothing more is spent on its pull request.
+      Tickets.closed?(workload) ->
+        {:no, "the ticket is closed"}
 
       true ->
         :yes

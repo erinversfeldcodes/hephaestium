@@ -216,6 +216,8 @@ dependencies = [
  "heph",
  "jsonschema",
  "pbjson-types",
+ "ring",
+ "rustix",
  "serde_json",
 ]
 

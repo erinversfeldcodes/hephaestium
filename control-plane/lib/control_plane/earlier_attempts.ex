@@ -9,6 +9,7 @@ defmodule ControlPlane.EarlierAttempts do
   has none, so its request is unchanged.
   """
 
+  alias ControlPlane.Diagnoses
   alias ControlPlane.Workloads
 
   @attempts 3
@@ -16,6 +17,9 @@ defmodule ControlPlane.EarlierAttempts do
   # Three attempts share the total, so a single long gate output cannot push the others out
   # of it: each may use a third of it, and the total is checked again after the headings.
   @each div(@total, @attempts)
+  # A run names at most three longest calls and as a rule one that never returned, so at this
+  # length the commands take about a third of an attempt's share and leave the rest to why it ended.
+  @command 200
 
   @doc "Put the latest earlier attempts that did not end well in the request, when there are any."
   @spec add(map(), String.t(), integer()) :: map()
@@ -36,18 +40,67 @@ defmodule ControlPlane.EarlierAttempts do
 
   defp attempt(%{state: "failed"} = workload) do
     case failed_gate(workload.record) do
-      nil -> [item("failed", workload.reason)]
-      gate -> [item("a failed gate: #{gate["name"]}", gate_text(gate, workload.reason))]
+      nil ->
+        [item("failed", with_diagnosis(workload.reason, workload))]
+
+      gate ->
+        why = with_diagnosis(gate_text(gate, workload.reason), workload)
+        [item("a failed gate: #{gate["name"]}", why)]
     end
   end
 
   defp attempt(%{state: "timed_out"} = workload),
-    do: [item("timed out in #{step(workload.record)}", workload.reason)]
+    do: [item("timed out in #{step(workload.record)}", with_diagnosis(workload.reason, workload))]
 
   defp attempt(%{state: "completed", reason: reason}) when is_binary(reason) and reason != "",
     do: [item("refused by the review lenses", reason)]
 
   defp attempt(_workload), do: []
+
+  # The text of why is kept from its end, so what a diagnosis adds goes last.
+  defp with_diagnosis(why, workload) do
+    diagnosis = Diagnoses.said(workload)
+
+    [why, time(workload.record), diagnosis && "Diagnosis: #{diagnosis}"]
+    |> Enum.reject(&(&1 in [nil, false, ""]))
+    |> Enum.join("\n")
+  end
+
+  # Where the run's time went, as its record summarises it.
+  defp time(%{"timeSpent" => spent}) when is_map(spent) do
+    kinds =
+      case List.wrap(spent["byKind"]) do
+        [] ->
+          []
+
+        kinds ->
+          [
+            "Time by kind: " <>
+              Enum.map_join(kinds, ", ", &"#{&1["kind"]} #{minutes(&1["ms"])} min")
+          ]
+      end
+
+    lines =
+      kinds ++ calls("longest", spent["longest"]) ++ calls("never returned", spent["unreturned"])
+
+    if lines != [], do: Enum.join(lines, "\n")
+  end
+
+  defp time(_record), do: nil
+
+  defp calls(label, calls) do
+    for call <- List.wrap(calls) do
+      "#{label}: #{minutes(call["ms"])} min, #{String.slice(to_string(call["command"]), 0, @command)}"
+    end
+  end
+
+  # The record writes its 64-bit numbers as text.
+  defp minutes(ms) do
+    case ms |> to_string() |> Integer.parse() do
+      {ms, ""} -> div(ms, 60_000)
+      _ -> 0
+    end
+  end
 
   defp item(ended, why), do: %{"ended" => ended, "why" => tail(to_string(why || ""), @each)}
 
@@ -86,6 +139,7 @@ defmodule ControlPlane.EarlierAttempts do
         "KIND_REVIEW" -> "review"
         "KIND_REVISION" -> "revision"
         "KIND_IMPLEMENTATION" -> "implementation"
+        "KIND_DIAGNOSIS" -> "diagnosis"
         _ -> "an unnamed step"
       end
 

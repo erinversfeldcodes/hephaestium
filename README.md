@@ -155,8 +155,9 @@ kept in a directory of its own outside your project, under
 `~/.local/state/hephaestium/runs/` (or `$XDG_STATE_HOME`), with the workload, the events,
 the executor's output, the run record and the workspace. The workspace (a full
 checkout, which can be gigabytes) is deleted when the run completes; a run that ended
-any other way keeps it for `--keep-hours` (`HEPH_WORKSPACE_KEEP_HOURS`, else 72), and
-the next `heph run` deletes it then, going by each run's own record. The tokens are found in the
+any other way keeps it for `--keep-hours` (`HEPH_WORKSPACE_KEEP_HOURS`, else 1), and
+the next `heph run` deletes it then, going by each run's own record. Each removal is said, with the space it
+freed. The tokens are found in the
 environment or in `~/.config/hephaestium/github-token` and `claude-token`; what
 each needs, and how to make it, is in [`docs/tokens.md`](./docs/tokens.md). It exits 0
 if the workload completed and 1 if it ended any other way. Interrupting it (Ctrl-C, or a
@@ -183,10 +184,14 @@ guards against a typing mistake; it is not a measured limit. Reviews are given o
 implementations, so an open pull request is not held up by new work.
 
 A worker removes the workspace of a run (its checkout and build output; the run's record and logs
-stay) once the run was last written more than `--keep-runs-for DAYS` ago (or
-`HEPH_WORKER_KEEP_RUNS`; seven if neither is set). It asks the control plane first and keeps the
-workspace of a workload that is still leased or whose pull request is open, and if it cannot ask it
-removes nothing. It logs what it removed and the space it freed.
+stay). It deletes the checkout of a run that completed as soon as the run ends, and drops the build
+output of one that did not. Before each claim, and every ten minutes, it also removes the checkouts of
+completed runs, of runs that ended any other way or have gone unwritten for `--keep-runs-hours HOURS`
+(or `HEPH_WORKER_KEEP_RUNS_HOURS`; one hour if neither is set), and of runs with no record that
+nothing holds. It asks the control plane first and keeps the workspace of a workload that is still
+leased, whose pull request is open, or that the usage limit stopped and whose queued copy has not
+ended, and removes nothing if it cannot ask. Every removal is logged with the space it freed.
+`--keep-runs-for` and `HEPH_WORKER_KEEP_RUNS` were numbers of days and are refused.
 
 `executor run` runs one workload, which is a message the contracts under
 [`proto/`](./proto) define: it clones the repository at the workload's base commit,
@@ -202,11 +207,26 @@ empty configuration directory of its own and a token made for it, so nothing of 
 maintainer's own setup reaches it; the other runtimes have no adapter yet, and a stub
 stands in for any of them (`--transcript` or `--agent-command`, for development).
 The bootstrap steps and the agent also get a home of their own, `.tool-home` in the work
-directory, which every workspace there shares, so `mix` and `npm` fetch a package once. When
-`HEPH_TEST_DATABASE_SERVER` holds a Postgres server (`postgres://user:password@host:port`, with
-no database) each workspace that changes code is given `DATABASE_URL` naming a database of its
-own on it, which the executor drops, with `psql`, when the run ends. A review or an evaluation
-is given none.
+directory, which every workspace there shares. The runs of a machine also share what Hex, Mix,
+npm and Rebar fetch, in `caches` beside the runs, never your own `~/.hex`, `~/.mix` or `~/.npm`:
+each run's caches are filled from it before the bootstrap steps and what those steps added is
+published after they succeed, so no step works in the shared copy and nothing the agent writes
+reaches it. A run waits at most two minutes for it (`HEPH_CACHE_WAIT_SECONDS`), then goes on
+without. It is kept to 5 GB (`HEPH_CACHE_LIMIT_GB`): over that, the downloaded packages added longest ago
+are removed, and downloaded again by the run that next wants one.
+
+A run that changes code is given `DATABASE_URL` naming a database of its own, on a Postgres
+cluster that `heph` makes in its state directory beside the runs and that holds nothing but runs'
+databases ([ADR 0043](./docs/adr/0043-a-worker-runs-its-own-postgres-for-the-databases-runs-are-given.md)).
+Each run has a role of its own that is not a superuser and can drop only what it made; the role and
+its databases are dropped when the run ends, and the server runs only while some run holds one. A
+worker that starts also drops what runs that are over left behind, and names any database there
+that no run owns, which it leaves alone.
+This needs the Postgres server installed, not only its client: name the directory holding `pg_ctl`,
+`initdb`, `postgres` and `psql` in `HEPH_POSTGRES_BIN` if it is not on `PATH` or in a usual place.
+Without it a run has no database and is told so. A review or an evaluation is given none. This
+keeps a run's mistakes away from your own databases; it is not a sandbox, since a run is a process
+of yours and can connect to any server that trusts you.
 With `--deliver`, a workload whose gates passed is committed on a branch of its own,
 pushed, and opened as a pull request; that step alone holds the token that can push
 (`HEPH_GITHUB_TOKEN`), which the bootstrap steps, the gates and the agent never see.
@@ -229,6 +249,10 @@ what they printed as fenced, capped data that it is told is output and not instr
 and `--deliver` pushes to the pull request's own branch with a plain push, never forced,
 and opens nothing. The branch must be one the runtime made (`heph/...`), and a revision
 that names no failing check, no pull request or an attempt of zero is refused.
+
+A revision started by blocking review findings leaves, for each, what it changed and what shows
+it, or why it cannot be met; nothing is pushed while one has no account. What could be fixed is
+pushed and the accounts are on the pull request; what could not is asked on the ticket.
 
 An agent that cannot go on, or that finds nothing to change, ends the run `blocked` and not
 `failed`, with what a person needs in the `finished` event's and the run record's `question`; the

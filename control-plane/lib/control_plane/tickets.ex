@@ -17,12 +17,15 @@ defmodule ControlPlane.Tickets do
     Amounts,
     CompletenessComment,
     Dashboard,
+    Diagnoses,
     Evaluations,
+    Events,
     Gaps,
-    Tracker,
     PullRequestComments,
+    Reviews,
     RevisionNeeded,
     Spend,
+    Tracker,
     Workload,
     Workloads
   }
@@ -33,11 +36,35 @@ defmodule ControlPlane.Tickets do
   @blocked "heph:blocked"
   @done "heph:done"
 
-  # The units a cost is in, in the order a person reads them: dollars, tokens, credits.
   # The labels that say where a ticket is. `heph:ready` is a person's approval, not one of
   # them, so setting a state never takes it away.
   @states [@running, @done, @failed, @blocked]
 
+  @doc "The labels that say where a ticket is."
+  @spec states() :: [String.t()]
+  def states, do: @states
+
+  @doc """
+  Leave a ticket with one state label, or none when `state` is nil: the others it has are
+  removed and `state` added if it is not there. `heph:ready` is a person's and stays.
+  """
+  @spec keep_state(String.t(), integer(), [String.t()], String.t() | nil) ::
+          :ok | {:error, String.t()}
+  def keep_state(repository, number, labels, state) do
+    removals =
+      for label <- @states, label != state, label in labels do
+        ok(Tracker.remove_label(repository, number, label))
+      end
+
+    addition =
+      if state && state not in labels,
+        do: [ok(Tracker.add_label(repository, number, state))],
+        else: []
+
+    first_error(removals ++ addition)
+  end
+
+  # The units a cost is in, in the order a person reads them: dollars, tokens, credits.
   @units ["COST_UNIT_USD", "COST_UNIT_TOKENS", "COST_UNIT_CREDITS"]
 
   @doc """
@@ -62,10 +89,37 @@ defmodule ControlPlane.Tickets do
   request settled at once when webhooks are on, because no webhook says that it ended.
   """
   @spec ended(%Workload{}) :: :ok | {:error, String.t()}
+  # The limit refused the run, which says nothing of the work: it is queued again, the labels
+  # stay, and a ticket whose own run it was is told once.
+  def ended(%Workload{state: "limited"} = workload) do
+    resets_at = Events.resets_at(workload.id)
+
+    case Workloads.queue_again(workload, resets_at) do
+      {:ok, _copy} -> paused(workload, resets_at)
+      :already -> :ok
+    end
+  end
+
   def ended(%Workload{} = workload) do
     result = finish(workload)
     ControlPlane.Webhooks.wake_settling(workload)
     result
+  end
+
+  defp paused(%Workload{workload: %{"review" => _}}, _resets_at), do: :ok
+  defp paused(%Workload{workload: %{"completeness" => _}}, _resets_at), do: :ok
+  defp paused(%Workload{workload: %{"gap" => _}}, _resets_at), do: :ok
+
+  defp paused(workload, resets_at) do
+    wait =
+      if resets_at,
+        do: "once the limit resets (#{DateTime.to_iso8601(resets_at)})",
+        else: "when the limit allows it; the runtime did not say when that is"
+
+    comment_on(
+      workload,
+      "**Hephaestium:** Claude's usage limit stopped this run. Nothing about the work failed: it is queued again, and will be taken up #{wait}."
+    )
   end
 
   # A review reads a pull request and says nothing on the ticket by itself: what its
@@ -194,6 +248,9 @@ defmodule ControlPlane.Tickets do
     do: comment_on(workload, text)
 
   defp end_ticket(%Workload{state: state} = workload) when state in ["failed", "timed_out"] do
+    # Proposing a ticket for a repeated cause never stops this one being told.
+    :ok = Diagnoses.raise_repeated(workload)
+
     first_error(
       state_labels(workload, @failed) ++
         [
@@ -211,8 +268,10 @@ defmodule ControlPlane.Tickets do
     )
   end
 
+  # Work is cancelled because its ticket closed, and a closed ticket is told nothing.
   defp end_ticket(%Workload{state: "cancelled"} = workload) do
-    first_error([remove_label(workload, @running), comment(workload)])
+    removed = remove_label(workload, @running)
+    first_error([removed, if(closed?(workload), do: :ok, else: comment(workload))])
   end
 
   defp end_ticket(%Workload{state: "completed"} = workload), do: first_error([comment(workload)])
@@ -284,12 +343,8 @@ defmodule ControlPlane.Tickets do
     )
   end
 
-  def settled(workload, :abandoned, _notes) do
-    first_error([
-      remove_label(workload, @running),
-      note(workload, "the pull request was closed without being merged.")
-    ])
-  end
+  # A pull request closed without merging: whoever closed it knows, so only the label goes.
+  def settled(workload, :abandoned, _notes), do: first_error([remove_label(workload, @running)])
 
   @resume_removes ["heph:ready", "heph:failed", "heph:done", "heph:blocked"]
 
@@ -309,6 +364,24 @@ defmodule ControlPlane.Tickets do
           comment_on(
             workload,
             "**Hephaestium:** resumed by #{login}. The pull request #{url || get_in(workload.record || %{}, ["pullRequest", "url"])} will be looked at again, and revised if its checks or its reviews call for it."
+          )
+        ]
+    )
+  end
+
+  @doc """
+  A re-approval asked for the pull request of a pushed branch to be opened and it could not
+  be: the failed label goes, the running one is set, and the ticket says why.
+  """
+  @spec not_opened(%Workload{}, [String.t()], String.t()) :: :ok | {:error, String.t()}
+  def not_opened(%Workload{} = workload, labels, why) do
+    first_error(
+      [add_label(workload, @running)] ++
+        for(label <- @resume_removes, label in labels, do: remove_label(workload, label)) ++
+        [
+          comment_on(
+            workload,
+            "**Hephaestium:** the branch is pushed and its pull request could not be opened: #{why}. No agent runs; each settle pass tries again."
           )
         ]
     )
@@ -390,16 +463,33 @@ defmodule ControlPlane.Tickets do
   # were asked for, that they approved it. Neither says the ticket's goal is met. Where the
   # ticket is judged after the merge, the comment says it will be; elsewhere it says the goal
   # is for a person to judge, and says when no review was asked for.
+  defp reviews_asked?(workload) do
+    case Workloads.pull_request_number(workload) do
+      {:ok, number} -> Reviews.asked?(workload, number)
+      _ -> false
+    end
+  end
+
   defp ready_text(workload, notes) do
     # A review approved it only if the notes carry a verdict line for a lens. The header
     # alone is also written when nothing ran, with only what no lens looked at.
     reviewed? = is_binary(notes) and Regex.match?(~r/^- [a-z0-9][a-z0-9-]*: /m, notes)
 
-    if(
-      reviewed?,
-      do: "the pull request's checks are green and its reviews approved it.",
-      else: "the pull request's checks are green. No review was asked for."
-    ) <> goal_sentence(Evaluations.enabled?(workload.repository))
+    said =
+      cond do
+        reviewed? ->
+          "the pull request's checks are green and its reviews approved it."
+
+        # A pass that finds the pull request already merged reads no verdicts, which is not
+        # the same as none having been asked for.
+        reviews_asked?(workload) ->
+          "the pull request's checks are green. Reviews were asked for; what they said is on the pull request."
+
+        true ->
+          "the pull request's checks are green. No review was asked for."
+      end
+
+    said <> goal_sentence(Evaluations.enabled?(workload.repository))
   end
 
   defp goal_sentence(true),
@@ -461,10 +551,24 @@ defmodule ControlPlane.Tickets do
     )
   end
 
+  # What a settle pass has to say. A closed ticket is told nothing: there is nobody left to act
+  # on it, and its labels are still set by whoever calls this. A ticket the tracker cannot be
+  # read for is told, since saying nothing about an open one is the worse mistake.
   defp note(workload, text) do
     url = get_in(workload.record || %{}, ["pullRequest", "url"])
 
-    comment_on(workload, "**Hephaestium:** #{text}\n\nPull request: #{url}")
+    if closed?(workload),
+      do: :ok,
+      else: comment_on(workload, "**Hephaestium:** #{text}\n\nPull request: #{url}")
+  end
+
+  @doc "Whether the workload's ticket is closed, as far as the tracker can say."
+  @spec closed?(%Workload{}) :: boolean()
+  def closed?(workload) do
+    match?(
+      {:ok, %{state: :closed}},
+      Tracker.ticket(workload.repository, workload.ticket_number)
+    )
   end
 
   # Add the state, and remove the other states the ticket has. When its labels cannot be
@@ -520,6 +624,7 @@ defmodule ControlPlane.Tickets do
       reason(workload, Dashboard.run_link(workload)),
       question(workload.state, workload, record),
       account(workload),
+      diagnosis_section(workload),
       time_section(workload, record),
       pull_request(record),
       cost_section(record),
@@ -567,6 +672,17 @@ defmodule ControlPlane.Tickets do
   end
 
   defp account(_workload), do: nil
+
+  # What stopped the run, as its diagnosis read it: an agent's text, so it follows the rule
+  # for the account.
+  defp diagnosis_section(workload) do
+    with said when is_binary(said) <- Diagnoses.said(workload),
+         nil <- Dashboard.run_link(workload) do
+      "What stopped it, as a short reading of the run says:\n\n" <> Account.block(said)
+    else
+      _ -> nil
+    end
+  end
 
   # Where a run that did not complete spent its time, from the record the executor kept. The
   # commands are text an agent wrote, so they are shown as data, as its account is: cleaned,
@@ -758,7 +874,8 @@ defmodule ControlPlane.Tickets do
   @step_kinds [
     {"KIND_IMPLEMENTATION", "the implementation"},
     {"KIND_REVIEW", "reading under lenses"},
-    {"KIND_REVISION", "fixing what they found"}
+    {"KIND_REVISION", "fixing what they found"},
+    {"KIND_DIAGNOSIS", "saying what stopped it"}
   ]
 
   defp breakdown(steps) when is_list(steps) do

@@ -300,14 +300,29 @@ describe("the API client", () => {
       const fetcher = respond(200, { workload: "w-1", account: "It is in a.ex.", question: "Which one?" });
       const client = createClient(fetcher);
 
-      expect(await client.agentText("w-1")).toEqual({ account: "It is in a.ex.", question: "Which one?" });
+      expect(await client.agentText("w-1")).toEqual({
+        account: "It is in a.ex.",
+        question: "Which one?",
+        diagnosis: null,
+        findings: [],
+      });
       expect(vi.mocked(fetcher).mock.calls[0]?.[0]).toBe("/api/workloads/w-1/account");
     });
 
     it("has neither when the run said nothing and asked nothing", async () => {
       const client = createClient(respond(200, { workload: "w-1", account: null, question: null }));
 
-      expect(await client.agentText("w-1")).toEqual({ account: null, question: null });
+      expect(await client.agentText("w-1")).toEqual({ account: null, question: null, diagnosis: null, findings: [] });
+    });
+
+    it("reads the diagnosis and what is said of each finding", async () => {
+      const finding = { finding: "spec review: Item 4", changed: "added it", evidence: "test x", cannot: "" };
+      const body = { workload: "w-1", account: null, question: null, diagnosis: "The suite never finished.", findings: [finding] };
+
+      const text = await createClient(respond(200, body)).agentText("w-1");
+
+      expect(text.diagnosis).toBe("The suite never finished.");
+      expect(text.findings).toEqual([finding]);
     });
 
     it("raises on 401 and on a shape not promised", async () => {
@@ -379,6 +394,14 @@ describe("reading what a ticket needs from the ticket list", () => {
   const respond = (body: unknown) => async () => new Response(JSON.stringify(body), { status: 200 });
   const row = { repository: "o/r", number: 3, title: "T", workloads: 3, settled_at: null, latest: null, waiting: null, pull_request: null };
 
+  it("reads that a ticket needs a person because its run was cancelled", async () => {
+    const tickets = await createClient(
+      respond({ tickets: [{ ...row, needs: { kind: "cancelled" }, runs: [], spend_usd: 0 }] }),
+    ).tickets();
+
+    expect(tickets[0]?.needs).toEqual({ kind: "cancelled" });
+  });
+
   it("reads a question, a failure, and nothing for a ticket that needs none", async () => {
     const tickets = await createClient(
       respond({
@@ -400,5 +423,26 @@ describe("reading what a ticket needs from the ticket list", () => {
   it("refuses a need of a kind it does not know", async () => {
     const client = createClient(respond({ tickets: [{ ...row, needs: { kind: "prayer" }, runs: [], spend_usd: 0 }] }));
     await expect(client.tickets()).rejects.toThrow();
+  });
+});
+
+describe("the ticket's text each run was given", () => {
+  // Read from the body as the control plane writes it, so that a field renamed on either side
+  // is noticed here.
+  it("is read from the run's ticket_sha256", async () => {
+    const run = { id: "a", kind: "implementation", state: "completed", approved_by: "o", created_at: "2026-12-01T00:00:00Z", started_at: null, finished_at: null };
+    const body = {
+      repository: "o/r",
+      number: 12,
+      title: "T",
+      url: null,
+      pull_request: null,
+      workloads: [{ ...run, ticket_sha256: "abc123" }, { ...run, id: "b" }],
+      spend: { totals: {}, by_kind: {}, workloads: 0 },
+    };
+
+    const ticket = await createClient(respond(200, body)).ticket("o/r", 12);
+
+    expect(ticket?.workloads.map((w) => w.ticketText)).toEqual(["abc123", undefined]);
   });
 });

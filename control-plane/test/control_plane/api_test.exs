@@ -607,6 +607,20 @@ defmodule ControlPlane.ApiTest do
       assert ticket["workloads"] == 3
     end
 
+    test "an open ticket whose newest run was cancelled, with nothing queued, needs a person" do
+      seed_kind(63_001, %{}, "failed")
+      seed_kind(63_001, %{}, "cancelled")
+
+      assert tickets_by_number()[63_001]["needs"] == %{"kind" => "cancelled"}
+    end
+
+    test "a cancelled run with another queued or running asks nothing of a person" do
+      seed_kind(63_002, %{}, "queued")
+      seed_kind(63_002, %{}, "cancelled")
+
+      assert tickets_by_number()[63_002]["needs"] == nil
+    end
+
     test "a failure that a later run has replaced is not what the ticket needs" do
       seed_kind(62, %{}, "failed")
       seed_kind(62, %{}, "running")
@@ -635,6 +649,16 @@ defmodule ControlPlane.ApiTest do
 
       assert tickets_by_number()[71]["needs"] == nil
       assert Workloads.get(id).settled_at != nil
+    end
+
+    test "a closed ticket whose newest run was cancelled is settled, and leaves the board" do
+      id = seed_kind(63_003, %{}, "cancelled")
+      StandInSystems.answer(:tracker, :ticket, {:ok, %Ticket{key: 63_003, state: :closed}})
+
+      ControlPlane.Settle.closed_tickets()
+
+      assert Workloads.get(id).settled_at != nil
+      assert tickets_by_number()[63_003]["needs"] == nil
     end
 
     test "a ticket whose pull request merged needs nothing for an earlier failure" do
@@ -686,6 +710,30 @@ defmodule ControlPlane.ApiTest do
       seed_kind(75, %{}, "failed")
 
       assert %{"kind" => "failure"} = tickets_by_number()[75]["needs"]
+    end
+
+    test "each of a ticket's runs says which text of the ticket it was given" do
+      # The field as the executor writes it, read from the contract's own record.
+      written =
+        "../../../cases/runtime/RunRecord/valid/completed-with-a-pull-request.json"
+        |> Path.expand(__DIR__)
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.fetch!("ticketSha256")
+
+      first = seed_kind(63_100, %{}, "failed")
+      second = seed_kind(63_100, %{}, "completed")
+      :ok = Workloads.keep_record(first, %{"ticketSha256" => written})
+      :ok = Workloads.keep_record(second, %{"ticketSha256" => String.duplicate("b", 64)})
+
+      ticket =
+        get_as("/api/tickets/#{@repository}/63100")
+        |> json()
+
+      assert Enum.map(ticket["workloads"], & &1["ticket_sha256"]) == [
+               written,
+               String.duplicate("b", 64)
+             ]
     end
 
     test "a ticket that needs nothing carries no needs, and says what each run was and its cost" do
@@ -1200,15 +1248,59 @@ defmodule ControlPlane.ApiTest do
       assert body == %{
                "workload" => id,
                "account" => "The cause is in lib/a.ex. TOKEN=#{marker}",
-               "question" => "Which one?"
+               "question" => "Which one?",
+               "diagnosis" => nil,
+               "findings" => []
              }
+    end
+
+    # Where a dashboard address is set these are left off the ticket and the pull request, so
+    # this is the only place a person can read them. The records are the contract's own.
+    test "a run's diagnosis and what it says of each finding are read behind the login, cleaned" do
+      record = fn name ->
+        "../../../cases/runtime/RunRecord/valid/#{name}.json"
+        |> Path.expand(__DIR__)
+        |> File.read!()
+        |> Jason.decode!()
+      end
+
+      diagnosed = record.("failed-with-a-diagnosis")
+      revised = record.("revision-with-finding-accounts")
+      stopped = seed(32)
+      answered = seed(33)
+
+      said = diagnosed["diagnosis"]["said"]
+
+      :ok =
+        Workloads.keep_record(stopped, put_in(diagnosed, ["diagnosis", "said"], "\e[31m" <> said))
+
+      :ok = Workloads.keep_record(answered, revised)
+
+      assert %{"diagnosis" => ^said, "findings" => []} =
+               get_as("/api/workloads/#{stopped}/account") |> json()
+
+      assert %{"diagnosis" => nil, "findings" => findings} =
+               get_as("/api/workloads/#{answered}/account") |> json()
+
+      assert findings != []
+
+      assert findings ==
+               Enum.map(revised["findingAccounts"], fn account ->
+                 Map.new(~w(finding changed evidence cannot), &{&1, account[&1] || ""})
+               end)
     end
 
     test "a run that said nothing and asked nothing has neither, and an unknown run is 404" do
       id = seed(31)
 
       assert get_as("/api/workloads/#{id}/account") |> json() ==
-               %{"workload" => id, "account" => nil, "question" => nil}
+               %{
+                 "workload" => id,
+                 "account" => nil,
+                 "question" => nil,
+                 "diagnosis" => nil,
+                 "findings" => []
+               }
 
       assert get_as("/api/workloads/#{Ecto.UUID.generate()}/account").status == 404
       assert get_as("/api/workloads/not-a-uuid/account").status == 404

@@ -19,6 +19,9 @@ defmodule ControlPlane.DataCase do
     saved = for key <- [:settle, :intake], do: {key, Application.fetch_env(:control_plane, key)}
 
     on_exit(fn ->
+      # A database error a test brought about on purpose holds nothing back in the next.
+      ControlPlane.Backpressure.succeeded()
+
       for {key, saved} <- saved do
         case saved do
           {:ok, value} -> Application.put_env(:control_plane, key, value)

@@ -11,6 +11,7 @@ defmodule ControlPlane.WebhookHandlersTest do
   use Oban.Testing, repo: ControlPlane.Repo
 
   import ControlPlane.Fixtures
+  import Ecto.Query
 
   alias ControlPlane.Jobs.{HandleEvent, SettleWorkload}
   alias ControlPlane.{Events, StandInCodeHost, StandInGitHub, StandInSystems, StandInTracker}
@@ -193,6 +194,101 @@ defmodule ControlPlane.WebhookHandlersTest do
       Handle.run(event(:ticket_edited, cause: :edited))
 
       assert {:tracker, :ticket, [@repo, 12]} in host_calls()
+    end
+  end
+
+  describe "queued work of a ticket that is called off" do
+    setup do
+      StandInSystems.answer(:tracker, :ticket, {:ok, %Ticket{key: 12, state: :open, labels: []}})
+      StandInSystems.answer(:tracker, :ticket_history, {:ok, []})
+      StandInSystems.answer(:tracker, :parent, {:ok, nil})
+
+      for operation <- [:add_label, :remove_label, :comment_on_ticket],
+          do: StandInSystems.answer(:tracker, operation, :ok)
+
+      :ok
+    end
+
+    defp of_ticket_12(extra \\ %{}) do
+      document =
+        workload()
+        |> put_in(["ticket", "number"], "12")
+        |> Map.put("id", Ecto.UUID.generate())
+        |> Map.merge(extra)
+
+      {:ok, record} = Workloads.create(document)
+      record.id
+    end
+
+    defp state_of(id, state) do
+      ControlPlane.Repo.update_all(
+        from(w in ControlPlane.Workload, where: w.id == ^id),
+        set: [state: state]
+      )
+    end
+
+    test "closing the ticket cancels its queued workloads, saying why" do
+      queued = of_ticket_12()
+      review = of_ticket_12(%{"review" => %{"lens" => "spec", "pullRequestNumber" => "52"}})
+
+      Handle.run(event(:ticket_closed))
+
+      assert %{state: "cancelled", reason: "the ticket was closed"} = Workloads.get(queued)
+      assert %{state: "cancelled"} = Workloads.get(review)
+    end
+
+    test "closing the ticket does not stop a running workload" do
+      running = of_ticket_12()
+      state_of(running, "running")
+
+      Handle.run(event(:ticket_closed))
+
+      assert %{state: "running"} = Workloads.get(running)
+    end
+
+    test "a person removing the ready label cancels the run waiting on it" do
+      queued = of_ticket_12()
+
+      Handle.run(event(:ticket_edited, cause: :unapproved))
+
+      assert %{state: "cancelled", reason: "the ready label was removed"} = Workloads.get(queued)
+    end
+
+    test "the removal the control plane makes as it starts a run cancels nothing" do
+      # It removes the label once a run of the ticket is held, and only then.
+      started = of_ticket_12()
+      state_of(started, "preparing")
+      second = of_ticket_12()
+
+      Handle.run(event(:ticket_edited, cause: :unapproved))
+
+      assert %{state: "preparing"} = Workloads.get(started)
+      assert %{state: "queued"} = Workloads.get(second)
+    end
+
+    test "removing the label leaves a pull request's queued revision and review alone" do
+      revision = of_ticket_12(%{"revision" => %{"pullRequestNumber" => "52", "attempt" => 1}})
+
+      Handle.run(event(:ticket_edited, cause: :unapproved))
+
+      assert %{state: "queued"} = Workloads.get(revision)
+    end
+
+    test "an edit cancels nothing" do
+      queued = of_ticket_12()
+
+      Handle.run(event(:ticket_edited, cause: :edited))
+
+      assert %{state: "queued"} = Workloads.get(queued)
+    end
+
+    test "the hourly pass cancels what a lost delivery left queued on a closed ticket" do
+      queued = of_ticket_12()
+      StandInSystems.answer(:tracker, :ticket, {:ok, %Ticket{key: 12, state: :closed}})
+
+      ControlPlane.Settle.closed_tickets()
+
+      assert %{state: "cancelled"} = Workloads.get(queued)
     end
   end
 
@@ -529,6 +625,27 @@ defmodule ControlPlane.WebhookHandlersTest do
       assert id == parent.id
     end
 
+    # On 2026-11-30 the last review of a pull request ended 22 seconds after the one before,
+    # whose pass had already run, and no pass was queued: it waited for the hour.
+    test "a review that ends after the pass for an earlier one has run still queues a pass" do
+      w = awaiting(52)
+      ControlPlane.Webhooks.wake_settling(w)
+      Repo.update_all("oban_jobs", set: [state: "completed"])
+
+      ControlPlane.Webhooks.wake_settling(w)
+
+      assert [_] = all_enqueued(worker: SettleWorkload)
+    end
+
+    test "reviews that end close together queue one pass, a few seconds on" do
+      w = awaiting(52)
+
+      for _ <- 1..3, do: ControlPlane.Webhooks.wake_settling(w)
+
+      assert [job] = all_enqueued(worker: SettleWorkload)
+      assert DateTime.diff(job.scheduled_at, DateTime.utc_now()) in 1..15
+    end
+
     test "a workload without a pull request enqueues nothing" do
       {:ok, record} = Workloads.create(workload())
 
@@ -649,6 +766,28 @@ defmodule ControlPlane.WebhookHandlersTest do
       assert :ok = perform_job(ControlPlane.Jobs.SettleTickets, %{})
 
       assert changes(host_calls()) == ["52"]
+    end
+  end
+
+  describe "what a closed ticket is told" do
+    setup do
+      closed = %ControlPlane.Ticket{key: 12, state: :closed, labels: []}
+      StandInSystems.answer(:tracker, :ticket, {:ok, closed})
+
+      for operation <- [:add_label, :remove_label, :comment_on_ticket],
+          do: StandInSystems.answer(:tracker, operation, :ok)
+
+      :ok
+    end
+
+    test "cancelling its queued work comments nothing on it" do
+      {:ok, queued} = ControlPlane.Workloads.create(ControlPlane.Fixtures.workload())
+      queued = queued.id
+
+      Handle.run(event(:ticket_closed))
+
+      assert %{state: "cancelled"} = ControlPlane.Workloads.get(queued)
+      refute Enum.any?(host_calls(), &match?({:tracker, :comment_on_ticket, _}, &1))
     end
   end
 end

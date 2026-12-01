@@ -56,8 +56,12 @@ fn events_of(request: &Request) -> Vec<Value> {
 
 /// What the executor stand-in does.
 enum Executor {
+    /// Leaves a checkout with build output in it, and ends as it is told.
+    LeavesACheckout(&'static str),
     /// Three events and a record that says it completed.
     Completes,
+    /// Ends because the usage limit refused it, saying the limit resets at the given time.
+    Limited(&'static str),
     /// One event, then nothing until it is stopped.
     Hangs,
     /// As `Hangs`, with the process that waits working in its run's directory, where a sweep
@@ -74,18 +78,36 @@ enum Executor {
     RecordsWhatItContinued,
 }
 
+/// What the stand-in executor does to leave a checkout with build output and end as told.
+fn leaves_a_checkout(outcome: &str) -> String {
+    format!(
+        r#"ev 1 '"started":{{"executorVersion":"0.0.0"}}'
+run=$(dirname "$wl")
+mkdir -p "$run/work/repo/target"
+echo built > "$run/work/repo/target/object"
+ev 2 '"finished":{{"outcome":"{outcome}"}}'
+record {outcome} 2"#
+    )
+}
+
 /// One test's own home, where the worker is run from and where its run directories are made.
 struct Rig {
     home: Scratch,
     /// Where run directories are made: the home's own, unless another worker's is shared.
     runs: PathBuf,
+    /// The Postgres binaries the worker is told of, for a test about the runs' databases.
+    postgres: Option<PathBuf>,
 }
 
 impl Rig {
     fn new(name: &str) -> Self {
         let home = Scratch::new(&format!("worker-{name}"));
         let runs = home.0.join("runs");
-        let rig = Self { home, runs };
+        let rig = Self {
+            home,
+            runs,
+            postgres: None,
+        };
         std::fs::create_dir_all(rig.seen()).expect("a directory");
         rig
     }
@@ -130,7 +152,16 @@ ev() { printf '{"workloadId":"%s","sequence":"%s","time":"2026-11-22T10:00:0%sZ"
 record() { printf '{"workloadId":"%s","outcome":"%s","eventCount":"%s"}' "$id" "$1" "$2" > "$rec"; }
 "#;
         let building;
+        let limited;
         let body = match mode {
+            Executor::Limited(resets_at) => {
+                limited = format!(
+                    r#"ev 1 '"started":{{"executorVersion":"0.0.0"}}'
+ev 2 '"finished":{{"outcome":"OUTCOME_LIMITED","resetsAt":"{resets_at}"}}'
+record OUTCOME_LIMITED 2"#
+                );
+                &limited
+            }
             Executor::BuildsThenEnds(outcome) => {
                 building = format!(
                     r#"ev 1 '"started":{{"executorVersion":"0.0.0"}}'
@@ -143,6 +174,10 @@ for b in target _build deps node_modules; do mkdir -p "$run/work/repo/$b"; echo 
 ev 2 '"finished":{{"outcome":"{outcome}"}}'
 record {outcome} 2"#
                 );
+                &building
+            }
+            Executor::LeavesACheckout(outcome) => {
+                building = leaves_a_checkout(outcome);
                 &building
             }
             Executor::RecordsWhatItContinued => {
@@ -248,6 +283,14 @@ echo "$$" > "$d/pid-$id"
         .env_remove("HEPH_GITHUB_TOKEN_FILE")
         .env_remove("CLAUDE_CODE_OAUTH_TOKEN")
         .env("CLAUDE_CODE_OAUTH_TOKEN_FILE", claude)
+        // Most tests here are not about databases, and a cluster for each would be slow:
+        // a directory that holds no server means no run is given one.
+        .env(
+            "HEPH_POSTGRES_BIN",
+            self.postgres
+                .clone()
+                .unwrap_or_else(|| "/nonexistent".into()),
+        )
         .stdin(Stdio::null())
         .stdout(std::fs::File::create(&out).expect("a file"))
         .stderr(std::fs::File::create(&err).expect("a file"))
@@ -1078,7 +1121,8 @@ fn a_finished_run_older_than_the_retention_period_loses_its_workspace_and_keeps_
 fn a_run_inside_the_period_a_leased_run_and_a_run_with_an_open_pull_request_keep_their_workspaces()
 {
     let rig = Rig::new("retention-kept");
-    let recent = left_behind(&rig, 12, RECENT, 2);
+    // Just written, so inside the hour a run is kept when nothing says.
+    let recent = left_behind(&rig, 12, RECENT, 0);
     let leased = left_behind(&rig, 13, LEASED, 30);
     let open = left_behind(&rig, 14, OPEN_PULL_REQUEST, 30);
     let old = left_behind(&rig, 15, OLD, 30);
@@ -1140,12 +1184,31 @@ fn nothing_is_removed_when_the_held_answer_has_an_entry_that_is_not_an_id() {
 #[test]
 fn the_period_is_set_by_a_flag_and_a_bad_one_is_refused_before_anything_is_claimed() {
     let rig = Rig::new("retention-flag");
+    // Two days old: a period of 24 hours removes it, and one of 96 keeps it.
     let run = left_behind(&rig, 12, OLD, 2);
+    let older = left_behind(&rig, 13, RECENT, 10);
     let server = holds(&[]);
+    let mut longer = rig.start_with(
+        &server.address,
+        &Executor::Completes,
+        &["--keep-runs-hours", "96"],
+    );
+    // The older one going shows that the clearing ran.
+    let until = Instant::now() + Duration::from_secs(20);
+    while older.join("work").exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!older.join("work").exists(), "{}", longer.output());
+    assert!(
+        run.join("work").exists(),
+        "96 hours keeps it: {}",
+        longer.output()
+    );
+    longer.stops();
     let mut worker = rig.start_with(
         &server.address,
         &Executor::Completes,
-        &["--keep-runs-for", "1"],
+        &["--keep-runs-hours", "24"],
     );
     let until = Instant::now() + Duration::from_secs(20);
     while run.join("work").exists() && Instant::now() < until {
@@ -1157,12 +1220,12 @@ fn the_period_is_set_by_a_flag_and_a_bad_one_is_refused_before_anything_is_claim
     let mut refused = rig.start_with(
         &server.address,
         &Executor::Completes,
-        &["--keep-runs-for", "soon"],
+        &["--keep-runs-hours", "soon"],
     );
     let status = refused.ends();
     assert_eq!(status.code(), Some(3), "{}", refused.output());
     assert!(
-        refused.output().contains("--keep-runs-for"),
+        refused.output().contains("--keep-runs-hours"),
         "{}",
         refused.output()
     );
@@ -1364,4 +1427,445 @@ fn a_retry_on_another_worker_starts_from_the_base_and_its_record_continues_nothi
         worker.output()
     );
     worker.stops();
+}
+
+#[test]
+fn a_worker_whose_run_hit_the_usage_limit_claims_nothing_until_it_resets() {
+    let rig = Rig::new("limited");
+    let server = gives_two();
+    let mut worker = rig.start(&server.address, &Executor::Limited("2100-01-01T00:00:00Z"));
+
+    server.wait_for("the record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+    // What it said is sent as any run's is: the control plane queues the work again.
+    assert_eq!(sequences(&server), ["1", "2"]);
+    let claims = server.to("/worker/claim").len();
+    std::thread::sleep(Duration::from_secs(4));
+
+    assert_eq!(
+        server.to("/worker/claim").len(),
+        claims,
+        "it claimed while the limit held: {}",
+        worker.output()
+    );
+    assert!(
+        worker.output().contains("2100-01-01"),
+        "it says until when: {}",
+        worker.output()
+    );
+    assert!(worker.stops().success(), "{}", worker.output());
+}
+
+#[test]
+fn a_worker_claims_again_once_the_limit_has_reset() {
+    let rig = Rig::new("limit-past");
+    let server = gives_two();
+    let mut worker = rig.start(&server.address, &Executor::Limited("2000-01-01T00:00:00Z"));
+
+    server.wait_for("the second workload", |s| {
+        !s.to(&format!("/worker/workloads/{SECOND}/record"))
+            .is_empty()
+    });
+    assert!(worker.stops().success(), "{}", worker.output());
+}
+
+/// With the real Postgres server binaries, which must be installed: the cluster is made
+/// beside the test's own run directories and nothing else is connected to.
+#[test]
+fn a_run_is_given_a_database_of_its_own_which_is_dropped_when_it_ends() {
+    let bin = heph::run_database::find_bin(|name| std::env::var(name).ok())
+        .expect("the Postgres server binaries are installed");
+    let mut rig = Rig::new("database");
+    rig.postgres = Some(bin.clone());
+    let server = gives_once(FIRST, 1);
+    let mut worker = rig.start(&server.address, &Executor::Completes);
+
+    server.wait_for("the record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+    let given = std::fs::read_to_string(rig.seen().join(format!("env-{FIRST}"))).expect("env");
+    let url = given
+        .lines()
+        .find_map(|line| line.strip_prefix("HEPH_RUN_DATABASE_URL="))
+        .unwrap_or_else(|| panic!("no database given: {}", worker.output()));
+    assert!(url.starts_with("postgres://heph_0d7a1c3e"), "{url}");
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    // Beside the runs directory, with no server left running and nothing left in it.
+    let state = rig.home.0.join("runs-postgres");
+    assert!(
+        !state.join("data").join("postmaster.pid").exists(),
+        "the server was left running"
+    );
+    let cluster = heph::run_database::Server::start(&bin, &state).expect("the cluster");
+    let left = cluster.runs().expect("the runs");
+    cluster.stop().expect("stopped");
+    assert_eq!(left, Vec::<String>::new(), "{}", worker.output());
+}
+
+/// A rig whose worker is given the real Postgres server binaries.
+fn rig_with_postgres(name: &str) -> (Rig, PathBuf) {
+    let bin = heph::run_database::find_bin(|name| std::env::var(name).ok())
+        .expect("the Postgres server binaries are installed");
+    let mut rig = Rig::new(name);
+    rig.postgres = Some(bin.clone());
+    (rig, bin)
+}
+
+/// The databases the runs of this rig still hold, and the cluster stopped again.
+fn held_databases(rig: &Rig, bin: &std::path::Path) -> Vec<String> {
+    let cluster = heph::run_database::Server::start(bin, &rig.home.0.join("runs-postgres"))
+        .expect("the cluster");
+    let left = cluster.runs().expect("the runs");
+    cluster.stop().expect("stopped");
+    left
+}
+
+#[test]
+fn a_worker_stopped_in_the_middle_of_a_run_drops_the_runs_database() {
+    let (rig, bin) = rig_with_postgres("database-stop");
+    let server = gives_once(FIRST, 1);
+    let mut worker = rig.start(&server.address, &Executor::Hangs);
+    waits_for_pid(&rig, FIRST);
+
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    assert_eq!(held_databases(&rig, &bin), Vec::<String>::new());
+}
+
+#[test]
+fn a_worker_drops_at_start_the_database_a_killed_worker_left_behind() {
+    let (rig, bin) = rig_with_postgres("database-stray");
+    let server = gives_once(FIRST, 1);
+    let mut killed = rig.start(&server.address, &Executor::Hangs);
+    let executor = waits_for_pid(&rig, FIRST);
+    killed.signal(Signal::KILL);
+    killed.ends();
+    // Its executor goes too, as it would with the machine.
+    let _ = std::process::Command::new("kill")
+        .args(["-9", &executor])
+        .status();
+    assert_eq!(held_databases(&rig, &bin).len(), 1, "it was left behind");
+
+    let idle = holds(&[]);
+    let mut worker = rig.start(&idle.address, &Executor::Completes);
+    idle.wait_for("a claim", |s| !s.to("/worker/claim").is_empty());
+    worker.stops();
+
+    assert_eq!(
+        held_databases(&rig, &bin),
+        Vec::<String>::new(),
+        "{}",
+        worker.output()
+    );
+}
+
+#[test]
+fn a_run_is_told_of_the_caches_beside_the_runs_which_are_never_the_persons_own() {
+    let rig = Rig::new("cache-dir");
+    let server = gives_once(FIRST, 1);
+    let mut worker = rig.start(&server.address, &Executor::Completes);
+    server.wait_for("the record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    let env = std::fs::read_to_string(rig.seen().join(format!("env-{FIRST}"))).expect("env");
+    let given = env
+        .lines()
+        .find_map(|line| line.strip_prefix("HEPH_CACHE_DIR="))
+        .expect("a cache directory");
+    assert_eq!(std::path::Path::new(given), rig.home.0.join("caches"));
+}
+
+#[test]
+fn a_run_that_fails_has_its_database_dropped_too() {
+    let (rig, bin) = rig_with_postgres("database-failed");
+    let server = gives_once(FIRST, 1);
+    let mut worker = rig.start(&server.address, &Executor::BuildsThenEnds("OUTCOME_FAILED"));
+    server.wait_for("the record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    assert!(
+        rig.seen().join(format!("env-{FIRST}")).is_file()
+            && std::fs::read_to_string(rig.seen().join(format!("env-{FIRST}")))
+                .expect("env")
+                .contains("HEPH_RUN_DATABASE_URL="),
+        "it was given one: {}",
+        worker.output()
+    );
+    assert_eq!(held_databases(&rig, &bin), Vec::<String>::new());
+}
+
+/// The server binaries, with a `psql` that says of every role that it could drop what it did
+/// not make. No role the runtime makes can, so this is the only way to meet the refusal.
+fn bin_that_finds_roles_unsafe(rig: &Rig, real: &std::path::Path) -> PathBuf {
+    let bin = rig.home.0.join("unsafe-bin");
+    std::fs::create_dir_all(&bin).expect("a directory");
+    for name in ["pg_ctl", "initdb", "postgres"] {
+        std::os::unix::fs::symlink(real.join(name), bin.join(name)).expect("a link");
+    }
+    let psql = bin.join("psql");
+    std::fs::write(
+        &psql,
+        format!(
+            "#!/bin/sh\nsql=$(cat)\ncase \"$sql\" in\n*pg_has_role*) echo t ;;\n*) printf '%s' \"$sql\" | '{}' \"$@\" ;;\nesac\n",
+            real.join("psql").display()
+        ),
+    )
+    .expect("a script");
+    std::fs::set_permissions(&psql, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    bin
+}
+
+#[test]
+fn a_run_whose_role_could_drop_what_it_did_not_make_is_not_started_and_nothing_is_left() {
+    let (mut rig, real) = rig_with_postgres("database-unsafe");
+    rig.postgres = Some(bin_that_finds_roles_unsafe(&rig, &real));
+    let server = gives_once(FIRST, 1);
+    let mut worker = rig.start(&server.address, &Executor::Completes);
+    let until = Instant::now() + Duration::from_secs(60);
+    while !worker.output().contains("not started") && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let output = worker.output();
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    assert!(
+        output.contains("could drop a database the run did not make"),
+        "it says why: {output}"
+    );
+    assert!(
+        !rig.seen().join(format!("env-{FIRST}")).exists(),
+        "the executor was started: {output}"
+    );
+    assert!(
+        !rig.home
+            .0
+            .join("runs-postgres/data/postmaster.pid")
+            .exists(),
+        "the server was left running: {output}"
+    );
+    assert_eq!(
+        held_databases(&rig, &real),
+        Vec::<String>::new(),
+        "{output}"
+    );
+}
+
+/// A completed run's checkout, written just now, so that only the sweep before a claim takes it.
+fn just_completed(rig: &Rig, id: &str) -> PathBuf {
+    let run = left_behind(rig, 12, id, 0);
+    std::fs::write(
+        run.join("record.json"),
+        r#"{"outcome":"OUTCOME_COMPLETED"}"#,
+    )
+    .expect("a record");
+    run
+}
+
+/// A control plane that gives one workload and says the given workloads are still needed.
+fn gives_once_and_holds(held: &'static [&'static str]) -> Server {
+    let taken = std::sync::atomic::AtomicBool::new(false);
+    Server::start(move |request| {
+        if is_claim(request) {
+            if taken.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                return Answer::NoContent;
+            }
+            return given(FIRST, 1, 120);
+        }
+        if request.path == "/worker/workloads/held" {
+            return Answer::Json(200, json!({ "held": held }).to_string());
+        }
+        ok()
+    })
+}
+
+fn after_the_record(server: &Server) {
+    server.wait_for("the record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+}
+
+#[test]
+fn the_sweep_before_a_claim_says_what_it_removed_and_how_much_it_freed() {
+    let rig = Rig::new("sweep-says");
+    let old = just_completed(&rig, OLD);
+    let server = gives_once_and_holds(&[]);
+    let mut worker = rig.start(&server.address, &Executor::Completes);
+    after_the_record(&server);
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    let output = worker.output();
+    assert!(!old.join("work").exists(), "{output}");
+    assert!(
+        output.contains("removed 1 workspace of a run that is over, and freed"),
+        "{output}"
+    );
+}
+
+#[test]
+fn the_sweep_before_a_claim_keeps_what_the_control_plane_still_holds() {
+    let rig = Rig::new("sweep-held");
+    let open = just_completed(&rig, OPEN_PULL_REQUEST);
+    let old = just_completed(&rig, OLD);
+    let server = gives_once_and_holds(&[OPEN_PULL_REQUEST]);
+    let mut worker = rig.start(&server.address, &Executor::Completes);
+    after_the_record(&server);
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    assert!(!old.join("work").exists(), "{}", worker.output());
+    assert!(
+        open.join("work/target/big").is_file(),
+        "{}",
+        worker.output()
+    );
+}
+
+#[test]
+fn a_run_says_what_it_removed_of_its_own_workspace() {
+    for (outcome, said) in [
+        ("OUTCOME_COMPLETED", "removed the workspace of"),
+        ("OUTCOME_FAILED", "removed the build output of"),
+    ] {
+        let rig = Rig::new(&format!("says-{}", outcome.to_lowercase()));
+        let server = gives_once(FIRST, 1);
+        let mut worker = rig.start(&server.address, &Executor::LeavesACheckout(outcome));
+        after_the_record(&server);
+        assert!(worker.stops().success(), "{}", worker.output());
+        let output = worker.output();
+        assert!(output.contains(said), "{outcome}: {output}");
+        assert!(output.contains("and freed"), "{outcome}: {output}");
+    }
+}
+
+/// An attempt of ticket 12 that the usage limit stopped two hours ago, which is past the hour
+/// a finished run keeps its checkout.
+fn a_limited_attempt_on(rig: &Rig) -> String {
+    let base = a_failed_attempt_on(rig);
+    let record = rig
+        .runs
+        .join("acme-widgets")
+        .join(EARLIER)
+        .join("record.json");
+    std::fs::write(&record, r#"{"outcome":"OUTCOME_LIMITED"}"#).expect("a record");
+    let then = std::time::SystemTime::now() - Duration::from_secs(7200);
+    std::fs::File::options()
+        .write(true)
+        .open(&record)
+        .and_then(|file| file.set_modified(then))
+        .expect("an old time");
+    base
+}
+
+#[test]
+fn a_limited_run_that_is_still_held_is_continued_however_long_ago_it_stopped() {
+    let rig = Rig::new("continues-limited");
+    let base = a_limited_attempt_on(&rig);
+    let given = Arc::new(Mutex::new(false));
+    let server = Server::start(move |request| {
+        if request.path == "/worker/workloads/held" {
+            return Answer::Json(200, json!({ "held": [&EARLIER[3..]] }).to_string());
+        }
+        if is_claim(request) {
+            let mut done = given.lock().expect("a lock");
+            if *done {
+                return Answer::NoContent;
+            }
+            *done = true;
+            let mut retry = workload(FIRST);
+            retry["repository"]["baseCommit"] = json!(base);
+            return Answer::Json(
+                200,
+                json!({"workload": retry, "lease": {"seconds": 120}, "nextSequence": 1})
+                    .to_string(),
+            );
+        }
+        ok()
+    });
+    let mut worker = rig.start(&server.address, &Executor::RecordsWhatItContinued);
+
+    let record = the_record_sent(&server);
+    assert_eq!(
+        record["continuedAttempt"],
+        EARLIER[3..],
+        "{}",
+        worker.output()
+    );
+    worker.stops();
+}
+
+#[test]
+fn nothing_is_removed_before_a_claim_when_the_control_plane_cannot_say_what_it_holds() {
+    let rig = Rig::new("sweep-unknown");
+    let old = just_completed(&rig, OLD);
+    let given_already = std::sync::atomic::AtomicBool::new(false);
+    let server = Server::start(move |request| {
+        if request.path == "/worker/workloads/held" {
+            return Answer::Json(500, "{}".to_owned());
+        }
+        if is_claim(request) {
+            if given_already.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                return Answer::NoContent;
+            }
+            return given(FIRST, 1, 120);
+        }
+        ok()
+    });
+    let mut worker = rig.start(&server.address, &Executor::Completes);
+    after_the_record(&server);
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    assert!(old.join("work/target/big").is_file(), "{}", worker.output());
+    assert!(
+        worker.output().contains("none was removed"),
+        "{}",
+        worker.output()
+    );
+}
+
+#[test]
+fn the_sweep_before_a_claim_keeps_runs_for_as_long_as_the_flag_says() {
+    let rig = Rig::new("sweep-window");
+    // Failed two hours ago: past the default hour, and inside the 96 the flag gives.
+    a_limited_attempt_on(&rig);
+    let kept = rig.runs.join("acme-widgets").join(EARLIER).join("work");
+    let server = gives_once_and_holds(&[]);
+    let mut worker = rig.start_with(
+        &server.address,
+        &Executor::Completes,
+        &["--keep-runs-hours", "96"],
+    );
+    after_the_record(&server);
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    assert!(kept.is_dir(), "{}", worker.output());
+}
+
+// The old name took hours where it once took days, so a setting made for days is refused
+// rather than read as hours and acted on by deleting.
+#[test]
+fn the_former_names_of_the_retention_setting_are_refused() {
+    let rig = Rig::new("retention-former");
+    let server = holds(&[]);
+    let mut flag = rig.start_with(
+        &server.address,
+        &Executor::Completes,
+        &["--keep-runs-for", "7"],
+    );
+    assert_eq!(flag.ends().code(), Some(3), "{}", flag.output());
+    assert!(
+        flag.output().contains("--keep-runs-hours"),
+        "{}",
+        flag.output()
+    );
 }

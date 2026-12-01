@@ -23,6 +23,13 @@ defmodule ControlPlane.Tracker do
 
   @callback capabilities() :: MapSet.t(capability())
   @callback approved_tickets(project, label :: String.t()) :: {:ok, [Ticket.t()]} | error
+
+  @doc """
+  One page of the tickets, open or closed, that have every one of these labels, and whether
+  there may be more after it.
+  """
+  @callback tickets_labelled(project, labels :: [String.t()], page :: pos_integer()) ::
+              {:ok, [Ticket.t()], boolean()} | error
   @callback ticket(project, key) :: {:ok, Ticket.t()} | error
   @callback parent(project, key) :: {:ok, Ticket.t() | nil} | error
   @callback ticket_history(project, key, keyword()) :: {:ok, [TicketEvent.t()]} | error
@@ -51,6 +58,10 @@ defmodule ControlPlane.Tracker do
   end
 
   def approved_tickets(repository, label), do: call(repository, :approved_tickets, [label])
+
+  def tickets_labelled(repository, labels, page),
+    do: call(repository, :tickets_labelled, [labels, page])
+
   def ticket(repository, key), do: call(repository, :ticket, [key])
 
   @doc "The ticket this one is a sub-ticket of, or `{:ok, nil}` when it has none."

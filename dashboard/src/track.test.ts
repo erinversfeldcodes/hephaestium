@@ -26,6 +26,9 @@ const cases: readonly Case[] = [
   { name: "a run that failed at a gate", input: { workloads: [run("failed", { failedGate: "format-rust" })], pullRequest: null, settled: false }, steps: [D, B, T, T, T, T], words: "Failed at gates, format-rust" },
   { name: "a run that failed outside a gate", input: { workloads: [run("failed")], pullRequest: null, settled: false }, steps: [B, T, T, T, T, T], words: "Failed in the run" },
   { name: "a run that timed out", input: { workloads: [run("timed_out")], pullRequest: null, settled: false }, steps: [B, T, T, T, T, T], words: "Timed out in the run" },
+  { name: "a run whose branch is pushed with no pull request open", input: { workloads: [run("pushed")], pullRequest: null, settled: false }, steps: [D, D, N, T, T, T], words: "Pushed, no pull request yet" },
+  { name: "a run whose pull request is being opened", input: { workloads: [run("opening")], pullRequest: null, settled: false }, steps: [D, D, N, T, T, T], words: "Pushed, no pull request yet" },
+  { name: "a run the usage limit stopped, before it is queued again", input: { workloads: [run("limited")], pullRequest: null, settled: false }, steps: [N, T, T, T, T, T], words: "Paused at the usage limit" },
   { name: "a finished run with no pull request and no review", input: { workloads: [run("completed")], pullRequest: null, settled: false }, steps: [D, D, N, T, T, T], words: "Waiting for review" },
   {
     name: "a review with two of three lenses read",
@@ -69,6 +72,18 @@ const cases: readonly Case[] = [
   { name: "a pull request closed without merging", input: { workloads: [run("completed")], pullRequest: pull("closed"), settled: false }, steps: [D, D, D, D, B, T], words: "Closed without merging" },
   { name: "a settled ticket", input: { workloads: [run("completed"), judge("completed")], pullRequest: pull("merged"), settled: true }, steps: [D, D, D, D, D, D], words: "Closed" },
 ];
+
+describe("a review the usage limit stopped", () => {
+  it("does not hold the ticket in review once the lens has been read again", () => {
+    const track = trackOf({
+      workloads: [run("completed"), review("spec", "limited"), review("spec", "completed")],
+      pullRequest: pull("open", "passing"),
+      settled: false,
+    });
+
+    expect(track.stage).toBe("Ready to merge");
+  });
+});
 
 describe("a ticket's track", () => {
   it.each(cases)("for $name is $words", ({ input, steps, words }) => {

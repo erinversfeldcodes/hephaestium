@@ -7,6 +7,8 @@ pub mod claude_code;
 pub mod cli;
 pub mod completeness;
 pub mod deliver;
+pub mod diagnosis;
+pub mod findings;
 pub mod gap;
 pub mod prepush;
 pub mod provenance;

@@ -16,16 +16,20 @@ defmodule ControlPlane.Intake do
 
   alias ControlPlane.{
     Answers,
+    Backpressure,
     CodeHost,
+    Diagnoses,
     EarlierAttempts,
     Evaluations,
     Prepush,
     Programs,
     Runner,
+    Settle,
     TicketLabels,
     Tickets,
     Tracker,
     WaitingTickets,
+    Webhooks,
     Workloads
   }
 
@@ -35,7 +39,15 @@ defmodule ControlPlane.Intake do
 
   @doc "Check every approved ticket of a repository, and start a workload for each that stands."
   @spec run(String.t()) :: [%{ticket: integer(), result: result()}] | {:error, String.t()}
+  # While the database is struggling nothing is started: the ticket is still approved, and the
+  # next pass takes it up.
   def run(repo) do
+    if Backpressure.wait_seconds() > 0,
+      do: [],
+      else: Backpressure.watch(fn -> consider_all(repo) end)
+  end
+
+  defp consider_all(repo) do
     case Tracker.approved_tickets(repo, @label) do
       {:ok, tickets} ->
         results =
@@ -59,6 +71,12 @@ defmodule ControlPlane.Intake do
   """
   @spec ticket(String.t(), term()) :: result() | {:error, String.t()}
   def ticket(repo, key) do
+    if Backpressure.wait_seconds() > 0,
+      do: {:skipped, :database_struggling},
+      else: Backpressure.watch(fn -> look_at(repo, key) end)
+  end
+
+  defp look_at(repo, key) do
     case Tracker.ticket(repo, key) do
       {:ok, %{state: :open} = ticket} ->
         consider(repo, ticket)
@@ -100,7 +118,16 @@ defmodule ControlPlane.Intake do
   # A new workload, unless the ticket's pull request is open: then that pull request is
   # resumed (#131). A ticket whose pull request is merged, closed, or not one the runtime
   # made is left to a person: a new run would collide with its branch.
+  # A branch that was pushed and has no pull request comes first: opening it needs no agent.
   defp plan(repo, number) do
+    case Workloads.unopened_pull_request(repo, number) do
+      nil -> plan_for_pull_request(repo, number)
+      %{state: "opening"} -> {:skip, :pull_request_being_opened}
+      workload -> {:ok, {:open, workload}}
+    end
+  end
+
+  defp plan_for_pull_request(repo, number) do
     case Workloads.pull_request_workload(repo, number) do
       nil ->
         {:ok, :build}
@@ -154,6 +181,7 @@ defmodule ControlPlane.Intake do
              workload
              |> Answers.add(repo, number)
              |> EarlierAttempts.add(repo, number)
+             |> Diagnoses.ask()
              |> judged_afterwards(repo),
              repo
            ),
@@ -170,6 +198,28 @@ defmodule ControlPlane.Intake do
     end
   end
 
+  # What was pushed is opened as it is, and the approval is spent on doing so. When the code
+  # host still will not, the ticket is told once and each settle pass tries again.
+  defp act({:open, workload}, repo, ticket, approval) do
+    :ok = WaitingTickets.clear(repo, ticket.key)
+    :ok = Workloads.await_opening(workload, approval.at)
+
+    case Settle.open_pushed(Workloads.get(workload.id)) do
+      :ok ->
+        url = get_in(Workloads.get(workload.id).record, ["pullRequest", "url"])
+        _ = Tickets.resumed(workload, ticket.labels, approval.login, url)
+
+      {:error, message} ->
+        _ = Tickets.not_opened(workload, ticket.labels, message)
+
+      # A settle pass took it at this moment, and says what comes of it.
+      :not_waiting ->
+        :ok
+    end
+
+    :resumed
+  end
+
   # The ticket is read again here, as it reads at this approval, so the revisions and reviews
   # that follow are not given the text stored at the first run. When it cannot be read nothing
   # is resumed: the approval stands and the next pass tries again.
@@ -179,6 +229,8 @@ defmodule ControlPlane.Intake do
         :ok = WaitingTickets.clear(repo, ticket.key)
         :ok = Workloads.resume(workload, approval.at, read)
         _ = Tickets.resumed(workload, ticket.labels, approval.login, change.url)
+        # The resume is looked at now, and not at the next hour's pass.
+        :ok = Webhooks.wake_settling(workload)
         :resumed
 
       {:could_not_build, message} ->
