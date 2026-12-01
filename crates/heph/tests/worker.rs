@@ -1253,10 +1253,16 @@ fn a_run_that_failed_timed_out_or_was_blocked_loses_its_build_output_and_keeps_t
                 .is_empty()
         });
         let run = rig.runs.join(format!("acme-widgets/12-{FIRST}"));
+        // Waited for as a whole: they are removed one at a time, in no order this can know.
+        let built = [
+            "repo/target",
+            "repo/_build",
+            "repo/deps",
+            "repo/node_modules",
+            ".tool-home",
+        ];
         let until = Instant::now() + Duration::from_secs(20);
-        while (run.join("work/.tool-home").exists() || run.join("work/repo/target").exists())
-            && Instant::now() < until
-        {
+        while built.iter().any(|b| run.join("work").join(b).exists()) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(
@@ -1264,13 +1270,7 @@ fn a_run_that_failed_timed_out_or_was_blocked_loses_its_build_output_and_keeps_t
             "{outcome}: source\n{}",
             worker.output()
         );
-        for built in [
-            "repo/target",
-            "repo/_build",
-            "repo/deps",
-            "repo/node_modules",
-            ".tool-home",
-        ] {
+        for built in built {
             assert!(
                 !run.join("work").join(built).exists(),
                 "{outcome}: {built}\n{}",
