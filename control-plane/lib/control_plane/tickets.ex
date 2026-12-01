@@ -268,8 +268,10 @@ defmodule ControlPlane.Tickets do
     )
   end
 
+  # Work is cancelled because its ticket closed, and a closed ticket is told nothing.
   defp end_ticket(%Workload{state: "cancelled"} = workload) do
-    first_error([remove_label(workload, @running), comment(workload)])
+    removed = remove_label(workload, @running)
+    first_error([removed, if(closed?(workload), do: :ok, else: comment(workload))])
   end
 
   defp end_ticket(%Workload{state: "completed"} = workload), do: first_error([comment(workload)])

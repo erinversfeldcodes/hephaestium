@@ -333,13 +333,29 @@ defmodule ControlPlane.SettleTest do
            "no revision was started"
   end
 
-  test "a revision is handed on once, however many passes decide it at once", %{id: id} do
+  test "a revision is handed on once", %{id: id} do
     workload = Workloads.get(id)
     revision = fn -> Map.put(workload.workload, "id", Ecto.UUID.generate()) end
 
     assert {:ok, _child} = Workloads.hand_on(workload, revision.())
     assert Workloads.hand_on(workload, revision.()) == {:error, :already_handed_on}
     assert length(Workloads.for_ticket(@repo, 12)) == 2
+  end
+
+  test "of two passes handing a revision on at the same moment, one does" do
+    results =
+      ControlPlane.Contention.assert_one_of_two(
+        fn ->
+          {:ok, record} = Workloads.create(workload())
+          record.id
+        end,
+        fn id, _ ->
+          workload = Workloads.get(id)
+          Workloads.hand_on(workload, Map.put(workload.workload, "id", Ecto.UUID.generate()))
+        end
+      )
+
+    assert Enum.count(results, &match?({:ok, _}, &1)) == 1
   end
 
   test "a merged pull request is done", %{gh: gh, id: id} do

@@ -768,4 +768,26 @@ defmodule ControlPlane.WebhookHandlersTest do
       assert changes(host_calls()) == ["52"]
     end
   end
+
+  describe "what a closed ticket is told" do
+    setup do
+      closed = %ControlPlane.Ticket{key: 12, state: :closed, labels: []}
+      StandInSystems.answer(:tracker, :ticket, {:ok, closed})
+
+      for operation <- [:add_label, :remove_label, :comment_on_ticket],
+          do: StandInSystems.answer(:tracker, operation, :ok)
+
+      :ok
+    end
+
+    test "cancelling its queued work comments nothing on it" do
+      {:ok, queued} = ControlPlane.Workloads.create(ControlPlane.Fixtures.workload())
+      queued = queued.id
+
+      Handle.run(event(:ticket_closed))
+
+      assert %{state: "cancelled"} = ControlPlane.Workloads.get(queued)
+      refute Enum.any?(host_calls(), &match?({:tracker, :comment_on_ticket, _}, &1))
+    end
+  end
 end

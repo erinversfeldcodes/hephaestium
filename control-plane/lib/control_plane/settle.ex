@@ -80,11 +80,20 @@ defmodule ControlPlane.Settle do
   def open_pushed(%Workload{} = workload), do: open_safely(workload)
 
   defp open_safely(workload) do
-    with :ok <- Workloads.finish_pushed(workload.id, &open_pull_request/1) do
-      # The run's ending said nothing to the ticket while the pull request was not open; now
-      # that it is, the ticket is told as for any run that completed.
-      Tickets.ended(Workloads.get(workload.id))
-      :ok
+    case Workloads.finish_pushed(workload.id, &open_pull_request/1) do
+      :ok ->
+        # The run's ending said nothing to the ticket while the pull request was not open; now
+        # that it is, the ticket is told as for any run that completed.
+        Tickets.ended(Workloads.get(workload.id))
+        :ok
+
+      {:error, message} ->
+        # Said each pass, so that a refusal which repeats is seen and not only retried.
+        Logger.error("could not open the pull request of #{workload.id}: #{message}")
+        {:error, message}
+
+      :not_waiting ->
+        :not_waiting
     end
   rescue
     exception ->

@@ -15,7 +15,14 @@ defmodule ControlPlane.DoubleLabels do
 
   require Logger
 
-  alias ControlPlane.{PullRequests, Repo, SettleAnnouncement, Tickets, Tracker, Workload}
+  alias ControlPlane.{
+    PullRequests,
+    Repo,
+    SettleAnnouncement,
+    Tickets,
+    Tracker,
+    Workloads
+  }
 
   @doc "The pairs of state labels, each of which is looked for."
   @spec pairs() :: [[String.t()]]
@@ -87,17 +94,7 @@ defmodule ControlPlane.DoubleLabels do
   # The state the ticket's newest run and the settling of its pull request say: a label, nil
   # for none, or unknown, in which case nothing is touched.
   defp right_state(repository, number) do
-    newest =
-      Repo.one(
-        from w in Workload,
-          where:
-            w.repository == ^repository and w.ticket_number == ^number and
-              is_nil(fragment("?->'review'", w.workload)) and
-              is_nil(fragment("?->'completeness'", w.workload)) and
-              is_nil(fragment("?->'gap'", w.workload)),
-          order_by: [desc: w.inserted_at, desc: w.id],
-          limit: 1
-      )
+    newest = Workloads.newest_change_run(repository, number)
 
     case newest do
       nil -> :unknown

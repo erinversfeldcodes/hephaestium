@@ -194,7 +194,17 @@ defmodule ControlPlane.Webhooks do
     :ok
   end
 
-  defp settling_target(%Workload{workload: %{"review" => _}, parent_id: parent}), do: parent
+  # A review the usage limit stopped is the parent of the one queued for it, so the run that
+  # was reviewed is the first above that is not itself a review.
+  defp settling_target(%Workload{workload: %{"review" => _}, parent_id: parent})
+       when is_binary(parent) do
+    case ControlPlane.Workloads.get(parent) do
+      %Workload{workload: %{"review" => _}} = review -> settling_target(review)
+      _ -> parent
+    end
+  end
+
+  defp settling_target(%Workload{workload: %{"review" => _}}), do: nil
 
   defp settling_target(%Workload{record: %{"pullRequest" => %{"url" => url}}, id: id})
        when is_binary(url),

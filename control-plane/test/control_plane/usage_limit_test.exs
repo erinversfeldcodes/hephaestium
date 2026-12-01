@@ -113,4 +113,85 @@ defmodule ControlPlane.UsageLimitTest do
     assert [%{state: "queued"}] = copies(run)
     assert comments(gh) == []
   end
+
+  defp review_document(lens \\ "spec"),
+    do:
+      Map.put(workload(), "review", %{
+        "pullRequestNumber" => "52",
+        "lens" => lens,
+        "lensDocument" => "the lens"
+      })
+
+  # A settle pass may run between the limit and the queuing of the copy, and ask again itself.
+  test "a limited review already asked again is not queued a second time" do
+    run = limited(review_document(), nil)
+    {:ok, asked} = Workloads.create(Map.put(review_document(), "id", Ecto.UUID.generate()))
+
+    Tickets.ended(run)
+
+    assert copies(run) == []
+    assert Workloads.get(asked.id).state == "queued"
+  end
+
+  test "a review queued again wakes the settling of the run it reviews" do
+    previous = Application.get_env(:control_plane, :webhooks)
+    Application.put_env(:control_plane, :webhooks, secret_variable: "HEPH_WEBHOOK_SECRET")
+    on_exit(fn -> Application.put_env(:control_plane, :webhooks, previous) end)
+
+    {:ok, implementation} = Workloads.create(workload())
+
+    {:ok, review} =
+      Workloads.create(Map.put(review_document(), "id", Ecto.UUID.generate()),
+        parent: implementation.id
+      )
+
+    {:ok, copy} =
+      Workloads.create(Map.put(review_document(), "id", Ecto.UUID.generate()), parent: review.id)
+
+    ControlPlane.Webhooks.wake_settling(copy)
+
+    assert_enqueued(
+      worker: ControlPlane.Jobs.SettleWorkload,
+      args: %{"workload_id" => implementation.id}
+    )
+  end
+
+  test "of two ending a limited run at the same moment, one copy is queued" do
+    ControlPlane.Contention.assert_one_of_two(
+      fn ->
+        {:ok, record} = Workloads.create(workload())
+
+        ControlPlane.Repo.update_all(from(w in Workload, where: w.id == ^record.id),
+          set: [state: "limited"]
+        )
+
+        record.id
+      end,
+      fn id, _ -> Workloads.queue_again(Workloads.get(id), nil) end
+    )
+    |> then(fn results -> assert Enum.count(results, &match?({:ok, _}, &1)) == 1 end)
+  end
+
+  # The retry continues from the stopped run's checkout, so a worker must keep it until then.
+  test "a limited run's workspace is held until the work queued again has ended" do
+    run = limited(workload())
+    Tickets.ended(run)
+    [copy] = copies(run)
+
+    assert Workloads.held([run.id]) == [run.id]
+
+    ControlPlane.Repo.update_all(from(w in Workload, where: w.id == ^copy.id),
+      set: [state: "completed"]
+    )
+
+    assert Workloads.held([run.id]) == []
+  end
+
+  test "a limited run of a closed ticket is held no longer" do
+    run = limited(workload())
+
+    assert Workloads.held([run.id]) == [run.id]
+    :ok = Workloads.settle_ticket(@repo, 12)
+    assert Workloads.held([run.id]) == []
+  end
 end

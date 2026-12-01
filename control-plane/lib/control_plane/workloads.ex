@@ -510,20 +510,30 @@ defmodule ControlPlane.Workloads do
   end
 
   @doc """
+  The ticket's newest run that was to change something: not a review, an evaluation of the
+  goal or a step of the questioning, none of which does the ticket's work.
+  """
+  @spec newest_change_run(String.t(), integer()) :: %Workload{} | nil
+  def newest_change_run(repository, number) do
+    Repo.one(
+      from w in Workload,
+        where:
+          w.repository == ^repository and w.ticket_number == ^number and
+            is_nil(fragment("?->'review'", w.workload)) and
+            is_nil(fragment("?->'completeness'", w.workload)) and
+            is_nil(fragment("?->'gap'", w.workload)),
+        order_by: [desc: w.inserted_at, desc: w.id],
+        limit: 1
+    )
+  end
+
+  @doc """
   The ticket's newest run, when it pushed its branch and opened no pull request: its record
   keeps what to open one from. Nil when the newest run did anything else.
   """
   @spec unopened_pull_request(String.t(), integer()) :: %Workload{} | nil
   def unopened_pull_request(repository, number) do
-    newest =
-      Repo.one(
-        from w in Workload,
-          where:
-            w.repository == ^repository and w.ticket_number == ^number and
-              is_nil(fragment("?->'review'", w.workload)),
-          order_by: [desc: w.inserted_at, desc: w.id],
-          limit: 1
-      )
+    newest = newest_change_run(repository, number)
 
     with %Workload{state: state, record: %{"pushedBranch" => %{"branch" => branch}} = record}
          when state in ["failed", "pushed", "opening"] and is_binary(branch) <- newest,
@@ -596,34 +606,41 @@ defmodule ControlPlane.Workloads do
         :not_waiting
 
       %Workload{} = workload ->
-        case safely_open(open, workload) do
-          {:ok, pull_request} ->
-            record = Map.put(workload.record || %{}, "pullRequest", pull_request)
-
-            Repo.update_all(from(w in Workload, where: w.id == ^id and w.state == "opening"),
-              set: [
-                state: "completed",
-                record: ControlPlane.Clean.deep(record),
-                updated_at: DateTime.utc_now()
-              ]
-            )
-
-            :ok
-
-          {:error, message} ->
-            Repo.update_all(from(w in Workload, where: w.id == ^id and w.state == "opening"),
-              set: [state: "pushed", updated_at: DateTime.utc_now()]
-            )
-
-            {:error, message}
-        end
+        open_claimed(workload, open)
     end
   end
 
-  defp safely_open(open, workload) do
-    open.(workload)
+  # Whatever goes wrong after the claim, in the call or in keeping what it answered, the claim
+  # is let go, so that a later pass tries again without waiting for a restart.
+  defp open_claimed(%Workload{id: id} = workload, open) do
+    with {:ok, pull_request} <- open.(workload) do
+      record = Map.put(workload.record || %{}, "pullRequest", pull_request)
+
+      # The reason said why there was no pull request. Kept, it would read to the next attempt
+      # as the lenses having refused the run.
+      leave_opening(id,
+        state: "completed",
+        reason: nil,
+        record: ControlPlane.Clean.deep(record)
+      )
+    else
+      {:error, message} ->
+        leave_opening(id, state: "pushed")
+        {:error, message}
+    end
   rescue
-    exception -> {:error, Exception.message(exception)}
+    exception ->
+      ControlPlane.Backpressure.failed(exception)
+      leave_opening(id, state: "pushed")
+      {:error, Exception.message(exception)}
+  end
+
+  defp leave_opening(id, changes) do
+    Repo.update_all(from(w in Workload, where: w.id == ^id and w.state == "opening"),
+      set: [updated_at: DateTime.utc_now()] ++ changes
+    )
+
+    :ok
   end
 
   defp claim_pushed(id) do
@@ -665,18 +682,25 @@ defmodule ControlPlane.Workloads do
   @doc """
   Which of these workloads still need the workspace a worker made for them: those not yet
   ended, which a lease may be held on or a queue may give again, and those that completed with
-  a pull request that is not settled, which a revision may resume. Ids that are not workloads
-  are not held.
+  a pull request that is not settled, which a revision may resume, and those the usage limit
+  stopped, whose work queued again continues from what they left, until that has ended or the
+  ticket has. Ids that are not workloads are not held.
   """
   @spec held([String.t()]) :: [Ecto.UUID.t()]
   def held(ids) do
     Repo.all(
       from w in Workload,
+        as: :held,
         where:
           w.id in ^ids and
             (w.state not in ^@terminal or
                (w.state == "completed" and is_nil(w.settled_at) and
-                  fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record))),
+                  fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record)) or
+               (w.state == "limited" and is_nil(w.settled_at) and
+                  not exists(
+                    from c in Workload,
+                      where: c.parent_id == parent_as(:held).id and c.state in ^@terminal
+                  ))),
         select: w.id
     )
   end
@@ -897,8 +921,9 @@ defmodule ControlPlane.Workloads do
         )
 
         # A limited run opened nothing that could have children, so any child is the copy.
-        if Repo.exists?(from(w in Workload, where: w.parent_id == ^limited.id)),
-          do: Repo.rollback(:already)
+        if Repo.exists?(from(w in Workload, where: w.parent_id == ^limited.id)) or
+             asked_again?(limited),
+           do: Repo.rollback(:already)
 
         document = Map.put(limited.workload, "id", Ecto.UUID.generate())
 
@@ -922,6 +947,30 @@ defmodule ControlPlane.Workloads do
       {:error, :already} -> :already
     end
   end
+
+  # A review is asked by whichever settle pass finds it missing, and one may have done so
+  # between the limit stopping this one and its being queued again.
+  defp asked_again?(%Workload{workload: %{"review" => review}} = limited) do
+    Repo.exists?(
+      from w in Workload,
+        where:
+          w.repository == ^limited.repository and w.id != ^limited.id and
+            w.inserted_at >= ^limited.inserted_at and
+            fragment("?->'review'->>'lens' = ?", w.workload, ^to_string(review["lens"])) and
+            fragment(
+              "?->'review'->>'pullRequestNumber' = ?",
+              w.workload,
+              ^to_string(review["pullRequestNumber"])
+            ) and
+            fragment(
+              "coalesce(?->'repository'->>'baseCommit', '') = ?",
+              w.workload,
+              ^to_string(get_in(limited.workload, ["repository", "baseCommit"]))
+            )
+    )
+  end
+
+  defp asked_again?(_limited), do: false
 
   defp take_for_hand_on(id) do
     case Repo.update_all(from(w in Workload, where: w.id == ^id and is_nil(w.settled_at)),

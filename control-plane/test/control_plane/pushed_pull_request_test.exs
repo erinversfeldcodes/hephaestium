@@ -1,6 +1,8 @@
 defmodule ControlPlane.PushedPullRequestTest do
   use ControlPlane.DataCase
 
+  import ControlPlane.Contention
+
   import ControlPlane.Fixtures
 
   alias ControlPlane.{Events, Settle, StandInGitHub, Workloads}
@@ -202,5 +204,86 @@ defmodule ControlPlane.PushedPullRequestTest do
     assert [] = Settle.open_pending()
     assert 1 = ControlPlane.Recovery.release_claims(DateTime.utc_now())
     assert %{state: "pushed"} = Workloads.get(id)
+  end
+
+  # The reason said why the pull request was not open. Kept, it reads to the next attempt as
+  # the lenses having refused the run.
+  test "a pull request opened late leaves no reason, and nothing for the next attempt to be told",
+       %{gh: gh, id: id} do
+    StandInGitHub.respond_write(gh, "POST", @create, %{
+      "html_url" => "https://github.com/#{@repo}/pull/52",
+      "number" => 52
+    })
+
+    assert [%{result: :ok}] = Settle.open_pending()
+
+    assert %{state: "completed", reason: nil} = Workloads.get(id)
+    assert ControlPlane.EarlierAttempts.add(%{}, @repo, 12) == %{}
+  end
+
+  test "a failure while keeping the opened pull request releases the claim", %{id: id} do
+    # What cannot be stored as JSON fails the update that follows the call.
+    unstorable = fn _ -> {:ok, %{"url" => self()}} end
+
+    assert {:error, _} = Workloads.finish_pushed(id, unstorable)
+    assert %{state: "pushed"} = Workloads.get(id)
+  end
+
+  test "a pull request that cannot be opened is logged", %{gh: gh, id: id} do
+    StandInGitHub.fail_write(gh, "POST", @create, "gh: Validation Failed (HTTP 422)")
+
+    log = ExUnit.CaptureLog.capture_log(fn -> Settle.open_pending() end)
+
+    assert log =~ "could not open the pull request of #{id}"
+    assert log =~ "Validation Failed"
+  end
+
+  test "an evaluation made later does not hide the pushed branch", %{id: id} do
+    for kind <- ["completeness", "gap"] do
+      document =
+        workload()
+        |> Map.put(kind, %{})
+
+      ControlPlane.Repo.insert!(%ControlPlane.Workload{
+        id: document["id"],
+        repository: @repo,
+        ticket_number: 12,
+        state: "completed",
+        workload: document,
+        inserted_at: DateTime.add(DateTime.utc_now(), 60, :second)
+      })
+    end
+
+    assert %{id: ^id} = Workloads.unopened_pull_request(@repo, 12)
+  end
+
+  # Both callers are stopped at the row before either has claimed it, so one that read the
+  # state and then changed it would let both through.
+  test "of two passes claiming at the same moment, one opens it" do
+    assert_one_of_two(
+      fn -> pushed_row() end,
+      fn id, parent ->
+        Workloads.finish_pushed(id, fn _ ->
+          send(parent, :opened)
+          {:ok, %{"url" => "https://github.com/#{@repo}/pull/1", "number" => 1}}
+        end)
+      end
+    )
+
+    assert_received :opened
+    refute_received :opened
+  end
+
+  defp pushed_row do
+    {:ok, record} = Workloads.create(workload())
+    import Ecto.Query
+
+    ControlPlane.Repo.update_all(
+      from(w in ControlPlane.Workload, where: w.id == ^record.id),
+      set: [state: "pushed"]
+    )
+
+    Workloads.keep_record(record.id, @written)
+    record.id
   end
 end
