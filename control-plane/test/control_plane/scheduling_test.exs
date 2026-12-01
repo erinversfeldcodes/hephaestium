@@ -125,6 +125,38 @@ defmodule ControlPlane.SchedulingTest do
     end
   end
 
+  describe "one run of a ticket waiting at a time" do
+    test "a newer request replaces the queued one, and leaves a review and a running one",
+         %{token: token} do
+      token = slots(token, 5)
+      running = queue(1)
+      assert claimed(token) == running
+      review = queue(1, "review")
+      older = queue(1, "revision")
+      newer = queue(1, "revision")
+
+      :ok = Workloads.replace_queued(Workloads.get(newer))
+
+      assert %{state: "cancelled", reason: "replaced by a newer request"} = Workloads.get(older)
+      assert %{state: "queued"} = Workloads.get(newer)
+      assert %{state: "queued"} = Workloads.get(review)
+      assert %{state: "preparing"} = Workloads.get(running)
+    end
+  end
+
+  describe "the local runner" do
+    test "holds a new ticket at the limit as a worker's claim does" do
+      Application.put_env(:control_plane, :schedule, multiplier: 0)
+      id = queue(1)
+
+      assert Workloads.claim(id) == :held
+      assert Workloads.get(id).state == "queued"
+
+      Application.put_env(:control_plane, :schedule, multiplier: 1.5)
+      assert {:ok, %{claimed_at: %DateTime{}}} = Workloads.claim(id)
+    end
+  end
+
   describe "the limit on open tickets" do
     # One slot allows ceil(1.5) = 2 open tickets.
     setup %{token: token} do

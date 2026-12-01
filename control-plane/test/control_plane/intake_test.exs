@@ -275,6 +275,17 @@ defmodule ControlPlane.IntakeTest do
     end
   end
 
+  describe "what blocks what" do
+    test "is recorded as the tracker says, for the order work is run in", %{gh: gh} do
+      blocked = put_in(built(12, "maint", @approved_at), ["ticket", "blockedBy"], ["5", "9"])
+      StandInGitHub.heph_prints(gh, blocked)
+
+      results()
+
+      assert Repo.query!("SELECT blocker FROM ticket_blocks ORDER BY blocker").rows == [[5], [9]]
+    end
+  end
+
   describe "a ticket that is blocked by an open ticket" do
     test "is not started, and the result names what blocks it", %{gh: gh} do
       blocked = put_in(built(12, "maint", @approved_at), ["ticket", "blockedBy"], ["5", "9"])

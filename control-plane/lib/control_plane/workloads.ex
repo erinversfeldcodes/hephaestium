@@ -379,11 +379,13 @@ defmodule ControlPlane.Workloads do
   ended, or another job has it) is not taken again. One whose ticket's branch is held by another
   workload is not taken: `:ticket_busy`, and it stays queued.
   """
-  @spec claim(Ecto.UUID.t()) :: {:ok, %Workload{}} | :already_claimed | :ticket_busy | :unknown
+  @spec claim(Ecto.UUID.t()) ::
+          {:ok, %Workload{}} | :already_claimed | :ticket_busy | :held | :unknown
   def claim(id) do
     result =
       Repo.transaction(fn ->
         lock_claims()
+        eligible = ControlPlane.Scheduling.eligible(local_slots())
 
         {count, rows} =
           Repo.update_all(
@@ -391,6 +393,7 @@ defmodule ControlPlane.Workloads do
               as: :w,
               where: w.id == ^id and w.state == "queued",
               where: ^branch_free(),
+              where: ^eligible,
               select: w
             ),
             set: [
@@ -403,6 +406,7 @@ defmodule ControlPlane.Workloads do
         cond do
           count == 1 -> {:ok, hd(rows)}
           get(id) == nil -> :unknown
+          get(id).state == "queued" and free?(id) -> :held
           get(id).state == "queued" -> :ticket_busy
           true -> :already_claimed
         end
@@ -410,6 +414,48 @@ defmodule ControlPlane.Workloads do
 
     {:ok, outcome} = result
     outcome
+  end
+
+  # How many runs the local runner has under way at once.
+  defp local_slots do
+    # The queues are off altogether in some settings, which is not a list of them.
+    case Application.get_env(:control_plane, Oban, [])[:queues] do
+      queues when is_list(queues) -> queues[:workloads] || 1
+      _ -> 1
+    end
+  end
+
+  defp free?(id),
+    do: Repo.exists?(from(w in Workload, as: :w, where: w.id == ^id, where: ^branch_free()))
+
+  @doc """
+  Cancel the ticket's other queued runs of a change, which a newer request replaces. Reviews,
+  judging and questions are not runs of a change and wait on.
+  """
+  @spec replace_queued(%Workload{}) :: :ok
+  def replace_queued(%Workload{} = newer) do
+    now = DateTime.utc_now()
+
+    if ControlPlane.WorkloadKind.of(newer.workload) in ["implementation", "revision"] do
+      Repo.update_all(
+        from(w in Workload,
+          where:
+            w.repository == ^newer.repository and w.ticket_number == ^newer.ticket_number and
+              w.id != ^newer.id and w.state == "queued" and
+              is_nil(fragment("?->'review'", w.workload)) and
+              is_nil(fragment("?->'completeness'", w.workload)) and
+              is_nil(fragment("?->'gap'", w.workload))
+        ),
+        set: [
+          state: "cancelled",
+          reason: "replaced by a newer request",
+          finished_at: now,
+          updated_at: now
+        ]
+      )
+    end
+
+    :ok
   end
 
   @doc "Put a claimed workload back on the queue, because the executor could not be started."
@@ -912,6 +958,7 @@ defmodule ControlPlane.Workloads do
                ticket_read_at: ticket_read_at(workload),
                edit_told_at: told || edit_told_at(workload)
              ),
+           :ok <- replace_queued(child),
            {:ok, _job} <- ControlPlane.Runner.enqueue(child.id) do
         child
       else

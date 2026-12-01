@@ -24,6 +24,7 @@ defmodule ControlPlane.Intake do
     Prepush,
     Programs,
     Runner,
+    Scheduling,
     Settle,
     TicketLabels,
     Tickets,
@@ -175,6 +176,7 @@ defmodule ControlPlane.Intake do
 
     with {:ok, workload} <- build(repo, number, approval),
          :ok <- WaitingTickets.put(repo, number, approval.login, approval.at, title(workload)),
+         :ok <- note_blocks(repo, number, workload),
          :ok <- unblocked(workload),
          {:ok, workload} <-
            Prepush.add(
@@ -186,6 +188,7 @@ defmodule ControlPlane.Intake do
              repo
            ),
          {:ok, record} <- create(workload),
+         :ok <- Workloads.replace_queued(record),
          :ok <- WaitingTickets.clear(repo, number),
          {:ok, _job} <- Runner.enqueue(record.id) do
       :started
@@ -253,6 +256,13 @@ defmodule ControlPlane.Intake do
   # there yet, and a run now would build on ground that is about to change. The ticket
   # stays approved, so it starts on a later pass once nothing open blocks it. The workload
   # carries the numbers as protobuf's JSON gives them, which is strings.
+  # Kept whether or not the ticket is blocked: what a blocker unblocks makes it due sooner.
+  defp note_blocks(repo, number, workload) do
+    blockers = get_in(workload, ["ticket", "blockedBy"]) || []
+    :ok = Scheduling.blocks(repo, number, Enum.map(blockers, &blocker_number/1))
+    Scheduling.recalculate(repo)
+  end
+
   defp unblocked(workload) do
     case get_in(workload, ["ticket", "blockedBy"]) do
       [_ | _] = blockers -> {:blocked, Enum.map(blockers, &blocker_number/1)}

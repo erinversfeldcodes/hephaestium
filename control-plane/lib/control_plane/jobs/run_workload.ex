@@ -58,6 +58,8 @@ defmodule ControlPlane.Jobs.RunWorkload do
       :already_claimed -> :ok
       # Another workload of the ticket holds its branch: wait, and do not count an attempt.
       :ticket_busy -> {:snooze, @wait_seconds}
+      # Held at the limit on open tickets.
+      :held -> {:snooze, @wait_seconds}
       :unknown -> {:discard, "there is no workload #{id}"}
     end
   end
