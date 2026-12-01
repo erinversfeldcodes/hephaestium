@@ -373,6 +373,41 @@ pub struct Continuation {
     pub patch: std::path::PathBuf,
 }
 
+/// What this run's own checkout holds beyond its base, when this worker has one from before:
+/// the run was lost and put back, and goes on from what the agent had done. None when there is
+/// no checkout or it holds no change.
+///
+/// # Errors
+///
+/// Returns why a checkout that is there could not be taken from.
+pub fn own_change(run: &Path, id: &str) -> Result<Option<Continuation>, String> {
+    let checkout = run.join("work").join(id);
+    if !fs::symlink_metadata(&checkout).is_ok_and(|m| m.is_dir()) {
+        return Ok(None);
+    }
+    let base = base_of(run).ok_or("this run does not name its base commit")?;
+    let bytes = change_since(&checkout, &base)?;
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    let patch = run.join("continued.patch");
+    fs::write(&patch, bytes).map_err(|e| format!("could not write {}: {e}", patch.display()))?;
+    Ok(Some(Continuation {
+        attempt: id.to_owned(),
+        patch,
+    }))
+}
+
+/// The base commit the workload kept in a run's directory names.
+fn base_of(directory: &Path) -> Option<String> {
+    let text = fs::read_to_string(directory.join("workload.json")).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    value["repository"]["baseCommit"]
+        .as_str()
+        .or_else(|| value["repository"]["base_commit"].as_str())
+        .map(str::to_owned)
+}
+
 /// Find the newest earlier run of the same ticket in this run's repository directory that
 /// ended failed, timed out or stopped by a usage limit and still has its checkout, and write the change it left as
 /// `continued.patch` in `run`. `Ok(None)` is no such run on this worker: another worker has
@@ -397,14 +432,6 @@ pub fn earlier_change(run: &Path, own_id: &str) -> Result<Option<Continuation>, 
     };
     let Some((earlier, id)) = newest_unfinished(repository, ticket, own_id) else {
         return Ok(None);
-    };
-    let base_of = |dir: &Path| -> Option<String> {
-        let text = fs::read_to_string(dir.join("workload.json")).ok()?;
-        let value: Value = serde_json::from_str(&text).ok()?;
-        value["repository"]["baseCommit"]
-            .as_str()
-            .or_else(|| value["repository"]["base_commit"].as_str())
-            .map(str::to_owned)
     };
     let (Some(then), Some(now)) = (base_of(&earlier), base_of(run)) else {
         return Err(format!(

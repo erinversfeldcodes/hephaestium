@@ -1946,3 +1946,38 @@ fn a_limit_with_no_reset_time_stops_claiming_for_a_quarter_of_an_hour() {
     );
     assert!(worker.stops().success(), "{}", worker.output());
 }
+
+// A run the control plane lost and put back may come to the same worker, whose checkout of it
+// still holds what the agent had done.
+#[test]
+fn a_run_given_again_to_the_worker_that_lost_it_starts_from_its_own_checkout() {
+    let rig = Rig::new("resumes-own");
+    let base = a_failed_attempt_on(&rig);
+    let runs = rig.runs.join("acme-widgets");
+    // The checkout of this very workload, with no record: the run was never heard to end.
+    let lost = runs.join(format!("12-{FIRST}"));
+    std::fs::create_dir_all(lost.join("work")).expect("a directory");
+    std::fs::rename(
+        runs.join(EARLIER).join("work").join(&EARLIER[3..]),
+        lost.join("work").join(FIRST),
+    )
+    .expect("its checkout");
+    std::fs::remove_dir_all(runs.join(EARLIER)).expect("no other attempt");
+    let server = gives_a_retry_on(&base);
+    let mut worker = rig.start(&server.address, &Executor::RecordsWhatItContinued);
+
+    let record = the_record_sent(&server);
+
+    assert_eq!(record["continuedAttempt"], FIRST, "{}", worker.output());
+    let patch = std::fs::read_to_string(rig.seen().join(format!("patch-{FIRST}")))
+        .expect("the executor was given a patch");
+    assert!(patch.contains("refused.txt"), "{patch}");
+    assert!(
+        worker
+            .output()
+            .contains("continuing what this worker had of it"),
+        "{}",
+        worker.output()
+    );
+    worker.stops();
+}
