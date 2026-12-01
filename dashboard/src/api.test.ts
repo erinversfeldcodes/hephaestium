@@ -410,3 +410,24 @@ describe("reading what a ticket needs from the ticket list", () => {
     await expect(client.tickets()).rejects.toThrow();
   });
 });
+
+describe("the ticket's text each run was given", () => {
+  // Read from the body as the control plane writes it, so that a field renamed on either side
+  // is noticed here.
+  it("is read from the run's ticket_sha256", async () => {
+    const run = { id: "a", kind: "implementation", state: "completed", approved_by: "o", created_at: "2026-12-01T00:00:00Z", started_at: null, finished_at: null };
+    const body = {
+      repository: "o/r",
+      number: 12,
+      title: "T",
+      url: null,
+      pull_request: null,
+      workloads: [{ ...run, ticket_sha256: "abc123" }, { ...run, id: "b" }],
+      spend: { totals: {}, by_kind: {}, workloads: 0 },
+    };
+
+    const ticket = await createClient(respond(200, body)).ticket("o/r", 12);
+
+    expect(ticket.workloads.map((w) => w.ticketText)).toEqual(["abc123", undefined]);
+  });
+});

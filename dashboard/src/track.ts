@@ -102,6 +102,11 @@ export function trackOf({ workloads, pullRequest, settled }: TrackInput): Track 
       return at("gates", "now", "Running gates");
     case "blocked":
       return at("run", "now", "Needs your answer");
+    case "limited":
+      return at("run", "now", "Paused at the usage limit");
+    case "pushed":
+    case "opening":
+      return at("review", "now", "Pushed, no pull request yet");
     case "failed":
     case "timed_out":
     case "cancelled": {
