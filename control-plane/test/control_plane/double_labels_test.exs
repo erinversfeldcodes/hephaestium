@@ -156,14 +156,6 @@ defmodule ControlPlane.DoubleLabelsTest do
     assert Enum.count(asked, &(&1 =~ "state=all")) == 6
   end
 
-  defp as_state(run, state) do
-    import Ecto.Query
-
-    ControlPlane.Repo.update_all(from(w in ControlPlane.Workload, where: w.id == ^run.id),
-      set: [state: state]
-    )
-  end
-
   @all ["heph:blocked", "heph:done", "heph:failed", "heph:running"]
 
   # Each of what the newest run and the settling of its pull request can say, and the one

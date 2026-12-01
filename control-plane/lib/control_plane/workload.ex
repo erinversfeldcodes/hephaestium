@@ -15,6 +15,10 @@ defmodule ControlPlane.Workload do
     field :started_at, :utc_datetime_usec
     field :finished_at, :utc_datetime_usec
     field :settled_at, :utc_datetime_usec
+    # When it is due to be given, where a person pinned it, and when it was given.
+    field :due_at, :utc_datetime_usec
+    field :pin_position, :integer
+    field :claimed_at, :utc_datetime_usec
     field :reported_at, :utc_datetime_usec
     field :report_url, :string
     field :resumed_for, :utc_datetime_usec

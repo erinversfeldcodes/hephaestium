@@ -1,0 +1,291 @@
+defmodule ControlPlane.Scheduling do
+  @moduledoc """
+  The order runs are given in, which never-started tickets may begin, and the slot kept for
+  work on open pull requests.
+
+  A run is due at the time it was queued plus its kind's patience, later by each failure of its
+  ticket in a row and sooner by each ticket it blocks. Runs are given earliest due first, a
+  pinned one before any, and waiting is what makes a run due, so none starves.
+  """
+
+  import Ecto.Query
+
+  alias ControlPlane.{DeviceToken, ExecutorLink, Repo, Workload, WorkloadKind, Workloads}
+
+  # Chosen and not measured; each wait and idle slot is recorded so that they can be.
+  @patience %{
+    "review" => 60,
+    "revision" => 15 * 60,
+    "completeness" => 30 * 60,
+    "gap" => 30 * 60,
+    "implementation" => 4 * 3600
+  }
+  @multiplier 1.5
+
+  # The states in which a run is being worked.
+  @running ["preparing", "running", "gating"]
+  @pull_request_work ["review", "revision"]
+
+  @doc "When a run of a kind queued at `queued_at` is due."
+  @spec due(DateTime.t(), String.t(), non_neg_integer(), non_neg_integer()) :: DateTime.t()
+  def due(queued_at, kind, failures, unblocked),
+    do:
+      DateTime.add(
+        queued_at,
+        div(Map.fetch!(@patience, kind) * (1 + failures), 1 + unblocked),
+        :second
+      )
+
+  @doc "How many tickets may be open for new ones to start, with this many connected slots."
+  @spec limit(non_neg_integer()) :: non_neg_integer()
+  def limit(slots), do: ceil(multiplier() * slots)
+
+  defp multiplier,
+    do: (Application.get_env(:control_plane, :schedule) || [])[:multiplier] || @multiplier
+
+  @doc """
+  The slots of the workers connected now, with that of the one asking, which is connected
+  whether or not it has been noted yet.
+  """
+  @spec slots(%DeviceToken{} | nil) :: non_neg_integer()
+  def slots(claimer \\ nil) do
+    since = DateTime.add(DateTime.utc_now(), -ExecutorLink.connected_for_ms(), :millisecond)
+
+    others =
+      from t in DeviceToken, where: is_nil(t.revoked_at) and t.last_seen_at >= ^since
+
+    {others, own} =
+      case claimer do
+        nil -> {others, 0}
+        %{id: id} -> {where(others, [t], t.id != ^id), Repo.get!(DeviceToken, id).slots}
+      end
+
+    own + (Repo.aggregate(others, :sum, :slots) || 0)
+  end
+
+  @doc """
+  The tickets that count against the limit: those that have started and have a run not settled,
+  which a ticket that closed has none of.
+  """
+  @spec open_tickets() :: MapSet.t({String.t(), integer()})
+  def open_tickets do
+    from(w in Workload,
+      as: :w,
+      where: is_nil(w.settled_at),
+      where:
+        exists(
+          from s in Workload,
+            where:
+              s.repository == parent_as(:w).repository and
+                s.ticket_number == parent_as(:w).ticket_number and not is_nil(s.claimed_at)
+        ),
+      distinct: true,
+      select: {w.repository, w.ticket_number}
+    )
+    |> Repo.all()
+    |> MapSet.new()
+  end
+
+  @doc """
+  What a claim may not give now, as a condition on a query whose workload has the binding `:w`,
+  for a claimer with these slots. Called under the claim lock, so that what it counts does not
+  change before the claim is made.
+  """
+  @spec eligible(non_neg_integer()) :: Ecto.Query.dynamic_expr()
+  def eligible(slots) do
+    open = open_tickets()
+    at_limit? = MapSet.size(open) >= limit(slots)
+    reserved? = reserved?(slots)
+
+    within_limit =
+      if at_limit?, do: may_start_over_limit(open), else: dynamic(true)
+
+    kept =
+      if reserved?,
+        do:
+          dynamic(
+            [w: w],
+            not is_nil(fragment("?->'review'", w.workload)) or
+              not is_nil(fragment("?->'revision'", w.workload))
+          ),
+        else: dynamic(true)
+
+    dynamic(^within_limit and ^kept)
+  end
+
+  # Only a ticket that has never started is held at the limit, and not one a person pinned or
+  # one an open ticket is stuck without.
+  defp may_start_over_limit(open) do
+    numbers = open |> Enum.map(fn {repository, number} -> "#{repository}##{number}" end)
+
+    dynamic(
+      [w: w],
+      not is_nil(fragment("?->'review'", w.workload)) or
+        not is_nil(fragment("?->'revision'", w.workload)) or
+        not is_nil(fragment("?->'completeness'", w.workload)) or
+        not is_nil(fragment("?->'gap'", w.workload)) or
+        not is_nil(w.pin_position) or
+        exists(
+          from s in Workload,
+            where:
+              s.repository == parent_as(:w).repository and
+                s.ticket_number == parent_as(:w).ticket_number and not is_nil(s.claimed_at)
+        ) or
+        exists(
+          from b in "ticket_blocks",
+            where:
+              b.repository == parent_as(:w).repository and
+                b.blocker == parent_as(:w).ticket_number and
+                fragment("? || '#' || ?::text", b.repository, b.blocked) in ^numbers,
+            select: 1
+        )
+    )
+  end
+
+  # While a pull request is open and the fleet has two slots or more, one is kept for work on
+  # pull requests: a new run of any other kind is given only while another slot would be left
+  # for it. Counting what runs now says all the rest: a slot already on such work is the one,
+  # the next to come free takes over from one whose worker was lost, and with no pull request
+  # open nothing is kept.
+  defp reserved?(slots) when slots < 2, do: false
+
+  defp reserved?(slots) do
+    other =
+      Repo.aggregate(
+        from(w in Workload,
+          where:
+            w.state in ^@running and is_nil(fragment("?->'review'", w.workload)) and
+              is_nil(fragment("?->'revision'", w.workload))
+        ),
+        :count
+      )
+
+    pull_request_open?() and other + 1 > slots - 1
+  end
+
+  defp pull_request_open? do
+    Repo.exists?(
+      from w in Workload,
+        where: is_nil(w.settled_at) and fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record)
+    )
+  end
+
+  @doc "Whether a run of this kind is work on a pull request, which the reviewing slot takes."
+  @spec pull_request_work?(map()) :: boolean()
+  def pull_request_work?(request), do: WorkloadKind.of(request) in @pull_request_work
+
+  @doc "Why a queued run is not being given although it is its turn, or nil when nothing holds it."
+  @spec held(%Workload{}) :: String.t() | nil
+  def held(%Workload{state: "queued"} = workload) do
+    slots = slots()
+    open = open_tickets()
+
+    cond do
+      not Repo.exists?(
+        from(w in Workload,
+          as: :w,
+          where: w.id == ^workload.id,
+          where: ^Workloads.branch_free()
+        )
+      ) ->
+        "another run of the ticket is under way"
+
+      MapSet.size(open) >= limit(slots) and
+          not Repo.exists?(
+            from(w in Workload,
+              as: :w,
+              where: w.id == ^workload.id,
+              where: ^may_start_over_limit(open)
+            )
+          ) ->
+        "held at the limit: open #{MapSet.size(open)}/#{limit(slots)}"
+
+      true ->
+        nil
+    end
+  end
+
+  def held(_), do: nil
+
+  @doc "Record which tickets block this one, as the tracker now says."
+  @spec blocks(String.t(), integer(), [integer()]) :: :ok
+  def blocks(repository, blocked, blockers) do
+    Repo.delete_all(
+      from b in "ticket_blocks", where: b.repository == ^repository and b.blocked == ^blocked
+    )
+
+    rows =
+      for n <- Enum.uniq(blockers), do: %{repository: repository, blocked: blocked, blocker: n}
+
+    Repo.insert_all("ticket_blocks", rows, on_conflict: :nothing)
+    :ok
+  end
+
+  @doc "A ticket that closed blocks nothing and waits for nothing."
+  @spec closed(String.t(), integer()) :: :ok
+  def closed(repository, number) do
+    Repo.delete_all(
+      from b in "ticket_blocks",
+        where: b.repository == ^repository and (b.blocked == ^number or b.blocker == ^number)
+    )
+
+    recalculate(repository)
+  end
+
+  @doc """
+  When each waiting run of the repository is due, from what is known now. The same failures and
+  blocks give the same time, and where a person pinned a run is never written.
+  """
+  @spec recalculate(String.t()) :: :ok
+  def recalculate(repository) do
+    for workload <-
+          Repo.all(
+            from w in Workload,
+              where: w.repository == ^repository and w.state == "queued",
+              select: map(w, [:id, :repository, :ticket_number, :workload, :inserted_at])
+          ) do
+      Repo.update_all(from(w in Workload, where: w.id == ^workload.id),
+        set: [due_at: due_of(workload)]
+      )
+    end
+
+    :ok
+  end
+
+  @doc "When a run made now, or already made, is due."
+  @spec due_of(map()) :: DateTime.t()
+  def due_of(workload) do
+    due(
+      workload.inserted_at,
+      WorkloadKind.of(workload.workload),
+      failures(workload),
+      unblocked(workload)
+    )
+  end
+
+  # How many of the ticket's latest runs of a change, before this one, failed in a row.
+  defp failures(%{repository: repository, ticket_number: number, inserted_at: before, id: id}) do
+    from(w in Workload,
+      where:
+        w.repository == ^repository and w.ticket_number == ^number and w.id != ^id and
+          w.inserted_at <= ^before and w.state != "queued" and
+          is_nil(fragment("?->'review'", w.workload)) and
+          is_nil(fragment("?->'completeness'", w.workload)) and
+          is_nil(fragment("?->'gap'", w.workload)),
+      order_by: [desc: w.inserted_at, desc: w.id],
+      limit: 20,
+      select: w.state
+    )
+    |> Repo.all()
+    |> Enum.take_while(&(&1 in ["failed", "timed_out"]))
+    |> length()
+  end
+
+  defp unblocked(%{repository: repository, ticket_number: number}) do
+    Repo.aggregate(
+      from(b in "ticket_blocks", where: b.repository == ^repository and b.blocker == ^number),
+      :count,
+      :blocked
+    )
+  end
+end

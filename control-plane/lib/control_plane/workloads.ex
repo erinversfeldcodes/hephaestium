@@ -38,7 +38,7 @@ defmodule ControlPlane.Workloads do
       |> Ecto.Changeset.unique_constraint(:id, name: :workloads_pkey)
       |> Repo.insert()
       |> case do
-        {:ok, record} -> {:ok, record}
+        {:ok, record} -> {:ok, made_due(record)}
         {:error, _changeset} -> {:error, :already_exists}
       end
     else
@@ -47,6 +47,12 @@ defmodule ControlPlane.Workloads do
   end
 
   def create(_, _options), do: {:error, :not_a_workload}
+
+  defp made_due(record) do
+    due = ControlPlane.Scheduling.due_of(record)
+    Repo.update_all(from(w in Workload, where: w.id == ^record.id), set: [due_at: due])
+    %{record | due_at: due}
+  end
 
   # What the control plane ran under when it made the workload, kept on it: the commit its image
   # was built from, and the Athenaeum release it read when it read one for the workload. Both are
@@ -387,7 +393,11 @@ defmodule ControlPlane.Workloads do
               where: ^branch_free(),
               select: w
             ),
-            set: [state: "preparing", updated_at: DateTime.utc_now()]
+            set: [
+              state: "preparing",
+              claimed_at: DateTime.utc_now(),
+              updated_at: DateTime.utc_now()
+            ]
           )
 
         cond do
@@ -775,6 +785,8 @@ defmodule ControlPlane.Workloads do
     )
 
     :ok
+
+    ControlPlane.Scheduling.closed(repository, number)
   end
 
   @doc "Record that the ticket was settled."
