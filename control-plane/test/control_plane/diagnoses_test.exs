@@ -38,18 +38,18 @@ defmodule ControlPlane.DiagnosesTest do
   end
 
   # A failed run of this ticket, diagnosed so.
-  defp failed(number, diagnosis \\ @diagnosis) do
+  @spent %{"byKind" => [%{"kind" => "tests", "ms" => "1200000"}]}
+
+  defp failed(number, diagnosis \\ @diagnosis, spent \\ @spent) do
     document = put_in(workload(), ["ticket", "number"], Integer.to_string(number))
     document = Map.put(document, "id", Ecto.UUID.generate())
     {:ok, run} = Workloads.create(document)
     {:ok, _} = Events.append(run.id, event(run.id, 1, started()))
     {:ok, _} = Events.append(run.id, event(run.id, 2, finished("OUTCOME_FAILED", "it stopped")))
 
-    Workloads.keep_record(run.id, %{
-      "outcome" => "OUTCOME_FAILED",
-      "diagnosis" => diagnosis,
-      "timeSpent" => %{"byKind" => [%{"kind" => "tests", "ms" => "1200000"}]}
-    })
+    record = %{"outcome" => "OUTCOME_FAILED", "timeSpent" => spent}
+    record = if diagnosis, do: Map.put(record, "diagnosis", diagnosis), else: record
+    Workloads.keep_record(run.id, record)
 
     Workloads.get(run.id)
   end
@@ -85,6 +85,28 @@ defmodule ControlPlane.DiagnosesTest do
     assert %{"earlierAttempts" => [%{"why" => why}]} = EarlierAttempts.add(%{}, @repo, 1)
     assert why =~ "The whole suite was run and did not finish."
     assert why =~ "tests 20 min"
+  end
+
+  # The summary is given whole: the longest calls say what to avoid, and one that never
+  # returned is often what stopped the run.
+  test "the next attempt is told the longest calls and the ones that never returned" do
+    failed(1, nil, %{
+      "byKind" => [%{"kind" => "tests", "ms" => "1200000"}],
+      "longest" => [
+        %{
+          "name" => "Bash",
+          "command" => "mix test " <> String.duplicate("x", 900),
+          "ms" => "600000"
+        }
+      ],
+      "unreturned" => [%{"name" => "Bash", "command" => "npm run test:browser", "ms" => "540000"}]
+    })
+
+    assert %{"earlierAttempts" => [%{"why" => why}]} = EarlierAttempts.add(%{}, @repo, 1)
+    assert why =~ "longest: 10 min, mix test"
+    assert why =~ "never returned: 9 min, npm run test:browser"
+    # A command is cut, so that one of them cannot push out why the run ended.
+    refute why =~ String.duplicate("x", 300)
   end
 
   test "the same cause on three tickets is raised once, as a ticket nobody has approved",

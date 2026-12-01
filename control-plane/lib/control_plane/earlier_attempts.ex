@@ -17,6 +17,9 @@ defmodule ControlPlane.EarlierAttempts do
   # Three attempts share the total, so a single long gate output cannot push the others out
   # of it: each may use a third of it, and the total is checked again after the headings.
   @each div(@total, @attempts)
+  # A run names at most three longest calls and as a rule one that never returned, so at this
+  # length the commands take about a third of an attempt's share and leave the rest to why it ended.
+  @command 200
 
   @doc "Put the latest earlier attempts that did not end well in the request, when there are any."
   @spec add(map(), String.t(), integer()) :: map()
@@ -56,20 +59,48 @@ defmodule ControlPlane.EarlierAttempts do
 
   # The text of why is kept from its end, so what a diagnosis adds goes last.
   defp with_diagnosis(why, workload) do
-    [why, Diagnoses.said(workload) && "Diagnosis: #{Diagnoses.said(workload)}", time(workload)]
+    diagnosis = Diagnoses.said(workload)
+
+    [why, time(workload.record), diagnosis && "Diagnosis: #{diagnosis}"]
     |> Enum.reject(&(&1 in [nil, false, ""]))
     |> Enum.join("\n")
   end
 
-  defp time(%{record: %{"diagnosis" => _, "timeSpent" => %{"byKind" => [_ | _] = kinds}}}) do
-    "Time by kind: " <>
-      Enum.map_join(kinds, ", ", fn %{"kind" => kind} = spent ->
-        ms = spent["ms"] |> to_string() |> Integer.parse()
-        "#{kind} #{if match?({_, ""}, ms), do: div(elem(ms, 0), 60_000), else: 0} min"
-      end)
+  # Where the run's time went, as its record summarises it.
+  defp time(%{"timeSpent" => spent}) when is_map(spent) do
+    kinds =
+      case List.wrap(spent["byKind"]) do
+        [] ->
+          []
+
+        kinds ->
+          [
+            "Time by kind: " <>
+              Enum.map_join(kinds, ", ", &"#{&1["kind"]} #{minutes(&1["ms"])} min")
+          ]
+      end
+
+    lines =
+      kinds ++ calls("longest", spent["longest"]) ++ calls("never returned", spent["unreturned"])
+
+    if lines != [], do: Enum.join(lines, "\n")
   end
 
-  defp time(_workload), do: nil
+  defp time(_record), do: nil
+
+  defp calls(label, calls) do
+    for call <- List.wrap(calls) do
+      "#{label}: #{minutes(call["ms"])} min, #{String.slice(to_string(call["command"]), 0, @command)}"
+    end
+  end
+
+  # The record writes its 64-bit numbers as text.
+  defp minutes(ms) do
+    case ms |> to_string() |> Integer.parse() do
+      {ms, ""} -> div(ms, 60_000)
+      _ -> 0
+    end
+  end
 
   defp item(ended, why), do: %{"ended" => ended, "why" => tail(to_string(why || ""), @each)}
 
