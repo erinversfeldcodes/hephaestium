@@ -142,6 +142,15 @@ case $mode in
   *) usage ;;
 esac
 
+# The code is built and tested against the Postgres the flake pins. Nix cannot set the hosted
+# database's version, so it is asked, before anything is created or changed.
+pinned=$(sed -n 's/.*pkgs\.postgresql_\([0-9]*\);.*/\1/p' "$root/flake.nix")
+[[ $pinned =~ ^[0-9]+$ ]] || die "could not read the Postgres major version from flake.nix"
+running=$(neon_pg_version "$neon_key" "$neon_project") ||
+  die "could not ask which Postgres project ${neon_project} runs. Nothing was created or changed."
+[[ $running == "$pinned" ]] ||
+  die "project ${neon_project} runs Postgres ${running}, and flake.nix pins ${pinned}. Nothing was created or changed."
+
 echo "==> ${mode}: Fly app ${app}"
 
 # The Fly app. A preview's is made here; production's is made once by hand, so that a mistyped

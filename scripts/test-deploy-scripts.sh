@@ -83,6 +83,8 @@ case "$method $url" in
   "DELETE "*) body='{}' ;;
   *"connection_uri"*"pooled=true"*) body='{"uri":"postgresql://u:SECRETPW@ep-a-pooler.eu.neon.tech/neondb?sslmode=require"}' ;;
   *"connection_uri"*"pooled=false"*) body='{"uri":"postgresql://u:SECRETPW@ep-a.eu.neon.tech/neondb?sslmode=require"}' ;;
+  # A project, asked after the branch and connection calls, whose paths are longer.
+  "GET https://console.neon.tech/api/v2/projects/"*) body="{\"project\":{\"pg_version\":${NEON_PG_VERSION:-18}}}" ;;
   "GET https://"*"/api/session") status=${SESSION_STATUS:-401} ;;
   "GET https://"*"/") status=${ROOT_STATUS:-200} ;;
 esac
@@ -168,6 +170,22 @@ reset
 run deploy-control-plane.sh production
 [[ $status -ne 0 ]] && grep -q "does not exist" "$scratch/out" && ! grep -q "apps create" "$CALLS"
 expect "production does not create its own app" $?
+
+# ---- deploy: the database's Postgres is the one the code is built and tested with ----------
+pinned=$(sed -n 's/.*pkgs\.postgresql_\([0-9]*\);.*/\1/p' "$here/../flake.nix")
+[[ $pinned =~ ^[0-9]+$ ]]
+expect "the flake names one major version of Postgres" $?
+for mode in "preview --branch feat/x" "production"; do
+  reset
+  (
+    export NEON_PG_VERSION=$((pinned - 1))
+    # shellcheck disable=SC2086
+    run deploy-control-plane.sh $mode
+    [[ $status -ne 0 ]] && grep -q "runs Postgres $((pinned - 1)), and flake.nix pins $pinned" "$scratch/out" &&
+      ! grep -q "^fly \(apps create\|secrets\|deploy\)\|curl \(POST\|DELETE\)" "$CALLS"
+  )
+  expect "${mode%% *} refuses a database of another Postgres major, before anything is changed" $?
+done
 
 # ---- deploy: a preview ---------------------------------------------------------------------
 reset

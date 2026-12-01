@@ -21,8 +21,8 @@ marked *(inferred)* or *(unverified)*. The first live run has been made; points 
 
 Both Fly apps are in the Fly organisation the other projects use (`personal`, by what
 thestacks's scripts pass to Fly), region `fra`, matching Neon's `aws-eu-central-1`. The
-production app name is the one already in `control-plane/fly.toml`; keep it. Neon is Postgres 18
-and the CI tests run Postgres 16, see [the compatibility risk](#compatibility-risk-postgres-16-in-ci-18-on-neon).
+production app name is the one already in `control-plane/fly.toml`; keep it. Neon is Postgres 18,
+as are CI and development, see [the Postgres version](#the-postgres-version).
 
 No connection string is ever typed or pasted. CI asks the Neon API for the pooled and the direct
 string of the branch it is deploying and gives them to Fly with `fly secrets set`, on every
@@ -320,23 +320,18 @@ the production branch in place discards what was written since.
 - The App's private key: only the review App uses it; make a new key, set `HEPH_REVIEW_APP_KEY`,
   deploy, delete the old key in the App.
 
-## Compatibility risk: Postgres 16 in CI, 18 on Neon
+## The Postgres version
 
-The control plane's tests and the migrate check in CI run Postgres 16 (`postgres:16` in
-`.github/workflows/ci.yml`). Neon runs 18. This has not been run against 18. What to check on the
-first preview deploy, which migrates a real 18 branch:
+`flake.nix` names the major version once. CI's tests, migrate check and image check start their
+server from it (`scripts/ci-postgres.sh`), the Rust tests start theirs from its programs, and
+`nix develop` gives the same programs to a machine. The deploy asks Neon which version the project
+runs and stops, before changing anything, when the major differs.
 
-- the migrations apply (the release command's output in the deploy log);
-- Oban's own tables and its notifier: `HEPH_OBAN_NOTIFIER=pg` is set so nothing depends on
-  `LISTEN`, and the pooled connection is transaction-pooled, so look for jobs that stay `available`;
-- Postgrex's named prepared statements through the pooled string *(unverified: Neon's pooler is
-  pgbouncer in transaction mode, which supports protocol-level prepared statements from
-  pgbouncer 1.21; if queries fail with "prepared statement does not exist", the Repo needs
-  `prepare: :unnamed`, a one-line change)*;
-- the connection strings' `?sslmode=require` query: CI strips it, because `HEPH_DB_SSL` sets TLS
-  itself and an option Postgrex does not know can stop the start *(unverified)*.
-
-The cheap, durable fix is to move the CI image to `postgres:18`; that is a separate change.
+Seen on 2026-12-01: the preview deploy of pull request 565 migrated a branch of Postgres 18, and the
+control plane's and the Rust suites passed against 18.7 on a developer's machine. Not seen on 18: Oban
+and Postgrex through the pooled connection string under real load, and whether the connection
+strings' `?sslmode=require` needs the stripping CI does *(both unverified)*. If queries fail with
+"prepared statement does not exist", the Repo needs `prepare: :unnamed`, a one-line change.
 
 ## What is expected to go wrong first
 

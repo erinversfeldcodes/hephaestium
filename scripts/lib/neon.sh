@@ -24,6 +24,18 @@ neon_get() {
   rm -f "$body"
 }
 
+# neon_pg_version <key> <project>: the major version of Postgres the project runs.
+neon_pg_version() {
+  local json
+  json=$(neon_get "$1" "/projects/$2") || return 1
+  printf '%s' "$json" | python3 -I -c '
+import json, sys
+version = (json.load(sys.stdin).get("project") or {}).get("pg_version")
+if not isinstance(version, int):
+    sys.exit(1)
+print(version)'
+}
+
 # neon_branch_field <json> <name|id|default> <value-of-selector>: see the callers below.
 _neon_branches_py='
 import json, sys

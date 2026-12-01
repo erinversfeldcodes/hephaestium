@@ -164,6 +164,10 @@ if the workload completed and 1 if it ended any other way. Interrupting it (Ctrl
 termination signal) stops the agent and everything it started, and the run ends
 `cancelled`, with its record written.
 
+Postgres is the version `flake.nix` names, which is production's. `nix develop` puts it on the path
+and points the runtime at it (`HEPH_POSTGRES_BIN`); start a worker from that shell so that runs are
+given the same version.
+
 `heph worker --control-plane URL` is the same run for a control plane that is hosted
 somewhere else (the control plane's README says how to turn that on). The worker opens every
 connection and listens on none: it asks for a workload approved by you, runs the executor on it
