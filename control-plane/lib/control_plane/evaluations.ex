@@ -47,14 +47,16 @@ defmodule ControlPlane.Evaluations do
 
   def closes?(_), do: false
 
-  defp settled?(%{
-         "status" => "met",
-         "settled_by" => "evidence",
-         "evidence" => %{"kind" => kind}
-       }),
-       do: kind in ["observed", "test"]
+  @doc "Whether a requirement is met on evidence that was observed or tested."
+  @spec settled?(map()) :: boolean()
+  def settled?(%{
+        "status" => "met",
+        "settled_by" => "evidence",
+        "evidence" => %{"kind" => kind}
+      }),
+      do: kind in ["observed", "test"]
 
-  defp settled?(_), do: false
+  def settled?(_), do: false
 
   @doc """
   Whether the tracker records sub-issues under the ticket a workload is for. That makes it an

@@ -103,7 +103,7 @@ export interface TrackRun {
 export type Needs =
   | { readonly kind: "question"; readonly text: string }
   | { readonly kind: "failure"; readonly step: string; readonly runs: number }
-  | { readonly kind: "verdict"; readonly verdict: string }
+  | { readonly kind: "verdict"; readonly verdict: string; readonly holding: readonly string[] }
   | { readonly kind: "cancelled" };
 
 /** A ticket waiting for work to start. `since` is null where the control plane does not hold the time. */
@@ -562,7 +562,8 @@ function parseNeeds(raw: unknown): Needs | null {
   const needs = fields(raw);
   if (needs["kind"] === "question") return { kind: "question", text: text(needs["text"]) };
   if (needs["kind"] === "cancelled") return { kind: "cancelled" };
-  if (needs["kind"] === "verdict") return { kind: "verdict", verdict: text(needs["verdict"]) };
+  if (needs["kind"] === "verdict")
+    return { kind: "verdict", verdict: text(needs["verdict"]), holding: list(needs["holding"]).map(text) };
   if (needs["kind"] === "failure") return { kind: "failure", step: text(needs["step"]), runs: count(needs["runs"]) };
   throw new Error("a need of a kind this dashboard does not know");
 }

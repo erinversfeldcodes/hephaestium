@@ -679,6 +679,31 @@ defmodule ControlPlane.ApiTest do
       refute MapSet.member?(ControlPlane.Scheduling.open_tickets(), {@repository, 63_004})
     end
 
+    test "a judged ticket says what holds it open, as its comment does" do
+      id = seed_kind(75, %{"completeness" => %{}}, "completed")
+
+      Workloads.keep_record(id, %{
+        "completeness" => %{
+          "verdict" => "met",
+          "decides" => "evidence",
+          "epic" => false,
+          "requirements" => [
+            %{
+              "text" => "x",
+              "settled_by" => "evidence",
+              "status" => "met",
+              "evidence" => %{"kind" => "test", "where" => "a"}
+            }
+          ],
+          "owed" => [],
+          "could_not_check" => ["the deploy log was not readable"]
+        }
+      })
+
+      assert %{"kind" => "verdict", "holding" => holding} = tickets_by_number()[75]["needs"]
+      assert "not checked: the deploy log was not readable" in holding
+    end
+
     test "a merged ticket still open keeps its verdict in front of a person" do
       id = seed_kind(74, %{"completeness" => %{}}, "completed")
       StandInSystems.answer(:tracker, :ticket, {:ok, %Ticket{key: 74, state: :open}})
@@ -1429,7 +1454,8 @@ defmodule ControlPlane.ApiTest do
       judged = seed_kind(5, %{"completeness" => %{}}, "completed")
       Workloads.keep_record(judged, %{"completeness" => %{"verdict" => "owed"}})
 
-      assert tickets_by_number()[5]["needs"] == %{"kind" => "verdict", "verdict" => "owed"}
+      assert %{"kind" => "verdict", "verdict" => "owed", "holding" => _} =
+               tickets_by_number()[5]["needs"]
 
       assert %{"open" => 1, "needs_you" => 1, "in_flight" => 0} =
                get_as("/api/schedule") |> json()

@@ -38,12 +38,67 @@ defmodule ControlPlane.CompletenessCommentTest do
   end
 
   describe "the comment for a verdict" do
-    test "says the verdict, the commit it judged, and that the evidence supports closing" do
-      text = CompletenessComment.render(verdict())
+    test "says the verdict, the commit it judged, and that it is closing the ticket when it is" do
+      text = CompletenessComment.render(verdict(), true)
 
       assert text =~ "met"
       assert text =~ "0123456", "the commit, shortened"
       assert text =~ "The evidence supports closing this ticket"
+      assert text =~ "is closing this ticket"
+    end
+
+    test "a met verdict with something unchecked says the ticket stays open and quotes it" do
+      text =
+        CompletenessComment.render(
+          verdict(%{"could_not_check" => ["the preview deploy log was not readable"]}),
+          false
+        )
+
+      refute text =~ "The evidence supports closing this ticket"
+      assert text =~ "stays open"
+      assert text =~ "the preview deploy log was not readable"
+    end
+
+    test "names each thing that holds a ticket open" do
+      text =
+        CompletenessComment.render(
+          verdict(%{
+            "owed" => [
+              %{
+                "what" => "a day of soak",
+                "run" => "make soak",
+                "when" => "friday",
+                "settled_by" => "a person"
+              }
+            ],
+            "requirements" => [
+              %{
+                "text" => "It is documented",
+                "settled_by" => "evidence",
+                "status" => "met",
+                "evidence" => %{"kind" => "code", "where" => "README.md"}
+              }
+            ]
+          }),
+          false,
+          epic: true,
+          enabled: false
+        )
+
+      assert text =~ "stays open"
+      assert text =~ "a day of soak"
+      assert text =~ "requirement 1"
+      assert text =~ "code"
+      assert text =~ "epic"
+      assert text =~ "not switched on"
+    end
+
+    test "a met verdict that nothing holds back and that is not closed only because closing is off says so" do
+      text = CompletenessComment.render(verdict(), false, enabled: false)
+
+      assert text =~ "stays open"
+      assert text =~ "not switched on"
+      refute text =~ "is closing this ticket"
     end
 
     test "gives each requirement with what settles it, its status and its evidence" do
@@ -235,7 +290,9 @@ defmodule ControlPlane.CompletenessCommentTest do
 
       assert [comment] = comments(gh)
       assert comment =~ "Hephaestium"
-      assert comment =~ "The evidence supports closing this ticket"
+      refute comment =~ "The evidence supports closing this ticket"
+      assert comment =~ "stays open"
+      assert comment =~ "not switched on", "closing is off here, and it says so"
       assert label_writes(gh) == []
     end
 

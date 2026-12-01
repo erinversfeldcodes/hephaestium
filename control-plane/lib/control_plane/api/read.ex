@@ -105,7 +105,8 @@ defmodule ControlPlane.Api.Read do
     # Every other open ticket waits on a person, if only to be closed or tried again.
     needing =
       Enum.count(keys, fn key ->
-        row = %{settled_at: nil, waiting: nil}
+        {repository, number} = key
+        row = %{settled_at: nil, waiting: nil, repository: repository, number: number}
         waiting_on_pull? = match?(%{state: "open"}, pulls[key])
 
         needs(row, asked[key], Map.get(runs, key, []), pulls[key]) != nil or
@@ -188,12 +189,38 @@ defmodule ControlPlane.Api.Read do
     # A merged ticket judged and still open waits on a person, whatever else says it is done.
     case runs |> Enum.reverse() |> Enum.find(&(&1.kind == "completeness")) do
       %{state: "completed", verdict: verdict, settled: false} when is_binary(verdict) ->
-        %{kind: "verdict", verdict: verdict}
+        %{kind: "verdict", verdict: verdict, holding: holding(row)}
 
       _ ->
         unjudged_needs(row, question, runs, pull)
     end
   end
+
+  # What keeps a judged ticket open, as its comment says, from the verdict the run kept.
+  defp holding(%{repository: repository, number: number}) do
+    latest =
+      Repo.one(
+        from w in Workload,
+          where:
+            w.repository == ^repository and w.ticket_number == ^number and w.state == "completed" and
+              fragment("?->'completeness' IS NOT NULL", w.workload),
+          order_by: [desc: w.inserted_at, desc: w.id],
+          limit: 1
+      )
+
+    case latest do
+      %Workload{record: %{"completeness" => verdict}} = workload when is_map(verdict) ->
+        ControlPlane.CompletenessComment.holding(verdict,
+          epic: ControlPlane.Evaluations.epic?(workload),
+          enabled: ControlPlane.Evaluations.closing?(repository)
+        )
+
+      _ ->
+        []
+    end
+  end
+
+  defp holding(_), do: []
 
   defp unjudged_needs(%{settled_at: settled}, _question, _runs, _pull)
        when not is_nil(settled),

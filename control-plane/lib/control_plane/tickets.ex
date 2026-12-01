@@ -161,7 +161,12 @@ defmodule ControlPlane.Tickets do
         Evaluations.closes?(verdict)
 
     # The reason is on the ticket before it is closed, so a closure is never without one.
-    with :ok <- post(workload, CompletenessComment.render(verdict, closing)),
+    held = [
+      epic: Evaluations.epic?(workload),
+      enabled: Evaluations.closing?(workload.repository)
+    ]
+
+    with :ok <- post(workload, CompletenessComment.render(verdict, closing, held)),
          :ok <- if(closing, do: close(workload), else: :ok) do
       # What the verdict found missing is asked about, when the goal is not met.
       Gaps.after_verdict(workload, verdict)

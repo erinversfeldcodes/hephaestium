@@ -78,7 +78,10 @@ export function lastEvent(ticket: TicketSummary, now: Date): string {
 export function needsText(needs: Needs, runs: number): string {
   if (needs.kind === "question") return `Asks: “${needs.text}”`;
   if (needs.kind === "cancelled") return "Cancelled: nothing is queued. Run it again, or close it.";
-  if (needs.kind === "verdict") return `Judged: ${needs.verdict.replaceAll("_", " ")}. A person decides whether it closes.`;
+  if (needs.kind === "verdict") {
+    const why = needs.holding.length === 0 ? "" : ` It stays open: ${needs.holding.join("; ")}.`;
+    return `Judged: ${needs.verdict.replaceAll("_", " ")}. A person decides whether it closes.${why}`;
+  }
   const times = needs.runs >= runs ? `all ${needs.runs} runs` : `the last ${needs.runs} ${needs.runs === 1 ? "run" : "runs"}`;
   return `Failed: ${needs.step} on ${times}. Fix it, or run it again.`;
 }
