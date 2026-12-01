@@ -160,6 +160,9 @@ pub fn run<W: Write>(
     ended
 }
 
+/// What a call outside the run's stream came to: what it said, what it spent and what answered.
+pub type Answered = (String, Vec<Cost>, Vec<String>);
+
 /// Make one call of the runtime for its answer alone: what it says and what it cost, with
 /// nothing written to any stream. `tick` is called while it is waited for.
 ///
@@ -172,7 +175,7 @@ pub fn answer(
     plan: &LaunchPlan,
     secrets: &Secrets,
     tick: &mut Tick<'_>,
-) -> Result<(String, Vec<Cost>), String> {
+) -> Result<Answered, String> {
     let timeout = workload
         .limits
         .as_ref()
@@ -188,6 +191,7 @@ pub fn answer(
     ));
     let mut said = String::new();
     let mut costs = Vec::new();
+    let mut models: Vec<String> = Vec::new();
     let ended = stream_with_input(
         &plan.command,
         Path::new(&plan.working_directory),
@@ -200,6 +204,9 @@ pub fn answer(
                 match kind {
                     Kind::AgentMessage(message) => said = message.text,
                     Kind::Cost(cost) => costs.push(cost),
+                    Kind::ModelAnswered(answered) if !models.contains(&answered.model) => {
+                        models.push(answered.model);
+                    }
                     _ => {}
                 }
             }
@@ -210,7 +217,7 @@ pub fn answer(
     )
     .map_err(|error| error.to_string())?;
     match ended {
-        Streamed::Exited(0) => Ok((said, costs)),
+        Streamed::Exited(0) => Ok((said, costs, models)),
         Streamed::Exited(code) => Err(format!("the call exited with code {code}")),
         Streamed::TimedOut => Err("the call timed out".to_owned()),
         _ => Err("the call did not end by itself".to_owned()),

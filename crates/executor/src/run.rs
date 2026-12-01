@@ -254,7 +254,7 @@ fn diagnose<W: Write>(
     let answered = beating(with.options.heartbeat, stream, |tick| {
         agent::answer(with.adapter, &asked, &plan, with.secrets, tick)
     })?;
-    let (answer, costs) = match answered {
+    let (answer, costs, models) = match answered {
         Ok(answered) => answered,
         Err(why) => {
             say(&format!("the run was not diagnosed: {why}"));
@@ -270,6 +270,7 @@ fn diagnose<W: Write>(
             round: 0,
             verdict: String::new(),
             costs: spent_between(&BTreeMap::new(), &before),
+            models: stream.step_models(),
         });
     }
     for cost in costs {
@@ -282,6 +283,7 @@ fn diagnose<W: Write>(
         round: 0,
         verdict: String::new(),
         costs: spent_between(&before, &now),
+        models,
     });
     if let Some(found) = diagnosis::read(&answer) {
         stream.keep_diagnosis(found);
@@ -1019,7 +1021,7 @@ fn ask_again<W: Write>(
             "",
             round,
             "",
-            spent_between(&marked, &now),
+            (spent_between(&marked, &now), stream.step_models()),
         );
     }
     // Whatever way the ask ended, the tree it leaves is judged by the caller.
@@ -1512,7 +1514,7 @@ fn note_step(
     lens: &str,
     round: i32,
     verdict: &str,
-    costs: Vec<CostTotal>,
+    (costs, models): (Vec<CostTotal>, Vec<String>),
 ) {
     asking.steps.borrow_mut().push(Step {
         kind: kind as i32,
@@ -1520,6 +1522,7 @@ fn note_step(
         round,
         verdict: verdict.to_owned(),
         costs,
+        models,
     });
 }
 
@@ -1600,7 +1603,10 @@ fn read_before_push<W: Write>(
         "",
         0,
         "",
-        spent_between(&BTreeMap::new(), &marked),
+        (
+            spent_between(&BTreeMap::new(), &marked),
+            stream.step_models(),
+        ),
     );
 
     // The gates come first, and a gate that fails is not the end of the run: the agent is
@@ -1647,7 +1653,7 @@ fn read_before_push<W: Write>(
                     "",
                     fixes,
                     "",
-                    spent_between(&marked, &now),
+                    (spent_between(&marked, &now), stream.step_models()),
                 );
                 marked = now;
             }
@@ -1725,7 +1731,7 @@ fn read_before_push<W: Write>(
                     &lens.pack,
                     round,
                     verdict,
-                    spent_between(&marked, &now),
+                    (spent_between(&marked, &now), stream.step_models()),
                 );
                 marked = now;
                 let again = match &said {
@@ -1790,7 +1796,7 @@ fn read_before_push<W: Write>(
                 "",
                 round,
                 "",
-                spent_between(&marked, &now),
+                (spent_between(&marked, &now), stream.step_models()),
             );
             marked = now;
             // A fix can break a gate: an unformatted file after the last edit is enough. As for
@@ -1841,7 +1847,7 @@ fn read_before_push<W: Write>(
                     "",
                     round,
                     "",
-                    spent_between(&marked, &now),
+                    (spent_between(&marked, &now), stream.step_models()),
                 );
                 marked = now;
             }

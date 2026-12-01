@@ -100,6 +100,9 @@ message RunRecord {
   // The id of the workload whose workspace this delivery was made from, when the run was a
   // delivery of work already done and no agent ran. Empty for any other run.
   string resumed_from = 29;
+  // The models that answered the run, in the order each first did, as the runtime named them.
+  // Empty where the runtime named none. The model asked for is in `workload`.
+  repeated string models_answered = 30;
 }
 
 // What stopped a run, as one short call of the runtime read it. A finding, not a fact.
@@ -230,6 +233,8 @@ message Step {
   string verdict = 4;
   // What this step spent, in each unit and from each source.
   repeated CostTotal costs = 5;
+  // The models that answered during this step, in the order each first did.
+  repeated string models = 6;
 }
 
 // An amount spent in one unit, from one source. Dollars, tokens and credits are

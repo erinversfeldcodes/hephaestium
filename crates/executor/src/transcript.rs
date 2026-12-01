@@ -25,6 +25,7 @@ pub fn kind_of(line: &str) -> Result<Kind, String> {
             | Kind::ToolCall(_)
             | Kind::ToolResult(_)
             | Kind::SkillLoaded(_)
+            | Kind::ModelAnswered(_)
             | Kind::Cost(_)),
         ) => Ok(kind),
         Some(other) => Err(format!(

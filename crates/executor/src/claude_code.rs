@@ -16,7 +16,8 @@ use std::path::{Path, PathBuf};
 
 use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::{
-    AgentMessage, Cost, CostUnit, LaunchPlan, TokenBreakdown, ToolCall, ToolResult, Workload, cost,
+    AgentMessage, Cost, CostUnit, LaunchPlan, ModelAnswered, TokenBreakdown, ToolCall, ToolResult,
+    Workload, cost,
 };
 use serde_json::{Value, json};
 
@@ -522,7 +523,16 @@ fn assistant(value: &Value) -> Vec<Kind> {
     let blocks = value["message"]["content"]
         .as_array()
         .map_or(&[][..], Vec::as_slice);
-    blocks
+    // What Claude Code says itself carries `<synthetic>` where a model would be.
+    let answered = value["message"]["model"]
+        .as_str()
+        .filter(|model| !model.is_empty() && !model.starts_with('<'))
+        .map(|model| {
+            Kind::ModelAnswered(ModelAnswered {
+                model: model.to_owned(),
+            })
+        });
+    let said = blocks
         .iter()
         .filter_map(|block| match block["type"].as_str() {
             Some("text") => {
@@ -539,8 +549,8 @@ fn assistant(value: &Value) -> Vec<Kind> {
                 input: serde_json::from_value(block["input"].clone()).ok(),
             })),
             _ => None,
-        })
-        .collect()
+        });
+    answered.into_iter().chain(said).collect()
 }
 
 fn user(value: &Value) -> Vec<Kind> {

@@ -40,7 +40,14 @@ message Event {
     StepStarted step_started = 22;
     StepFinished step_finished = 23;
     DeliveryBegan delivery_began = 24;
+    ModelAnswered model_answered = 25;
   }
+}
+
+// The model that answered what follows, as the runtime named it. Said when it first answers and
+// again when it changes, within each step. Never the name the run was given.
+message ModelAnswered {
+  string model = 1;
 }
 
 // The executor began.

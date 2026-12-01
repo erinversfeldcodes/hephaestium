@@ -29,7 +29,13 @@ fn translate_all(text: &str) -> Vec<Kind> {
 
 #[test]
 fn the_recorded_run_becomes_the_right_events_in_order() {
-    let events = translate_all(RECORDED);
+    let (models, events): (Vec<Kind>, Vec<Kind>) = translate_all(RECORDED)
+        .into_iter()
+        .partition(|kind| matches!(kind, Kind::ModelAnswered(_)));
+    assert!(
+        !models.is_empty(),
+        "the recorded run names the model that answered"
+    );
 
     let names: Vec<&str> = events
         .iter()

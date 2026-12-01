@@ -245,6 +245,7 @@ pub fn kinds(events: &[Event]) -> Vec<&'static str> {
             Kind::StepStarted(_) => "step_started",
             Kind::StepFinished(_) => "step_finished",
             Kind::DeliveryBegan(_) => "delivery_began",
+            Kind::ModelAnswered(_) => "model_answered",
             Kind::Finished(_) => "finished",
         })
         .collect()

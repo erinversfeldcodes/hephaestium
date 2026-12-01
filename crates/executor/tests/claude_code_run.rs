@@ -65,6 +65,7 @@ fn a_claude_code_workload_runs_the_adapter_with_an_empty_config_dir_the_token_an
         [
             "started",
             "workspace_ready",
+            "model_answered",
             "tool_call",
             "tool_result",
             "agent_message",

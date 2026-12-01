@@ -27,6 +27,7 @@ pub fn kind_name(kind: &Kind) -> &'static str {
         Kind::ToolCall(_) => "tool_call",
         Kind::ToolResult(_) => "tool_result",
         Kind::SkillLoaded(_) => "skill_loaded",
+        Kind::ModelAnswered(_) => "model_answered",
         Kind::GateStarted(_) => "gate_started",
         Kind::GateFinished(_) => "gate_finished",
         Kind::Cost(_) => "cost",
@@ -88,6 +89,11 @@ pub struct Stream<'a, W: Write> {
     // what was estimated.
     costs: BTreeMap<(i32, i32), Spent>,
     skills: Vec<SkillLoaded>,
+    /// Every model that has answered, and those of the step under way, with the one that
+    /// answered last, so that it is said only when it changes.
+    models: Vec<String>,
+    step_models: Vec<String>,
+    answering: String,
     gates: Vec<GateRun>,
     pull_request: Option<PullRequestOpened>,
     // The last thing the agent said in words: its account of what it did or found.
@@ -119,6 +125,9 @@ impl<'a, W: Write> Stream<'a, W> {
             started_at: None,
             costs: BTreeMap::new(),
             skills: Vec::new(),
+            models: Vec::new(),
+            step_models: Vec::new(),
+            answering: String::new(),
             gates: Vec::new(),
             pull_request: None,
             last_message: None,
@@ -263,6 +272,12 @@ impl<'a, W: Write> Stream<'a, W> {
         &self.costs
     }
 
+    /// The models that answered since the step under way began, or since the run did.
+    #[must_use]
+    pub fn step_models(&self) -> Vec<String> {
+        self.step_models.clone()
+    }
+
     /// Write that a gate ended, and keep with it in the record the last lines it printed and
     /// how many came before them.
     ///
@@ -289,6 +304,22 @@ impl<'a, W: Write> Stream<'a, W> {
     ///
     /// Returns the error if the event could not be written.
     pub fn emit(&mut self, kind: Kind) -> std::io::Result<()> {
+        match &kind {
+            Kind::ModelAnswered(answered) if answered.model == self.answering => return Ok(()),
+            Kind::ModelAnswered(answered) => {
+                self.answering.clone_from(&answered.model);
+                for known in [&mut self.models, &mut self.step_models] {
+                    if !known.contains(&answered.model) {
+                        known.push(answered.model.clone());
+                    }
+                }
+            }
+            Kind::StepStarted(_) => {
+                self.step_models.clear();
+                self.answering.clear();
+            }
+            _ => {}
+        }
         let time = self.now();
         self.timing.observe(&kind, millis_of(&time));
         match &kind {
@@ -382,6 +413,7 @@ impl<'a, W: Write> Stream<'a, W> {
             seconds: self.last.0,
             nanos: self.last.1,
         };
+        let configuration = configuration_sha256(workload, &self.skills);
         Ok(RunRecord {
             workload_id: self.workload_id,
             workload: Some(workload.clone()),
@@ -402,10 +434,11 @@ impl<'a, W: Write> Stream<'a, W> {
                 })
                 .collect(),
             skills: self.skills,
+            models_answered: self.models,
             pull_request: self.pull_request,
             event_count: self.next - 1,
             executor_version: executor_version.to_owned(),
-            configuration_sha256: String::new(),
+            configuration_sha256: configuration,
             review: None,
             completeness: None,
             gap: None,
@@ -425,6 +458,47 @@ impl<'a, W: Write> Stream<'a, W> {
             ticket_sha256: ticket_sha256(workload),
         })
     }
+}
+
+/// A hash of what was set up that could change what the agent does: the runtime, the model it
+/// was given, the provider, the pinned Athenaeum release and the text of each skill it loaded.
+/// What answered is not part of it. Each part is ended by a zero byte, so that no two sets of
+/// parts hash as one.
+fn configuration_sha256(workload: &Workload, skills: &[SkillLoaded]) -> String {
+    let runtime = workload.runtime.clone().unwrap_or_default();
+    let mut loaded: Vec<String> = skills
+        .iter()
+        .map(|skill| format!("{}={}", skill.name, skill.sha256))
+        .collect();
+    loaded.sort();
+    loaded.dedup();
+    let set_up = [
+        runtime.kind.to_string(),
+        runtime.model,
+        runtime.provider.to_string(),
+        heph::build::ATHENAEUM_TAG.to_owned(),
+        heph::build::ATHENAEUM_COMMIT.to_owned(),
+    ];
+    sha256_of(set_up.iter().chain(&loaded))
+}
+
+/// The SHA-256 of these parts, each ended by a zero byte, as lower-case hexadecimal.
+fn sha256_of<'a>(parts: impl Iterator<Item = &'a String>) -> String {
+    use std::fmt::Write as _;
+    let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+    for part in parts {
+        context.update(part.as_bytes());
+        context.update(&[0]);
+    }
+    context
+        .finish()
+        .as_ref()
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            // Writing into a string cannot fail.
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }
 
 /// The hash of the ticket text a workload carries. The zero byte keeps a title and a body
