@@ -36,9 +36,9 @@ paths = ["docs/**", "README.md", "AGENTS.md", "LICENSE"]
 root = "."
 paths = [".github/**", "scripts/**", ".athenaeum/**", ".gitignore"]
 
-# What a fresh workspace needs before a test can run in it. The steps run in the executor's own
-# home for tools, which every workspace on the machine shares, so Hex's and npm's package
-# caches make a second run take seconds. `npm ci` installs exactly what the lock file says.
+# What a fresh workspace needs before a test can run in it. The steps run in a home for tools
+# that is the workspace's own, whose Hex and npm caches are filled from the machine's shared
+# ones first, so a second run takes seconds. `npm ci` installs exactly what the lock file says.
 [[bootstrap]]
 run = ["mix", "local.hex", "--force", "--if-missing"]
 root = "control-plane"

@@ -102,7 +102,7 @@ defmodule ControlPlane.PushedPullRequestTest do
     assert inspect(sent) =~ @written["pushedBranch"]["title"]
   end
 
-  # Two passes on two real connections, outside the test's own transaction, because a row lock
+  # Two passes on two real connections, outside the test's own transaction, because a claim
   # is only seen by another connection.
   test "a pass that finds another pass opening the pull request leaves it alone", %{id: id} do
     alias Ecto.Adapters.SQL.Sandbox

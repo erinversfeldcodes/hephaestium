@@ -36,7 +36,6 @@ defmodule ControlPlane.Tickets do
   @blocked "heph:blocked"
   @done "heph:done"
 
-  # The units a cost is in, in the order a person reads them: dollars, tokens, credits.
   # The labels that say where a ticket is. `heph:ready` is a person's approval, not one of
   # them, so setting a state never takes it away.
   @states [@running, @done, @failed, @blocked]
@@ -65,6 +64,7 @@ defmodule ControlPlane.Tickets do
     first_error(removals ++ addition)
   end
 
+  # The units a cost is in, in the order a person reads them: dollars, tokens, credits.
   @units ["COST_UNIT_USD", "COST_UNIT_TOKENS", "COST_UNIT_CREDITS"]
 
   @doc """

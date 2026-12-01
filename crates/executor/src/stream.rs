@@ -143,7 +143,6 @@ impl<'a, W: Write> Stream<'a, W> {
         self.timing.step(now_ms, &self.redactor)
     }
 
-    /// Count the time since `began` as spent in `phase`.
     /// Where the time of the run's calls has gone so far, in a few lines.
     #[must_use]
     pub fn time_so_far(&self) -> String {
@@ -216,6 +215,7 @@ impl<'a, W: Write> Stream<'a, W> {
         });
     }
 
+    /// Count the time since `began` as spent in `phase`.
     pub fn add_time(&mut self, phase: Phase, began: Instant) {
         self.spent_time[phase as usize] += began.elapsed();
     }

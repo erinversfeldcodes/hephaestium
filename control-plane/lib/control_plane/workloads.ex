@@ -323,7 +323,11 @@ defmodule ControlPlane.Workloads do
 
   @terminal ~w(completed failed blocked timed_out cancelled not_needed limited pushed opening)
 
-  @doc "The states a workload does not leave."
+  @doc """
+  The states in which a run is over: nothing more is leased or sent for it. Two of them can
+  still be left by the control plane: a pushed branch's pull request is opened later, and a
+  failed run that kept its branch goes back to waiting for it when its ticket is approved again.
+  """
   def terminal_states, do: @terminal
 
   # The states in which a workload holds its ticket's branch.

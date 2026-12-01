@@ -2,8 +2,9 @@
 //! home for `mix`, `npm` and `npx` to keep their packages in, and the database of the run's
 //! own to test against.
 //!
-//! The home is shared by every workspace on the machine, so a package fetched once is not
-//! fetched again. The database is made and dropped by the runtime that starts the executor,
+//! The home is the workspace's own. What its setup fetches is first filled from the machine's
+//! shared caches and published back to them after, so a package fetched once is not fetched
+//! again. The database is made and dropped by the runtime that starts the executor,
 //! on a server that holds nothing but runs' databases; the executor only passes it on.
 
 use std::path::{Path, PathBuf};
