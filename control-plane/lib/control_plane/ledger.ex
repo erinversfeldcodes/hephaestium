@@ -79,8 +79,8 @@ defmodule ControlPlane.Ledger do
 
         _ ->
           [
-            {0, workload_kind(workload.workload), review_lens(workload.workload), 0,
-             record["costs"]}
+            {0, ControlPlane.WorkloadKind.of(workload.workload), review_lens(workload.workload),
+             0, record["costs"]}
           ]
       end
 
@@ -158,14 +158,6 @@ defmodule ControlPlane.Ledger do
 
   defp step_kind("KIND_" <> kind), do: String.downcase(kind)
   defp step_kind(_), do: "implementation"
-
-  # What a workload that lists no steps was: a review, an evaluation of the ticket, a step of
-  # the questioning, a revision, or a first run.
-  defp workload_kind(%{"review" => _}), do: "review"
-  defp workload_kind(%{"completeness" => _}), do: "completeness"
-  defp workload_kind(%{"gap" => _}), do: "gap"
-  defp workload_kind(%{"revision" => _}), do: "revision"
-  defp workload_kind(_), do: "implementation"
 
   defp review_lens(%{"review" => %{"lens" => lens}}) when is_binary(lens), do: lens
   defp review_lens(_), do: nil

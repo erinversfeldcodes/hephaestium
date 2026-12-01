@@ -154,15 +154,8 @@ defmodule ControlPlane.EarlierAttempts do
 
   defp tail(text, max) do
     notice = "[#{byte_size(text)} bytes, the start cut]\n"
-    keep = max(max - byte_size(notice), 0)
-    kept = binary_part(text, byte_size(text) - keep, keep) |> drop_partial_character()
-    notice <> kept
+    notice <> ControlPlane.Cut.last(text, max(max - byte_size(notice), 0))
   end
-
-  defp drop_partial_character(<<byte, rest::binary>>) when byte in 0x80..0xBF,
-    do: drop_partial_character(rest)
-
-  defp drop_partial_character(text), do: text
 
   # The headings and cut notes add to the texts, so the whole is cut again to the total.
   defp within_total(attempts) do

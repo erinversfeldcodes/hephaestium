@@ -358,15 +358,19 @@ defmodule ControlPlane.Tickets do
   @spec resumed(%Workload{}, [String.t()], String.t(), String.t() | nil) ::
           :ok | {:error, String.t()}
   def resumed(%Workload{} = workload, labels, login, url) do
+    back_in_flight(
+      workload,
+      labels,
+      "**Hephaestium:** resumed by #{login}. The pull request #{url || get_in(workload.record || %{}, ["pullRequest", "url"])} will be looked at again, and revised if its checks or its reviews call for it."
+    )
+  end
+
+  # A re-approved ticket is being worked on again: it says so by its labels, and in a comment.
+  defp back_in_flight(workload, labels, said) do
     first_error(
       [add_label(workload, @running)] ++
         for(label <- @resume_removes, label in labels, do: remove_label(workload, label)) ++
-        [
-          comment_on(
-            workload,
-            "**Hephaestium:** resumed by #{login}. The pull request #{url || get_in(workload.record || %{}, ["pullRequest", "url"])} will be looked at again, and revised if its checks or its reviews call for it."
-          )
-        ]
+        [comment_on(workload, said)]
     )
   end
 
@@ -376,15 +380,10 @@ defmodule ControlPlane.Tickets do
   """
   @spec not_opened(%Workload{}, [String.t()], String.t()) :: :ok | {:error, String.t()}
   def not_opened(%Workload{} = workload, labels, why) do
-    first_error(
-      [add_label(workload, @running)] ++
-        for(label <- @resume_removes, label in labels, do: remove_label(workload, label)) ++
-        [
-          comment_on(
-            workload,
-            "**Hephaestium:** the branch is pushed and its pull request could not be opened: #{why}. No agent runs; each settle pass tries again."
-          )
-        ]
+    back_in_flight(
+      workload,
+      labels,
+      "**Hephaestium:** the branch is pushed and its pull request could not be opened: #{why}. No agent runs; each settle pass tries again."
     )
   end
 

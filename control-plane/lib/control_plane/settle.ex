@@ -851,7 +851,7 @@ defmodule ControlPlane.Settle do
       [run.title, run.summary]
       |> Enum.filter(&(is_binary(&1) and &1 != ""))
       |> Enum.join("\n")
-      |> cut_start(1_500)
+      |> ControlPlane.Cut.first(1_500)
 
     case CodeHost.check_log(workload.repository, run.id) do
       {:ok, text} ->
@@ -891,11 +891,6 @@ defmodule ControlPlane.Settle do
 
     "#{cause}: #{String.slice(message, 0, 200)}"
   end
-
-  defp cut_start(text, bytes) when byte_size(text) <= bytes, do: text
-
-  defp cut_start(text, bytes),
-    do: binary_part(text, 0, bytes) |> String.replace(~r/[^[:print:]\n]\z/u, "")
 
   defp strip_colours(text), do: String.replace(text, ~r/\e\[[0-9;]*[A-Za-z]/, "")
 

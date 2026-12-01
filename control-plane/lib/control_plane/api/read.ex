@@ -24,7 +24,7 @@ defmodule ControlPlane.Api.Read do
 
   # The kinds a run's document can ask for, in the order they take precedence; the board's SQL
   # and `kind/1` both read this list.
-  @kinds ~w(revision review completeness gap)
+  @kinds ControlPlane.WorkloadKind.fields()
 
   @doc "The largest page of events one request may ask for."
   def max_page, do: @max_page
@@ -544,10 +544,7 @@ defmodule ControlPlane.Api.Read do
 
   @doc "What kind of run a workload's document asks for."
   @spec kind(map() | nil) :: String.t()
-  def kind(document) do
-    document = document || %{}
-    Enum.find(@kinds, "implementation", &Map.has_key?(document, &1))
-  end
+  def kind(document), do: ControlPlane.WorkloadKind.of(document)
 
   @doc """
   A page of a workload's events after a sequence number, in order, with the cursor to ask for

@@ -149,10 +149,7 @@ defmodule ControlPlane.Webhooks.Handle do
     unless ReadyRemovals.take?(repository, number) do
       _ =
         Leases.cancel_queued(repository, number, "the ready label was removed", fn workload ->
-          not Enum.any?(
-            ["revision", "review", "completeness", "gap"],
-            &Map.has_key?(workload.workload, &1)
-          )
+          ControlPlane.WorkloadKind.of(workload.workload) == "implementation"
         end)
     end
   end
