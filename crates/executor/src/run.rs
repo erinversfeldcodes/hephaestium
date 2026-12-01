@@ -587,6 +587,16 @@ fn prepare<W: Write>(
     Ok((manifest, commit, conflict))
 }
 
+/// How many bytes the shared caches may hold.
+fn cache_limit() -> u64 {
+    std::env::var(caches::LIMIT_VARIABLE)
+        .ok()
+        .and_then(|text| text.parse::<u64>().ok())
+        .map_or(caches::DEFAULT_LIMIT, |gigabytes| {
+            gigabytes.saturating_mul(1_000_000_000)
+        })
+}
+
 /// Run the manifest's bootstrap steps with the tools' caches filled from the shared ones, and
 /// publish what the steps added when they all succeeded. A run that cannot have the shared
 /// caches says so and fetches for itself: that is slower and no worse.
@@ -613,7 +623,7 @@ fn bootstrap_with_caches(
         bootstrap(manifest, index + 1, step, workspace, tools, tick)?;
     }
     if let Some(shared) = &shared
-        && let Err(why) = caches::publish(&home, shared, wait, tick)
+        && let Err(why) = caches::publish(&home, shared, cache_limit(), wait, tick)
     {
         say(&format!("what was fetched was not shared: {why}"));
     }

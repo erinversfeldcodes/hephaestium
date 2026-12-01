@@ -207,7 +207,8 @@ npm and Rebar fetch, in `caches` beside the runs, never your own `~/.hex`, `~/.m
 each run's caches are filled from it before the bootstrap steps and what those steps added is
 published after they succeed, so no step works in the shared copy and nothing the agent writes
 reaches it. A run waits at most two minutes for it (`HEPH_CACHE_WAIT_SECONDS`), then goes on
-without. Nothing removes old packages from it yet; delete the directory to start again.
+without. It is kept to 5 GB (`HEPH_CACHE_LIMIT_GB`): over that, the downloaded packages added longest ago
+are removed, and downloaded again by the run that next wants one.
 
 A run that changes code is given `DATABASE_URL` naming a database of its own, on a Postgres
 cluster that `heph` makes in its state directory beside the runs and that holds nothing but runs'

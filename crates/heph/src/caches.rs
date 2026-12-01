@@ -9,7 +9,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use rustix::fs::{FlockOperation, flock};
 use rustix::io::Errno;
@@ -26,6 +26,22 @@ pub const WAIT_VARIABLE: &str = "HEPH_CACHE_WAIT_SECONDS";
 /// them. They are held only while files are copied, which is seconds for caches of some
 /// hundreds of megabytes, so two minutes is a holder that is stuck.
 pub const DEFAULT_WAIT: Duration = Duration::from_secs(120);
+
+/// The variable that sets how many gigabytes (10^9 bytes) the shared caches may hold.
+pub const LIMIT_VARIABLE: &str = "HEPH_CACHE_LIMIT_GB";
+
+/// How much the shared caches may hold when nothing says. One setup of a repository with an
+/// Elixir and a web part filled about 40 MB on 2026-11-30, so this is room for many
+/// repositories and versions, and a twenty-fifth of the disk the machine then had free.
+pub const DEFAULT_LIMIT: u64 = 5_000_000_000;
+
+/// The parts of the caches that may be removed to keep to the limit: downloaded packages,
+/// which a tool fetches again when it finds one gone. The tools' own installed programs and
+/// their indexes are left, since half of one of those breaks a run instead of slowing it.
+const REMOVABLE: [&str; 3] = [".hex/packages", ".npm/_cacache/content-v2", ".cache/rebar3"];
+
+/// What is never shared: npm's logs of each run.
+const NOT_SHARED: &str = ".npm/_logs";
 
 /// How often a run that is waiting looks again.
 const LOOK: Duration = Duration::from_millis(100);
@@ -59,8 +75,8 @@ pub fn fill(shared: &Path, home: &Path, wait: Duration, tick: &mut Tick<'_>) -> 
     Ok(())
 }
 
-/// Publish what the caches under `home` hold that the shared ones lack or hold differently.
-/// Each file appears whole or not at all.
+/// Publish what the caches under `home` hold that the shared ones lack or hold differently,
+/// and then keep the shared ones to `limit` bytes. Each file appears whole or not at all.
 ///
 /// # Errors
 ///
@@ -68,6 +84,7 @@ pub fn fill(shared: &Path, home: &Path, wait: Duration, tick: &mut Tick<'_>) -> 
 pub fn publish(
     home: &Path,
     shared: &Path,
+    limit: u64,
     wait: Duration,
     tick: &mut Tick<'_>,
 ) -> Result<(), String> {
@@ -78,6 +95,43 @@ pub fn publish(
             copy(&from, &shared.join(cache), true)
                 .map_err(|e| format!("could not publish {}: {e}", from.display()))?;
         }
+    }
+    keep_to(shared, limit).map_err(|e| format!("could not keep the caches to their size: {e}"))
+}
+
+/// Remove downloaded packages, those added longest ago first, until the shared caches hold no
+/// more than `limit` bytes or none is left to remove. When a file was added is its time, which
+/// publishing sets. When it was last used cannot be told: filling a run's caches reads them
+/// all.
+fn keep_to(shared: &Path, limit: u64) -> io::Result<()> {
+    let mut held = 0_u64;
+    let mut removable: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+    let mut directories = vec![shared.to_owned()];
+    while let Some(directory) = directories.pop() {
+        for entry in fs::read_dir(&directory)? {
+            let entry = entry?;
+            let path = entry.path();
+            let metadata = fs::symlink_metadata(&path)?;
+            if metadata.is_dir() {
+                directories.push(path);
+                continue;
+            }
+            held = held.saturating_add(metadata.len());
+            let may_go = REMOVABLE
+                .iter()
+                .any(|part| path.starts_with(shared.join(part)));
+            if may_go && metadata.is_file() {
+                removable.push((metadata.modified()?, metadata.len(), path));
+            }
+        }
+    }
+    removable.sort();
+    for (_, size, path) in removable {
+        if held <= limit {
+            break;
+        }
+        fs::remove_file(&path)?;
+        held = held.saturating_sub(size);
     }
     Ok(())
 }
@@ -130,6 +184,9 @@ fn copy(from: &Path, to: &Path, whole: bool) -> io::Result<()> {
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let (source, target) = (entry.path(), to.join(entry.file_name()));
+        if source.ends_with(NOT_SHARED) {
+            continue;
+        }
         let kind = entry.file_type()?;
         if kind.is_dir() {
             copy(&source, &target, whole)?;
@@ -143,6 +200,11 @@ fn copy(from: &Path, to: &Path, whole: bool) -> io::Result<()> {
                 aside.push(".publishing");
                 let aside = PathBuf::from(aside);
                 fs::copy(&source, &aside)?;
+                // When it was added here is what says which to remove first.
+                File::options()
+                    .write(true)
+                    .open(&aside)?
+                    .set_modified(SystemTime::now())?;
                 fs::rename(&aside, &target)?;
             } else {
                 fs::copy(&source, &target)?;
