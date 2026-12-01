@@ -24,6 +24,9 @@ defmodule ControlPlane.Diagnoses do
   @doc "Ask a run being made for a diagnosis of its failure, if diagnoses are on."
   @spec ask(map()) :: map()
   def ask(workload) do
+    # A request made from an earlier run's carries what that one asked.
+    workload = Map.drop(workload, ["diagnose", "knownCauses"])
+
     if Application.get_env(:control_plane, :diagnose, true) do
       workload = Map.put(workload, "diagnose", true)
 
@@ -53,7 +56,13 @@ defmodule ControlPlane.Diagnoses do
         limit: @known,
         select: fragment("?->'diagnosis'->>'cause'", w.record)
     )
+    |> Enum.filter(&cause?/1)
   end
+
+  # A cause is a model's word and goes into a title and a key, so only a short name is one:
+  # the shape and length the executor holds it to.
+  defp cause?(cause),
+    do: is_binary(cause) and byte_size(cause) <= 60 and cause =~ ~r/\A[a-z0-9]+(-[a-z0-9]+)*\z/
 
   @doc "What stopped the run, for a person. Nil when it has no diagnosis."
   @spec said(%Workload{}) :: String.t() | nil
@@ -72,10 +81,13 @@ defmodule ControlPlane.Diagnoses do
   def raise_repeated(
         %Workload{record: %{"diagnosis" => %{"harness" => true, "cause" => cause}}} = workload
       )
-      when is_binary(cause) and cause != "" do
-    stopped = stopped_by(cause)
+      when is_binary(cause) do
+    with true <- cause?(cause),
+         stopped = stopped_by(cause),
+         true <- length(stopped) >= @tickets do
+      propose(workload, cause, stopped)
+    end
 
-    if length(stopped) >= @tickets, do: propose(workload, cause, stopped)
     :ok
   end
 
@@ -111,7 +123,7 @@ defmodule ControlPlane.Diagnoses do
     if claimed == 1 do
       title = "Runs keep stopping for one cause: #{cause}"
 
-      case Tracker.create_ticket(repository, title, body(repository, stopped)) do
+      case create(repository, title, stopped) do
         {:ok, ticket} ->
           Repo.update_all(from(r in "raised_causes", where: r.cause == ^cause),
             set: [ticket_number: ticket.key]
@@ -124,21 +136,29 @@ defmodule ControlPlane.Diagnoses do
     end
   end
 
-  defp body(repository, stopped) do
-    lines =
-      Enum.map_join(stopped, "\n", fn run ->
-        ticket =
-          if run.repository == repository,
-            do: "##{run.ticket_number}",
-            else: "#{run.repository}##{run.ticket_number}"
+  # A raise is an answer too: a claim left behind would stop the cause ever being raised.
+  defp create(repository, title, stopped) do
+    Tracker.create_ticket(repository, title, body(repository, stopped))
+  rescue
+    exception -> {:error, Exception.message(exception)}
+  end
 
-        "- #{ticket}: #{account(run)}"
-      end)
+  # The proposal may be filed where more people can read than where the runs were, so of
+  # another repository it says only how many tickets, and nothing of what they are.
+  defp body(repository, stopped) do
+    {here, elsewhere} = Enum.split_with(stopped, &(&1.repository == repository))
+    lines = Enum.map(here, &"- ##{&1.ticket_number}: #{account(&1)}")
+
+    lines =
+      case length(elsewhere) do
+        0 -> lines
+        count -> lines ++ ["- #{count} tickets in other repositories, which are not named here"]
+      end
 
     """
     Hephaestium diagnosed the same cause, in the system that runs the work, on #{length(stopped)} tickets in the last #{@days} days. Each diagnosis is a model's reading of a run, to check and not to take as fact.
 
-    #{lines}
+    #{Enum.join(lines, "\n")}
 
     This ticket is a proposal. Nothing runs it until a person approves it.
     """

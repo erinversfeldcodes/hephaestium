@@ -162,4 +162,46 @@ defmodule ControlPlane.DiagnosesTest do
 
     assert [_] = raised(gh)
   end
+
+  # A revision and a copy carry the request of the run before them, with what it asked.
+  test "turning diagnoses off takes the ask out of a request made from an earlier one" do
+    earlier = %{"id" => "x", "diagnose" => true, "knownCauses" => ["old-cause"]}
+
+    Application.put_env(:control_plane, :diagnose, false)
+    assert Diagnoses.ask(earlier) == %{"id" => "x"}
+
+    Application.put_env(:control_plane, :diagnose, true)
+    assert Diagnoses.ask(earlier) == %{"id" => "x", "diagnose" => true}
+  end
+
+  # The proposal may be filed in a repository that is public while the stopped runs are not.
+  test "a proposal filed elsewhere names no other repository, ticket or account", %{gh: gh} do
+    Application.put_env(:control_plane, :harness_repository, "acme/harness")
+    on_exit(fn -> Application.delete_env(:control_plane, :harness_repository) end)
+
+    StandInGitHub.respond_write(gh, "POST", "repos/acme/harness/issues", %{
+      "number" => 5,
+      "id" => 1
+    })
+
+    for number <- 1..3, do: Tickets.ended(failed(number))
+
+    assert [["title=" <> _, "body=" <> body]] = writes(gh, "repos/acme/harness/issues")
+    refute body =~ @repo
+    refute body =~ "gazebolang"
+    refute body =~ "#1"
+    refute body =~ @diagnosis["said"]
+    assert body =~ "3 tickets"
+  end
+
+  test "a cause that is not a short name proposes nothing and stops nothing", %{gh: gh} do
+    for cause <- [String.duplicate("a", 300), "Not A Name", "x\ny"] do
+      for number <- 1..3 do
+        run = failed(number, Map.put(@diagnosis, "cause", cause))
+        assert :ok = Tickets.ended(run)
+      end
+    end
+
+    assert raised(gh) == []
+  end
 end
