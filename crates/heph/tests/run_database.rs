@@ -366,3 +366,33 @@ fn two_runs_directories_beside_each_other_do_not_share_a_server() {
     drop(live);
     clear(&home);
 }
+
+#[test]
+fn a_cluster_whose_making_did_not_finish_is_made_again() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = std::env::temp_dir().join(format!("heph-db-half-{}", std::process::id()));
+    clear(&home);
+    let (state, broken) = (home.join("runs-postgres"), home.join("bin"));
+    std::fs::create_dir_all(&broken).expect("a directory");
+    let real = find_bin(|name| std::env::var(name).ok()).expect("the server binaries");
+    // An `initdb` killed part of the way: it has written the file that names the version.
+    let initdb = broken.join("initdb");
+    std::fs::write(
+        &initdb,
+        "#!/bin/sh\nfor a in \"$@\"; do last=\"$a\"; done\nmkdir -p \"$last\" && echo 18 > \"$last/PG_VERSION\"\nexit 137\n",
+    )
+    .expect("a script");
+    std::fs::set_permissions(&initdb, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    for name in ["pg_ctl", "postgres", "psql"] {
+        std::os::unix::fs::symlink(real.join(name), broken.join(name)).expect("a link");
+    }
+    Server::start(&broken, &state).expect_err("it was not made");
+
+    let server = Server::start(&real, &state).expect("made again");
+
+    server
+        .database("cccccccc-1111-4222-8333-444455556666")
+        .expect("a database");
+    let _ = server.stop();
+    clear(&home);
+}

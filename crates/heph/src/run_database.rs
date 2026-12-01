@@ -571,12 +571,18 @@ fn make_state(state: &Path) -> Result<(), String> {
 }
 
 fn initialise(bin: &Path, data: &Path, password_file: &Path) -> Result<(), String> {
-    // What an earlier, unfinished attempt left is not a cluster.
-    match std::fs::remove_dir_all(data) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            return Err(format!("could not clear {}: {e}", data.display()));
+    // Made beside where it belongs and moved there when whole, so that a directory in its
+    // place is a cluster and never part of one: `initdb` writes `PG_VERSION` early, and one
+    // that was stopped would otherwise be taken for made. What an earlier attempt left is
+    // cleared from both.
+    let making = data.with_extension("making");
+    for left in [data, &making] {
+        match std::fs::remove_dir_all(left) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("could not clear {}: {e}", left.display()));
+            }
+            _ => {}
         }
-        _ => {}
     }
     let mut file = OpenOptions::new()
         .create(true)
@@ -592,9 +598,11 @@ fn initialise(bin: &Path, data: &Path, password_file: &Path) -> Result<(), Strin
             .args(["-U", ADMIN, "--auth=scram-sha-256", "--encoding=UTF8"])
             .arg(format!("--pwfile={}", password_file.display()))
             .arg("-D")
-            .arg(data),
+            .arg(&making),
         "the Postgres of the runs could not be made",
-    )
+    )?;
+    std::fs::rename(&making, data)
+        .map_err(|e| format!("could not move the new cluster to {}: {e}", data.display()))
 }
 
 /// Wait for a command for no longer than `limit`, and stop it when that has passed.
