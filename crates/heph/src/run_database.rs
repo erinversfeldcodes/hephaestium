@@ -337,14 +337,16 @@ impl Server {
             .map_err(|e| format!("could not read {}: {e}", password_file.display()))?;
         let password = password.trim().to_owned();
         let port_file = state.join("port");
-        let running = Command::new(bin.join("pg_ctl"))
-            .arg("status")
-            .arg("-D")
-            .arg(&data)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success());
+        // Held under the cluster's lock like the rest, so it is bounded like the rest.
+        let running = bounded(
+            Command::new(bin.join("pg_ctl"))
+                .arg("status")
+                .arg("-D")
+                .arg(&data),
+            "",
+            PROGRAM,
+        )
+        .is_ok_and(|output| output.status.success());
         // A port file that cannot be read or holds no number is the one error said below.
         let port = if running {
             std::fs::read_to_string(&port_file)

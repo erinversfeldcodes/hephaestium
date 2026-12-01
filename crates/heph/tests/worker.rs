@@ -1939,12 +1939,42 @@ fn a_limit_with_no_reset_time_stops_claiming_for_a_quarter_of_an_hour() {
         "{}",
         worker.output()
     );
+    let output = worker.output();
+    let stamp = output
+        .split("claiming nothing until ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no time to wait until in: {output}"));
+    let until = epoch_of(stamp);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the clock")
+        .as_secs();
+    let waits = until.saturating_sub(now);
     assert!(
-        worker.output().contains("claiming nothing until"),
-        "{}",
-        worker.output()
+        (14 * 60..=16 * 60).contains(&waits),
+        "{waits} seconds, in: {output}"
     );
     assert!(worker.stops().success(), "{}", worker.output());
+}
+
+/// The seconds since the epoch of a time written `YYYY-MM-DDTHH:MM:SSZ`, in UTC.
+fn epoch_of(text: &str) -> u64 {
+    let number = |range: std::ops::Range<usize>| -> i64 {
+        text[range]
+            .parse()
+            .unwrap_or_else(|_| panic!("a time: {text}"))
+    };
+    let (year, month, day) = (number(0..4), number(5..7), number(8..10));
+    let (hour, minute, second) = (number(11..13), number(14..16), number(17..19));
+    // Days from 1970-01-01 to the date, by the civil calendar's own arithmetic.
+    let shifted = if month <= 2 { year - 1 } else { year };
+    let era = shifted.div_euclid(400);
+    let year_of_era = shifted - era * 400;
+    let day_of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+    u64::try_from(days * 86_400 + hour * 3600 + minute * 60 + second).expect("after the epoch")
 }
 
 // A run the control plane lost and put back may come to the same worker, whose checkout of it
