@@ -426,9 +426,26 @@ defmodule ControlPlane.Api.Read do
       settled_at: w.settled_at,
       created_at: w.inserted_at,
       ticket_sha256: get_in(w.record || %{}, ["ticketSha256"]),
-      provenance: provenance(w)
+      provenance: provenance(w),
+      agent: agent(w)
     }
   end
+
+  # What ran a workload's agent: what it was asked to use, apart from what answered it. What a
+  # record does not say is nil, not what was asked for.
+  defp agent(%Workload{} = w) do
+    record = w.record || %{}
+
+    %{
+      runtime: ControlPlane.Ledger.runtime(w.workload),
+      model_given: blank(get_in(w.workload || %{}, ["runtime", "model"])),
+      models_answered: answered(record["modelsAnswered"]),
+      configuration_sha256: blank(record["configurationSha256"])
+    }
+  end
+
+  defp answered([_ | _] = models), do: models
+  defp answered(_), do: nil
 
   @doc """
   What ran a workload: the control plane that made it and the executor that ran it. A part the

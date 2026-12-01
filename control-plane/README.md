@@ -396,7 +396,7 @@ while the link is on, and the webhook route, which exists only while webhooks ar
 | `GET /api/tickets/:owner/:name/:number` | A ticket's workloads and what it spent. |
 | `GET /api/workloads/:id`, `/events`, `/steps` | A workload; a page of its events (`after`, `limit`); the steps its record lists. |
 | `GET /api/workloads/:id/events/stream` | The events after `after` (or `Last-Event-ID`), then each one as it is kept, as server-sent events, until the event that finishes the workload. |
-| `GET /api/spend/tickets/...`, `/epics/...`, `/branch`, `/days` | The spend roll-ups. |
+| `GET /api/spend/tickets/...`, `/epics/...`, `/branch`, `/days` | The spend roll-ups, with spend by model that answered (`by_model`) and by runtime (`by_runtime`); `unknown` is what a record did not say. |
 | `GET /api/questions` | Workloads that ended blocked with a question, for tickets with no later workload. |
 
 With `HEPH_API_STATIC_DIR` set, any `GET` or `HEAD` outside `/api`, `/auth` and `/worker` is answered

@@ -50,6 +50,103 @@ defmodule ControlPlane.LedgerTest do
   defp with_parent(number),
     do: fn workload -> put_in(workload, ["ticket", "parent"], Integer.to_string(number)) end
 
+  describe "what produced the spend" do
+    defp asked_for_sonnet(workload),
+      do: put_in(workload, ["runtime"], %{"kind" => "KIND_CLAUDE_CODE", "model" => "sonnet"})
+
+    test "each step's entry carries the runtime and the model that answered, not the alias" do
+      %{id: id} =
+        kept(
+          record(%{
+            "modelsAnswered" => ["claude-x-9", "claude-y-1"],
+            "steps" => [
+              %{
+                "kind" => "KIND_IMPLEMENTATION",
+                "costs" => [usd(0.5)],
+                "models" => ["claude-x-9"]
+              },
+              %{"kind" => "KIND_REVIEW", "costs" => [usd(0.2)], "models" => ["claude-y-1"]},
+              %{
+                "kind" => "KIND_REVISION",
+                "costs" => [usd(0.1)],
+                "models" => ["claude-y-1", "claude-x-9"]
+              }
+            ]
+          }),
+          &asked_for_sonnet/1
+        )
+
+      assert Enum.map(entries(id), &{&1.runtime, &1.model}) == [
+               {"claude_code", "claude-x-9"},
+               {"claude_code", "claude-y-1"},
+               {"claude_code", "claude-x-9, claude-y-1"}
+             ]
+    end
+
+    test "a record with no steps takes what answered the run" do
+      %{id: id} =
+        kept(
+          record(%{"costs" => [usd(0.5)], "modelsAnswered" => ["claude-x-9"]}),
+          &asked_for_sonnet/1
+        )
+
+      assert [%{model: "claude-x-9"}] = entries(id)
+    end
+
+    test "a record that names no model leaves it unknown, never the alias asked for" do
+      %{id: id} = kept(record(%{"costs" => [usd(0.5)]}), &asked_for_sonnet/1)
+
+      assert [%{model: nil, runtime: "claude_code"}] = entries(id)
+    end
+
+    test "spend is grouped by model and by runtime, with what is not known said to be" do
+      kept(
+        record(%{"costs" => [usd(0.5)], "modelsAnswered" => ["claude-x-9"]}),
+        &asked_for_sonnet/1
+      )
+
+      kept(record(%{"costs" => [usd(0.25)]}), &asked_for_sonnet/1)
+
+      %{repository: repository, ticket_number: number} = Repo.all(SpendEntry) |> hd()
+      spend = ControlPlane.Spend.ticket(repository, number)
+
+      assert spend.by_model == %{
+               "claude-x-9" => %{"usd" => 0.5},
+               "unknown" => %{"usd" => 0.25}
+             }
+
+      assert spend.by_runtime == %{"claude_code" => %{"usd" => 0.75}}
+
+      assert Enum.map(spend.steps, & &1.model) |> Enum.sort() == [nil, "claude-x-9"]
+      assert ControlPlane.Spend.branch(repository, "heph/12-a-fix").by_model == spend.by_model
+    end
+
+    test "the run is served with what it was asked to use and what answered" do
+      %{id: id} =
+        kept(
+          record(%{
+            "modelsAnswered" => ["claude-x-9"],
+            "configurationSha256" => String.duplicate("a", 64)
+          }),
+          &asked_for_sonnet/1
+        )
+
+      assert ControlPlane.Api.Read.workload(Workloads.get(id)).agent == %{
+               runtime: "claude_code",
+               model_given: "sonnet",
+               models_answered: ["claude-x-9"],
+               configuration_sha256: String.duplicate("a", 64)
+             }
+    end
+
+    test "a run kept before this shows what answered as unknown" do
+      %{id: id} = kept(record(%{}), &asked_for_sonnet/1)
+
+      assert %{models_answered: nil, configuration_sha256: nil} =
+               ControlPlane.Api.Read.workload(Workloads.get(id)).agent
+    end
+  end
+
   describe "a record that lists its steps" do
     setup do
       record =
