@@ -255,15 +255,41 @@ defmodule ControlPlane.WebhookHandlersTest do
     end
 
     test "the removal the control plane makes as it starts a run cancels nothing" do
-      # It removes the label once a run of the ticket is held, and only then.
       started = of_ticket_12()
       state_of(started, "preparing")
+      :ok = ControlPlane.Tickets.started(Workloads.get(started))
       second = of_ticket_12()
 
       Handle.run(event(:ticket_edited, cause: :unapproved))
 
       assert %{state: "preparing"} = Workloads.get(started)
       assert %{state: "queued"} = Workloads.get(second)
+    end
+
+    # The usage limit can end a run before the removal's delivery is handled, and the work is
+    # then queued again with no run held.
+    test "the removal cancels nothing however quickly the run ends" do
+      started = of_ticket_12()
+      state_of(started, "preparing")
+      :ok = ControlPlane.Tickets.started(Workloads.get(started))
+      state_of(started, "limited")
+      {:ok, copy} = Workloads.queue_again(Workloads.get(started), nil)
+
+      Handle.run(event(:ticket_edited, cause: :unapproved))
+
+      assert %{state: "queued"} = Workloads.get(copy.id)
+    end
+
+    test "after the control plane's own removal was heard, a person's cancels as before" do
+      started = of_ticket_12()
+      :ok = ControlPlane.Tickets.started(Workloads.get(started))
+      state_of(started, "failed")
+      Handle.run(event(:ticket_edited, cause: :unapproved))
+      waiting = of_ticket_12()
+
+      Handle.run(event(:ticket_edited, cause: :unapproved))
+
+      assert %{state: "cancelled"} = Workloads.get(waiting)
     end
 
     test "removing the label leaves a pull request's queued revision and review alone" do

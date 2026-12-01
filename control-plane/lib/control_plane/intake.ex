@@ -442,8 +442,12 @@ defmodule ControlPlane.Intake do
 
   defp create(workload) do
     case Workloads.create(workload) do
-      {:ok, record} -> {:ok, record}
-      {:error, reason} -> {:could_not_build, "the workload could not be kept: #{reason}"}
+      {:ok, record} ->
+        :ok = ControlPlane.ReadyRemovals.forget(record.repository, record.ticket_number)
+        {:ok, record}
+
+      {:error, reason} ->
+        {:could_not_build, "the workload could not be kept: #{reason}"}
     end
   end
 

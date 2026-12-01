@@ -22,6 +22,7 @@ defmodule ControlPlane.Tickets do
     Events,
     Gaps,
     PullRequestComments,
+    ReadyRemovals,
     Reviews,
     RevisionNeeded,
     Spend,
@@ -596,6 +597,18 @@ defmodule ControlPlane.Tickets do
 
   defp add_label(workload, label),
     do: ok(Tracker.add_label(workload.repository, workload.ticket_number, label))
+
+  # Noted before the call, since its delivery may be heard before the call returns.
+  defp remove_label(workload, @ready) do
+    %{repository: repository, ticket_number: number} = workload
+    :ok = ReadyRemovals.expect(repository, number)
+
+    with {:error, _} = error <- ok(Tracker.remove_label(repository, number, @ready)) do
+      # It was not taken off, so the next removal heard is a person's.
+      :ok = ReadyRemovals.forget(repository, number)
+      error
+    end
+  end
 
   defp remove_label(workload, label),
     do: ok(Tracker.remove_label(workload.repository, workload.ticket_number, label))

@@ -18,6 +18,7 @@ defmodule ControlPlane.Webhooks.Handle do
     Intake,
     Leases,
     PullRequests,
+    ReadyRemovals,
     Settle,
     Tracker,
     WaitingTickets,
@@ -141,13 +142,11 @@ defmodule ControlPlane.Webhooks.Handle do
   defp change(:change_updated, workload), do: Settle.keep_current(workload)
   defp change(_kind, _workload), do: :settled
 
-  # The ready label stands for a run that has not started, so taking it off calls that run off.
-  # A revision, a review or a judgement was never waiting on the label. The control plane takes
-  # the label off itself as it starts a run, with the approver's own login, so the removal does
-  # not say who made it: it is its own whenever a workload of the ticket is held, and then
-  # nothing is cancelled.
+  # The ready label stands for a run that has not started, so a person taking it off calls that
+  # run off. A revision, a review or a judgement was never waiting on the label. The control
+  # plane's own removal calls nothing off.
   defp unapproved(repository, number) do
-    unless Workloads.held?(repository, number) do
+    unless ReadyRemovals.take?(repository, number) do
       _ =
         Leases.cancel_queued(repository, number, "the ready label was removed", fn workload ->
           not Enum.any?(
