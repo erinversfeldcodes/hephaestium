@@ -5,8 +5,10 @@ defmodule ControlPlane.DoubleLabels do
   leaves, whether the ticket's run is long settled or the ticket closed.
 
   They are found by asking the tracker for the tickets that have both labels of each pair of
-  the four states: six calls for each repository on each pass, and at most ten tickets for each
-  pair, so that one pass is bounded however many there are. What is left is found next pass.
+  the four states: six calls for each repository on each pass, one page of ten tickets for each
+  pair, so that one pass is bounded however many there are. Each pass reads the page after the
+  one the last read, and the first again after the last, so that tickets which cannot be put
+  right do not hide the ones behind them.
   """
 
   import Ecto.Query
@@ -36,8 +38,11 @@ defmodule ControlPlane.DoubleLabels do
   defp doubled(repository) do
     pairs()
     |> Enum.flat_map(fn pair ->
-      case Tracker.tickets_labelled(repository, pair) do
-        {:ok, tickets} ->
+      page = page_of(repository, pair)
+
+      case Tracker.tickets_labelled(repository, pair, page) do
+        {:ok, tickets, more?} ->
+          keep_page(repository, pair, if(more?, do: page + 1, else: 1))
           tickets
 
         {:error, message} ->
@@ -46,6 +51,23 @@ defmodule ControlPlane.DoubleLabels do
       end
     end)
     |> Enum.uniq_by(& &1.key)
+  end
+
+  defp page_of(repository, pair) do
+    Repo.one(
+      from p in "label_scan_pages",
+        where: p.repository == ^repository and p.labels == ^Enum.join(pair, ","),
+        select: p.page
+    ) || 1
+  end
+
+  defp keep_page(repository, pair, page) do
+    Repo.insert_all(
+      "label_scan_pages",
+      [%{repository: repository, labels: Enum.join(pair, ","), page: page}],
+      on_conflict: {:replace, [:page]},
+      conflict_target: [:repository, :labels]
+    )
   end
 
   defp correct_one(repository, ticket) do

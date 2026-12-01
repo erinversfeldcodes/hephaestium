@@ -287,8 +287,8 @@ keeps the same: approving the ticket again opens the pull request without runnin
 ## Two state labels on one ticket
 
 Each pass looks for tickets, open or closed, with two state labels and leaves the one the newest
-run and the settling of its pull request say: six calls per repository, at most ten tickets for
-each pair. Where that cannot be told the ticket is left as it is. `heph:ready` is never removed.
+run and the settling of its pull request say: six calls per repository, one page of ten tickets
+for each pair, each pass reading the page after the last pass's and then starting again. Where that cannot be told the ticket is left as it is. `heph:ready` is never removed.
 
 ## Calling work off
 

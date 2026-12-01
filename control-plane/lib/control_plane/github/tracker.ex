@@ -26,6 +26,9 @@ defmodule ControlPlane.GitHub.Tracker do
   @doc "The endpoint that lists an issue's events."
   def events_endpoint(repo, number), do: "repos/#{repo}/issues/#{number}/events?per_page=100"
 
+  # How many tickets one page of a search by labels holds.
+  @labelled 10
+
   @impl true
   def capabilities,
     do: MapSet.new([:sub_tickets, :blocking_links, :label_actor_and_time, :act_as_person])
@@ -38,11 +41,14 @@ defmodule ControlPlane.GitHub.Tracker do
   end
 
   @impl true
-  def tickets_labelled(project, labels) do
-    endpoint = "repos/#{project}/issues?labels=#{Enum.join(labels, ",")}&state=all&per_page=10"
+  def tickets_labelled(project, labels, page) do
+    endpoint =
+      "repos/#{project}/issues?labels=#{Enum.join(labels, ",")}&state=all&per_page=#{@labelled}&page=#{page}"
 
     with {:ok, issues} <- GitHub.get(endpoint) do
-      {:ok, for(issue <- issues, is_nil(issue["pull_request"]), do: ticket_of(issue))}
+      tickets = for(issue <- issues, is_nil(issue["pull_request"]), do: ticket_of(issue))
+      # Counted before pull requests are left out, which share the list.
+      {:ok, tickets, length(issues) == @labelled}
     end
   end
 

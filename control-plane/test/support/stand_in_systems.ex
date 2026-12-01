@@ -40,7 +40,9 @@ defmodule ControlPlane.StandInTracker do
   def approved_tickets(p, label), do: S.ask(:tracker, :approved_tickets, [p, label])
 
   @impl true
-  def tickets_labelled(p, labels), do: S.ask(:tracker, :tickets_labelled, [p, labels])
+  def tickets_labelled(p, labels, page),
+    do: S.ask(:tracker, :tickets_labelled, [p, labels, page])
+
   @impl true
   def ticket(p, k), do: S.ask(:tracker, :ticket, [p, k])
   @impl true

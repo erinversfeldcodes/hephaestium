@@ -37,7 +37,8 @@ defmodule ControlPlane.DoubleLabelsTest do
     %{gh: gh}
   end
 
-  defp list(a, b), do: "repos/#{@repo}/issues?labels=#{a},#{b}&state=all&per_page=10"
+  defp list(a, b, page \\ 1),
+    do: "repos/#{@repo}/issues?labels=#{a},#{b}&state=all&per_page=10&page=#{page}"
 
   # The ticket shows up as having both of these, with these labels in all.
   defp carries(gh, labels, state \\ "closed") do
@@ -115,6 +116,35 @@ defmodule ControlPlane.DoubleLabelsTest do
     DoubleLabels.correct([@repo])
 
     assert StandInGitHub.writes(gh) == []
+  end
+
+  # A page full of tickets nothing is known of must not hide the ones behind it.
+  test "each pass reads the next page of a full list, and starts again after the last",
+       %{gh: gh} do
+    settled_as("done")
+    [a, b] = ["heph:done", "heph:failed"]
+    pair = Enum.find(DoubleLabels.pairs(), &(a in &1 and b in &1))
+    [first, second] = pair
+    labels = Enum.map(pair, &%{"name" => &1})
+
+    full = for n <- 100..109, do: %{"number" => n, "state" => "closed", "labels" => labels}
+    StandInGitHub.respond(gh, list(first, second), full)
+
+    StandInGitHub.respond(gh, list(first, second, 2), [
+      %{"number" => 12, "state" => "closed", "labels" => labels}
+    ])
+
+    DoubleLabels.correct([@repo])
+    assert removed(gh) == [], "the first page holds nothing that can be corrected"
+
+    DoubleLabels.correct([@repo])
+    assert removed(gh) == ["heph%3Afailed"]
+
+    DoubleLabels.correct([@repo])
+
+    asked = gh.dir |> Path.join("gh-calls.log") |> File.read!()
+    pages = Regex.scan(~r/labels=#{first},#{second}&state=all&per_page=10&page=(\d)/, asked)
+    assert Enum.map(pages, &List.last/1) == ["1", "2", "1"]
   end
 
   test "each pass asks once for each pair of labels", %{gh: gh} do
