@@ -206,6 +206,11 @@ and the design in [the walking skeleton](../docs/design/walking-skeleton.md).
   resumed it. A resume grants a fresh `HEPH_REVISIONS`, counted from the attempt the pull
   request had reached. An approval resumes once. A merged or closed pull request, one the
   runtime did not make, and one GitHub cannot be asked about are skipped with the reason.
+- Start again. A person with write access labels a ticket `heph:restart` to have it started
+  from the base as it is now: the ticket's open pull request is closed once, with a comment
+  saying who asked, its branch is left, queued work is cancelled and one new implementation is
+  queued on a branch ending `-restart-<n>`, carrying no earlier change. It is never done by
+  itself, and not while a run of the ticket is under way.
 - On the pull request ([#127](https://github.com/erinversfeldcodes/hephaestium/issues/127)).
   When a review ends, one comment on the pull request says which lens read which commit,
   its verdict, and each finding with its severity, whether it blocks, where it is

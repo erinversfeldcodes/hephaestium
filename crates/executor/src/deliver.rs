@@ -163,6 +163,21 @@ pub fn branch_for(number: i64, title: &str) -> String {
     }
 }
 
+/// The branch this workload's work goes on: a revision's is the pull request's own, and any
+/// other is named for its ticket, with the number of the start when it has been started again.
+#[must_use]
+pub fn branch_of(workload: &Workload) -> String {
+    if let Some(revision) = workload.revision.as_ref() {
+        return revision.branch.clone();
+    }
+    let ticket = workload.ticket.clone().unwrap_or_default();
+    let named = branch_for(ticket.number, &ticket.title);
+    match workload.restart {
+        0 => named,
+        again => format!("{named}-restart-{again}"),
+    }
+}
+
 /// The environment git and gh get: what they need to find programs and the
 /// maintainer's git identity, and the token. Nothing else of this process's.
 fn environment(token: &str) -> Vec<(String, String)> {
@@ -478,7 +493,6 @@ pub fn settle_message(workload: &Workload, workspace: &Path) -> Result<(), Strin
 ///
 /// If the workload has no ticket. Reading a workload refuses one without it.
 pub fn commit_locally(workload: &Workload, workspace: &Path) -> Result<Committed, String> {
-    let ticket = workload.ticket.clone().unwrap_or_default();
     if let Some(kind) = base_only(workload, workspace)? {
         let branch = workload
             .revision
@@ -544,10 +558,7 @@ pub fn commit_locally(workload: &Workload, workspace: &Path) -> Result<Committed
 
     // A revision goes on the pull request's own branch; any other workload on a
     // new one named for its ticket.
-    let branch = workload.revision.as_ref().map_or_else(
-        || branch_for(ticket.number, &ticket.title),
-        |revision| revision.branch.clone(),
-    );
+    let branch = branch_of(workload);
     if description_only {
         return Ok(Committed {
             branch,

@@ -618,11 +618,7 @@ fn deliverable(workload: &Workload, workspace: &Path) -> Result<Option<String>, 
         ));
     }
     let repository = workload.repository.as_ref().expect("checked when read");
-    let ticket = workload.ticket.clone().unwrap_or_default();
-    let expected = workload.revision.as_ref().map_or_else(
-        || deliver::branch_for(ticket.number, &ticket.title),
-        |revision| revision.branch.clone(),
-    );
+    let expected = deliver::branch_of(workload);
     let on = git_output(&["rev-parse", "--abbrev-ref", "HEAD"], workspace)?
         .trim()
         .to_owned();

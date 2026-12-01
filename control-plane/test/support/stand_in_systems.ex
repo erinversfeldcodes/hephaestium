@@ -98,6 +98,8 @@ defmodule ControlPlane.StandInCodeHost do
   @impl true
   def merge(r, n, c), do: S.ask(:code_host, :merge, [r, n, c])
   @impl true
+  def close_change(r, n), do: S.ask(:code_host, :close_change, [r, n])
+  @impl true
   def update_change(r, n, h), do: S.ask(:code_host, :update_change, [r, n, h])
   @impl true
   def open_change(r, h, b, t, body), do: S.ask(:code_host, :open_change, [r, h, b, t, body])

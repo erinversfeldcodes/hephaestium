@@ -573,6 +573,44 @@ defmodule ControlPlane.Workloads do
       Logger.error("could not write the ledger for workload #{id}: #{Exception.message(error)}")
   end
 
+  @doc "How many times the ticket has been started again."
+  @spec restarts(String.t(), integer()) :: non_neg_integer()
+  def restarts(repository, number) do
+    for_ticket(repository, number)
+    |> Enum.map(&(get_in(&1.workload, ["restart"]) || 0))
+    |> Enum.max(fn -> 0 end)
+  end
+
+  @doc """
+  End what the ticket had before it starts again: queued runs are cancelled and what has not
+  been settled is, so that the pull request closed for it is not looked at again.
+  """
+  @spec end_for_restart(String.t(), integer()) :: :ok
+  def end_for_restart(repository, number) do
+    now = DateTime.utc_now()
+
+    Repo.update_all(
+      from(w in Workload,
+        where: w.repository == ^repository and w.ticket_number == ^number and w.state == "queued"
+      ),
+      set: [
+        state: "cancelled",
+        reason: "the ticket was started again",
+        finished_at: now,
+        updated_at: now
+      ]
+    )
+
+    Repo.update_all(
+      from(w in Workload,
+        where: w.repository == ^repository and w.ticket_number == ^number and is_nil(w.settled_at)
+      ),
+      set: [settled_at: now, updated_at: now]
+    )
+
+    :ok
+  end
+
   @doc """
   The ticket's newest run that was to change something: not a review, an evaluation of the
   goal or a step of the questioning, none of which does the ticket's work.

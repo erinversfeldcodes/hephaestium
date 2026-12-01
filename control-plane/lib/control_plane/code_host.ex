@@ -35,6 +35,7 @@ defmodule ControlPlane.CodeHost do
               :ok | {:ok, url :: String.t()} | error
   @callback merge(repository, number :: term(), commit :: String.t()) ::
               :ok | {:refused, String.t()} | error
+  @callback close_change(repository, number :: term()) :: :ok | error
   @callback update_change(repository, number :: term(), head :: String.t()) ::
               :ok | {:conflict, String.t()} | :stale | error
   @callback open_change(
@@ -75,6 +76,8 @@ defmodule ControlPlane.CodeHost do
     do: call(repository, :comment_on_change, [number, body])
 
   def merge(repository, number, commit), do: call(repository, :merge, [number, commit])
+
+  def close_change(repository, number), do: call(repository, :close_change, [number])
 
   def update_change(repository, number, head),
     do: call(repository, :update_change, [number, head])

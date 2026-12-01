@@ -22,11 +22,16 @@ defmodule ControlPlane.TicketLabels do
   @spec ready() :: String.t()
   def ready, do: "heph:ready"
 
+  @doc "The label a maintainer applies to have a ticket started again from the current base."
+  @spec restart() :: String.t()
+  def restart, do: "heph:restart"
+
   @doc "The labels, with the colour (hex, no leading `#`) and description each carries."
   @spec all() :: [label()]
   def all do
     [
       %{name: ready(), colour: "a1b4a9", description: "Approved for an agent run"},
+      %{name: restart(), colour: "a1b4a9", description: "Start again from the current base"},
       %{name: "heph:running", colour: @quiet, description: ""},
       %{name: "heph:done", colour: @quiet, description: ""},
       %{name: "heph:failed", colour: @quiet, description: ""},

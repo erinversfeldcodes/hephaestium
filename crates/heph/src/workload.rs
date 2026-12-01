@@ -289,6 +289,7 @@ pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, C
         // The control plane asks for a diagnosis; a run started by hand is read by the person
         // who started it.
         diagnose: false,
+        restart: 0,
         known_causes: Vec::new(),
     };
     Ok(Built { workload, warnings })

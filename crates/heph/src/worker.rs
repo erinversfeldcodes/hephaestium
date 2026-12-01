@@ -663,7 +663,12 @@ fn executor_for(
     log: std::fs::File,
     own: Option<workspaces::Continuation>,
 ) -> std::process::Command {
-    let continued = own.or_else(|| earlier_change_of(directory, id));
+    // A ticket started again begins from the base, carrying no earlier attempt's change.
+    let continued = own.or_else(|| {
+        (!started_again(directory))
+            .then(|| earlier_change_of(directory, id))
+            .flatten()
+    });
     let mut command = run::executor_command(
         executor,
         &directory.join("workload.json"),
@@ -934,6 +939,14 @@ fn clean_up_after(id: &str, value: &Value, directory: &Path) {
         say_removed(workspaces::delete_completed(directory));
     }
     discard_build_output_of_an_unfinished_run(&outcome, directory);
+}
+
+/// Whether the workload in this directory is of a ticket a person had started again.
+fn started_again(directory: &Path) -> bool {
+    std::fs::read_to_string(directory.join("workload.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .is_some_and(|workload| workload["restart"].as_i64().is_some_and(|again| again > 0))
 }
 
 /// The change an earlier attempt left on this worker, said on the console when it is used or

@@ -365,6 +365,13 @@ defmodule ControlPlane.Tickets do
     )
   end
 
+  @doc "The ticket is started again: it waits for its new run, and the request is spent."
+  @spec restarted(%Workload{}, [String.t()]) :: :ok | {:error, String.t()}
+  def restarted(%Workload{} = workload, labels) do
+    removes = ["heph:restart" | @resume_removes]
+    first_error(for label <- removes, label in labels, do: remove_label(workload, label))
+  end
+
   # A re-approved ticket is being worked on again: it says so by its labels, and in a comment.
   defp back_in_flight(workload, labels, said) do
     first_error(

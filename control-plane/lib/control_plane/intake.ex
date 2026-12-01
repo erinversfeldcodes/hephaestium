@@ -34,7 +34,10 @@ defmodule ControlPlane.Intake do
     Workloads
   }
 
+  require Logger
+
   @label TicketLabels.ready()
+  @restart TicketLabels.restart()
 
   @type result :: :started | :resumed | {:evaluating, String.t()} | {:skipped, term()}
 
@@ -50,7 +53,11 @@ defmodule ControlPlane.Intake do
 
   defp consider_all(repo) do
     case Tracker.approved_tickets(repo, @label) do
-      {:ok, tickets} ->
+      {:ok, approved} ->
+        restarts = restarts_asked(repo)
+        asked = MapSet.new(restarts, & &1.key)
+        tickets = restarts ++ Enum.reject(approved, &(&1.key in asked))
+
         results =
           for ticket <- tickets do
             %{ticket: ticket.key, result: consider(repo, ticket)}
@@ -62,6 +69,19 @@ defmodule ControlPlane.Intake do
 
       {:error, message} ->
         {:error, message}
+    end
+  end
+
+  # The tickets a person asked to have started again. A pass that cannot list them still
+  # serves the approved ones; the label stays, so the next pass sees it.
+  defp restarts_asked(repo) do
+    case Tracker.approved_tickets(repo, @restart) do
+      {:ok, tickets} ->
+        tickets
+
+      {:error, message} ->
+        Logger.warning("could not list the tickets to start again in #{repo}: #{message}")
+        []
     end
   end
 
@@ -92,10 +112,109 @@ defmodule ControlPlane.Intake do
   end
 
   defp consider(repo, ticket) do
+    if @restart in ticket.labels,
+      do: consider_restart(repo, ticket),
+      else: consider_approved(repo, ticket)
+  end
+
+  # A person asked for the ticket to start again: the same checks of who asked and what the
+  # ticket said then, and no look at the earlier pull request, which is closed.
+  defp consider_restart(repo, ticket) do
     number = ticket.key
 
     with {:ok, events} <- fetch(Tracker.ticket_history(repo, number, pages: :all)),
-         {:ok, approval} <- approval(events),
+         {:ok, approval} <- approval(events, @restart),
+         {:ok, true} <- writer(repo, approval.login, :approver_cannot_write),
+         :ok <- not_started(repo, number, approval.at),
+         :ok <- not_edited_since(repo, number, events, approval),
+         :ok <- none_under_way(repo, number) do
+      restart(repo, ticket, approval)
+    else
+      {:ok, false, reason} -> {:skipped, reason}
+      {:skip, reason} -> {:skipped, reason}
+      {:github_error, message} -> {:skipped, {:github_error, message}}
+      other -> {:skipped, {:unexpected, inspect(other)}}
+    end
+  end
+
+  defp none_under_way(repo, number) do
+    if Enum.any?(
+         Workloads.for_ticket(repo, number),
+         &(&1.state in ["preparing", "running", "gating"])
+       ),
+       do: {:skip, :run_under_way},
+       else: :ok
+  end
+
+  # The new run is made ready before the old pull request is closed, so that a ticket that
+  # cannot be built keeps what it had. A pass that stops after closing closes nothing again:
+  # it finds the pull request closed.
+  defp restart(repo, ticket, approval) do
+    number = ticket.key
+    again = Workloads.restarts(repo, number) + 1
+
+    with {:ok, workload} <- build(repo, number, approval),
+         :ok <- note_blocks(repo, number, workload),
+         :ok <- unblocked(workload),
+         {:ok, workload} <-
+           Prepush.add(
+             workload
+             |> Map.put("restart", again)
+             |> Answers.add(repo, number)
+             |> EarlierAttempts.add(repo, number)
+             |> Diagnoses.ask()
+             |> judged_afterwards(repo),
+             repo
+           ),
+         :ok <- close_earlier(repo, number, approval.login),
+         :ok <- Workloads.end_for_restart(repo, number),
+         {:ok, record} <- create(workload),
+         :ok <- WaitingTickets.clear(repo, number),
+         {:ok, _job} <- Runner.enqueue(record.id) do
+      _ = Tickets.restarted(record, ticket.labels)
+      :started
+    else
+      {:error, message} when is_binary(message) -> {:skipped, {:could_not_build, message}}
+      {:blocked, numbers} -> {:skipped, {:blocked_by, numbers}}
+      {:github_error, message} -> {:skipped, {:github_error, message}}
+      {:could_not_build, message} -> {:skipped, {:could_not_build, message}}
+      other -> {:skipped, {:unexpected, inspect(other)}}
+    end
+  end
+
+  defp close_earlier(repo, number, login) do
+    with %{} = workload <- Workloads.pull_request_workload(repo, number),
+         {:ok, pull_number} <- Workloads.pull_request_number(workload),
+         {:ok, %{state: :open}} <- fetch(CodeHost.change(repo, pull_number)),
+         :ok <- said(repo, pull_number, login) do
+      case CodeHost.close_change(repo, pull_number) do
+        :ok -> :ok
+        {:error, message} -> {:github_error, message}
+      end
+    else
+      # No pull request to close, or one already merged or closed.
+      nil -> :ok
+      {:ok, _} -> :ok
+      {:error, message} -> {:github_error, message}
+      other -> other
+    end
+  end
+
+  defp said(repo, number, login) do
+    body =
+      "**Hephaestium:** closed, because the ticket is started again from the current base, as #{login} asked. Its branch is left as it is."
+
+    case CodeHost.comment_on_change(repo, number, body) do
+      {:ok, _} -> :ok
+      other -> other
+    end
+  end
+
+  defp consider_approved(repo, ticket) do
+    number = ticket.key
+
+    with {:ok, events} <- fetch(Tracker.ticket_history(repo, number, pages: :all)),
+         {:ok, approval} <- approval(events, @label),
          {:ok, true} <- writer(repo, approval.login, :approver_cannot_write),
          :ok <- not_started(repo, number, approval.at),
          :ok <- not_edited_since(repo, number, events, approval),
@@ -280,9 +399,9 @@ defmodule ControlPlane.Intake do
   defp fetch({:error, message}), do: {:github_error, message}
 
   # Who labelled the ticket and when: the most recent labelling counts.
-  defp approval(events) do
+  defp approval(events, label) do
     events
-    |> Enum.filter(&(&1.kind == :labeled and &1.label == @label))
+    |> Enum.filter(&(&1.kind == :labeled and &1.label == label))
     |> Enum.flat_map(fn event ->
       with login when is_binary(login) <- event.actor,
            %DateTime{} = at <- event.at do

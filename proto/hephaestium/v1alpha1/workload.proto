@@ -67,6 +67,11 @@ message Workload {
   // The names of causes that stopped recent runs, so that the same cause is named the same
   // way again and repeats can be counted.
   repeated string known_causes = 18;
+
+  // How many times a person has started this ticket again from the current base. The branch
+  // carries the number, so that a new start never pushes to an earlier one's, and no earlier
+  // attempt's change is carried into it. Zero for a ticket never started again.
+  int32 restart = 19;
 }
 
 // How an earlier attempt at the ticket ended, and why.

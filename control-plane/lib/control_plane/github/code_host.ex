@@ -85,6 +85,14 @@ defmodule ControlPlane.GitHub.CodeHost do
   end
 
   @impl true
+  def close_change(repository, number) do
+    case GitHub.write("PATCH", "repos/#{repository}/pulls/#{number}", ["state=closed"]) do
+      {:ok, _} -> :ok
+      {:error, message} -> {:error, message}
+    end
+  end
+
+  @impl true
   def merge(repository, number, commit) do
     case GitHub.write("PUT", "repos/#{repository}/pulls/#{number}/merge", [
            "merge_method=squash",

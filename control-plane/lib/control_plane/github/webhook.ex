@@ -78,9 +78,11 @@ defmodule ControlPlane.GitHub.Webhook do
     ticket = %{base | number: number}
     label = get_in(payload, ["label", "name"])
     ready = TicketLabels.ready()
+    restart = TicketLabels.restart()
 
     case {action, label} do
       {"labeled", ^ready} -> {:ok, %{ticket | kind: :ticket_approved}}
+      {"labeled", ^restart} -> {:ok, %{ticket | kind: :ticket_approved}}
       {"unlabeled", ^ready} -> {:ok, %{ticket | kind: :ticket_edited, cause: :unapproved}}
       {"edited", _} -> {:ok, %{ticket | kind: :ticket_edited, cause: :edited}}
       {"closed", _} -> {:ok, %{ticket | kind: :ticket_closed}}

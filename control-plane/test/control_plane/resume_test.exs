@@ -722,4 +722,104 @@ defmodule ControlPlane.ResumeTest do
       assert id == original.id
     end
   end
+
+  describe "starting a ticket again from the current base" do
+    @restart_labelled "2026-11-18T07:00:00Z"
+    @close "repos/#{@repo}/pulls/52"
+
+    setup %{gh: gh} do
+      listed(gh, ["heph:restart", "heph:failed"])
+
+      StandInGitHub.respond(
+        gh,
+        ControlPlane.GitHub.Tracker.ready_endpoint(@repo, "heph:ready"),
+        []
+      )
+
+      StandInGitHub.respond(
+        gh,
+        ControlPlane.GitHub.Tracker.ready_endpoint(@repo, "heph:restart"),
+        [
+          %{
+            "number" => 12,
+            "state" => "open",
+            "title" => "A ticket",
+            "labels" => [%{"name" => "heph:restart"}, %{"name" => "heph:failed"}]
+          }
+        ]
+      )
+
+      StandInGitHub.respond(gh, ControlPlane.GitHub.Tracker.events_endpoint(@repo, 12), [
+        %{
+          "event" => "labeled",
+          "created_at" => @restart_labelled,
+          "actor" => %{"login" => "maint"},
+          "label" => %{"name" => "heph:restart"}
+        }
+      ])
+
+      :ok
+    end
+
+    defp closes(gh),
+      do: for({"PATCH", @close, fields} <- StandInGitHub.writes(gh), do: fields)
+
+    defp new_runs do
+      for w <- Workloads.for_ticket(@repo, 12), w.state == "queued", do: w
+    end
+
+    test "closes the old pull request once, saying why, and queues one implementation",
+         %{gh: gh, original: original} do
+      assert [%{ticket: 12, result: :started}] = Run.run(@repo)
+
+      assert closes(gh) == [["state=closed"]]
+
+      assert Enum.any?(StandInGitHub.writes(gh), fn
+               {"POST", "repos/#{@repo}/issues/52/comments", [body]} ->
+                 body =~ "started again from the current base" and body =~ "maint"
+
+               _ ->
+                 false
+             end)
+
+      assert [run] = new_runs()
+      assert run.id != original.id
+      assert run.workload["restart"] == 1
+      refute run.workload["revision"]
+
+      assert Enum.any?(StandInGitHub.writes(gh), fn
+               {"DELETE", "repos/#{@repo}/issues/12/labels/heph%3Arestart", _} -> true
+               _ -> false
+             end)
+
+      # The label may still be listed by a pass that began before it came off.
+      Run.run(@repo)
+      assert closes(gh) == [["state=closed"]]
+      assert length(new_runs()) == 1
+    end
+
+    test "a closed pull request does not stop the ticket being run", %{gh: gh} do
+      pull(gh, %{"state" => "closed"})
+
+      assert [%{ticket: 12, result: :started}] = Run.run(@repo)
+
+      assert closes(gh) == [], "it is closed already"
+      assert [%{workload: %{"restart" => 1}}] = new_runs()
+    end
+
+    test "asked by someone who cannot write, nothing is closed or run", %{gh: gh} do
+      StandInGitHub.respond(gh, ControlPlane.GitHub.Tracker.events_endpoint(@repo, 12), [
+        %{
+          "event" => "labeled",
+          "created_at" => @restart_labelled,
+          "actor" => %{"login" => "stranger"},
+          "label" => %{"name" => "heph:restart"}
+        }
+      ])
+
+      assert [%{result: {:skipped, :approver_cannot_write}}] = Run.run(@repo)
+      assert closes(gh) == []
+      assert new_runs() == []
+    end
+  end
 end
