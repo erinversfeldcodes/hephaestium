@@ -59,6 +59,7 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
     const [head, a, b, c, d] = parts;
 
     if (head === "session") return route.fulfill(json({ login: "octocat" }));
+    if (head === "schedule") return route.fulfill(json({ open: 3, limit: 3, in_flight: 2, needs_you: 1 }));
     if (head === "csrf") return route.fulfill(json({ csrfToken: "csrf-token" }));
     if (head === "tickets" && parts.length === 1) return route.fulfill(json(wireTickets(world.tickets)));
     if (head === "tickets" && a && b && c !== undefined) {
@@ -73,7 +74,7 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
     if (head === "workloads" && a && b === "gates") return route.fulfill(json(wireGates()));
     if (head === "workloads" && a === "w-2") {
       if (b === undefined) return route.fulfill(json(wireRun()));
-      if (b === "account") return route.fulfill(json({ account: "Guards now parse.", question: null }));
+      if (b === "account") return route.fulfill(json({ account: "Guards now parse.", question: null, diagnosis: null, findings: [] }));
       if (b === "events") return route.fulfill({ status: 200, contentType: "text/event-stream", body: eventStream() });
     }
     if (head === "device-tokens") {

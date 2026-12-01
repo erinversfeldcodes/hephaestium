@@ -42,6 +42,7 @@ export const world: World = {
       runs: [],
       spendUsd: 0,
       waiting: { since: "2026-11-20T09:00:00Z", approvedBy: "octocat", noWorker: true },
+      held: "held at the limit: open 3/3",
     },
     {
       ...summary,
@@ -72,6 +73,7 @@ export function wireTickets(tickets: readonly TicketSummary[]) {
         approved_by: t.waiting.approvedBy,
         no_worker: t.waiting.noWorker,
       },
+      held: t.held ?? null,
       pull_request: t.pullRequest,
       runs: t.runs.map((r) => ({ kind: r.kind, state: r.state, lens: r.lens, at: r.at, failed_gate: r.failedGate })),
       spend_usd: t.spendUsd,
