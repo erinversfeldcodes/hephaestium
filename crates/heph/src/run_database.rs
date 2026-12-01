@@ -10,7 +10,9 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use rustix::fs::{FlockOperation, flock};
 
@@ -35,6 +37,23 @@ const PREFIX: &str = "heph_";
 /// How many seconds `psql` waits to connect. The server is on this machine and answers at
 /// once when it is up, so one that has not answered by then is not going to.
 const CONNECT_SECONDS: &str = "10";
+
+/// How long one statement may take. They make and drop roles and small databases, and the
+/// eleven tests that run some hundreds of them take under five seconds together, so a minute is
+/// a server that is stuck and not one that is slow.
+const STATEMENT: Duration = Duration::from_mins(1);
+
+/// How long `initdb` or `pg_ctl` may take. `pg_ctl` gives up by itself after [`WAIT_SECONDS`],
+/// and `initdb` takes a few seconds, so twice that long is a program that is stuck.
+const PROGRAM: Duration = Duration::from_mins(2);
+
+/// How long the cluster's lock is waited for. Its holder at worst starts the server, which
+/// `pg_ctl` gives up on after a minute, and runs a few statements, which take seconds; held
+/// twice that long, it is stuck.
+const LOCK_WAIT: Duration = Duration::from_mins(2);
+
+/// How often a wait for the lock looks again.
+const LOCK_POLL: Duration = Duration::from_millis(50);
 
 /// The longest a Postgres name may be.
 const NAME_LIMIT: usize = 63;
@@ -461,24 +480,15 @@ impl Server {
 
     /// Run one statement as the cluster's superuser and give what it printed.
     fn admin(&self, sql: &str) -> Result<String, String> {
-        let output = Command::new(self.bin.join("psql"))
-            .args(["--no-psqlrc", "--quiet", "--set=ON_ERROR_STOP=1", "-At"])
+        let mut psql = Command::new(self.bin.join("psql"));
+        psql.args(["--no-psqlrc", "--quiet", "--set=ON_ERROR_STOP=1", "-At"])
             .args(["-h", "127.0.0.1", "-p", &self.port.to_string(), "-U", ADMIN])
             .args(["-d", "postgres", "-f", "-"])
             // The password goes by the environment and the statement by standard input, so
             // neither is in the list of processes.
             .env("PGPASSWORD", &self.password)
-            .env("PGCONNECT_TIMEOUT", CONNECT_SECONDS)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .and_then(|mut child| {
-                if let Some(mut stdin) = child.stdin.take() {
-                    stdin.write_all(sql.as_bytes())?;
-                }
-                child.wait_with_output()
-            })
+            .env("PGCONNECT_TIMEOUT", CONNECT_SECONDS);
+        let output = bounded(&mut psql, sql, STATEMENT)
             .map_err(|e| format!("psql could not be run: {e}"))?;
         if output.status.success() {
             Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
@@ -486,6 +496,43 @@ impl Server {
             Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
         }
     }
+}
+
+/// Run a command with `input` on its standard input and give what it wrote, or end it when it
+/// has not ended by itself within `limit`.
+fn bounded(command: &mut Command, input: &str, limit: Duration) -> Result<Output, String> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let stdin = child.stdin.take();
+    let pid = rustix::process::Pid::from_raw(i32::try_from(child.id()).unwrap_or_default());
+    let input = input.to_owned();
+    let (done, ended) = mpsc::channel();
+    // A thread of its own writes and reads, so that a command which does neither cannot hold
+    // this one past the limit.
+    std::thread::spawn(move || {
+        let written = match stdin {
+            Some(mut stdin) => stdin.write_all(input.as_bytes()),
+            None => Ok(()),
+        };
+        let result = written.and_then(|()| child.wait_with_output());
+        // The receiver is gone only when the limit passed, and then nobody wants it.
+        let _ = done.send(result);
+    });
+    if let Ok(result) = ended.recv_timeout(limit) {
+        return result.map_err(|e| e.to_string());
+    }
+    if let Some(pid) = pid {
+        // One that ended in this instant is not there to be stopped.
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+    }
+    Err(format!(
+        "it did not answer within {} seconds and was stopped",
+        limit.as_secs()
+    ))
 }
 
 /// The name a run's role and database have: made from the run's id, so that no two share one.
@@ -550,8 +597,35 @@ fn initialise(bin: &Path, data: &Path, password_file: &Path) -> Result<(), Strin
     )
 }
 
+/// Wait for a command for no longer than `limit`, and stop it when that has passed.
+fn waited(mut child: Child, limit: Duration) -> Result<ExitStatus, String> {
+    let began = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) if began.elapsed() < limit => std::thread::sleep(LOCK_POLL),
+            Ok(None) => {
+                // One that ended in this instant is not there to be stopped, and is still
+                // waited for below so that nothing of it is left.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "it did not end within {} seconds and was stopped",
+                    limit.as_secs()
+                ));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
 /// Run a command and say why it failed when it does.
 fn done(command: &mut Command, failed: &str) -> Result<(), String> {
+    done_within(command, failed, PROGRAM)
+}
+
+/// As [`done`], ending the command when it has not ended within `limit`.
+fn done_within(command: &mut Command, failed: &str, limit: Duration) -> Result<(), String> {
     // The server `pg_ctl` starts outlives it and would hold a pipe open, so what is said is
     // taken through a file.
     let said = std::env::temp_dir().join(format!("heph-pg-{}-{}", std::process::id(), secret()?));
@@ -563,9 +637,10 @@ fn done(command: &mut Command, failed: &str) -> Result<(), String> {
                 .stdin(Stdio::null())
                 .stdout(Stdio::from(out))
                 .stderr(Stdio::from(errors))
-                .status()
+                .spawn()
         })
-        .map_err(|e| format!("{failed}: {e}"));
+        .map_err(|e| format!("{failed}: {e}"))
+        .and_then(|child| waited(child, limit).map_err(|e| format!("{failed}: {e}")));
     let text = std::fs::read_to_string(&said).unwrap_or_default();
     // A file left in the temporary directory is cleared by the system.
     let _ = std::fs::remove_file(&said);
@@ -577,15 +652,34 @@ fn done(command: &mut Command, failed: &str) -> Result<(), String> {
 }
 
 fn lock(path: &Path) -> Result<File, String> {
+    lock_within(path, LOCK_WAIT)
+}
+
+/// The lock on `path`, waited for no longer than `wait`.
+fn lock_within(path: &Path, wait: Duration) -> Result<File, String> {
     let file = OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .open(path)
         .map_err(|e| format!("could not open {}: {e}", path.display()))?;
-    flock(&file, FlockOperation::LockExclusive)
-        .map_err(|e| format!("could not lock {}: {e}", path.display()))?;
-    Ok(file)
+    let began = Instant::now();
+    loop {
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(file),
+            Err(rustix::io::Errno::WOULDBLOCK) if began.elapsed() < wait => {
+                std::thread::sleep(LOCK_POLL);
+            }
+            Err(rustix::io::Errno::WOULDBLOCK) => {
+                return Err(format!(
+                    "{} is still held after {} seconds",
+                    path.display(),
+                    wait.as_secs()
+                ));
+            }
+            Err(e) => return Err(format!("could not lock {}: {e}", path.display())),
+        }
+    }
 }
 
 /// A port nothing listens on at this moment.
@@ -634,5 +728,59 @@ mod tests {
         ] {
             assert!(!is_run_name(name), "{name}");
         }
+    }
+
+    #[test]
+    fn a_command_that_stalls_is_ended_at_its_bound_and_says_so() {
+        let began = Instant::now();
+        let ended = bounded(
+            Command::new("sh").args(["-c", "sleep 60"]),
+            "",
+            Duration::from_millis(500),
+        )
+        .expect_err("it never ends by itself");
+
+        assert!(ended.contains("did not answer within"), "{ended}");
+        assert!(began.elapsed() < Duration::from_secs(30), "{ended}");
+    }
+
+    #[test]
+    fn a_program_that_stalls_is_ended_at_its_bound_and_says_so() {
+        let ended = done_within(
+            Command::new("sh").args(["-c", "sleep 60"]),
+            "the Postgres of the runs could not be made",
+            Duration::from_millis(500),
+        )
+        .expect_err("it never ends by itself");
+
+        assert!(ended.contains("could not be made"), "{ended}");
+        assert!(ended.contains("did not end within"), "{ended}");
+    }
+
+    #[test]
+    fn a_command_that_ends_gives_what_it_was_given_and_what_it_said() {
+        let said = bounded(
+            &mut Command::new("cat"),
+            "select 1",
+            Duration::from_secs(30),
+        )
+        .expect("it ends");
+
+        assert_eq!(said.stdout, b"select 1");
+        assert!(said.status.success());
+    }
+
+    #[test]
+    fn a_lock_another_holds_is_waited_for_only_so_long() {
+        let path = std::env::temp_dir().join(format!("heph-db-lock-{}", std::process::id()));
+        let held = lock(&path).expect("the first");
+
+        let refused = lock_within(&path, Duration::from_millis(300)).expect_err("it is held");
+
+        assert!(refused.contains("still held"), "{refused}");
+        drop(held);
+        assert!(lock_within(&path, Duration::from_millis(300)).is_ok());
+        // A file left in the temporary directory is the system's to clear.
+        let _ = std::fs::remove_file(&path);
     }
 }
