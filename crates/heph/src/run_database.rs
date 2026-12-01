@@ -133,8 +133,19 @@ impl Given {
         let server = Server::start_held(&bin, &state).map_err(Without::Unavailable)?;
         match server.database(run) {
             Ok(database) => Ok(Self { server, database }),
-            Err(why) if why.contains(UNSAFE) => Err(Without::Unsafe(why)),
-            Err(why) => Err(Without::Unavailable(why)),
+            Err(why) => {
+                // No `Given` will be dropped for what was made on the way, so it goes now.
+                if let Err(left) = server.release(&run_name(run)) {
+                    eprintln!(
+                        "heph: the database or server of a run that got neither was left behind: {left}"
+                    );
+                }
+                if why.contains(UNSAFE) {
+                    Err(Without::Unsafe(why))
+                } else {
+                    Err(Without::Unavailable(why))
+                }
+            }
         }
     }
 
@@ -148,13 +159,8 @@ impl Drop for Given {
     fn drop(&mut self) {
         // A run that ended is not failed for a database that could not be dropped: it says
         // so, and the next worker to start drops it.
-        let ended = lock(&self.server.state.join("lock")).and_then(|_held| {
-            self.server.drop_run(&self.database.name)?;
-            if self.server.runs()?.is_empty() {
-                self.server.stop()?;
-            }
-            Ok(())
-        });
+        let ended = lock(&self.server.state.join("lock"))
+            .and_then(|_held| self.server.release(&self.database.name));
         if let Err(why) = ended {
             eprintln!(
                 "heph: the database {} or its server was left behind: {why}",
@@ -332,6 +338,16 @@ impl Server {
     #[must_use]
     pub fn bin(&self) -> &Path {
         &self.bin
+    }
+
+    /// Drop what the run has here, and stop the cluster when no run is left. The caller holds
+    /// the cluster's lock.
+    fn release(&self, name: &str) -> Result<(), String> {
+        self.drop_run(name)?;
+        if self.runs()?.is_empty() {
+            self.stop()?;
+        }
+        Ok(())
     }
 
     /// Stop the cluster.

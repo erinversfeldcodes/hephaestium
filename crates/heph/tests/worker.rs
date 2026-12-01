@@ -1579,3 +1579,57 @@ fn a_run_that_fails_has_its_database_dropped_too() {
     );
     assert_eq!(held_databases(&rig, &bin), Vec::<String>::new());
 }
+
+/// The server binaries, with a `psql` that says of every role that it could drop what it did
+/// not make. No role the runtime makes can, so this is the only way to meet the refusal.
+fn bin_that_finds_roles_unsafe(rig: &Rig, real: &std::path::Path) -> PathBuf {
+    let bin = rig.home.0.join("unsafe-bin");
+    std::fs::create_dir_all(&bin).expect("a directory");
+    for name in ["pg_ctl", "initdb", "postgres"] {
+        std::os::unix::fs::symlink(real.join(name), bin.join(name)).expect("a link");
+    }
+    let psql = bin.join("psql");
+    std::fs::write(
+        &psql,
+        format!(
+            "#!/bin/sh\nsql=$(cat)\ncase \"$sql\" in\n*pg_has_role*) echo t ;;\n*) printf '%s' \"$sql\" | '{}' \"$@\" ;;\nesac\n",
+            real.join("psql").display()
+        ),
+    )
+    .expect("a script");
+    std::fs::set_permissions(&psql, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    bin
+}
+
+#[test]
+fn a_run_whose_role_could_drop_what_it_did_not_make_is_not_started_and_nothing_is_left() {
+    let (mut rig, real) = rig_with_postgres("database-unsafe");
+    rig.postgres = Some(bin_that_finds_roles_unsafe(&rig, &real));
+    let server = gives_once(FIRST, 1);
+    let mut worker = rig.start(&server.address, &Executor::Completes);
+    let until = Instant::now() + Duration::from_secs(60);
+    while !worker.output().contains("not started") && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let output = worker.output();
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    assert!(
+        output.contains("could drop a database the run did not make"),
+        "it says why: {output}"
+    );
+    assert!(
+        !rig.seen().join(format!("env-{FIRST}")).exists(),
+        "the executor was started: {output}"
+    );
+    assert!(
+        !rig.home.0.join("postgres/data/postmaster.pid").exists(),
+        "the server was left running: {output}"
+    );
+    assert_eq!(
+        held_databases(&rig, &real),
+        Vec::<String>::new(),
+        "{output}"
+    );
+}
