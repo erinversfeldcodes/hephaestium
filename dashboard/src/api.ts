@@ -56,6 +56,16 @@ export interface TicketSummary {
   readonly spendUsd: number;
   /** What the ticket asks of a person, or null when it asks nothing. */
   readonly needs: Needs | null;
+  /** Why its waiting work is not being done, when something holds it. */
+  readonly held?: string | null;
+}
+
+/** The tickets that count against the limit on open ones, and the limit now. */
+export interface Schedule {
+  readonly open: number;
+  readonly limit: number;
+  readonly inFlight: number;
+  readonly needsYou: number;
 }
 
 /** One workload of a ticket, as far as the track needs to know it. */
@@ -73,6 +83,7 @@ export interface TrackRun {
 export type Needs =
   | { readonly kind: "question"; readonly text: string }
   | { readonly kind: "failure"; readonly step: string; readonly runs: number }
+  | { readonly kind: "verdict"; readonly verdict: string }
   | { readonly kind: "cancelled" };
 
 /** A ticket waiting for work to start. `since` is null where the control plane does not hold the time. */
@@ -245,6 +256,7 @@ export interface Client {
   session(): Promise<Session | null>;
   /** The tickets that have had runs, the most recently active first. */
   tickets(): Promise<readonly TicketSummary[]>;
+  schedule(): Promise<Schedule>;
   /** One run, or null when there is none by that id. */
   workload(id: string): Promise<RunDetail | null>;
   /** One ticket, or null when it has had no run. */
@@ -297,6 +309,16 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
     },
 
     tickets: () => read("/api/tickets?limit=200", parseTickets),
+    schedule: () =>
+      read("/api/schedule", (body) => {
+        const row = fields(body);
+        return {
+          open: count(row["open"]),
+          limit: count(row["limit"]),
+          inFlight: count(row["in_flight"]),
+          needsYou: count(row["needs_you"]),
+        };
+      }),
 
     async workload(id) {
       const response = await get(`/api/workloads/${encodeURIComponent(id)}`);
@@ -488,6 +510,7 @@ function parseTickets(body: unknown): readonly TicketSummary[] {
       }),
       spendUsd: typeof row["spend_usd"] === "number" ? row["spend_usd"] : 0,
       needs: parseNeeds(row["needs"]),
+      ...(row["held"] === undefined ? {} : { held: maybeText(row["held"]) }),
     };
   });
 }
@@ -497,6 +520,7 @@ function parseNeeds(raw: unknown): Needs | null {
   const needs = fields(raw);
   if (needs["kind"] === "question") return { kind: "question", text: text(needs["text"]) };
   if (needs["kind"] === "cancelled") return { kind: "cancelled" };
+  if (needs["kind"] === "verdict") return { kind: "verdict", verdict: text(needs["verdict"]) };
   if (needs["kind"] === "failure") return { kind: "failure", step: text(needs["step"]), runs: count(needs["runs"]) };
   throw new Error("a need of a kind this dashboard does not know");
 }

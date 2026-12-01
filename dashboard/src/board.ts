@@ -66,6 +66,7 @@ export function lastEvent(ticket: TicketSummary, now: Date): string {
   if (needs?.kind === "failure") return `failed ${when} after ${needs.runs} ${needs.runs === 1 ? "run" : "runs"}`;
   if (needs?.kind === "question") return `asked ${when}`;
   if (needs?.kind === "cancelled") return `cancelled ${when}`;
+  if (needs?.kind === "verdict") return `judged ${when}`;
   if (ticket.settledAt !== null) return `closed ${when}`;
   if (ticket.pullRequest?.state === "merged") return `merged, last run ${when}`;
   if (ticket.pullRequest?.state === "closed") return `pull request closed, last run ${when}`;
@@ -77,6 +78,13 @@ export function lastEvent(ticket: TicketSummary, now: Date): string {
 export function needsText(needs: Needs, runs: number): string {
   if (needs.kind === "question") return `Asks: “${needs.text}”`;
   if (needs.kind === "cancelled") return "Cancelled: nothing is queued. Run it again, or close it.";
+  if (needs.kind === "verdict") return `Judged: ${needs.verdict.replaceAll("_", " ")}. A person decides whether it closes.`;
   const times = needs.runs >= runs ? `all ${needs.runs} runs` : `the last ${needs.runs} ${needs.runs === 1 ? "run" : "runs"}`;
   return `Failed: ${needs.step} on ${times}. Fix it, or run it again.`;
+}
+
+/** The count against the limit, in words. */
+export function openWords(schedule: { open: number; limit: number; inFlight: number; needsYou: number }): string {
+  const needs = schedule.needsYou === 1 ? "needs" : "need";
+  return `Open ${schedule.open}/${schedule.limit} (${schedule.inFlight} in flight, ${schedule.needsYou} ${needs} you)`;
 }

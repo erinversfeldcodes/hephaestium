@@ -24,6 +24,8 @@ defmodule ControlPlane.Api.Endpoints do
     end
   end
 
+  def schedule(conn, _params, _settings, _login), do: json(conn, 200, Read.schedule())
+
   def ticket(conn, params, _settings, _login) do
     with {:ok, repository, number} <- ticket_params(params),
          %{} = ticket <- Read.ticket(repository, number) do

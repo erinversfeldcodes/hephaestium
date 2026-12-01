@@ -446,3 +446,12 @@ describe("the ticket's text each run was given", () => {
     expect(ticket?.workloads.map((w) => w.ticketText)).toEqual(["abc123", undefined]);
   });
 });
+
+describe("what is open", () => {
+  it("is read from its own route", async () => {
+    const fetcher = respond(200, { open: 3, limit: 5, in_flight: 2, needs_you: 1 });
+
+    expect(await createClient(fetcher).schedule()).toEqual({ open: 3, limit: 5, inFlight: 2, needsYou: 1 });
+    expect(vi.mocked(fetcher).mock.calls[0]?.[0]).toBe("/api/schedule");
+  });
+});

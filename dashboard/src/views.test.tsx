@@ -425,6 +425,21 @@ describe("the board", () => {
     expect(row("Moving one")).not.toHaveTextContent(/Asks:|Failed:/);
   });
 
+  it("shows the count against the limit, why a ticket is held, and a verdict that waits on a person", async () => {
+    const held = { ...inFlight, number: 21, title: "Held one", held: "held at the limit: open 3/3" };
+    const judged = { ...inFlight, number: 22, title: "Judged one", needs: { kind: "verdict" as const, verdict: "owed" } };
+    const client = fakeClient({
+      tickets: async () => [held, judged],
+      schedule: async () => ({ open: 3, limit: 3, inFlight: 2, needsYou: 1 }),
+    });
+    render(<BoardPage client={client} />);
+
+    expect(await screen.findByText("Open 3/3 (2 in flight, 1 needs you)")).toBeInTheDocument();
+    expect(row("Held one")).toHaveTextContent("held at the limit: open 3/3");
+    expect(row("Judged one")).toHaveTextContent("Judged: owed. A person decides whether it closes.");
+    expect(within(screen.getByRole("region", { name: "Needs you" })).getByRole("link", { name: "Judged one" })).toBeInTheDocument();
+  });
+
   it("fails the check on a row's question when the text is left out", async () => {
     const shows = () => row("Asked one").textContent?.includes("Which database should the guards be stored in?") ?? false;
     const { unmount } = render(<BoardPage client={fakeClient({ tickets: async () => [asking] })} />);

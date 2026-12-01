@@ -1,5 +1,5 @@
 import type { Client, TicketSummary } from "../api";
-import { grouped, lastEvent, needsText } from "../board";
+import { grouped, lastEvent, needsText, openWords } from "../board";
 import { Link } from "../Link";
 import { PullRequestLink } from "../PullRequestLink";
 import { ticketPath } from "../route";
@@ -14,10 +14,12 @@ import { Shown, useRemote } from "../useRemote";
  */
 export function BoardPage({ client }: { readonly client: Client }) {
   const tickets = useRemote(() => client.tickets(), [client]);
+  const schedule = useRemote(() => client.schedule(), [client]);
 
   return (
     <section aria-labelledby="board-heading">
       <h2 id="board-heading">Board</h2>
+      {schedule.kind === "loaded" && <p className="small">{openWords(schedule.value)}</p>}
       <Shown state={tickets}>
         {(rows) => {
           if (rows.length === 0) return <p>No ticket is waiting or has had a run yet.</p>;
@@ -60,6 +62,7 @@ function Row({ ticket, now }: { readonly ticket: TicketSummary; readonly now: Da
         <Link to={ticketPath(ticket.repository, ticket.number)}>{ticket.title ?? `#${ticket.number}`}</Link>
         <span className="where">{`${ticket.repository} #${ticket.number} · ${lastEvent(ticket, now)}`}</span>
         {ticket.needs !== null && <span className="ask">{needsText(ticket.needs, runs)}</span>}
+        {ticket.held != null && <span className="small">{ticket.held}</span>}
       </div>
       <div>
         <ol className="track" aria-label="Steps">

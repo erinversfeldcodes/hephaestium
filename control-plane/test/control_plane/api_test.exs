@@ -1336,6 +1336,53 @@ defmodule ControlPlane.ApiTest do
     end
   end
 
+  describe "what is open and what is held" do
+    setup do
+      previous = Application.get_env(:control_plane, :schedule)
+      Application.put_env(:control_plane, :schedule, multiplier: 1.5)
+      on_exit(fn -> Application.put_env(:control_plane, :schedule, previous) end)
+      {:ok, %{record: token}} = ControlPlane.DeviceTokens.issue("octocat", "laptop")
+      ControlPlane.DeviceTokens.seen(token)
+      :ok
+    end
+
+    defp started_at(id),
+      do:
+        ControlPlane.Repo.update_all(from(w in ControlPlane.Workload, where: w.id == ^id),
+          set: [claimed_at: DateTime.utc_now()]
+        )
+
+    test "the count against the limit, its two parts, and why a ticket is held" do
+      started_at(seed_kind(1, %{}, "running"))
+      started_at(seed_kind(2, %{}, "failed"))
+      seed_kind(3, %{}, "queued")
+
+      assert get_as("/api/schedule") |> json() ==
+               %{"open" => 2, "limit" => 2, "in_flight" => 1, "needs_you" => 1}
+
+      assert tickets_by_number()[3]["held"] == "held at the limit: open 2/2"
+      assert tickets_by_number()[1]["held"] == nil
+    end
+
+    test "a merged ticket whose verdict is owed needs a person and counts" do
+      first = seed_kind(5, %{}, "completed")
+      started_at(first)
+
+      Workloads.keep_record(first, %{
+        "pullRequest" => %{"url" => "https://github.com/#{@repository}/pull/9"}
+      })
+
+      Workloads.settle(first)
+      judged = seed_kind(5, %{"completeness" => %{}}, "completed")
+      Workloads.keep_record(judged, %{"completeness" => %{"verdict" => "owed"}})
+
+      assert tickets_by_number()[5]["needs"] == %{"kind" => "verdict", "verdict" => "owed"}
+
+      assert %{"open" => 1, "needs_you" => 1, "in_flight" => 0} =
+               get_as("/api/schedule") |> json()
+    end
+  end
+
   describe "the stream of a workload's events" do
     setup do
       bandit =

@@ -179,6 +179,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
   return {
     session: async () => ({ login: "octocat" }),
     tickets: async () => [summary],
+    schedule: async () => ({ open: 0, limit: 2, inFlight: 0, needsYou: 0 }),
     ticket: async () => detail,
     spendDays: async () => days,
     question: async () => null,

@@ -15,6 +15,7 @@ defmodule ControlPlane.Api.Read do
     Finding,
     PullRequests,
     Repo,
+    Scheduling,
     WaitingTickets,
     Workload,
     Workloads
@@ -70,6 +71,7 @@ defmodule ControlPlane.Api.Read do
     runs = runs_of(keys)
     spent = spent_usd(keys)
     asked = for q <- questions(), into: %{}, do: {{q.repository, q.ticket}, q.question}
+    held = held_of(keys)
 
     Enum.map(page, fn row ->
       key = {row.repository, row.number}
@@ -79,10 +81,70 @@ defmodule ControlPlane.Api.Read do
       |> Map.delete(:sort_at)
       |> Map.update!(:waiting, &worker_known(&1, connected))
       |> Map.put(:pull_request, pulls[key])
-      |> Map.put(:runs, row_runs)
+      |> Map.put(:runs, Enum.map(row_runs, &Map.drop(&1, [:verdict, :settled])))
       |> Map.put(:spend_usd, Map.get(spent, key, 0.0))
       |> Map.put(:needs, needs(row, asked[key], row_runs, pulls[key]))
+      |> Map.put(:held, held[key])
     end)
+  end
+
+  @doc """
+  The tickets that count against the limit on open ones, how many of them are being worked
+  and how many wait on a person, and the limit for the workers connected now.
+  """
+  @spec schedule() :: map()
+  def schedule do
+    keys = MapSet.to_list(Scheduling.open_tickets())
+    runs = runs_of(keys)
+    pulls = PullRequests.for_tickets(keys)
+    asked = for q <- questions(), into: %{}, do: {{q.repository, q.ticket}, q.question}
+
+    needing =
+      Enum.count(keys, fn key ->
+        row = %{settled_at: nil, waiting: nil}
+        needs(row, asked[key], Map.get(runs, key, []), pulls[key]) != nil
+      end)
+
+    %{
+      open: length(keys),
+      limit: Scheduling.limit(Scheduling.slots()),
+      needs_you: needing,
+      in_flight: length(keys) - needing
+    }
+  end
+
+  # Why each of these tickets' waiting work is not being done, where something holds it.
+  defp held_of([]), do: %{}
+
+  defp held_of(keys) do
+    repositories = keys |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+    numbers = keys |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+    wanted = MapSet.new(keys)
+
+    queued =
+      Repo.all(
+        from w in Workload,
+          where:
+            w.repository in ^repositories and w.ticket_number in ^numbers and
+              w.state == "queued" and is_nil(fragment("?->'review'", w.workload))
+      )
+
+    limited =
+      for w <- queued, reason = Scheduling.held(w), into: %{} do
+        {{w.repository, w.ticket_number}, reason}
+      end
+
+    blocked =
+      Repo.all(
+        from b in "ticket_blocks",
+          where: b.repository in ^repositories and b.blocked in ^numbers,
+          order_by: [asc: b.blocker],
+          select: {{b.repository, b.blocked}, b.blocker}
+      )
+      |> Enum.group_by(&elem(&1, 0), &"##{elem(&1, 1)}")
+      |> Map.new(fn {key, blockers} -> {key, "waits for " <> Enum.join(blockers, ", ")} end)
+
+    blocked |> Map.merge(limited) |> Map.filter(fn {key, _} -> MapSet.member?(wanted, key) end)
   end
 
   # The repositories the control plane watches. A ticket of any other repository is not on the
@@ -115,9 +177,22 @@ defmodule ControlPlane.Api.Read do
   # What a person is asked for on a ticket: the question a run stopped to ask, or the step a run
   # failed at when nothing has started a run since. A settled ticket, one that waits, one whose
   # pull request ended, and one that needs nothing, carry nil.
-  defp needs(%{settled_at: settled}, _question, _runs, _pull) when not is_nil(settled), do: nil
-
   defp needs(row, question, runs, pull) do
+    # A merged ticket judged and still open waits on a person, whatever else says it is done.
+    case runs |> Enum.reverse() |> Enum.find(&(&1.kind == "completeness")) do
+      %{state: "completed", verdict: verdict, settled: false} when is_binary(verdict) ->
+        %{kind: "verdict", verdict: verdict}
+
+      _ ->
+        unjudged_needs(row, question, runs, pull)
+    end
+  end
+
+  defp unjudged_needs(%{settled_at: settled}, _question, _runs, _pull)
+       when not is_nil(settled),
+       do: nil
+
+  defp unjudged_needs(row, question, runs, pull) do
     case {question, Enum.reverse(runs)} do
       {text, _} when is_binary(text) and text != "" ->
         %{kind: "question", text: text |> Account.clean() |> String.trim()}
@@ -181,6 +256,8 @@ defmodule ControlPlane.Api.Read do
               w.workload
             ),
           lens: fragment("?->'review'->>'lens'", w.workload),
+          verdict: fragment("?->'completeness'->>'verdict'", w.record),
+          settled: not is_nil(w.settled_at),
           failed_gate:
             fragment(
               """
@@ -203,6 +280,8 @@ defmodule ControlPlane.Api.Read do
         state: w.state,
         lens: w.lens,
         at: utc(w.at),
+        verdict: w.verdict,
+        settled: w.settled,
         failed_gate: w.failed_gate
       }
     end)
