@@ -184,3 +184,68 @@ fn an_agent_that_left_no_account_is_asked_once_and_then_delivered() {
     );
     assert!(pushed(&source, &head));
 }
+
+#[test]
+fn a_revision_that_changed_nothing_and_gave_no_account_says_it_ended_without_a_change() {
+    let (ran, source, head) = run("findings-silent", &agent(false, None));
+
+    let (outcome, reason) = finished(&ran.events());
+    assert_eq!(outcome, Outcome::Failed, "{}", ran.stderr());
+    assert!(reason.contains("ended without a change"), "{reason}");
+    assert!(reason.contains(FIRST), "which findings are left: {reason}");
+    assert!(!pushed(&source, &head));
+}
+
+/// A first run has no finding to account for, so it is asked for none and delivers as ever.
+#[test]
+fn a_first_run_is_asked_for_no_account() {
+    let rig = rig("findings-first", &manifest(&[]));
+    let gh = stand_in_gh(&rig.scratch, 0);
+    let script = format!(
+        "cat > ../asked; mkdir -p web; echo x > web/x.txt; printf 'fix: a thing' > .heph-commit-message; echo '{}'",
+        json!({"agentMessage": {"text": "done"}})
+    );
+    let arguments = [
+        "--agent-command".to_owned(),
+        json!(["sh", "-c", script]).to_string(),
+        "--gh".to_owned(),
+        gh.display().to_string(),
+        "--deliver".to_owned(),
+    ];
+    let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let commit = rig.commit.clone();
+
+    let ran = run_with_env(rig.scratch, &workload(&commit), None, &refs, &IDENTITY);
+
+    assert_eq!(
+        finished(&ran.events()).0,
+        Outcome::Completed,
+        "{}",
+        ran.stderr()
+    );
+    assert_eq!(ran.record().finding_accounts, Vec::new());
+    assert!(
+        ran.record().steps.is_empty(),
+        "it was not asked a second time"
+    );
+}
+
+/// The prompt of a first run says nothing of accounts.
+#[test]
+fn a_first_runs_prompt_asks_for_no_account() {
+    use executor::adapter::Adapter as _;
+    let first: contracts::v1alpha1::Workload =
+        serde_json::from_value(workload("0123456789abcdef0123456789abcdef01234567"))
+            .expect("a workload");
+    let revision: contracts::v1alpha1::Workload =
+        serde_json::from_value(revising("0123456789abcdef0123456789abcdef01234567"))
+            .expect("a workload");
+    let prompt = |w: &contracts::v1alpha1::Workload| {
+        executor::claude_code::ClaudeCode
+            .plan(w, std::path::Path::new("/work/w"))
+            .stdin
+    };
+
+    assert!(!prompt(&first).contains(".heph-findings.json"));
+    assert!(prompt(&revision).contains(".heph-findings.json"));
+}

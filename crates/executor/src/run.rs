@@ -905,13 +905,19 @@ fn account_for_findings<W: Write>(
         read = findings::read(workspace, &expected);
     }
     match read {
-        Err(missing) => Ok(Err((
-            Outcome::Failed,
-            format!(
-                "nothing was pushed: there is no account of {}",
-                missing.join("; ")
-            ),
-        ))),
+        Err(missing) => {
+            let missing = missing.join("; ");
+            // With no change and no new account, the missing accounts are not the fault to
+            // look for.
+            let untouched = !deliver::tree_changed(workspace).unwrap_or(true)
+                && !workspace.join(deliver::DESCRIPTION_FILE).exists();
+            let reason = if untouched {
+                format!("the revision ended without a change, and gave no account of {missing}")
+            } else {
+                format!("nothing was pushed: there is no account of {missing}")
+            };
+            Ok(Err((Outcome::Failed, reason)))
+        }
         Ok(accounts) => {
             let question = findings::question(&accounts);
             stream.keep_accounts(accounts);
