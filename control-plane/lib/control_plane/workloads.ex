@@ -564,19 +564,29 @@ defmodule ControlPlane.Workloads do
     :ok
   end
 
+  # One call to find an open pull request and one to open it for each, so a pass makes at most
+  # forty. Production had never left a run in this state when this was set (none of 899 runs on
+  # 2026-12-01), so twenty is far above what is expected and only bounds a bad day. What is
+  # left over is tried first by the next pass.
+  @opened_each_pass 20
+
   @doc """
-  The workloads that ended with their branch pushed and no pull request open, oldest first.
-  A claimed one is not among them: a claim left by a control plane that stopped is released
-  when the next one starts.
+  Workloads that ended with their branch pushed and no pull request open, no more than a pass
+  tries, the longest untried first so that ones which keep being refused do not hide the rest.
+  Only their ids are read. A claimed one is not among them: a claim left by a control plane
+  that stopped is released when the next one starts.
   """
   @spec awaiting_pull_request() :: [%Workload{}]
-  def awaiting_pull_request do
-    Repo.all(
-      from w in Workload,
-        # A settled one belongs to a ticket that has since ended: nothing is opened for it.
-        where: w.state == "pushed" and is_nil(w.settled_at),
-        order_by: [asc: w.inserted_at, asc: w.id]
-    )
+  def awaiting_pull_request, do: Repo.all(awaiting_pull_request_query())
+
+  @doc false
+  def awaiting_pull_request_query do
+    from w in Workload,
+      # A settled one belongs to a ticket that has since ended: nothing is opened for it.
+      where: w.state == "pushed" and is_nil(w.settled_at),
+      order_by: [asc: w.updated_at, asc: w.id],
+      limit: @opened_each_pass,
+      select: %Workload{id: w.id, ticket_number: w.ticket_number}
   end
 
   @doc """
