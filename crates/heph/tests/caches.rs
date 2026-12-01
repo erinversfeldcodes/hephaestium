@@ -85,3 +85,74 @@ fn under_the_limit_nothing_is_removed_and_npms_logs_are_never_shared() {
     assert!(old.exists());
     assert!(!shared.join(".npm/_logs").exists());
 }
+
+/// Publish and then fill, counting the heartbeats each sent. A tick of no length is always
+/// due, so every chance to send one is counted.
+fn beats(home: &Path, shared: &Path, go: Go) -> (usize, Result<(), String>) {
+    let mut count = 0;
+    let mut call = || {
+        count += 1;
+        go
+    };
+    let mut tick = Tick {
+        every: Duration::ZERO,
+        call: &mut call,
+    };
+    let ended = caches::publish(home, shared, 10_000_000, Duration::from_secs(5), &mut tick);
+    (count, ended)
+}
+
+#[test]
+fn a_long_copy_keeps_sending_heartbeats_and_stops_when_told_to() {
+    let (home, shared) = scratch("beats");
+    for n in 0..5 {
+        file(&home, &format!(".hex/packages/hexpm/{n}.tar"), 10, 0);
+    }
+    let (sent, ended) = beats(&home, &shared, Go::On);
+    ended.expect("published");
+    assert!(sent >= 5, "one chance for each file: {sent}");
+
+    let mut call = || Go::On;
+    let (other, _) = scratch("beats-filled");
+    let mut counted = 0;
+    {
+        let mut counting = || {
+            counted += 1;
+            call()
+        };
+        let mut tick = Tick {
+            every: Duration::ZERO,
+            call: &mut counting,
+        };
+        caches::fill(&shared, &other, Duration::from_secs(5), &mut tick).expect("filled");
+    }
+    assert!(counted >= 5, "{counted}");
+
+    let (again, _) = scratch("beats-stopped");
+    let (sent, ended) = beats(&home, &again.with_extension("shared"), Go::Stop);
+    assert_eq!(sent, 1, "it stops at the first");
+    assert!(ended.expect_err("stopped").contains("stopped"));
+}
+
+#[test]
+fn a_read_only_file_is_published_and_nothing_is_left_beside_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (home, shared) = scratch("read-only");
+    let source = file(&home, ".hex/packages/hexpm/sealed.tar", 10, 5);
+    std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o444)).expect("chmod");
+
+    publish(&home, &shared, 10_000);
+
+    let published = shared.join(".hex/packages/hexpm");
+    let names: Vec<String> = std::fs::read_dir(&published)
+        .expect("a directory")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(names, ["sealed.tar"]);
+}
