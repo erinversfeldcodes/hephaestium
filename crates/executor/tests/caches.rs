@@ -187,22 +187,30 @@ fn runs_at_the_same_time_each_complete_and_leave_whole_files() {
     );
 }
 
+// Two runs in turn: had the first shared anything, the second would not fetch it again.
 #[test]
 fn a_run_with_no_shared_caches_named_keeps_to_itself() {
-    let scratch = Scratch::new("caches-none");
-    let steps: [(&[&str], Option<&str>, u64); 1] = [(&["sh", "-c", FETCH], None, 60)];
-    let (_, commit) = source(&scratch, &manifest(&steps));
-    let ran = run_with_env(
-        scratch,
-        &workload(&commit),
-        None,
-        &["--agent-command", &json!(["sh", "-c", "true"]).to_string()],
-        &[],
-    );
-    assert_eq!(
-        finished(&ran.events()).0,
-        Outcome::Completed,
-        "{}",
-        ran.stderr()
-    );
+    let run_once = |name: &str| {
+        let scratch = Scratch::new(name);
+        let steps: [(&[&str], Option<&str>, u64); 1] = [(&["sh", "-c", FETCH], None, 60)];
+        let (_, commit) = source(&scratch, &manifest(&steps));
+        let ran = run_with_env(
+            scratch,
+            &workload(&commit),
+            None,
+            &["--agent-command", &json!(["sh", "-c", "true"]).to_string()],
+            &[],
+        );
+        assert_eq!(
+            finished(&ran.events()).0,
+            Outcome::Completed,
+            "{}",
+            ran.stderr()
+        );
+        fetched(&ran)
+    };
+
+    let all = ".hex/packages\n.mix/archives\n.npm/_cacache\n";
+    assert_eq!(run_once("caches-none-first"), all);
+    assert_eq!(run_once("caches-none-second"), all);
 }

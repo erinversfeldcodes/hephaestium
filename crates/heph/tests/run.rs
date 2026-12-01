@@ -112,6 +112,8 @@ impl Rig {
              printf '%s\\n' \"${{CLAUDE_CODE_OAUTH_TOKEN_FILE:-none}}\" > $d/seen/claude-file.txt\n\
              printf '%s\\n' \"${{HEPH_GITHUB_TOKEN:+set}}\" > $d/seen/github-variable.txt\n\
              pwd > $d/seen/cwd.txt\n\
+             printf '%s\\n' \"${{HEPH_RUN_DATABASE_URL:-none}}\" > $d/seen/database.txt\n\
+             printf '%s\\n' \"${{HEPH_CACHE_DIR:-none}}\" > $d/seen/caches.txt\n\
              prev=''\n\
              for a in \"$@\"; do [ \"$prev\" = '--record' ] && rec=\"$a\"; prev=\"$a\"; done\n\
              prev=''\n\
@@ -1128,4 +1130,49 @@ fn a_run_that_completed_is_not_asked_to_discard_its_build_output() {
     let shown = stderr(&output);
     assert!(shown.contains("could not delete the checkout"), "{shown}");
     assert!(!shown.contains("could not remove"), "{shown}");
+}
+
+/// With the real Postgres server binaries, which must be installed: the server is made beside
+/// this test's own runs directory and nothing else is connected to.
+#[test]
+fn a_run_by_hand_is_given_a_database_and_the_shared_caches_and_leaves_neither_server_nor_role() {
+    let bin = heph::run_database::find_bin(|name| std::env::var(name).ok())
+        .expect("the Postgres server binaries are installed");
+    let rig = rig("database");
+    rig.token_file("github-token");
+
+    let output = rig.run(
+        &["12", "--repo", "acme/widgets"],
+        &[("HEPH_POSTGRES_BIN", bin.to_str().expect("utf8"))],
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let url = rig.seen("database.txt");
+    assert!(
+        url.starts_with("postgres://heph_"),
+        "{url} {}",
+        stderr(&output)
+    );
+    let directory = rig.run_directory().expect("one run directory");
+    let runs = directory
+        .parent()
+        .and_then(Path::parent)
+        .expect("the runs directory");
+    let beside = runs.parent().expect("a parent");
+    assert_eq!(
+        Path::new(rig.seen("caches.txt").trim()),
+        beside.join("caches")
+    );
+
+    let mut state = runs.file_name().expect("a name").to_os_string();
+    state.push("-postgres");
+    let state = beside.join(state);
+    assert!(
+        !state.join("data").join("postmaster.pid").exists(),
+        "the server was left running"
+    );
+    let cluster = heph::run_database::Server::start(&bin, &state).expect("the cluster");
+    let left = cluster.runs().expect("the runs");
+    cluster.stop().expect("stopped");
+    assert_eq!(left, Vec::<String>::new());
 }
