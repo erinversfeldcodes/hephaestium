@@ -286,4 +286,37 @@ defmodule ControlPlane.PushedPullRequestTest do
     Workloads.keep_record(record.id, @written)
     record.id
   end
+
+  test "the pull request is opened with exactly the branch, base, title and body kept",
+       %{gh: gh} do
+    StandInGitHub.respond_write(gh, "POST", @create, %{
+      "html_url" => "https://github.com/#{@repo}/pull/52",
+      "number" => 52
+    })
+
+    assert [%{result: :ok}] = Settle.open_pending()
+
+    assert [{"POST", @create, sent}] = pulls_opened(gh)
+
+    assert Enum.sort(sent) ==
+             Enum.sort([
+               "head=#{@branch}",
+               "base=#{workload()["repository"]["baseBranch"]}",
+               "title=#{@written["pushedBranch"]["title"]}",
+               "body=#{@written["pushedBranch"]["body"]}"
+             ])
+  end
+
+  # A claim made since this control plane started is its own, and is still being worked.
+  test "releasing claims at start leaves one made since", %{id: id} do
+    import Ecto.Query
+    started = DateTime.utc_now()
+
+    ControlPlane.Repo.update_all(from(w in ControlPlane.Workload, where: w.id == ^id),
+      set: [state: "opening", updated_at: DateTime.add(started, 5, :second)]
+    )
+
+    assert 0 = ControlPlane.Recovery.release_claims(started)
+    assert %{state: "opening"} = Workloads.get(id)
+  end
 end

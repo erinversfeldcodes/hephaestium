@@ -155,3 +155,16 @@ fn a_read_only_file_is_published_and_nothing_is_left_beside_it() {
         .collect();
     assert_eq!(names, ["sealed.tar"]);
 }
+
+#[test]
+fn a_file_whose_content_changed_is_published_again() {
+    let (home, shared) = scratch("changed");
+    let source = file(&home, ".hex/packages/hexpm/same-name.tar", 10, 5);
+    publish(&home, &shared, 10_000);
+    std::fs::write(&source, vec![9_u8; 20_000]).expect("changed");
+
+    publish(&home, &shared, 10_000);
+
+    let published = std::fs::read(shared.join(".hex/packages/hexpm/same-name.tar")).expect("read");
+    assert_eq!(published, vec![9_u8; 20_000]);
+}

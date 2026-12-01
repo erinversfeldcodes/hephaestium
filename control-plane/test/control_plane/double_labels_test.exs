@@ -155,4 +155,75 @@ defmodule ControlPlane.DoubleLabelsTest do
 
     assert Enum.count(asked, &(&1 =~ "state=all")) == 6
   end
+
+  defp as_state(run, state) do
+    import Ecto.Query
+
+    ControlPlane.Repo.update_all(from(w in ControlPlane.Workload, where: w.id == ^run.id),
+      set: [state: state]
+    )
+  end
+
+  @all ["heph:blocked", "heph:done", "heph:failed", "heph:running"]
+
+  # Each of what the newest run and the settling of its pull request can say, and the one
+  # label the ticket is then left with.
+  for {name, setup, right} <- [
+        {"a cancelled run", {:state, "cancelled"}, nil},
+        {"a running one", {:state, "running"}, "heph:running"},
+        {"one in its gates", {:state, "gating"}, "heph:running"},
+        {"one timed out", {:outcome, "OUTCOME_TIMED_OUT"}, "heph:failed"},
+        {"a completed one not yet settled", :unsettled, "heph:running"},
+        {"settled as failed", {:announced, "failed"}, "heph:failed"},
+        {"refused by review", {:announced, "review_failed"}, "heph:failed"},
+        {"conflicted", {:announced, "conflicted"}, "heph:failed"},
+        {"abandoned", {:announced, "abandoned"}, nil}
+      ] do
+    test "a ticket is left with the right label after #{name}", %{gh: gh} do
+      arrange(unquote(Macro.escape(setup)))
+      carries(gh, @all)
+
+      DoubleLabels.correct([@repo])
+
+      assert @all -- Enum.map(removed(gh), &URI.decode/1) == List.wrap(unquote(right))
+    end
+  end
+
+  defp arrange({:outcome, outcome}), do: ran(outcome)
+  defp arrange({:announced, announced}), do: settled_as(announced)
+
+  defp arrange(:unsettled),
+    do: ran("OUTCOME_COMPLETED", %{"pullRequest" => %{"url" => @pr_url}})
+
+  defp arrange({:state, state}) do
+    import Ecto.Query
+    run = ran("OUTCOME_FAILED")
+
+    ControlPlane.Repo.update_all(from(w in ControlPlane.Workload, where: w.id == ^run.id),
+      set: [state: state]
+    )
+  end
+
+  test "a review or an evaluation made later says nothing of the ticket", %{gh: gh} do
+    ran("OUTCOME_FAILED")
+
+    for kind <- ["review", "completeness", "gap"] do
+      document = workload() |> put_in(["ticket", "number"], "12") |> Map.put(kind, %{})
+
+      ControlPlane.Repo.insert!(%ControlPlane.Workload{
+        id: document["id"],
+        repository: @repo,
+        ticket_number: 12,
+        state: "completed",
+        workload: document,
+        inserted_at: DateTime.add(DateTime.utc_now(), 60, :second)
+      })
+    end
+
+    carries(gh, ["heph:done", "heph:failed"])
+
+    DoubleLabels.correct([@repo])
+
+    assert removed(gh) == ["heph%3Adone"]
+  end
 end

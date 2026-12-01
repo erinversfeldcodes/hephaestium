@@ -78,6 +78,21 @@ enum Executor {
     RecordsWhatItContinued,
 }
 
+/// What the stand-in executor does when the usage limit refuses its run. With no reset, the
+/// runtime said there was a limit and not when it ends.
+fn stopped_by_the_limit(resets_at: &str) -> String {
+    let resets = if resets_at.is_empty() {
+        String::new()
+    } else {
+        format!(r#","resetsAt":"{resets_at}""#)
+    };
+    format!(
+        r#"ev 1 '"started":{{"executorVersion":"0.0.0"}}'
+ev 2 '"finished":{{"outcome":"OUTCOME_LIMITED"{resets}}}'
+record OUTCOME_LIMITED 2"#
+    )
+}
+
 /// What the stand-in executor does to leave a checkout with build output and end as told.
 fn leaves_a_checkout(outcome: &str) -> String {
     format!(
@@ -155,11 +170,7 @@ record() { printf '{"workloadId":"%s","outcome":"%s","eventCount":"%s"}' "$id" "
         let limited;
         let body = match mode {
             Executor::Limited(resets_at) => {
-                limited = format!(
-                    r#"ev 1 '"started":{{"executorVersion":"0.0.0"}}'
-ev 2 '"finished":{{"outcome":"OUTCOME_LIMITED","resetsAt":"{resets_at}"}}'
-record OUTCOME_LIMITED 2"#
-                );
+                limited = stopped_by_the_limit(resets_at);
                 &limited
             }
             Executor::BuildsThenEnds(outcome) => {
@@ -1868,4 +1879,70 @@ fn the_former_names_of_the_retention_setting_are_refused() {
         "{}",
         flag.output()
     );
+}
+
+#[test]
+fn a_worker_waits_for_a_reset_that_is_coming_and_claims_when_it_arrives() {
+    let rig = Rig::new("limit-coming");
+    let server = gives_two();
+    let resets = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the clock")
+        .as_secs()
+        + 6;
+    let said = serde_json::to_string(&pbjson_types::Timestamp {
+        seconds: i64::try_from(resets).expect("a time"),
+        nanos: 0,
+    })
+    .expect("a timestamp");
+    let said: &'static str = Box::leak(said.trim_matches('"').to_owned().into_boxed_str());
+    let mut worker = rig.start(&server.address, &Executor::Limited(said));
+
+    server.wait_for("the first record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+    assert!(
+        server
+            .to(&format!("/worker/workloads/{SECOND}/events"))
+            .is_empty(),
+        "it ran another before the reset"
+    );
+    server.wait_for("the second workload", |s| {
+        !s.to(&format!("/worker/workloads/{SECOND}/record"))
+            .is_empty()
+    });
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the clock")
+        .as_secs();
+    assert!(now >= resets, "{now} is before {resets}");
+    assert!(worker.stops().success(), "{}", worker.output());
+}
+
+#[test]
+fn a_limit_with_no_reset_time_stops_claiming_for_a_quarter_of_an_hour() {
+    let rig = Rig::new("limit-unknown");
+    let server = gives_two();
+    let mut worker = rig.start(&server.address, &Executor::Limited(""));
+
+    server.wait_for("the record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+    let claims = server.to("/worker/claim").len();
+    std::thread::sleep(Duration::from_secs(4));
+
+    assert_eq!(
+        server.to("/worker/claim").len(),
+        claims,
+        "{}",
+        worker.output()
+    );
+    assert!(
+        worker.output().contains("claiming nothing until"),
+        "{}",
+        worker.output()
+    );
+    assert!(worker.stops().success(), "{}", worker.output());
 }
