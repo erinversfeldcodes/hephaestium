@@ -1176,3 +1176,52 @@ fn a_run_by_hand_is_given_a_database_and_the_shared_caches_and_leaves_neither_se
     cluster.stop().expect("stopped");
     assert_eq!(left, Vec::<String>::new());
 }
+
+#[test]
+fn a_run_is_delivered_from_its_workspace_by_its_id_and_by_its_path() {
+    let rig = rig("resume");
+    rig.token_file("github-token");
+    rig.write_executor(
+        0,
+        "",
+        &events(),
+        &record("OUTCOME_FAILED", "the push failed"),
+    );
+    let first = rig.run(&["12", "--repo", "acme/widgets"], &[]);
+    assert_eq!(first.status.code(), Some(1), "{}", stderr(&first));
+    let directory = rig.run_directory().expect("one run directory");
+    let name = directory
+        .file_name()
+        .and_then(|n| n.to_str())
+        .expect("a name");
+    let id = name.split_once('-').expect("an id").1;
+
+    for reference in [id.to_owned(), directory.display().to_string()] {
+        rig.write_executor(0, "", &events(), &record("OUTCOME_FAILED", "still failing"));
+        let resumed = rig.run(&["--resume", &reference], &[]);
+
+        assert_eq!(resumed.status.code(), Some(1), "{}", stderr(&resumed));
+        let args = rig.seen("args.txt");
+        assert!(args.contains("--resume-delivery"), "{args}");
+        assert!(
+            args.contains(&format!("{}\n", directory.join("work").display())),
+            "{args}"
+        );
+        assert!(directory.join("record.before-resume.json").is_file());
+    }
+}
+
+#[test]
+fn resuming_what_is_not_a_run_says_so() {
+    let rig = rig("resume-none");
+    rig.token_file("github-token");
+
+    let output = rig.run(&["--resume", "0b0e8f5e-5b8a-4c53-9a0e-3f1f2f0d9a11"], &[]);
+
+    assert_ne!(output.status.code(), Some(0));
+    assert!(
+        stderr(&output).contains("there is no run"),
+        "{}",
+        stderr(&output)
+    );
+}

@@ -160,7 +160,9 @@ the next `heph run` deletes it then, going by each run's own record. Each remova
 freed. The tokens are found in the
 environment or in `~/.config/hephaestium/github-token` and `claude-token`; what
 each needs, and how to make it, is in [`docs/tokens.md`](./docs/tokens.md). It exits 0
-if the workload completed and 1 if it ended any other way. Interrupting it (Ctrl-C, or a
+if the workload completed and 1 if it ended any other way. When a run's work was done and delivering
+it failed, `heph run --resume <id or path>` delivers that workspace without running the agent again,
+while the checkout is still there. Interrupting it (Ctrl-C, or a
 termination signal) stops the agent and everything it started, and the run ends
 `cancelled`, with its record written.
 

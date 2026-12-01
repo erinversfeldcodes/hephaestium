@@ -46,6 +46,8 @@ pub struct Options {
     pub agent_env: Vec<String>,
     pub heartbeat: Duration,
     pub deliver: bool,
+    /// Deliver what the workload's workspace already holds, running no agent.
+    pub resume_delivery: bool,
     pub gh: String,
     /// A patch of the change an earlier attempt left, and that attempt's workload id, to apply
     /// to the fresh clone.
@@ -77,6 +79,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
     let mut agent_env = Vec::new();
     let mut heartbeat = DEFAULT_HEARTBEAT;
     let mut deliver = false;
+    let mut resume_delivery = false;
     let mut gh = "gh".to_owned();
     let mut continue_patch = None;
     let mut continued_attempt = None;
@@ -99,6 +102,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
                 agent_command = Some(command);
             }
             "--deliver" => deliver = true,
+            "--resume-delivery" => resume_delivery = true,
             "--gh" => gh = value("--gh")?,
             "--continue-patch" => continue_patch = Some(PathBuf::from(value("--continue-patch")?)),
             "--continued-attempt" => continued_attempt = Some(value("--continued-attempt")?),
@@ -131,7 +135,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
         agent_command,
         agent_env,
         heartbeat,
-        deliver,
+        deliver: deliver || resume_delivery,
+        resume_delivery,
         gh,
         continue_from: match (continue_patch, continued_attempt) {
             (Some(patch), Some(attempt)) => Some((patch, attempt)),

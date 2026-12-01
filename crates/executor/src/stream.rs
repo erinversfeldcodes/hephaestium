@@ -99,6 +99,8 @@ pub struct Stream<'a, W: Write> {
     spent_time: [Duration; 3],
     // The earlier workload whose change this run started from.
     continued_attempt: String,
+    // The workload whose workspace this run only delivered.
+    resumed_from: String,
     timing: Timing,
     pushed_branch: Option<PushedBranch>,
     finding_accounts: Vec<FindingAccount>,
@@ -124,6 +126,7 @@ impl<'a, W: Write> Stream<'a, W> {
             redactor: Redactor::default(),
             spent_time: [Duration::ZERO; 3],
             continued_attempt: String::new(),
+            resumed_from: String::new(),
             timing: Timing::default(),
             limit: None,
             pushed_branch: None,
@@ -244,6 +247,11 @@ impl<'a, W: Write> Stream<'a, W> {
     }
 
     /// Record that the run started from the change an earlier workload left.
+    /// Note that this run delivered the workspace of `workload` and ran no agent.
+    pub fn resumed(&mut self, workload: &str) {
+        workload.clone_into(&mut self.resumed_from);
+    }
+
     pub fn continued(&mut self, attempt: &str) {
         attempt.clone_into(&mut self.continued_attempt);
     }
@@ -409,6 +417,7 @@ impl<'a, W: Write> Stream<'a, W> {
             gates_ms: millis(self.spent_time[Phase::Gates as usize]),
             review_ms: millis(self.spent_time[Phase::Review as usize]),
             continued_attempt: self.continued_attempt,
+            resumed_from: self.resumed_from,
             time_spent: self.timing.finish(millis_of(&finished_at), &self.redactor),
             pushed_branch: self.pushed_branch,
             finding_accounts: self.finding_accounts,

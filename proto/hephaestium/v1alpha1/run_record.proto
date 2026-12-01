@@ -96,6 +96,10 @@ message RunRecord {
   // The SHA-256, in hex, of the ticket's title, a zero byte and its body, as this run was
   // given them: two runs with different hashes worked from different texts.
   string ticket_sha256 = 28;
+
+  // The id of the workload whose workspace this delivery was made from, when the run was a
+  // delivery of work already done and no agent ran. Empty for any other run.
+  string resumed_from = 29;
 }
 
 // What stopped a run, as one short call of the runtime read it. A finding, not a fact.

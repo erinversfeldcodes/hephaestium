@@ -82,7 +82,7 @@ pub fn run(
     let adapter = adapter_for(options, &workload)?;
 
     let workspace = options.work_dir.join(&workload.id);
-    if workspace.exists() {
+    if workspace.exists() && !options.resume_delivery {
         return Err(Refused(format!(
             "{} already exists, and a workspace is never reused",
             workspace.display()
@@ -102,7 +102,7 @@ pub fn run(
     let started = Instant::now();
     // Which agents the run started and what each spent, when it reads its own change.
     let steps = RefCell::new(Vec::<Step>::new());
-    let (outcome, reason) = match prepare(options, &workload, &workspace, secrets, &mut stream) {
+    let (outcome, reason) = match begin(options, &workload, &workspace, secrets, &mut stream)? {
         Ok((manifest, since, conflict)) => {
             // What the agent is told, when the base conflicted with the branch, includes the
             // commits that came in and the files in conflict.
@@ -166,7 +166,7 @@ pub fn run(
                 End::Cancelled => (Outcome::Failed, String::new()),
             }
         }
-        Err(reason) => (Outcome::Failed, reason),
+        Err(ended) => ended,
     };
 
     let (outcome, reason) = or_cancelled(outcome, reason);
@@ -497,6 +497,151 @@ fn finish_failed(
 ) -> Result<(), Refused> {
     let record = stream.finish(workload, Outcome::Failed, reason, executor_version)?;
     write_record(&options.record, &record, redactor)
+}
+
+/// What a run begins with: a workspace made ready for an agent, or, when it was asked only to
+/// deliver, how that delivery ended.
+type Begun = Result<(Manifest, String, Option<Merge>), (Outcome, String)>;
+
+fn begin<W: Write>(
+    options: &Options,
+    workload: &Workload,
+    workspace: &Path,
+    secrets: &Secrets,
+    stream: &mut Stream<'_, W>,
+) -> Result<Begun, Refused> {
+    if options.resume_delivery {
+        let ended = resume_delivery(options, workload, workspace, secrets, stream)?;
+        stream.resumed(&workload.id);
+        return Ok(Err(ended));
+    }
+    Ok(prepare(options, workload, workspace, secrets, stream)
+        .map_err(|reason| (Outcome::Failed, reason)))
+}
+
+/// Deliver what an earlier run left in the workspace: the checks a run makes, the push and
+/// the pull request, and no agent. The reading a run does before it pushes needs agents, so it
+/// is not repeated here; the pull request is reviewed as any is.
+fn resume_delivery<W: Write>(
+    options: &Options,
+    workload: &Workload,
+    workspace: &Path,
+    secrets: &Secrets,
+    stream: &mut Stream<'_, W>,
+) -> Result<(Outcome, String), Refused> {
+    let failed = |reason: String| Ok((Outcome::Failed, reason));
+    let Some(token) = secrets.get(secrets::GITHUB_TOKEN) else {
+        return failed("there is no token to deliver with".to_owned());
+    };
+    let committed = match deliverable(workload, workspace) {
+        Ok(committed) => committed,
+        Err(reason) => return failed(reason),
+    };
+    // Build output is dropped when a run ends without completing, so the setup runs again.
+    let manifest_file = workspace.join(workload::manifest_path(workload));
+    let manifest = match fs::read_to_string(&manifest_file)
+        .map_err(|e| {
+            format!(
+                "the manifest {} could not be read: {e}",
+                manifest_file.display()
+            )
+        })
+        .and_then(|text| {
+            manifest::parse(&text).map_err(|e| format!("the manifest is not valid: {e:?}"))
+        }) {
+        Ok(manifest) => manifest,
+        Err(reason) => return failed(reason),
+    };
+    let tools = toolenv::environment(workload, workspace, |name| std::env::var(name).ok());
+    if let Err(e) = fs::create_dir_all(toolenv::home(workspace)) {
+        return failed(format!(
+            "the home for the workspace's tools could not be made: {e}"
+        ));
+    }
+    if let Err(reason) = beating(options.heartbeat, stream, |tick| {
+        bootstrap_with_caches(&manifest, workspace, &tools, tick)
+    })? {
+        return failed(reason);
+    }
+    let since = workload
+        .repository
+        .as_ref()
+        .map(|repository| repository.base_commit.clone())
+        .unwrap_or_default();
+    let deferred = match run_gates(
+        &manifest,
+        workspace,
+        &since,
+        secrets,
+        options.heartbeat,
+        stream,
+    )? {
+        Ok(deferred) => deferred,
+        Err(gates) => return failed(gates.summary),
+    };
+    let committed = match committed {
+        Some(branch) => deliver::Committed {
+            branch,
+            made: Cell::new(true),
+            kind: deliver::Kind::Work,
+        },
+        None => match deliver::commit_locally(workload, workspace) {
+            Ok(committed) => committed,
+            Err(reason) => return failed(reason),
+        },
+    };
+    stream.emit(Kind::DeliveryBegan(DeliveryBegan {}))?;
+    let delivered = beating(options.heartbeat, stream, |tick| {
+        deliver::push_and_open(
+            workload,
+            workspace,
+            &options.gh,
+            token,
+            &deferred,
+            &committed,
+            tick,
+        )
+    })?;
+    match delivered {
+        Ok(delivered) => finish_delivery(delivered, stream),
+        Err(reason) => failed(reason),
+    }
+}
+
+/// What a workspace holds to deliver: the branch its commit is already on, or nothing when the
+/// change is still to be committed.
+fn deliverable(workload: &Workload, workspace: &Path) -> Result<Option<String>, String> {
+    if !workspace.join(".git").exists() {
+        return Err(format!(
+            "there is no workspace at {} to deliver from",
+            workspace.display()
+        ));
+    }
+    let repository = workload.repository.as_ref().expect("checked when read");
+    let ticket = workload.ticket.clone().unwrap_or_default();
+    let expected = workload.revision.as_ref().map_or_else(
+        || deliver::branch_for(ticket.number, &ticket.title),
+        |revision| revision.branch.clone(),
+    );
+    let on = git_output(&["rev-parse", "--abbrev-ref", "HEAD"], workspace)?
+        .trim()
+        .to_owned();
+    let range = format!("{}..HEAD", repository.base_commit);
+    let ahead = git_output(&["rev-list", "--count", &range], workspace)?.trim() != "0";
+    if on == expected && ahead {
+        return Ok(Some(on));
+    }
+    // As the clone left it, before any branch was made for the change.
+    if on != "HEAD" && on != repository.base_branch && on != expected {
+        return Err(format!(
+            "the workspace is on the branch {on}, which is not the run's ({expected})"
+        ));
+    }
+    if deliver::tree_changed(workspace)? {
+        Ok(None)
+    } else {
+        Err("the workspace holds nothing to deliver: no change beyond its base".to_owned())
+    }
 }
 
 /// Make the workspace and run the manifest's bootstrap steps in it.
