@@ -1248,15 +1248,59 @@ defmodule ControlPlane.ApiTest do
       assert body == %{
                "workload" => id,
                "account" => "The cause is in lib/a.ex. TOKEN=#{marker}",
-               "question" => "Which one?"
+               "question" => "Which one?",
+               "diagnosis" => nil,
+               "findings" => []
              }
+    end
+
+    # Where a dashboard address is set these are left off the ticket and the pull request, so
+    # this is the only place a person can read them. The records are the contract's own.
+    test "a run's diagnosis and what it says of each finding are read behind the login, cleaned" do
+      record = fn name ->
+        "../../../cases/runtime/RunRecord/valid/#{name}.json"
+        |> Path.expand(__DIR__)
+        |> File.read!()
+        |> Jason.decode!()
+      end
+
+      diagnosed = record.("failed-with-a-diagnosis")
+      revised = record.("revision-with-finding-accounts")
+      stopped = seed(32)
+      answered = seed(33)
+
+      said = diagnosed["diagnosis"]["said"]
+
+      :ok =
+        Workloads.keep_record(stopped, put_in(diagnosed, ["diagnosis", "said"], "\e[31m" <> said))
+
+      :ok = Workloads.keep_record(answered, revised)
+
+      assert %{"diagnosis" => ^said, "findings" => []} =
+               get_as("/api/workloads/#{stopped}/account") |> json()
+
+      assert %{"diagnosis" => nil, "findings" => findings} =
+               get_as("/api/workloads/#{answered}/account") |> json()
+
+      assert findings != []
+
+      assert findings ==
+               Enum.map(revised["findingAccounts"], fn account ->
+                 Map.new(~w(finding changed evidence cannot), &{&1, account[&1] || ""})
+               end)
     end
 
     test "a run that said nothing and asked nothing has neither, and an unknown run is 404" do
       id = seed(31)
 
       assert get_as("/api/workloads/#{id}/account") |> json() ==
-               %{"workload" => id, "account" => nil, "question" => nil}
+               %{
+                 "workload" => id,
+                 "account" => nil,
+                 "question" => nil,
+                 "diagnosis" => nil,
+                 "findings" => []
+               }
 
       assert get_as("/api/workloads/#{Ecto.UUID.generate()}/account").status == 404
       assert get_as("/api/workloads/not-a-uuid/account").status == 404

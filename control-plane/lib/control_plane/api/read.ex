@@ -10,6 +10,7 @@ defmodule ControlPlane.Api.Read do
   alias ControlPlane.{
     Account,
     DeviceTokens,
+    Diagnoses,
     Event,
     Finding,
     PullRequests,
@@ -582,20 +583,34 @@ defmodule ControlPlane.Api.Read do
 
   @doc """
   What an agent wrote in a run, which is read only behind the login: its last message as its
-  account and, for a run that stopped to ask, its question. Both are cleaned of terminal escapes
-  and are otherwise what the executor sent, whose redaction of the secrets it holds has already
-  been applied. Either is nil when there is none.
+  account; for a run that stopped to ask, its question; for a run that was diagnosed, what
+  stopped it; and for a revision, what it says of each finding. All are cleaned of terminal
+  escapes and are otherwise what the executor sent, whose redaction of the secrets it holds has
+  already been applied. The first three are nil, and the findings empty, when there is none.
   """
   @spec agent_text(%Workload{}) :: map()
   def agent_text(%Workload{} = w) do
-    question =
-      case (w.record || %{})["question"] do
-        text when is_binary(text) and text != "" -> Account.clean(text) |> String.trim()
-        _ -> nil
-      end
+    record = w.record || %{}
 
-    %{workload: w.id, account: Account.last_message(w.id), question: question}
+    %{
+      workload: w.id,
+      account: Account.last_message(w.id),
+      question: written(record["question"]),
+      diagnosis: written(Diagnoses.said(w)),
+      findings: Enum.map(List.wrap(record["findingAccounts"]), &finding/1)
+    }
   end
+
+  defp finding(account) do
+    Map.new(~w(finding changed evidence cannot)a, fn field ->
+      {field, written(account[Atom.to_string(field)]) || ""}
+    end)
+  end
+
+  defp written(text) when is_binary(text) and text != "",
+    do: text |> Account.clean() |> String.trim()
+
+  defp written(_), do: nil
 
   @doc "The steps a workload's record lists, or none."
   @spec steps(%Workload{}) :: [map()]

@@ -198,10 +198,20 @@ export interface ReplyResult {
   readonly error: string | null;
 }
 
-/** What an agent wrote in one run: its last message, and the question it stopped to ask. */
+/** What a revision says of one finding it was started by: what it changed and what shows it, or why it cannot. */
+export interface FindingAccount {
+  readonly finding: string;
+  readonly changed: string;
+  readonly evidence: string;
+  readonly cannot: string;
+}
+
+/** What an agent wrote in one run: its last message, the question it stopped to ask, what stopped it and what it says of each finding. */
 export interface AgentText {
   readonly account: string | null;
   readonly question: string | null;
+  readonly diagnosis: string | null;
+  readonly findings: readonly FindingAccount[];
 }
 
 /** One of a person's device tokens. The token itself is never here: it is shown once, on making. */
@@ -575,7 +585,20 @@ function parseQuestions(body: unknown): readonly Question[] {
 
 function parseAgentText(body: unknown): AgentText {
   const text_ = fields(body);
-  return { account: maybeText(text_["account"]), question: maybeText(text_["question"]) };
+  return {
+    account: maybeText(text_["account"]),
+    question: maybeText(text_["question"]),
+    diagnosis: maybeText(text_["diagnosis"]),
+    findings: list(text_["findings"] ?? []).map((raw) => {
+      const row = fields(raw);
+      return {
+        finding: text(row["finding"]),
+        changed: text(row["changed"]),
+        evidence: text(row["evidence"]),
+        cannot: text(row["cannot"]),
+      };
+    }),
+  };
 }
 
 function maybeCount(value: unknown): number | null {

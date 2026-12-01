@@ -300,14 +300,29 @@ describe("the API client", () => {
       const fetcher = respond(200, { workload: "w-1", account: "It is in a.ex.", question: "Which one?" });
       const client = createClient(fetcher);
 
-      expect(await client.agentText("w-1")).toEqual({ account: "It is in a.ex.", question: "Which one?" });
+      expect(await client.agentText("w-1")).toEqual({
+        account: "It is in a.ex.",
+        question: "Which one?",
+        diagnosis: null,
+        findings: [],
+      });
       expect(vi.mocked(fetcher).mock.calls[0]?.[0]).toBe("/api/workloads/w-1/account");
     });
 
     it("has neither when the run said nothing and asked nothing", async () => {
       const client = createClient(respond(200, { workload: "w-1", account: null, question: null }));
 
-      expect(await client.agentText("w-1")).toEqual({ account: null, question: null });
+      expect(await client.agentText("w-1")).toEqual({ account: null, question: null, diagnosis: null, findings: [] });
+    });
+
+    it("reads the diagnosis and what is said of each finding", async () => {
+      const finding = { finding: "spec review: Item 4", changed: "added it", evidence: "test x", cannot: "" };
+      const body = { workload: "w-1", account: null, question: null, diagnosis: "The suite never finished.", findings: [finding] };
+
+      const text = await createClient(respond(200, body)).agentText("w-1");
+
+      expect(text.diagnosis).toBe("The suite never finished.");
+      expect(text.findings).toEqual([finding]);
     });
 
     it("raises on 401 and on a shape not promised", async () => {
