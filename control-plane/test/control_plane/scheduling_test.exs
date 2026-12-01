@@ -161,6 +161,38 @@ defmodule ControlPlane.SchedulingTest do
     end
   end
 
+  describe "two revisions asked for one ticket" do
+    test "leave one queued, as the passes make them" do
+      revision = fn parent ->
+        %{
+          "id" => Ecto.UUID.generate(),
+          "repository" => Workloads.get(parent).workload["repository"],
+          "ticket" => Workloads.get(parent).workload["ticket"],
+          "approval" => %{"approvedBy" => "erinversfeldcodes"},
+          "revision" => %{"pullRequestNumber" => "1", "attempt" => 1}
+        }
+      end
+
+      first_parent = queue(7)
+      second_parent = queue(7)
+      finish(first_parent)
+      finish(second_parent)
+
+      Repo.update_all(from(w in Workload, where: w.id in ^[first_parent, second_parent]),
+        set: [settled_at: nil]
+      )
+
+      assert {:ok, older} =
+               Workloads.hand_on(Workloads.get(first_parent), revision.(first_parent))
+
+      assert {:ok, newer} =
+               Workloads.hand_on(Workloads.get(second_parent), revision.(second_parent))
+
+      assert Workloads.get(older.id).state == "cancelled"
+      assert Workloads.get(newer.id).state == "queued"
+    end
+  end
+
   describe "the local runner" do
     test "holds a new ticket at the limit as a worker's claim does" do
       Application.put_env(:control_plane, :schedule, multiplier: 0)
@@ -300,6 +332,17 @@ defmodule ControlPlane.SchedulingTest do
       review = queue(3, "review")
       assert claimed(token) == review
       assert Workloads.get(second).state == "queued"
+    end
+
+    test "a run kept out of the reserved slot says so", %{token: token} do
+      token = slots(token, 2)
+      open_pull_request()
+      first = queue(1, "implementation", 300)
+      second = queue(2, "implementation", 300)
+      assert claimed(token) == first
+
+      assert Scheduling.held(Workloads.get(second)) =~ "kept for work on pull requests"
+      assert Scheduling.held(Workloads.get(queue(3, "review"))) == nil
     end
 
     test "with none open every slot takes an implementation", %{token: token} do

@@ -35,6 +35,20 @@ describe("the queue page", () => {
     expect(row("Ticket 3")).toHaveTextContent("held at the limit: open 3/3");
   });
 
+  it("says when each run is due, and that one already past its time is due now", async () => {
+    const soon = entry("a", 1, { dueAt: new Date(Date.now() + 25 * 60_000 + 5_000).toISOString() });
+    const hours = entry("b", 2, { dueAt: new Date(Date.now() + 3 * 3_600_000 + 5_000).toISOString() });
+    const late = entry("c", 3, { dueAt: new Date(Date.now() - 60_000).toISOString() });
+    const unknown = entry("d", 4, { dueAt: null });
+    render(<QueuePage client={fakeClient({ queue: async () => [soon, hours, late, unknown] })} />);
+
+    await screen.findByRole("link", { name: "Ticket 1" });
+    expect(row("Ticket 1")).toHaveTextContent("due in 25 min");
+    expect(row("Ticket 2")).toHaveTextContent("due in 3 h");
+    expect(row("Ticket 3")).toHaveTextContent("due now");
+    expect(row("Ticket 4")).not.toHaveTextContent("due");
+  });
+
   it("disables what cannot apply and says why", async () => {
     render(<QueuePage client={fakeClient({ queue: async () => rows })} />);
     await screen.findByRole("link", { name: "Ticket 1" });

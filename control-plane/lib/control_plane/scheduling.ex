@@ -217,6 +217,9 @@ defmodule ControlPlane.Scheduling do
           ) ->
         "held at the limit: open #{MapSet.size(open)}/#{limit(slots)}"
 
+      not pull_request_work?(workload.workload) and reserved?(slots) ->
+        "the last free slot is kept for work on pull requests"
+
       true ->
         nil
     end
