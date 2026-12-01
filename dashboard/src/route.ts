@@ -1,6 +1,7 @@
 export type Route =
   | { readonly page: "tickets" }
   | { readonly page: "board" }
+  | { readonly page: "queue" }
   | { readonly page: "run"; readonly id: string }
   | { readonly page: "ticket"; readonly repository: string; readonly number: number }
   | { readonly page: "spend"; readonly repository: string | null }
@@ -22,6 +23,8 @@ export function parseRoute(pathname: string, search: string): Route {
   }
 
   if (segments[0] === "board" && segments.length === 1) return { page: "board" };
+
+  if (segments[0] === "queue" && segments.length === 1) return { page: "queue" };
 
   if (segments[0] === "workers" && segments.length === 1) return { page: "workers" };
 

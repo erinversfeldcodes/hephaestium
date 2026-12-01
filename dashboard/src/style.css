@@ -576,6 +576,25 @@ pre {
   }
 }
 
+/* A queued run has no track or spend: what it waits for, and the moves, which wrap under it
+   on a narrow screen. */
+.row.queued {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) minmax(0, 2fr);
+}
+
+.moves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+@media (max-width: 40rem) {
+  .row.queued {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .copyable {
   display: flex;
   flex-wrap: wrap;

@@ -60,6 +60,26 @@ export interface TicketSummary {
   readonly held?: string | null;
 }
 
+/** A run not yet given, as the queue lists it. */
+export interface QueueEntry {
+  readonly id: string;
+  readonly repository: string;
+  readonly ticket: number;
+  readonly title: string | null;
+  readonly kind: string;
+  readonly lens: string | null;
+  readonly createdAt: string;
+  readonly dueAt: string | null;
+  readonly pinned: boolean;
+  readonly waitsFor: string;
+}
+
+/** Where a person moves a waiting run. */
+export type Move =
+  | { readonly to: "top" | "bottom" }
+  | { readonly up: number }
+  | { readonly down: number };
+
 /** The tickets that count against the limit on open ones, and the limit now. */
 export interface Schedule {
   readonly open: number;
@@ -257,6 +277,9 @@ export interface Client {
   /** The tickets that have had runs, the most recently active first. */
   tickets(): Promise<readonly TicketSummary[]>;
   schedule(): Promise<Schedule>;
+  queue(): Promise<readonly QueueEntry[]>;
+  /** Move a waiting run. A refusal is an answer, not an error. */
+  move(workloadId: string, to: Move): Promise<Written<null>>;
   /** One run, or null when there is none by that id. */
   workload(id: string): Promise<RunDetail | null>;
   /** One ticket, or null when it has had no run. */
@@ -309,6 +332,25 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
     },
 
     tickets: () => read("/api/tickets?limit=200", parseTickets),
+    queue: () =>
+      read("/api/queue", (body) =>
+        list(fields(body)["waiting"]).map((raw) => {
+          const row = fields(raw);
+          return {
+            id: text(row["id"]),
+            repository: text(row["repository"]),
+            ticket: count(row["ticket"]),
+            title: maybeText(row["title"]),
+            kind: text(row["kind"]),
+            lens: maybeText(row["lens"]),
+            createdAt: text(row["created_at"]),
+            dueAt: maybeText(row["due_at"]),
+            pinned: row["pinned"] === true,
+            waitsFor: text(row["waits_for"]),
+          };
+        }),
+      ),
+    move: (workloadId, to) => write(`/api/workloads/${encodeURIComponent(workloadId)}/move`, to, () => null),
     schedule: () =>
       read("/api/schedule", (body) => {
         const row = fields(body);

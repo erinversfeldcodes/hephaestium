@@ -59,6 +59,24 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
     const [head, a, b, c, d] = parts;
 
     if (head === "session") return route.fulfill(json({ login: "octocat" }));
+    if (head === "queue")
+      return route.fulfill(
+        json({
+          waiting: [1, 2].map((n) => ({
+            id: `q-${n}`,
+            repository: "erinversfeldcodes/gazebolang",
+            ticket: n,
+            title: n === 1 ? "A waiting ticket with a very long title that has to wrap on a narrow screen" : "Another",
+            kind: "implementation",
+            lens: null,
+            created_at: "2026-11-24T07:00:00Z",
+            due_at: "2026-11-24T11:00:00Z",
+            pinned: n === 1,
+            waits_for: "a free worker",
+          })),
+        }),
+      );
+    if (head === "workloads" && b === "move" && post) return route.fulfill(json({ moved: true }));
     if (head === "schedule") return route.fulfill(json({ open: 3, limit: 3, in_flight: 2, needs_you: 1 }));
     if (head === "csrf") return route.fulfill(json({ csrfToken: "csrf-token" }));
     if (head === "tickets" && parts.length === 1) return route.fulfill(json(wireTickets(world.tickets)));

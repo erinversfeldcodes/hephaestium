@@ -1,0 +1,106 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { createClient, type QueueEntry } from "./api";
+import { fakeClient } from "./fixtures";
+import { QueuePage } from "./views/QueuePage";
+
+const entry = (id: string, ticket: number, over: Partial<QueueEntry> = {}): QueueEntry => ({
+  id,
+  repository: "o/r",
+  ticket,
+  title: `Ticket ${ticket}`,
+  kind: "implementation",
+  lens: null,
+  createdAt: new Date(Date.now() - 600_000).toISOString(),
+  dueAt: new Date(Date.now() + 600_000).toISOString(),
+  pinned: false,
+  waitsFor: "a free worker",
+  ...over,
+});
+
+const rows = [entry("a", 1), entry("b", 2, { kind: "review", lens: "spec", pinned: true }), entry("c", 3, { waitsFor: "held at the limit: open 3/3" })];
+
+const row = (name: string) => screen.getByRole("link", { name }).closest("li") as HTMLElement;
+const button = (name: string, label: string) => within(row(name)).getByRole("button", { name: label });
+
+describe("the queue page", () => {
+  it("lists what waits in the order given, with its kind, what it waits for and whether it is pinned", async () => {
+    render(<QueuePage client={fakeClient({ queue: async () => rows })} />);
+
+    await screen.findByRole("link", { name: "Ticket 1" });
+    expect(screen.getAllByRole("link").map((l) => l.textContent)).toEqual(["Ticket 1", "Ticket 2", "Ticket 3"]);
+    expect(row("Ticket 2")).toHaveTextContent("o/r #2 \u00b7 review spec");
+    expect(row("Ticket 2")).toHaveTextContent("pinned");
+    expect(row("Ticket 3")).toHaveTextContent("held at the limit: open 3/3");
+  });
+
+  it("disables what cannot apply and says why", async () => {
+    render(<QueuePage client={fakeClient({ queue: async () => rows })} />);
+    await screen.findByRole("link", { name: "Ticket 1" });
+
+    for (const label of ["Move to top", "Move up"]) {
+      expect(button("Ticket 1", label)).toBeDisabled();
+      expect(button("Ticket 1", label)).toHaveAccessibleDescription("It is already first.");
+    }
+    for (const label of ["Move down", "Move to bottom"]) {
+      expect(button("Ticket 3", label)).toBeDisabled();
+      expect(button("Ticket 3", label)).toHaveAccessibleDescription("It is already last.");
+    }
+    expect(button("Ticket 2", "Move up")).toBeEnabled();
+  });
+
+  it("sends each move, says what was answered and reads the list again", async () => {
+    let current = rows;
+    const move = vi.fn(async () => {
+      current = [rows[1]!, rows[0]!, rows[2]!];
+      return { ok: true as const, value: null };
+    });
+    render(<QueuePage client={fakeClient({ queue: async () => current, move })} />);
+    await screen.findByRole("link", { name: "Ticket 1" });
+
+    await userEvent.click(button("Ticket 2", "Move to top"));
+
+    expect(move).toHaveBeenCalledExactlyOnceWith("b", { to: "top" });
+    expect(await screen.findByRole("status")).toHaveTextContent("Moved Ticket 2.");
+    expect(screen.getAllByRole("link").map((l) => l.textContent)).toEqual(["Ticket 2", "Ticket 1", "Ticket 3"]);
+  });
+
+  it("says why a move was refused", async () => {
+    const move = async () => ({ ok: false as const, error: "the workload is not waiting" });
+    render(<QueuePage client={fakeClient({ queue: async () => rows, move })} />);
+    await screen.findByRole("link", { name: "Ticket 1" });
+
+    await userEvent.click(button("Ticket 2", "Move down"));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Ticket 2 was not moved: the workload is not waiting");
+  });
+
+  it("says when nothing waits", async () => {
+    render(<QueuePage client={fakeClient({ queue: async () => [] })} />);
+    expect(await screen.findByText("Nothing is waiting.")).toBeInTheDocument();
+  });
+
+  it("reads the queue and posts a move with the session's token", async () => {
+    const calls: [string, RequestInit | undefined][] = [];
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push([String(input), init]);
+      const body = String(input) === "/api/csrf" ? { csrfToken: "t" } : String(input) === "/api/queue"
+        ? { waiting: [{ id: "a", repository: "o/r", ticket: 1, title: null, kind: "gap", lens: null, created_at: "2026-12-01T00:00:00Z", due_at: "2026-12-01T00:30:00Z", pinned: true, waits_for: "a free worker" }] }
+        : { moved: true };
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    const client = createClient(fetcher);
+
+    expect(await client.queue()).toEqual([
+      { id: "a", repository: "o/r", ticket: 1, title: null, kind: "gap", lens: null, createdAt: "2026-12-01T00:00:00Z", dueAt: "2026-12-01T00:30:00Z", pinned: true, waitsFor: "a free worker" },
+    ]);
+    expect(await client.move("a", { up: 1 })).toEqual({ ok: true, value: null });
+
+    const [path, init] = calls.at(-1)!;
+    expect(path).toBe("/api/workloads/a/move");
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBe(JSON.stringify({ up: 1 }));
+    expect((init?.headers as Record<string, string>)["x-csrf-token"]).toBe("t");
+  });
+});
