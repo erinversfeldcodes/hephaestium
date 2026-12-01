@@ -81,6 +81,14 @@ jobs:
         run: cargo fmt --all --check
       - name: Linted, warnings denied
         run: cargo clippy --all-targets --locked -- -D warnings
+      # The tests of the runs' databases start clusters of their own and need the server's
+      # programs, which the runner has but not on its path. They fail, and never skip,
+      # without them; this says so first if the runner stops having them.
+      - name: Postgres programs for the tests of the runs' databases
+        run: |
+          bin=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)
+          "$bin/postgres" --version
+          echo "HEPH_POSTGRES_BIN=$bin" >> "$GITHUB_ENV"
       - name: Tested
         run: cargo test --locked
       - name: The release installer

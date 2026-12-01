@@ -280,3 +280,52 @@ fn only_the_databases_of_runs_that_are_over_are_dropped_and_others_are_named() {
     let _ = server.stop();
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// Run a statement as the cluster's superuser, which is all a test has to make a role that no
+/// run is ever given.
+fn as_admin(cluster: &Cluster, sql: &str) {
+    let password = std::fs::read_to_string(cluster.state.join("admin.password")).expect("password");
+    let port = std::fs::read_to_string(cluster.state.join("port")).expect("a port");
+    let made = Command::new(cluster.server.bin().join("psql"))
+        .args([
+            "-h",
+            "127.0.0.1",
+            "-p",
+            port.trim(),
+            "-U",
+            "heph_admin",
+            "-d",
+            "postgres",
+        ])
+        .args(["-v", "ON_ERROR_STOP=1", "-c", sql])
+        .env("PGPASSWORD", password.trim())
+        .output()
+        .expect("psql");
+    assert!(made.status.success(), "{made:?}");
+}
+
+#[test]
+fn a_role_that_could_drop_a_database_it_did_not_make_is_refused() {
+    let cluster = Cluster::new("refused");
+    let ordinary = cluster.server.database("one-1111").expect("a database");
+    let other = cluster.server.database("two-2222").expect("another");
+    assert_eq!(
+        cluster.server.refuse_if_able_to_drop_others(&ordinary.name),
+        Ok(())
+    );
+
+    as_admin(&cluster, "create role heph_super superuser");
+    as_admin(&cluster, "create role heph_member nosuperuser");
+    as_admin(
+        &cluster,
+        &format!("grant \"{}\" to heph_member", other.name),
+    );
+
+    for name in ["heph_super", "heph_member"] {
+        let refused = cluster
+            .server
+            .refuse_if_able_to_drop_others(name)
+            .expect_err(name);
+        assert!(refused.contains("is not given it"), "{name}: {refused}");
+    }
+}

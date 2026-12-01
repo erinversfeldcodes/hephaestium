@@ -1557,3 +1557,25 @@ fn a_run_is_told_of_the_caches_beside_the_runs_which_are_never_the_persons_own()
         .expect("a cache directory");
     assert_eq!(std::path::Path::new(given), rig.home.0.join("caches"));
 }
+
+#[test]
+fn a_run_that_fails_has_its_database_dropped_too() {
+    let (rig, bin) = rig_with_postgres("database-failed");
+    let server = gives_once(FIRST, 1);
+    let mut worker = rig.start(&server.address, &Executor::BuildsThenEnds("OUTCOME_FAILED"));
+    server.wait_for("the record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    assert!(
+        rig.seen().join(format!("env-{FIRST}")).is_file()
+            && std::fs::read_to_string(rig.seen().join(format!("env-{FIRST}")))
+                .expect("env")
+                .contains("HEPH_RUN_DATABASE_URL="),
+        "it was given one: {}",
+        worker.output()
+    );
+    assert_eq!(held_databases(&rig, &bin), Vec::<String>::new());
+}

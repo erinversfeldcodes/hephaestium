@@ -377,9 +377,13 @@ impl Server {
         })
     }
 
-    /// Whether a role can drop a database it did not make: it is a superuser, or a member of
-    /// a role that owns another.
-    fn refuse_if_able_to_drop_others(&self, name: &str) -> Result<(), String> {
+    /// Refuse a role that can drop a database it did not make: it is a superuser, or a member
+    /// of a role that owns another. Every role is asked about before a run is given it.
+    ///
+    /// # Errors
+    ///
+    /// Returns that the role could, or why the cluster could not say.
+    pub fn refuse_if_able_to_drop_others(&self, name: &str) -> Result<(), String> {
         let able = self.admin(&format!(
             "select r.rolsuper or exists (select 1 from pg_database d join pg_roles o on o.oid = d.datdba \
              where o.rolname <> r.rolname and pg_has_role(r.oid, o.oid, 'member')) \
