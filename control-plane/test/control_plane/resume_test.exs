@@ -813,6 +813,72 @@ defmodule ControlPlane.ResumeTest do
       assert [%{workload: %{"restart" => 1}}] = new_runs()
     end
 
+    defp ended(run, outcome, record) do
+      completed(run.id, outcome, record)
+      Workloads.settle(run.id)
+    end
+
+    test "the restarted run's pull request is the one looked at, however often the old one was revised",
+         %{gh: gh, original: original} do
+      revision_of(original, 2, "OUTCOME_COMPLETED", %{"pullRequest" => %{"url" => @pr_url}})
+      assert [%{result: :started}] = Run.run(@repo)
+      assert [run] = new_runs()
+      url = "https://github.com/#{@repo}/pull/60"
+      ended(run, "OUTCOME_COMPLETED", %{"pullRequest" => %{"url" => url, "number" => "60"}})
+
+      assert Workloads.pull_request_workload(@repo, 12).id == run.id
+
+      assert ControlPlane.PullRequests.for_tickets([{@repo, 12}])
+             |> Map.values()
+             |> Enum.all?(&(&1.url == url))
+
+      assert closes(gh) == [["state=closed"]]
+    end
+
+    test "a restarted run that opened none leaves no pull request to hold the ticket back",
+         %{original: original} do
+      revision_of(original, 2, "OUTCOME_COMPLETED", %{"pullRequest" => %{"url" => @pr_url}})
+      assert [%{result: :started}] = Run.run(@repo)
+      assert [run] = new_runs()
+      ended(run, "OUTCOME_FAILED", %{})
+
+      assert Workloads.pull_request_workload(@repo, 12) == nil
+      assert ControlPlane.PullRequests.for_tickets([{@repo, 12}]) == %{}
+    end
+
+    test "a later run of a restarted ticket works on the restarted branch", %{gh: gh} do
+      assert [%{result: :started}] = Run.run(@repo)
+      assert [run] = new_runs()
+      ended(run, "OUTCOME_FAILED", %{})
+
+      # Approved again, as a person does after a failure, with the restart label gone.
+      # `heph` builds each approval its own workload.
+      StandInGitHub.heph_prints(
+        gh,
+        Map.put(built("maint", "2026-11-19T07:00:00Z"), "id", Ecto.UUID.generate())
+      )
+
+      StandInGitHub.respond(
+        gh,
+        ControlPlane.GitHub.Tracker.ready_endpoint(@repo, "heph:restart"),
+        []
+      )
+
+      listed(gh, ["heph:ready", "heph:failed"])
+
+      StandInGitHub.respond(gh, ControlPlane.GitHub.Tracker.events_endpoint(@repo, 12), [
+        %{
+          "event" => "labeled",
+          "created_at" => "2026-11-19T07:00:00Z",
+          "actor" => %{"login" => "maint"},
+          "label" => %{"name" => "heph:ready"}
+        }
+      ])
+
+      assert [%{result: :started}] = Run.run(@repo)
+      assert [%{workload: %{"restart" => 1}}] = new_runs()
+    end
+
     test "asked by someone who cannot write, nothing is closed or run", %{gh: gh} do
       StandInGitHub.respond(gh, ControlPlane.GitHub.Tracker.events_endpoint(@repo, 12), [
         %{

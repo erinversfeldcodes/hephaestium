@@ -110,10 +110,14 @@ defmodule ControlPlane.Workloads do
   """
   @spec pull_request_workload(String.t(), integer()) :: %Workload{} | nil
   def pull_request_workload(repository, number) do
+    # A ticket started again has left what it had behind, however far that was revised.
+    restart = restarts(repository, number)
+
     Repo.one(
       from w in Workload,
         where:
           w.repository == ^repository and w.ticket_number == ^number and w.state == "completed" and
+            fragment("COALESCE((?->>'restart')::int, 0) = ?", w.workload, ^restart) and
             fragment("?->'review' IS NULL", w.workload) and
             fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
         order_by: [

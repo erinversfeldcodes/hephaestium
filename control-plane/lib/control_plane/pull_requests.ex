@@ -206,6 +206,18 @@ defmodule ControlPlane.PullRequests do
           where:
             w.repository in ^repositories and w.ticket_number in ^numbers and
               fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
+          # Not one from before the ticket was last started again.
+          where:
+            fragment(
+              """
+              COALESCE((?->>'restart')::int, 0) >=
+              (SELECT COALESCE(max((o.workload->>'restart')::int), 0) FROM workloads o
+                WHERE o.repository = ? AND o.ticket_number = ?)
+              """,
+              w.workload,
+              w.repository,
+              w.ticket_number
+            ),
           order_by: [asc: w.inserted_at, asc: w.id],
           select: %{
             repository: w.repository,

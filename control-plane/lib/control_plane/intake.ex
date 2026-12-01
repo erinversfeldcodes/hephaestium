@@ -287,6 +287,16 @@ defmodule ControlPlane.Intake do
 
   defp resumable(_repo, _workload, _pull), do: {:skip, :not_a_runtime_pull_request}
 
+  @doc false
+  # A ticket once started again keeps saying so, so that a later run works on the same branch
+  # and what it had before stays behind.
+  def carrying_restart(workload, repo, number) do
+    case Workloads.restarts(repo, number) do
+      0 -> workload
+      again -> Map.put(workload, "restart", again)
+    end
+  end
+
   defp act(:build, repo, ticket, approval) do
     number = ticket.key
 
@@ -300,6 +310,7 @@ defmodule ControlPlane.Intake do
          {:ok, workload} <-
            Prepush.add(
              workload
+             |> carrying_restart(repo, number)
              |> Answers.add(repo, number)
              |> EarlierAttempts.add(repo, number)
              |> Diagnoses.ask()
