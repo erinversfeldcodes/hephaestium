@@ -169,4 +169,57 @@ defmodule ControlPlane.ApiCancelTest do
 
     assert body =~ "cancelled"
   end
+
+  describe "moving a waiting run" do
+    defp move(id, body, opts \\ []) do
+      conn =
+        conn(:post, "/api/workloads/#{id}/move", Jason.encode!(body))
+        |> put_req_header("content-type", "application/json")
+
+      cookies =
+        conn(:get, "/")
+        |> Session.start(@person, settings(), "token")
+        |> then(fn c ->
+          for {name, %{value: value}} <- c.resp_cookies, do: "#{name}=#{value}"
+        end)
+        |> Enum.join("; ")
+
+      conn =
+        cond do
+          opts[:session] == false ->
+            conn
+
+          opts[:csrf] == false ->
+            put_req_header(conn, "cookie", cookies)
+
+          true ->
+            conn
+            |> put_req_header("cookie", cookies)
+            |> put_req_header("x-csrf-token", Csrf.token(settings(), @person))
+        end
+
+      Router.call(conn, Router.init(settings: settings()))
+    end
+
+    test "needs the session and the token, and answers what became of it" do
+      first = queued(21)
+      second = queued(22)
+
+      assert move(second, %{"to" => "top"}, session: false).status == 401
+      assert move(second, %{"to" => "top"}, csrf: false).status == 403
+      refute Workloads.get(second).pin_position
+
+      assert move(second, %{"to" => "top"}).status == 200
+      assert Workloads.get(second).pin_position == 1
+      assert move(second, %{"sideways" => 1}).status == 400
+      assert move(Ecto.UUID.generate(), %{"to" => "top"}).status == 404
+      assert move("not-an-id", %{"to" => "top"}).status == 404
+
+      ControlPlane.Repo.query!("UPDATE workloads SET state = 'running' WHERE id = $1", [
+        Ecto.UUID.dump!(first)
+      ])
+
+      assert move(first, %{"to" => "top"}).status == 409
+    end
+  end
 end

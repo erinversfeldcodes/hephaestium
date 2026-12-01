@@ -351,10 +351,11 @@ defmodule ControlPlane.ApiTest do
     # on; it is named in the writes below and has its own tests.
     @reply ["api", "tickets", ":owner", ":name", ":number", "reply"]
     @cancel ["api", "workloads", ":id", "cancel"]
+    @move ["api", "workloads", ":id", "move"]
 
     test "is refused with 405 on every route and on a route that does not exist" do
       paths =
-        for route <- Router.routes(), route.path not in [@reply, @cancel] do
+        for route <- Router.routes(), route.path not in [@reply, @cancel, @move] do
           route.path
           |> Enum.map(&if(String.starts_with?(&1, ":"), do: "1", else: &1))
           |> then(&("/" <> Enum.join(&1, "/")))
@@ -374,13 +375,13 @@ defmodule ControlPlane.ApiTest do
   end
 
   describe "with the executor link off" do
-    test "the reply to a question and the cancel of a workload are the only writes the API has" do
+    test "the reply, the cancel and the move of a workload are the only writes the API has" do
       assert Router.write_routes()
              |> Enum.reject(& &1[:link])
              |> Enum.reject(& &1[:webhooks])
              |> Enum.map(& &1.path)
              |> Enum.sort() ==
-               [["api", "tickets", ":owner", ":name", ":number", "reply"], @cancel]
+               [["api", "tickets", ":owner", ":name", ":number", "reply"], @cancel, @move]
                |> Enum.sort()
 
       assert request(:put, "/api/tickets/o/r/1/reply", cookie: cookie_for("octocat")).status ==
@@ -395,6 +396,7 @@ defmodule ControlPlane.ApiTest do
     @allowed_writes [
       {"POST", ["api", "device-tokens"]},
       {"POST", ["api", "workloads", ":id", "cancel"]},
+      {"POST", ["api", "workloads", ":id", "move"]},
       {"POST", ["api", "tickets", ":owner", ":name", ":number", "reply"]},
       {"POST", ["api", "device-tokens", ":id", "revoke"]},
       {"POST", ["worker", "claim"]},

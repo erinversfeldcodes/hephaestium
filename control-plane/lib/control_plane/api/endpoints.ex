@@ -26,6 +26,36 @@ defmodule ControlPlane.Api.Endpoints do
 
   def schedule(conn, _params, _settings, _login), do: json(conn, 200, Read.schedule())
 
+  def queue(conn, _params, _settings, _login),
+    do: json(conn, 200, %{waiting: ControlPlane.Queue.list()})
+
+  # The body is read by the parser every write goes through, so a body that is not a move is
+  # one the queue refuses.
+  def move(conn, %{"id" => id}, _settings, login) do
+    with {:ok, id} <- Ecto.UUID.cast(id),
+         {:ok, move, conn} <- sent(conn) do
+      case ControlPlane.Queue.move(id, move, login) do
+        :ok -> json(conn, 200, %{moved: true})
+        {:error, :unknown} -> not_found(conn)
+        {:error, :not_waiting} -> json(conn, 409, %{error: "the workload is not waiting"})
+        {:error, :bad_move} -> bad(conn, "that is not a move")
+      end
+    else
+      :error -> not_found(conn)
+      {:error, conn} -> bad(conn, "a move is a small JSON object")
+    end
+  end
+
+  # A move is a few bytes.
+  defp sent(conn) do
+    with {:ok, body, conn} <- Plug.Conn.read_body(conn, length: 1_000),
+         {:ok, %{} = move} <- Jason.decode(body) do
+      {:ok, move, conn}
+    else
+      _ -> {:error, conn}
+    end
+  end
+
   def ticket(conn, params, _settings, _login) do
     with {:ok, repository, number} <- ticket_params(params),
          %{} = ticket <- Read.ticket(repository, number) do
