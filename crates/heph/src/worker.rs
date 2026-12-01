@@ -292,6 +292,37 @@ fn clear_old_workspaces(client: &Client, runs: &Path, keep: Duration) {
     }
 }
 
+/// Make room before a run: remove the checkouts of runs that completed, and of ones that ended
+/// otherwise long enough ago, except those the control plane says it still needs. When it
+/// cannot say, nothing is removed.
+fn sweep_before_a_run(client: &Client, runs: &Path, keep: Duration) {
+    let due = workspaces::due_for_sweep(runs, keep, std::time::SystemTime::now());
+    if due.is_empty() {
+        return;
+    }
+    let ids: Vec<String> = due.iter().map(|run| run.id.clone()).collect();
+    let held = match client.held(&ids) {
+        Ok(held) => held,
+        Err(failure) => {
+            eprintln!(
+                "heph: worker: could not ask which workspaces are still needed ({failure}); none was removed"
+            );
+            return;
+        }
+    };
+    let due: Vec<workspaces::Due> = due
+        .into_iter()
+        .filter(|run| !held.contains(&run.id))
+        .collect();
+    let swept = workspaces::remove(&due);
+    for warning in &swept.warnings {
+        eprintln!("heph: warning: {warning}");
+    }
+    if let Some(said) = swept.said() {
+        println!("heph: worker: {said}");
+    }
+}
+
 /// How many workloads to run at once: the flag's value, else the variable's, else one.
 ///
 /// # Errors
@@ -748,11 +779,7 @@ fn make_run_directory(claim: &Claim, options: &Options) -> Result<PathBuf, Strin
     );
     let ticket = safe(workload["ticket"]["number"].as_str().unwrap_or("0")).unwrap_or("0");
 
-    let keep = run::keep_window(None)?;
     let runs = run::runs_dir(options.runs_dir.as_deref())?;
-    for warning in &workspaces::sweep(&runs, keep, std::time::SystemTime::now()).warnings {
-        eprintln!("heph: warning: {warning}");
-    }
     let directory = runs.join(repository).join(format!("{ticket}-{id}"));
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -774,6 +801,11 @@ fn serve(
     options: &Options,
     stop: &dyn Fn() -> bool,
 ) -> Result<(), String> {
+    sweep_before_a_run(
+        client,
+        &run::runs_dir(options.runs_dir.as_deref())?,
+        run::keep_window(None)?,
+    );
     let directory = make_run_directory(claim, options)?;
     // Held until this run ends, so that no sweep takes its processes for a finished run's.
     let _held = run_lock::hold(&directory)?;
@@ -903,10 +935,8 @@ fn clean_up_after(id: &str, value: &Value, directory: &Path) {
         .trim_start_matches("OUTCOME_")
         .to_lowercase();
     println!("workload {id}: {outcome}");
-    if outcome == "completed"
-        && let Err(warning) = workspaces::delete_checkout(directory)
-    {
-        eprintln!("heph: warning: {warning}");
+    if outcome == "completed" {
+        say_removed(workspaces::delete_completed(directory));
     }
     discard_build_output_of_an_unfinished_run(&outcome, directory);
 }
@@ -938,11 +968,17 @@ fn earlier_change_of(directory: &Path, id: &str) -> Option<workspaces::Continuat
 /// A run that ended without completing keeps its source to be looked at, and drops its
 /// build output, which is most of the disk and which nobody reads.
 fn discard_build_output_of_an_unfinished_run(outcome: &str, directory: &Path) {
-    if outcome != "completed"
-        && outcome != "unspecified"
-        && let Err(warning) = workspaces::discard_build_output(directory)
-    {
-        eprintln!("heph: warning: {warning}");
+    if outcome != "completed" && outcome != "unspecified" {
+        say_removed(workspaces::discard_unfinished(directory));
+    }
+}
+
+/// Say what was removed, or what could not be.
+fn say_removed(removed: Result<Option<String>, String>) {
+    match removed {
+        Ok(Some(said)) => println!("heph: worker: {said}"),
+        Ok(None) => {}
+        Err(warning) => eprintln!("heph: warning: {warning}"),
     }
 }
 

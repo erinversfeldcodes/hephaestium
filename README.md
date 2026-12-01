@@ -156,7 +156,8 @@ kept in a directory of its own outside your project, under
 the executor's output, the run record and the workspace. The workspace (a full
 checkout, which can be gigabytes) is deleted when the run completes; a run that ended
 any other way keeps it for `--keep-hours` (`HEPH_WORKSPACE_KEEP_HOURS`, else 1), and
-the next `heph run` deletes it then, going by each run's own record. The tokens are found in the
+the next `heph run` deletes it then, going by each run's own record. Each removal is said, with the space it
+freed. The tokens are found in the
 environment or in `~/.config/hephaestium/github-token` and `claude-token`; what
 each needs, and how to make it, is in [`docs/tokens.md`](./docs/tokens.md). It exits 0
 if the workload completed and 1 if it ended any other way. Interrupting it (Ctrl-C, or a
@@ -184,9 +185,12 @@ implementations, so an open pull request is not held up by new work.
 
 A worker removes the workspace of a run (its checkout and build output; the run's record and logs
 stay) once the run was last written more than `--keep-runs-for HOURS` ago (or
-`HEPH_WORKER_KEEP_RUNS`; one hour if neither is set). A retry after that starts from the base. It asks the control plane first and keeps the
-workspace of a workload that is still leased or whose pull request is open, and if it cannot ask it
-removes nothing. It logs what it removed and the space it freed.
+`HEPH_WORKER_KEEP_RUNS`; one hour if neither is set). A retry after that starts from the base. It
+deletes the checkout of a run that completed as soon as the run ends, and drops the build output of one
+that did not. Before each claim it also clears what is due (completed runs, and others past
+`HEPH_WORKSPACE_KEEP_HOURS`, else 1). Both that and the timed clearing ask the control plane first,
+keep the workspace of a workload that is still leased or whose pull request is open, and remove nothing
+if they cannot ask. Every removal is logged with the space it freed.
 
 `executor run` runs one workload, which is a message the contracts under
 [`proto/`](./proto) define: it clones the repository at the workload's base commit,

@@ -136,46 +136,127 @@ fn discard_in(directory: &Path, top: bool, repo: Option<&Path>) -> Result<usize,
     Ok(removed)
 }
 
-/// Delete every checkout under `runs` that is due: those of runs that completed, and
-/// those of runs that ended any other way more than `keep` ago.
+/// A checkout a sweep would remove.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Due {
+    /// The workload's id, from the run's directory name.
+    pub id: String,
+    /// The run's directory.
+    pub run: std::path::PathBuf,
+    /// The run ended without writing a record, and nothing holds it.
+    abandoned: bool,
+}
+
+/// The checkouts that are due: those of runs that completed, and those of runs that ended any
+/// other way more than `keep` ago.
 ///
 /// Only a real directory named `<ticket>-<workload id>`, under a real directory of a
-/// repository, with a record that says how the run ended, is touched. A link is never
-/// entered. A run with no record is also removed when nothing holds it.
+/// repository, with a record that says how the run ended, is looked at. A link is never
+/// entered. A run with no record is also due when nothing holds it.
 #[must_use]
-pub fn sweep(runs: &Path, keep: Duration, now: SystemTime) -> Swept {
-    let mut swept = Swept::default();
+pub fn due_for_sweep(runs: &Path, keep: Duration, now: SystemTime) -> Vec<Due> {
+    let mut found = Vec::new();
     for repository in directories(runs) {
         for run in directories(&repository) {
-            let named = run
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(is_run_name);
-            if !named {
+            let Some(name) = run.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if !is_run_name(name) || fs::symlink_metadata(run.join("work")).is_err() {
                 continue;
             }
+            let id = name.split_once('-').map_or("", |(_, id)| id).to_owned();
             let abandoned = !has_record(&run) && !in_use(&run);
             if abandoned || due(&run, keep, now) {
-                let size = disk_use(&run.join("work"));
-                match delete_checkout(&run) {
-                    Ok(true) => {
-                        swept.deleted += 1;
-                        swept.freed += size;
-                        if abandoned {
-                            eprintln!(
-                                "heph: removed the checkout of {}, which ended without a record and is held by nothing, freeing {}",
-                                run.display(),
-                                show_size(size)
-                            );
-                        }
-                    }
-                    Ok(false) => {}
-                    Err(warning) => swept.warnings.push(warning),
-                }
+                found.push(Due { id, run, abandoned });
             }
         }
     }
+    found
+}
+
+/// Remove these checkouts, leaving what each run said.
+#[must_use]
+pub fn remove(due: &[Due]) -> Swept {
+    let mut swept = Swept::default();
+    for Due { run, abandoned, .. } in due {
+        let size = disk_use(&run.join("work"));
+        match delete_checkout(run) {
+            Ok(true) => {
+                swept.deleted += 1;
+                swept.freed += size;
+                if *abandoned {
+                    eprintln!(
+                        "heph: removed the checkout of {}, which ended without a record and is held by nothing, freeing {}",
+                        run.display(),
+                        show_size(size)
+                    );
+                }
+            }
+            Ok(false) => {}
+            Err(warning) => swept.warnings.push(warning),
+        }
+    }
     swept
+}
+
+/// Remove every checkout that is due, for a caller with no one to ask which are still needed.
+#[must_use]
+pub fn sweep(runs: &Path, keep: Duration, now: SystemTime) -> Swept {
+    remove(&due_for_sweep(runs, keep, now))
+}
+
+impl Swept {
+    /// What to say was removed, when anything was.
+    #[must_use]
+    pub fn said(&self) -> Option<String> {
+        (self.deleted > 0).then(|| {
+            let of = if self.deleted == 1 {
+                "workspace of a run that is over"
+            } else {
+                "workspaces of runs that are over"
+            };
+            format!(
+                "removed {} {of}, and freed {}",
+                self.deleted,
+                show_size(self.freed)
+            )
+        })
+    }
+}
+
+/// Delete the checkout of a run that completed, and what to say of it when there was one.
+///
+/// # Errors
+///
+/// What the file system said, naming the checkout.
+pub fn delete_completed(run: &Path) -> Result<Option<String>, String> {
+    let size = disk_use(&run.join("work"));
+    Ok(delete_checkout(run)?.then(|| {
+        format!(
+            "removed the workspace of {}, which completed, and freed {}",
+            run.display(),
+            show_size(size)
+        )
+    }))
+}
+
+/// Drop the build output of a run that did not complete, and what to say of it when there
+/// was some.
+///
+/// # Errors
+///
+/// What could not be removed.
+pub fn discard_unfinished(run: &Path) -> Result<Option<String>, String> {
+    let work = run.join("work");
+    let before = disk_use(&work);
+    let removed = discard_build_output(run)?;
+    Ok((removed > 0).then(|| {
+        format!(
+            "removed the build output of {}, and freed {}",
+            run.display(),
+            show_size(before.saturating_sub(disk_use(&work)))
+        )
+    }))
 }
 
 /// Whether the run has any `record.json` entry, valid or not.

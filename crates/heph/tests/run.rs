@@ -726,6 +726,11 @@ fn a_run_that_completed_deletes_its_checkout_and_keeps_what_it_said() {
     let directory = rig.run_directory().expect("one run directory");
     assert!(!directory.join("work").exists(), "the checkout is deleted");
     assert!(
+        stderr(&output).contains("removed the workspace of"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
         rig.seen("args.txt").contains("--work-dir"),
         "the executor was given one to make"
     );
@@ -750,6 +755,11 @@ fn a_run_that_did_not_complete_keeps_its_checkout() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let directory = rig.run_directory().expect("one run directory");
     assert!(directory.join("work/repo/file").exists());
+    assert!(
+        stderr(&output).contains("removed the build output of"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]
@@ -766,6 +776,11 @@ fn the_next_run_deletes_the_checkouts_that_are_due_and_no_others() {
     let output = rig.run(&["12", "--repo", "acme/widgets"], &[]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("removed 2 workspaces of runs that are over, and freed"),
+        "{}",
+        stderr(&output)
+    );
     assert!(!old_failed.join("work").exists(), "past the window");
     assert!(recent_failed.join("work/repo/file").exists(), "inside it");
     assert!(

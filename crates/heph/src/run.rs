@@ -192,6 +192,9 @@ pub fn run(options: &Options) -> Result<Ended, String> {
     for warning in &swept.warnings {
         eprintln!("heph: warning: {warning}");
     }
+    if let Some(said) = swept.said() {
+        eprintln!("heph: {said}");
+    }
     let directory = runs
         .join(options.repository.replace('/', "-"))
         .join(format!("{}-{}", options.ticket, workload.id));
@@ -265,17 +268,13 @@ pub fn run(options: &Options) -> Result<Ended, String> {
 
     let ended = summarise(&record, &directory)?;
     // Its record is kept; a run that completed has no more use for its checkout.
-    if matches!(ended, Ended::Completed)
-        && let Err(warning) = workspaces::delete_checkout(&directory)
-    {
-        eprintln!("heph: warning: {warning}");
+    if matches!(ended, Ended::Completed) {
+        say_removed(workspaces::delete_completed(&directory));
     }
     // One that did not complete keeps its source to be looked at, but its build output
     // is the bulk of the disk and nobody reads it.
-    if matches!(ended, Ended::Otherwise)
-        && let Err(warning) = workspaces::discard_build_output(&directory)
-    {
-        eprintln!("heph: warning: {warning}");
+    if matches!(ended, Ended::Otherwise) {
+        say_removed(workspaces::discard_unfinished(&directory));
     }
     Ok(ended)
 }
@@ -520,6 +519,15 @@ pub fn render(event: &Value) -> Option<String> {
         return Some(format!("pull request: {}", pull_request["url"].as_str()?));
     }
     None
+}
+
+/// Say what was removed, or what could not be.
+fn say_removed(removed: Result<Option<String>, String>) {
+    match removed {
+        Ok(Some(said)) => eprintln!("heph: {said}"),
+        Ok(None) => {}
+        Err(warning) => eprintln!("heph: warning: {warning}"),
+    }
 }
 
 #[cfg(test)]

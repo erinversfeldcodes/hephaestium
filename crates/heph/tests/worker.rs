@@ -56,6 +56,8 @@ fn events_of(request: &Request) -> Vec<Value> {
 
 /// What the executor stand-in does.
 enum Executor {
+    /// Leaves a checkout with build output in it, and ends as it is told.
+    LeavesACheckout(&'static str),
     /// Three events and a record that says it completed.
     Completes,
     /// Ends because the usage limit refused it, saying the limit resets at the given time.
@@ -74,6 +76,18 @@ enum Executor {
     /// Ends failed, and says in its record which attempt it was told to continue, as the real
     /// executor does, and keeps the patch it was given.
     RecordsWhatItContinued,
+}
+
+/// What the stand-in executor does to leave a checkout with build output and end as told.
+fn leaves_a_checkout(outcome: &str) -> String {
+    format!(
+        r#"ev 1 '"started":{{"executorVersion":"0.0.0"}}'
+run=$(dirname "$wl")
+mkdir -p "$run/work/repo/target"
+echo built > "$run/work/repo/target/object"
+ev 2 '"finished":{{"outcome":"{outcome}"}}'
+record {outcome} 2"#
+    )
 }
 
 /// One test's own home, where the worker is run from and where its run directories are made.
@@ -160,6 +174,10 @@ for b in target _build deps node_modules; do mkdir -p "$run/work/repo/$b"; echo 
 ev 2 '"finished":{{"outcome":"{outcome}"}}'
 record {outcome} 2"#
                 );
+                &building
+            }
+            Executor::LeavesACheckout(outcome) => {
+                building = leaves_a_checkout(outcome);
                 &building
             }
             Executor::RecordsWhatItContinued => {
@@ -1632,4 +1650,91 @@ fn a_run_whose_role_could_drop_what_it_did_not_make_is_not_started_and_nothing_i
         Vec::<String>::new(),
         "{output}"
     );
+}
+
+/// A completed run's checkout, written just now, so that only the sweep before a claim takes it.
+fn just_completed(rig: &Rig, id: &str) -> PathBuf {
+    let run = left_behind(rig, 12, id, 0);
+    std::fs::write(
+        run.join("record.json"),
+        r#"{"outcome":"OUTCOME_COMPLETED"}"#,
+    )
+    .expect("a record");
+    run
+}
+
+/// A control plane that gives one workload and says the given workloads are still needed.
+fn gives_once_and_holds(held: &'static [&'static str]) -> Server {
+    let taken = std::sync::atomic::AtomicBool::new(false);
+    Server::start(move |request| {
+        if is_claim(request) {
+            if taken.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                return Answer::NoContent;
+            }
+            return given(FIRST, 1, 120);
+        }
+        if request.path == "/worker/workloads/held" {
+            return Answer::Json(200, json!({ "held": held }).to_string());
+        }
+        ok()
+    })
+}
+
+fn after_the_record(server: &Server) {
+    server.wait_for("the record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+}
+
+#[test]
+fn the_sweep_before_a_claim_says_what_it_removed_and_how_much_it_freed() {
+    let rig = Rig::new("sweep-says");
+    let old = just_completed(&rig, OLD);
+    let server = gives_once_and_holds(&[]);
+    let mut worker = rig.start(&server.address, &Executor::Completes);
+    after_the_record(&server);
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    let output = worker.output();
+    assert!(!old.join("work").exists(), "{output}");
+    assert!(
+        output.contains("removed 1 workspace of a run that is over, and freed"),
+        "{output}"
+    );
+}
+
+#[test]
+fn the_sweep_before_a_claim_keeps_what_the_control_plane_still_holds() {
+    let rig = Rig::new("sweep-held");
+    let open = just_completed(&rig, OPEN_PULL_REQUEST);
+    let old = just_completed(&rig, OLD);
+    let server = gives_once_and_holds(&[OPEN_PULL_REQUEST]);
+    let mut worker = rig.start(&server.address, &Executor::Completes);
+    after_the_record(&server);
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    assert!(!old.join("work").exists(), "{}", worker.output());
+    assert!(
+        open.join("work/target/big").is_file(),
+        "{}",
+        worker.output()
+    );
+}
+
+#[test]
+fn a_run_says_what_it_removed_of_its_own_workspace() {
+    for (outcome, said) in [
+        ("OUTCOME_COMPLETED", "removed the workspace of"),
+        ("OUTCOME_FAILED", "removed the build output of"),
+    ] {
+        let rig = Rig::new(&format!("says-{}", outcome.to_lowercase()));
+        let server = gives_once(FIRST, 1);
+        let mut worker = rig.start(&server.address, &Executor::LeavesACheckout(outcome));
+        after_the_record(&server);
+        assert!(worker.stops().success(), "{}", worker.output());
+        let output = worker.output();
+        assert!(output.contains(said), "{outcome}: {output}");
+        assert!(output.contains("and freed"), "{outcome}: {output}");
+    }
 }
