@@ -97,6 +97,24 @@ defmodule ControlPlane.DeviceTokens do
   end
 
   @doc """
+  Note that one of the token's slots waited `milliseconds` for work and was given none. A
+  worker asks once for each free slot, so these add up to slot-seconds stood idle.
+  """
+  @spec idled(%DeviceToken{}, non_neg_integer()) :: :ok
+  def idled(%DeviceToken{id: id}, milliseconds) do
+    seconds = div(milliseconds, 1_000)
+
+    Repo.insert_all(
+      "slot_idle",
+      [%{device_token_id: Ecto.UUID.dump!(id), day: Date.utc_today(), seconds: seconds}],
+      on_conflict: from(i in "slot_idle", update: [inc: [seconds: ^seconds]]),
+      conflict_target: [:device_token_id, :day]
+    )
+
+    :ok
+  end
+
+  @doc """
   Revoke a token of this login. A login cannot revoke another's. The leases the token holds end
   at once, so what it held is looked after as for any executor that was lost.
   """

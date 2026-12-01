@@ -20,6 +20,7 @@ defmodule ControlPlane.Application do
       ControlPlane.Repo,
       ControlPlane.Backpressure,
       {Registry, keys: :unique, name: ControlPlane.RunnerRegistry},
+      ControlPlane.ClaimWakeups,
       {Oban, oban}
     ]
 

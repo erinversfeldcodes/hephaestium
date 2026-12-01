@@ -51,6 +51,10 @@ defmodule ControlPlane.Workloads do
   defp made_due(record) do
     due = ControlPlane.Scheduling.due_of(record)
     Repo.update_all(from(w in Workload, where: w.id == ^record.id), set: [due_at: due])
+    # A claim woken inside this transaction would not see the row yet; it looks again soon.
+    if ControlPlane.Scheduling.pull_request_work?(record.workload),
+      do: ControlPlane.ClaimWakeups.notify()
+
     %{record | due_at: due}
   end
 
