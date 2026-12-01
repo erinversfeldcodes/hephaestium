@@ -164,6 +164,20 @@ defmodule ControlPlane.DiagnosesTest do
   end
 
   # A revision and a copy carry the request of the run before them, with what it asked.
+  # The names the executor reads, from the case its own tests accept.
+  test "a request asks for a diagnosis by the fields of the contract" do
+    wanted =
+      "../../../cases/runtime/Workload/valid/revision-for-review-findings.json"
+      |> Path.expand(__DIR__)
+      |> File.read!()
+      |> Jason.decode!()
+      |> Map.take(["diagnose", "knownCauses"])
+
+    failed(1)
+
+    assert Diagnoses.ask(%{}) == wanted
+  end
+
   test "turning diagnoses off takes the ask out of a request made from an earlier one" do
     earlier = %{"id" => "x", "diagnose" => true, "knownCauses" => ["old-cause"]}
 

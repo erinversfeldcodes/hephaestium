@@ -313,6 +313,16 @@ defmodule ControlPlane.ReviewApprovalTest do
         "parents" => Enum.map(parents, &%{"sha" => &1})
       }
 
+    defp names(workload),
+      do: Enum.map(workload["revision"]["failures"], &Map.take(&1, ["name", "result"]))
+
+    defp case_of(name),
+      do:
+        "../../../cases/runtime/Workload/valid/#{name}.json"
+        |> Path.expand(__DIR__)
+        |> File.read!()
+        |> Jason.decode!()
+
     defp refuse(id) do
       approve(id, Enum.take(@packs, 4))
       ended(id, "typescript", "completed", said("typescript", "needs_revision", [finding(true)]))
@@ -325,6 +335,10 @@ defmodule ControlPlane.ReviewApprovalTest do
             where: w.parent_id == ^id and is_nil(fragment("?->'review'", w.workload))
           )
         )
+
+      # The executor tells a review finding from a failed check by this name, and its test
+      # reads the same case, so the two cannot drift apart unnoticed.
+      assert names(revision.workload) == names(case_of("revision-for-review-findings"))
 
       Repo.update_all(from(w in Workload, where: w.id == ^revision.id),
         set: [

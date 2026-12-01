@@ -736,3 +736,12 @@ fn a_call_for_an_answer_alone_is_allowed_no_tool() {
     assert!(plan.command.contains(&"dontAsk".to_owned()));
     assert_eq!(plan.stdin, "what stopped it?");
 }
+
+/// As Claude Code said it on 2026-12-01 to a call that was answered. A part of it reads
+/// "rejected" while the call is allowed, so only the call's own status says there is a limit.
+#[test]
+fn an_allowed_call_that_rejects_overage_is_no_limit() {
+    let line = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796083200,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"out_of_credits","isUsingOverage":false}}"#;
+
+    assert!(executor::claude_code::limit_of(line).is_none());
+}

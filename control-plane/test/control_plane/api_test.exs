@@ -713,9 +713,17 @@ defmodule ControlPlane.ApiTest do
     end
 
     test "each of a ticket's runs says which text of the ticket it was given" do
+      # The field as the executor writes it, read from the contract's own record.
+      written =
+        "../../../cases/runtime/RunRecord/valid/completed-with-a-pull-request.json"
+        |> Path.expand(__DIR__)
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.fetch!("ticketSha256")
+
       first = seed_kind(63_100, %{}, "failed")
       second = seed_kind(63_100, %{}, "completed")
-      :ok = Workloads.keep_record(first, %{"ticketSha256" => String.duplicate("a", 64)})
+      :ok = Workloads.keep_record(first, %{"ticketSha256" => written})
       :ok = Workloads.keep_record(second, %{"ticketSha256" => String.duplicate("b", 64)})
 
       ticket =
@@ -723,7 +731,7 @@ defmodule ControlPlane.ApiTest do
         |> json()
 
       assert Enum.map(ticket["workloads"], & &1["ticket_sha256"]) == [
-               String.duplicate("a", 64),
+               written,
                String.duplicate("b", 64)
              ]
     end

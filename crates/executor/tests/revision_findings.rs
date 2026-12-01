@@ -249,3 +249,22 @@ fn a_first_runs_prompt_asks_for_no_account() {
     assert!(!prompt(&first).contains(".heph-findings.json"));
     assert!(prompt(&revision).contains(".heph-findings.json"));
 }
+
+/// The control plane's own test asserts it names a lens's finding as this case does.
+#[test]
+fn a_review_finding_is_told_by_the_name_the_control_plane_gives_it() {
+    let case = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../cases/runtime/Workload/valid/revision-for-review-findings.json"
+    );
+    let workload: contracts::v1alpha1::Workload =
+        serde_json::from_str(&std::fs::read_to_string(case).expect("the case"))
+            .expect("a workload");
+
+    assert_eq!(
+        executor::findings::expected(&workload),
+        ["typescript review: A finding"]
+    );
+    assert!(workload.diagnose);
+    assert_eq!(workload.known_causes, ["tests-too-slow"]);
+}
