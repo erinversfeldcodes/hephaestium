@@ -47,7 +47,7 @@ A ticket has at most one queued or running implementation or revision. A newer r
 - **Open** is *in flight* plus *needs you*, each counting tickets, not runs:
   - **In flight**: a ticket that has started, is not closed, and has work queued or running, or a pull request waiting on its checks or reviews.
   - **Needs you**: a ticket that has started, is not closed, and waits on a person: a question, a failure or a cancellation with nothing queued, or a merged pull request whose verdict is owed or could not be judged.
-- A ticket leaves the count when it closes, or when a person drops it by removing its Hephaestium labels.
+- A ticket leaves the count when it closes. A person drops a ticket they will not finish by closing it as not planned.
 - Reviews, revisions, retries and judging of open tickets carry on at the limit.
 - Two kinds of never-started ticket may start over it: one that an open ticket is stuck without (it blocks an open ticket), and one a person has pinned. So the limit cannot deadlock: when every open ticket waits on one not started, that one may start.
 - The limit is applied when a run is claimed, which is when the connected slots are known. A ticket held back stays queued and says why.
@@ -107,4 +107,4 @@ The order is close to what happened that morning. The difference is later: a rev
 
 ## Open
 
-Nothing is left open from the epic's list. The patience for judging and questioning steps, and "drops it" meaning the removal of the ticket's labels, were not in the decisions of 2026-11-25 and are this record's own.
+Nothing is left open from the epic's list. The patience for judging and questioning steps, and "drops it" meaning that the ticket is closed, were not in the decisions of 2026-11-25 and are this record's own.
