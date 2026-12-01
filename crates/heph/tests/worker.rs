@@ -1672,6 +1672,59 @@ fn a_run_whose_role_could_drop_what_it_did_not_make_is_not_started_and_nothing_i
     );
 }
 
+/// The server binaries, with an `initdb` that takes a few seconds, as a cluster made for the
+/// first time does.
+fn bin_with_a_slow_initdb(rig: &Rig, real: &std::path::Path) -> PathBuf {
+    let bin = rig.home.0.join("slow-bin");
+    std::fs::create_dir_all(&bin).expect("a directory");
+    for name in ["pg_ctl", "postgres", "psql"] {
+        std::os::unix::fs::symlink(real.join(name), bin.join(name)).expect("a link");
+    }
+    let initdb = bin.join("initdb");
+    std::fs::write(
+        &initdb,
+        format!(
+            "#!/bin/sh\nsleep 3\nexec '{}' \"$@\"\n",
+            real.join("initdb").display()
+        ),
+    )
+    .expect("a script");
+    std::fs::set_permissions(&initdb, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    bin
+}
+
+#[test]
+fn a_run_waiting_for_its_database_keeps_its_lease_with_heartbeats() {
+    let (mut rig, real) = rig_with_postgres("database-slow");
+    rig.postgres = Some(bin_with_a_slow_initdb(&rig, &real));
+    // A lease of two seconds is to be renewed about every half second.
+    let server = Server::start(move |request| {
+        if is_claim(request) {
+            return given(FIRST, 1, 2);
+        }
+        ok()
+    });
+    let mut worker = rig.start(&server.address, &Executor::Completes);
+    let until = Instant::now() + Duration::from_secs(60);
+    while !worker.output().contains("running") && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let beats = server
+        .to(&format!("/worker/workloads/{FIRST}/heartbeat"))
+        .len();
+    let output = worker.output();
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    assert!(
+        output.contains("running"),
+        "the run was started at all: {output}"
+    );
+    assert!(
+        beats >= 3,
+        "{beats} heartbeats over a three second wait for a database: {output}"
+    );
+}
+
 /// A completed run's checkout, written just now, so that only the sweep before a claim takes it.
 fn just_completed(rig: &Rig, id: &str) -> PathBuf {
     let run = left_behind(rig, 12, id, 0);

@@ -689,6 +689,34 @@ fn executor_for(
     command
 }
 
+/// Do something slow before the executor starts, such as waiting for the cluster another run
+/// holds or making it for the first time, and renew the lease while it takes, so that the
+/// control plane does not take the workload back for a worker that is only waiting. What is
+/// answered to a renewal is not acted on here: the run is looked at again once it has started.
+fn keeping_the_lease<T: Send>(
+    client: &Client,
+    claim: &Claim,
+    work: impl FnOnce() -> T + Send,
+) -> T {
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let every = claim.lease / 4;
+            let mut last = Instant::now();
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(50));
+                if last.elapsed() >= every {
+                    let _ = client.heartbeat(&claim.id);
+                    last = Instant::now();
+                }
+            }
+        });
+        let result = work();
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        result
+    })
+}
+
 /// The database a workload is run against, dropped when what is returned is. A run that only
 /// reads is given none. A machine with no Postgres server runs without one, and the agent is
 /// told it has none.
@@ -810,7 +838,7 @@ fn serve_in(
         options.executor.as_deref(),
         this_program.as_deref().and_then(Path::parent),
     );
-    let database = database_for(claim, directory)?;
+    let database = keeping_the_lease(client, claim, || database_for(claim, directory))?;
     let mut command = executor_for(
         &executor,
         directory,
