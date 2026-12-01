@@ -192,12 +192,16 @@ and the design in [the walking skeleton](../docs/design/walking-skeleton.md).
   and a pack directory with no `review.md` is ignored. The flag counts only in the front
   matter.
 - Restart recovery ([#133](https://github.com/erinversfeldcodes/hephaestium/issues/133)).
-  When the control plane starts, every workload that was `preparing`, `running` or
-  `gating` and last updated before this start is failed, saying the control plane stopped
-  and the run was lost, and its ticket is told as for any failed workload (a lost review is
-  written on its pull request as "could not review"). A workload updated after the start
-  is left alone, and so is a `queued` one, whose job is still in the queue. A lost workload
-  is not re-run: re-approve the ticket, or resume its pull request. The jobs in the
+  When the control plane starts, every workload that this control plane ran itself (not a
+  worker's, which holds its own lease) that was `preparing`, `running` or `gating` and last
+  updated before this start is put back on the queue when its checkout is still there, its
+  delivery had not begun and it has not been put back `max_requeues` times; it then goes on
+  from its checkout, its events numbered after the lost run's. One that cannot be put back
+  is failed, saying why (the run was lost, it may have pushed, or it was put back too
+  often), and its ticket is told as for any failed workload (a lost review is written on its
+  pull request as "could not review"). A workload updated after the start is left alone, and
+  so is a `queued` one, whose job is still in the queue. A workload that is failed is not
+  re-run: re-approve the ticket, or resume its pull request. The jobs in the
   `workloads` queue that an earlier control plane left `executing` are cancelled in the same
   step, since nothing else would end them; a job started since this start, or still waiting,
   is left alone. It is a setting, `recover_on_start`, on unless set false, and off in the

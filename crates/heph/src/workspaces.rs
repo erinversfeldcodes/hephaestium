@@ -398,6 +398,36 @@ pub fn own_change(run: &Path, id: &str) -> Result<Option<Continuation>, String> 
     }))
 }
 
+/// Clear what an earlier run of this workload left, keeping what it had changed. A workload
+/// that was put back goes on from what was there of it, which is taken before the old checkout
+/// is cleared, and its old record is not to be taken for this run's. What is done is said
+/// through `say`.
+pub fn clear_for_a_new_start(
+    directory: &Path,
+    id: &str,
+    say: &dyn Fn(&str),
+) -> Option<Continuation> {
+    let own = match own_change(directory, id) {
+        Ok(found) => found,
+        Err(why) => {
+            say(&format!(
+                "workload {id}: what was there of it could not be taken ({why}), starting again"
+            ));
+            None
+        }
+    };
+    if own.is_some() {
+        say(&format!(
+            "workload {id}: continuing what this worker had of it"
+        ));
+    }
+    // There being nothing to remove is the usual case; what cannot be removed makes the
+    // executor refuse the workspace and say so.
+    let _ = fs::remove_file(directory.join("record.json"));
+    let _ = fs::remove_dir_all(directory.join("work"));
+    own
+}
+
 /// The base commit the workload kept in a run's directory names.
 fn base_of(directory: &Path) -> Option<String> {
     let text = fs::read_to_string(directory.join("workload.json")).ok()?;

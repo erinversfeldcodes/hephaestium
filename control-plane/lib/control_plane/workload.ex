@@ -19,6 +19,7 @@ defmodule ControlPlane.Workload do
     field :due_at, :utc_datetime_usec
     field :pin_position, :integer
     field :exempt_from_limit, :boolean, default: false
+    field :local_resumes, :integer, default: 0
     field :ticket_closed_at, :utc_datetime_usec
     field :claimed_at, :utc_datetime_usec
     field :reported_at, :utc_datetime_usec

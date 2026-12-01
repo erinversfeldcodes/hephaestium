@@ -29,6 +29,8 @@ outcome, whatever it was, 1 if it could not be run, and 2 on a usage error.
                       only this step ever holds it.
   --continue-patch FILE --continued-attempt ID  start from the change an earlier attempt
                       left, applied to the clone as a patch
+  --continue-own      go on from the change an earlier run of this workload left in its
+                      own checkout under --work-dir, which is then cleared
   --gh PROGRAM        the GitHub command-line tool to use [default: gh]
   --heartbeat-seconds N  how often a heartbeat is written while the agent runs
                       [default: 30]
@@ -52,6 +54,9 @@ pub struct Options {
     /// A patch of the change an earlier attempt left, and that attempt's workload id, to apply
     /// to the fresh clone.
     pub continue_from: Option<(PathBuf, String)>,
+    /// Go on from what an earlier run of this workload left in its own checkout, beside
+    /// `--work-dir`, which is cleared once its change is taken.
+    pub continue_own: bool,
 }
 
 /// How often a heartbeat is written when nothing says otherwise.
@@ -80,6 +85,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
     let mut heartbeat = DEFAULT_HEARTBEAT;
     let mut deliver = false;
     let mut resume_delivery = false;
+    let mut continue_own = false;
     let mut gh = "gh".to_owned();
     let mut continue_patch = None;
     let mut continued_attempt = None;
@@ -103,6 +109,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
             }
             "--deliver" => deliver = true,
             "--resume-delivery" => resume_delivery = true,
+            "--continue-own" => continue_own = true,
             "--gh" => gh = value("--gh")?,
             "--continue-patch" => continue_patch = Some(PathBuf::from(value("--continue-patch")?)),
             "--continued-attempt" => continued_attempt = Some(value("--continued-attempt")?),
@@ -137,6 +144,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
         heartbeat,
         deliver: deliver || resume_delivery,
         resume_delivery,
+        continue_own,
         gh,
         continue_from: match (continue_patch, continued_attempt) {
             (Some(patch), Some(attempt)) => Some((patch, attempt)),

@@ -69,6 +69,88 @@ defmodule ControlPlane.RecoveryTest do
     end
   end
 
+  describe "a workload lost with its checkout still there" do
+    setup do
+      runs =
+        Path.join(System.tmp_dir!(), "cp-recovery-runs-#{System.unique_integer([:positive])}")
+
+      previous = Application.get_env(:control_plane, :runner)
+      Application.put_env(:control_plane, :runner, runs_dir: runs)
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:control_plane, :runner, previous),
+          else: Application.delete_env(:control_plane, :runner)
+
+        File.rm_rf(runs)
+      end)
+
+      :ok
+    end
+
+    defp with_checkout(workload) do
+      File.mkdir_p!(Path.join([ControlPlane.Runner.run_directory(workload), "work", workload.id]))
+      workload
+    end
+
+    defp queued_jobs(id),
+      do:
+        Repo.aggregate(
+          from(j in Oban.Job,
+            where: j.worker == "ControlPlane.Jobs.RunWorkload" and j.args["workload_id"] == ^id
+          ),
+          :count
+        )
+
+    test "is put back on the queue to go on from it, and its ticket is not told it failed",
+         %{gh: gh} do
+      lost = with_checkout(workload_in("running"))
+
+      assert [%{result: :resumed}] = Recovery.run(boot())
+
+      put_back = Workloads.get(lost.id)
+      assert put_back.state == "queued"
+      assert put_back.local_resumes == 1
+      assert queued_jobs(lost.id) == 1
+      refute Enum.any?(writes(gh), fn {_, endpoint, _} -> endpoint == @issue <> "/comments" end)
+    end
+
+    test "is failed when its delivery had begun, because it may have pushed" do
+      lost = with_checkout(workload_in("running"))
+      {:ok, _} = Events.append(lost.id, event(lost.id, 2, %{"deliveryBegan" => %{}}))
+
+      Recovery.run(boot())
+
+      failed = Workloads.get(lost.id)
+      assert failed.state == "failed"
+      assert failed.reason =~ "began to deliver"
+      assert queued_jobs(lost.id) == 0
+    end
+
+    test "is failed once it has been put back as often as a worker's run may be" do
+      lost = with_checkout(workload_in("running"))
+      limit = ControlPlane.ExecutorLink.config(:max_requeues)
+
+      Repo.update_all(from(w in ControlPlane.Workload, where: w.id == ^lost.id),
+        set: [local_resumes: limit]
+      )
+
+      Recovery.run(boot())
+
+      failed = Workloads.get(lost.id)
+      assert failed.state == "failed"
+      assert failed.reason =~ "put back #{limit} times"
+    end
+
+    test "is failed when its checkout is gone, as it always was" do
+      lost = workload_in("running")
+
+      Recovery.run(boot())
+
+      assert state(lost.id) == "failed"
+    end
+  end
+
   test "the states that are not in flight are left as they are" do
     others =
       for state <- ["queued", "completed", "failed", "blocked", "cancelled", "timed_out"],

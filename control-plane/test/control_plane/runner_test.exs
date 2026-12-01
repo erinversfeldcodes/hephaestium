@@ -2,6 +2,7 @@ defmodule ControlPlane.RunnerTest do
   use ControlPlane.DataCase
   use Oban.Testing, repo: ControlPlane.Repo
 
+  import Ecto.Query
   import ControlPlane.Fixtures
 
   alias ControlPlane.Jobs.RunWorkload
@@ -107,6 +108,39 @@ defmodule ControlPlane.RunnerTest do
       assert ["--work-dir", Path.join(directory, "work")] -- args == []
       assert ["--record", Path.join(directory, "record.json")] -- args == []
       assert "--deliver" in args
+    end
+
+    test "put back after a restart goes on from its checkout and numbers its events after the lost run's",
+         %{dir: dir, id: id} do
+      # What the lost run said before the control plane stopped.
+      earlier = ~U[2020-01-01 00:00:00Z]
+      {:ok, _} = Events.append(id, event(id, 1, started(), earlier))
+      {:ok, _} = Events.append(id, event(id, 2, workspace_ready(), earlier))
+
+      # Recovery put it back, as it does.
+      Repo.update_all(from(w in ControlPlane.Workload, where: w.id == ^id),
+        set: [state: "queued", started_at: nil, local_resumes: 1]
+      )
+
+      events = stream(id)
+      record = %{"workloadId" => id, "outcome" => "OUTCOME_COMPLETED"}
+      configure(dir, StandIn.executor(Path.join(dir, "stand-in"), events: events, record: record))
+
+      assert :ok = run(id)
+
+      args = File.read!(Path.join(dir, "stand-in/args.txt")) |> String.split("\n", trim: true)
+      assert "--continue-own" in args
+      assert Enum.map(Events.list(id), & &1.sequence) == Enum.to_list(1..6)
+      assert Workloads.get(id).state == "completed"
+    end
+
+    test "that was never put back is not told to continue anything", %{dir: dir, id: id} do
+      configure(dir, StandIn.executor(Path.join(dir, "stand-in"), events: stream(id)))
+
+      assert :ok = run(id)
+
+      args = File.read!(Path.join(dir, "stand-in/args.txt")) |> String.split("\n", trim: true)
+      refute "--continue-own" in args
     end
 
     test "that completed has its checkout deleted and what it said kept; one that failed keeps both",

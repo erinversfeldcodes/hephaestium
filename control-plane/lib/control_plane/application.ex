@@ -32,9 +32,11 @@ defmodule ControlPlane.Application do
            Supervisor.start_link(children, strategy: :one_for_one, name: ControlPlane.Supervisor) do
       if recover_on_start?(Application.get_env(:control_plane, :recover_on_start)) do
         Task.start(fn ->
+          # The jobs the last control plane left executing are ended first: a workload put back
+          # is queued once, and the job it was left with would stand in the way.
+          ControlPlane.Recovery.end_stale_jobs(started_at)
           ControlPlane.Recovery.run(started_at)
           ControlPlane.Recovery.release_claims(started_at)
-          ControlPlane.Recovery.end_stale_jobs(started_at)
           ControlPlane.Ledger.backfill()
         end)
 

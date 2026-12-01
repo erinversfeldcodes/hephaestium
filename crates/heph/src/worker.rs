@@ -792,29 +792,6 @@ fn serve(
     serve_in(client, claim, options, stop, &directory)
 }
 
-/// Clear what an earlier run of this workload left, keeping what it had changed. A workload
-/// that was put back goes on from what this worker had of it, which is taken before the old
-/// checkout is cleared, and its old record is not to be taken for this run's.
-fn clear_for_a_new_start(directory: &Path, id: &str) -> Option<workspaces::Continuation> {
-    let own = match workspaces::own_change(directory, id) {
-        Ok(found) => found,
-        Err(why) => {
-            println!(
-                "workload {id}: what this worker had of it could not be taken ({why}), starting again"
-            );
-            None
-        }
-    };
-    if own.is_some() {
-        println!("workload {id}: continuing what this worker had of it");
-    }
-    // There being nothing to remove is the usual case; what cannot be removed makes the
-    // executor refuse the workspace and say so.
-    let _ = std::fs::remove_file(directory.join("record.json"));
-    let _ = std::fs::remove_dir_all(directory.join("work"));
-    own
-}
-
 fn serve_in(
     client: &Client,
     claim: &Claim,
@@ -824,7 +801,7 @@ fn serve_in(
 ) -> Result<(), String> {
     let offered = run::secret_files()?;
     let record = directory.join("record.json");
-    let own = clear_for_a_new_start(directory, &claim.id);
+    let own = workspaces::clear_for_a_new_start(directory, &claim.id, &|line| println!("{line}"));
     let log = std::fs::File::create(directory.join("executor.log"))
         .map_err(|e| format!("could not make the executor's log: {e}"))?;
 

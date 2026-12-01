@@ -79,6 +79,7 @@ pub fn run(
     let workload = workload::read(&text)
         .map_err(|e| Refused(format!("{}: {e}", options.workload.display())))?;
 
+    let options = &with_own_change(options, &workload.id);
     let adapter = adapter_for(options, &workload)?;
 
     let workspace = options.work_dir.join(&workload.id);
@@ -457,6 +458,23 @@ fn reviewed(
         }
     }
     review::verdict(workspace, commit, &review.lens)
+}
+
+/// The options, with what a lost run of this workload left in its own checkout as the change to
+/// go on from when asked to. That checkout is cleared, so the workspace can be made.
+fn with_own_change(options: &Options, id: &str) -> Options {
+    let own = (options.continue_own && !options.resume_delivery)
+        .then(|| {
+            let run_directory = options.work_dir.parent().unwrap_or(&options.work_dir);
+            heph::workspaces::clear_for_a_new_start(run_directory, id, &say)
+        })
+        .flatten();
+    Options {
+        continue_from: own
+            .map(|c| (c.patch, c.attempt))
+            .or_else(|| options.continue_from.clone()),
+        ..options.clone()
+    }
 }
 
 /// Apply the change an earlier attempt left to the fresh clone, as a patch and nothing else.
