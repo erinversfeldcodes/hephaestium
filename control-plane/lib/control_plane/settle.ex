@@ -40,6 +40,7 @@ defmodule ControlPlane.Settle do
     PullRequests,
     ReviewApproval,
     Reviews,
+    Scheduling,
     SettleAnnouncement,
     StandingFindings,
     Tickets,
@@ -169,30 +170,60 @@ defmodule ControlPlane.Settle do
     cancel_called_off(repositories)
     ended = Workloads.unsettled_ended(repositories)
     pulls = PullRequests.for_tickets(ended)
+    # A merged pull request ends the work, save where what was merged has been judged and a
+    # person has the verdict to read: that ends when the ticket closes.
+    judged = Workloads.being_judged(ended)
 
-    for {repository, number} = ticket <- ended do
-      result =
-        if pulls[ticket] && pulls[ticket].state in ["merged", "closed"],
-          do: :pull_request_ended,
-          else: ticket_state(repository, number)
+    results =
+      for ticket <- ended do
+        pull = pulls[ticket]
 
-      if result in [:pull_request_ended, :ticket_closed],
-        do: Workloads.settle_ticket(repository, number)
+        result =
+          if pull && pull.state in ["merged", "closed"] && ticket not in judged,
+            do: :pull_request_ended,
+            else: ticket_state(ticket)
 
-      %{ticket: ticket, result: result}
+        if result in [:pull_request_ended, :ticket_closed], do: finished_with(ticket, result)
+
+        %{ticket: ticket, result: result}
+      end
+
+    results ++ closed_unheard(repositories, MapSet.new(ended))
+  end
+
+  # The backstop for a lost delivery of a close: each ticket counted as open with nothing
+  # waiting or running is asked about, or it would count against the limit for ever.
+  defp closed_unheard(repositories, asked) do
+    open =
+      for {repository, _} = ticket <- Scheduling.open_tickets(),
+          repository in repositories,
+          ticket not in asked,
+          do: ticket
+
+    going = Workloads.under_way(open)
+
+    for ticket <- open, ticket not in going, ticket_state(ticket) == :ticket_closed do
+      finished_with(ticket, :ticket_closed)
+      %{ticket: ticket, result: :ticket_closed}
     end
+  end
+
+  defp finished_with({repository, number}, result) do
+    :ok = Workloads.settle_ticket(repository, number)
+    if result == :ticket_closed, do: Workloads.close_ticket(repository, number)
   end
 
   # The backstop for a lost delivery: work still waiting on a ticket that has closed would run
   # for nothing.
   defp cancel_called_off(repositories) do
-    for {repository, number} <- Workloads.queued_tickets(repositories),
-        ticket_state(repository, number) == :ticket_closed do
+    for {repository, number} = ticket <- Workloads.queued_tickets(repositories),
+        ticket_state(ticket) == :ticket_closed do
       Leases.cancel_queued(repository, number, "the ticket was closed")
+      Workloads.close_ticket(repository, number)
     end
   end
 
-  defp ticket_state(repository, number) do
+  defp ticket_state({repository, number}) do
     case Tracker.ticket(repository, number) do
       {:ok, %{state: :closed}} -> :ticket_closed
       {:ok, _open} -> :open

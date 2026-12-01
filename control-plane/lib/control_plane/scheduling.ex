@@ -64,14 +64,19 @@ defmodule ControlPlane.Scheduling do
   end
 
   @doc """
-  The tickets that count against the limit: those that have started and have a run not settled,
-  which a ticket that closed has none of.
+  The tickets that count against the limit: those that have started and are not known to have
+  closed, of the repositories watched. Whether the settle pass is done with a run says nothing
+  of this: a ticket whose failure was told still waits on a person.
   """
   @spec open_tickets() :: MapSet.t({String.t(), integer()})
   def open_tickets do
+    watched = Application.get_env(:control_plane, :intake, [])[:repositories] || []
+    of_those = if watched == [], do: true, else: dynamic([w: w], w.repository in ^watched)
+
     from(w in Workload,
       as: :w,
-      where: is_nil(w.settled_at),
+      where: is_nil(w.ticket_closed_at),
+      where: ^of_those,
       where:
         exists(
           from s in Workload,
@@ -113,8 +118,8 @@ defmodule ControlPlane.Scheduling do
     dynamic(^within_limit and ^kept)
   end
 
-  # Only a ticket that has never started is held at the limit, and not one a person pinned or
-  # one an open ticket is stuck without.
+  # Only a ticket that has never started is held at the limit, and not one a person moved
+  # earlier or one an open ticket is stuck without.
   defp may_start_over_limit(open) do
     numbers = open |> Enum.map(fn {repository, number} -> "#{repository}##{number}" end)
 
@@ -124,7 +129,7 @@ defmodule ControlPlane.Scheduling do
         not is_nil(fragment("?->'revision'", w.workload)) or
         not is_nil(fragment("?->'completeness'", w.workload)) or
         not is_nil(fragment("?->'gap'", w.workload)) or
-        not is_nil(w.pin_position) or
+        w.exempt_from_limit or
         exists(
           from s in Workload,
             where:
@@ -163,10 +168,22 @@ defmodule ControlPlane.Scheduling do
     pull_request_open?() and other + 1 > slots - 1
   end
 
+  # A pull request of a ticket still open that is not known to have merged or closed.
   defp pull_request_open? do
     Repo.exists?(
       from w in Workload,
-        where: is_nil(w.settled_at) and fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record)
+        as: :w,
+        where:
+          is_nil(w.ticket_closed_at) and
+            fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
+        where:
+          not exists(
+            from p in ControlPlane.PullRequest,
+              where:
+                p.state in ["merged", "closed"] and
+                  p.url == fragment("?->'pullRequest'->>'url'", parent_as(:w).record),
+              select: 1
+          )
     )
   end
 

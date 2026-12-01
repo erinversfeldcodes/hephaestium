@@ -85,6 +85,7 @@ defmodule ControlPlane.Webhooks.Handle do
   defp handle(%Event{kind: :ticket_closed} = event) do
     _ = Leases.cancel_queued(event.repository, event.number, "the ticket was closed")
     :ok = Workloads.settle_ticket(event.repository, event.number)
+    :ok = Workloads.close_ticket(event.repository, event.number)
     :ok = WaitingTickets.clear(event.repository, event.number)
 
     if Evaluations.enabled?(event.repository) do
@@ -98,8 +99,10 @@ defmodule ControlPlane.Webhooks.Handle do
     end
   end
 
-  defp handle(%Event{kind: :ticket_reopened} = event),
-    do: Gaps.reopened(event.repository, event.number)
+  defp handle(%Event{kind: :ticket_reopened} = event) do
+    :ok = Workloads.reopen_ticket(event.repository, event.number)
+    Gaps.reopened(event.repository, event.number)
+  end
 
   # A comment on a change is not a reply to a question.
   defp handle(%Event{kind: :comment_added, on: :change}), do: :not_a_ticket

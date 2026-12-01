@@ -53,8 +53,12 @@ defmodule ControlPlane.SchedulingTest do
     record.id
   end
 
+  # As production leaves a finished run: ended, and settled by the pass.
   defp finish(id, state \\ "completed"),
-    do: Repo.update_all(from(w in Workload, where: w.id == ^id), set: [state: state])
+    do:
+      Repo.update_all(from(w in Workload, where: w.id == ^id),
+        set: [state: state, settled_at: DateTime.utc_now()]
+      )
 
   defp claimed(token) do
     case Leases.claim(token) do
@@ -144,6 +148,19 @@ defmodule ControlPlane.SchedulingTest do
     end
   end
 
+  describe "the board's count" do
+    test "a failure that was settled waits on a person, and is counted so", %{token: token} do
+      token = slots(token, 5)
+      failed = queue(1)
+      assert claimed(token) == failed
+      finish(failed, "failed")
+      going = queue(2)
+      assert claimed(token) == going
+
+      assert %{open: 2, needs_you: 1, in_flight: 1} = ControlPlane.Api.Read.schedule()
+    end
+  end
+
   describe "the local runner" do
     test "holds a new ticket at the limit as a worker's claim does" do
       Application.put_env(:control_plane, :schedule, multiplier: 0)
@@ -184,17 +201,57 @@ defmodule ControlPlane.SchedulingTest do
 
     test "closing one of three open frees nothing while the total is still at the limit",
          %{token: token} do
+      _ahead = queue(6, "implementation", 1)
       pinned = queue(3)
-      Repo.update_all(from(w in Workload, where: w.id == ^pinned), set: [pin_position: 1])
-      assert claimed(token) == pinned, "a pinned ticket may start over the limit"
+      :ok = ControlPlane.Queue.move(pinned, %{"to" => "top"}, "octocat")
+      assert claimed(token) == pinned, "a ticket a person moved up may start over the limit"
       finish(pinned)
       new = queue(4, "implementation", 300)
 
-      :ok = Workloads.settle_ticket(@repo, 3)
+      :ok = Workloads.close_ticket(@repo, 3)
 
       assert claimed(token) == nil
-      :ok = Workloads.settle_ticket(@repo, 2)
+      :ok = Workloads.close_ticket(@repo, 2)
       assert claimed(token) == new
+    end
+
+    test "a ticket that closed stops counting, whatever of it was never settled" do
+      review = queue(1, "review")
+      Repo.update_all(from(w in Workload, where: w.id == ^review), set: [state: "completed"])
+
+      :ok = Workloads.close_ticket(@repo, 1)
+
+      assert Scheduling.open_tickets() == MapSet.new([{@repo, 2}])
+    end
+
+    test "a reopened ticket counts again" do
+      :ok = Workloads.close_ticket(@repo, 1)
+      :ok = Workloads.reopen_ticket(@repo, 1)
+
+      assert MapSet.member?(Scheduling.open_tickets(), {@repo, 1})
+    end
+
+    test "a person's move earlier lets that run start over the limit, and none other",
+         %{token: token} do
+      first = queue(3, "implementation", 3)
+      second = queue(4, "implementation", 2)
+      third = queue(5, "implementation", 1)
+
+      :ok = ControlPlane.Queue.move(third, %{"up" => 1}, "octocat")
+
+      assert claimed(token) == third
+      assert claimed(token) == nil
+      assert Workloads.get(first).state == "queued"
+      assert Workloads.get(second).state == "queued"
+    end
+
+    test "moving a run later lets nothing start over the limit", %{token: token} do
+      first = queue(3, "implementation", 3)
+      _second = queue(4, "implementation", 2)
+
+      :ok = ControlPlane.Queue.move(first, %{"to" => "bottom"}, "octocat")
+
+      assert claimed(token) == nil
     end
 
     test "a ticket an open one is stuck without starts over the limit", %{token: token} do
@@ -252,6 +309,25 @@ defmodule ControlPlane.SchedulingTest do
       assert Enum.sort([claimed(token), claimed(token)]) == Enum.sort(ids)
     end
 
+    test "a pull request that merged reserves nothing, though its ticket is open",
+         %{token: token} do
+      token = slots(token, 2)
+      open_pull_request()
+
+      Repo.insert!(%ControlPlane.PullRequest{
+        repository: @repo,
+        number: 1,
+        url: "https://github.com/o/r/pull/1",
+        state: "merged",
+        checks: "none",
+        changed_at: DateTime.utc_now(),
+        refreshed_at: DateTime.utc_now()
+      })
+
+      ids = for n <- 1..2, do: queue(n, "implementation", 300 - n)
+      assert Enum.sort([claimed(token), claimed(token)]) == Enum.sort(ids)
+    end
+
     test "one slot reserves nothing", %{token: token} do
       token = slots(token, 1)
       open_pull_request()
@@ -268,8 +344,8 @@ defmodule ControlPlane.SchedulingTest do
       second = queue(2, "implementation", 300)
       assert claimed(token) == nil
 
-      :ok = Workloads.settle_ticket(@repo, 100)
-      assert Workloads.get(open).settled_at
+      :ok = Workloads.close_ticket(@repo, 100)
+      assert Workloads.get(open).ticket_closed_at
 
       assert claimed(token) == second
     end

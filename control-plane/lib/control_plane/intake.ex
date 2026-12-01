@@ -347,7 +347,9 @@ defmodule ControlPlane.Intake do
   # is resumed: the approval stands and the next pass tries again.
   defp act({:resume, workload, change}, repo, ticket, approval) do
     case build(repo, ticket.key, approval) do
-      {:ok, %{"ticket" => read}} when is_map(read) ->
+      {:ok, %{"ticket" => read} = built} when is_map(read) ->
+        # What now blocks the ticket, so that its blocker is not held at the limit.
+        :ok = note_blocks(repo, ticket.key, built)
         :ok = WaitingTickets.clear(repo, ticket.key)
         :ok = Workloads.resume(workload, approval.at, read)
         _ = Tickets.resumed(workload, ticket.labels, approval.login, change.url)

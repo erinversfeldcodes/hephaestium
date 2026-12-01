@@ -18,6 +18,8 @@ defmodule ControlPlane.Workload do
     # When it is due to be given, where a person pinned it, and when it was given.
     field :due_at, :utc_datetime_usec
     field :pin_position, :integer
+    field :exempt_from_limit, :boolean, default: false
+    field :ticket_closed_at, :utc_datetime_usec
     field :claimed_at, :utc_datetime_usec
     field :reported_at, :utc_datetime_usec
     field :report_url, :string

@@ -99,10 +99,17 @@ defmodule ControlPlane.Api.Read do
     pulls = PullRequests.for_tickets(keys)
     asked = for q <- questions(), into: %{}, do: {{q.repository, q.ticket}, q.question}
 
+    going = Workloads.under_way(keys)
+
+    # In flight is work waiting or running, or a pull request waiting on its checks or reviews.
+    # Every other open ticket waits on a person, if only to be closed or tried again.
     needing =
       Enum.count(keys, fn key ->
         row = %{settled_at: nil, waiting: nil}
-        needs(row, asked[key], Map.get(runs, key, []), pulls[key]) != nil
+        waiting_on_pull? = match?(%{state: "open"}, pulls[key])
+
+        needs(row, asked[key], Map.get(runs, key, []), pulls[key]) != nil or
+          (key not in going and not waiting_on_pull?)
       end)
 
     %{

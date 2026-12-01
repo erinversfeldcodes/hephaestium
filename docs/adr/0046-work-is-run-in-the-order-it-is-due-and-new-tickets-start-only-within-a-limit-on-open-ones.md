@@ -34,7 +34,7 @@ and runs are given earliest due first; ties by earlier `queued_at`, then lower t
 
 ### Pins and the reserved slot
 
-- A person's move of a waiting run **pins** it. Pinned runs are given first, in the person's order, and recalculation never writes to them. A pin belongs to that queued run; the next run of the ticket is not pinned.
+- A person's move of a waiting run **pins** it, and those that must be pinned with it to hold the order asked for. Pinned runs are given first, in the person's order, and recalculation never writes to them. A pin belongs to that queued run; the next run of the ticket is not pinned.
 - While at least one pull request is open and the fleet has two slots or more, one slot is **reviewing**: it is given only reviews and revisions, never a new implementation. A slot becomes it as soon as one is free, never by interrupting a run; a slot already running such work counts as it; it may stand idle; and a waiting claim is woken when such work appears. With no pull request open, or one slot, nothing is reserved. A worker that does not say how many slots it has is one slot.
 
 ### One run of a ticket at a time
@@ -49,7 +49,7 @@ A ticket has at most one queued or running implementation or revision. A newer r
   - **Needs you**: a ticket that has started, is not closed, and waits on a person: a question, a failure or a cancellation with nothing queued, or a merged pull request whose verdict is owed or could not be judged.
 - A ticket leaves the count when it closes. A person drops a ticket they will not finish by closing it as not planned.
 - Reviews, revisions, retries and judging of open tickets carry on at the limit.
-- Two kinds of never-started ticket may start over it: one that an open ticket is stuck without (it blocks an open ticket), and one a person has pinned. So the limit cannot deadlock: when every open ticket waits on one not started, that one may start.
+- Two kinds of never-started ticket may start over it: one that an open ticket is stuck without (it blocks an open ticket), and one a person has moved earlier. A run pinned only to hold its place, or moved later, may not. So the limit cannot deadlock: when every open ticket waits on one not started, that one may start.
 - The limit is applied when a run is claimed, which is when the connected slots are known. A ticket held back stays queued and says why.
 
 ### A failure that repeats

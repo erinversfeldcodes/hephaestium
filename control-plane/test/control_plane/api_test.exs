@@ -663,6 +663,57 @@ defmodule ControlPlane.ApiTest do
       assert tickets_by_number()[63_003]["needs"] == nil
     end
 
+    test "the pass records the close of a settled ticket whose delivery was lost" do
+      id = seed_kind(63_004, %{}, "failed")
+      Workloads.settle(id)
+
+      Repo.update_all(Ecto.Query.where(ControlPlane.Workload, id: ^id),
+        set: [claimed_at: DateTime.utc_now()]
+      )
+
+      StandInSystems.answer(:tracker, :ticket, {:ok, %Ticket{key: 63_004, state: :closed}})
+      assert MapSet.member?(ControlPlane.Scheduling.open_tickets(), {@repository, 63_004})
+
+      ControlPlane.Settle.closed_tickets()
+
+      refute MapSet.member?(ControlPlane.Scheduling.open_tickets(), {@repository, 63_004})
+    end
+
+    test "a merged ticket still open keeps its verdict in front of a person" do
+      id = seed_kind(74, %{"completeness" => %{}}, "completed")
+      StandInSystems.answer(:tracker, :ticket, {:ok, %Ticket{key: 74, state: :open}})
+
+      Workloads.keep_record(id, %{
+        "completeness" => %{"verdict" => "owed"},
+        "pullRequest" => %{}
+      })
+
+      earlier = seed_kind(74, %{}, "completed")
+
+      Repo.update_all(Ecto.Query.where(ControlPlane.Workload, id: ^earlier),
+        set: [
+          inserted_at: ~U[2026-01-01 00:00:00.000000Z],
+          settled_at: DateTime.utc_now(),
+          record: %{"pullRequest" => %{"url" => "https://github.com/#{@repository}/pull/11"}}
+        ]
+      )
+
+      Repo.insert!(%ControlPlane.PullRequest{
+        repository: @repository,
+        number: 11,
+        url: "https://github.com/#{@repository}/pull/11",
+        state: "merged",
+        checks: "none",
+        changed_at: DateTime.utc_now(),
+        refreshed_at: DateTime.utc_now()
+      })
+
+      ControlPlane.Settle.closed_tickets()
+
+      assert Workloads.get(id).settled_at == nil
+      assert %{"kind" => "verdict"} = tickets_by_number()[74]["needs"]
+    end
+
     test "a ticket whose pull request merged needs nothing for an earlier failure" do
       id = seed_kind(72, %{}, "failed")
       StandInSystems.answer(:tracker, :ticket, {:ok, %Ticket{key: 72, state: :open}})

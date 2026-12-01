@@ -71,6 +71,7 @@ defmodule ControlPlane.Queue do
 
               to ->
                 pin(List.insert_at(rest, to, moved), to)
+                exempt(moved, to < from)
                 record(id, login, from + 1, to + 1)
                 :ok
             end
@@ -78,6 +79,12 @@ defmodule ControlPlane.Queue do
       end)
 
     result
+  end
+
+  # A run a person moved earlier may start over the limit on open tickets. Those pinned only
+  # to hold their places may not, and neither may one moved later.
+  defp exempt(%{id: id}, earlier?) do
+    Repo.update_all(from(w in Workload, where: w.id == ^id), set: [exempt_from_limit: earlier?])
   end
 
   # Where in the list without it the run is to be put.

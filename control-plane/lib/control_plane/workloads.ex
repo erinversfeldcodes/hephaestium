@@ -873,8 +873,79 @@ defmodule ControlPlane.Workloads do
     )
 
     :ok
+  end
+
+  @doc """
+  Record that the ticket has closed: it no longer counts as open, and blocks nothing and waits
+  for nothing. Settling says only that the pass has nothing more to look at, so the two are
+  kept apart.
+  """
+  @spec close_ticket(String.t(), integer()) :: :ok
+  def close_ticket(repository, number) do
+    Repo.update_all(
+      from(w in Workload,
+        where:
+          w.repository == ^repository and w.ticket_number == ^number and
+            is_nil(w.ticket_closed_at)
+      ),
+      set: [ticket_closed_at: DateTime.utc_now()]
+    )
 
     ControlPlane.Scheduling.closed(repository, number)
+  end
+
+  @doc "The ticket was reopened, so it counts again if any run of it was ever given."
+  @spec reopen_ticket(String.t(), integer()) :: :ok
+  def reopen_ticket(repository, number) do
+    Repo.update_all(
+      from(w in Workload, where: w.repository == ^repository and w.ticket_number == ^number),
+      set: [ticket_closed_at: nil]
+    )
+
+    :ok
+  end
+
+  @doc "Those of these tickets whose newest run that is not a review judges what was merged."
+  @spec being_judged([{String.t(), integer()}]) :: MapSet.t({String.t(), integer()})
+  def being_judged(tickets) do
+    wanted = MapSet.new(tickets)
+    repositories = tickets |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+    numbers = tickets |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+
+    latest =
+      from w in Workload,
+        where:
+          w.repository in ^repositories and w.ticket_number in ^numbers and
+            is_nil(fragment("?->'review'", w.workload)),
+        distinct: [w.repository, w.ticket_number],
+        order_by: [w.repository, w.ticket_number, desc: w.inserted_at, desc: w.id],
+        select: %{
+          repository: w.repository,
+          number: w.ticket_number,
+          judging: fragment("(?->'completeness') IS NOT NULL", w.workload)
+        }
+
+    from(l in subquery(latest), where: l.judging, select: {l.repository, l.number})
+    |> Repo.all()
+    |> Enum.filter(&MapSet.member?(wanted, &1))
+    |> MapSet.new()
+  end
+
+  @doc "Those of these tickets with a run waiting or being worked."
+  @spec under_way([{String.t(), integer()}]) :: MapSet.t({String.t(), integer()})
+  def under_way(tickets) do
+    wanted = MapSet.new(tickets)
+    numbers = tickets |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+    live = ["queued", "preparing", "running", "gating"]
+
+    from(w in Workload,
+      where: w.ticket_number in ^numbers and w.state in ^live,
+      distinct: true,
+      select: {w.repository, w.ticket_number}
+    )
+    |> Repo.all()
+    |> Enum.filter(&MapSet.member?(wanted, &1))
+    |> MapSet.new()
   end
 
   @doc "Record that the ticket was settled."
