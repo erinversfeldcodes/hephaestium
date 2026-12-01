@@ -22,6 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 
+use crate::layout;
 use crate::link::{Claim, Client, Failure, Token};
 use crate::run;
 use crate::run_database::{self, Given, Without};
@@ -688,16 +689,14 @@ fn executor_for(
 ///
 /// Returns why the run is not to be started: the role made for it could drop what it did not.
 fn database_for(claim: &Claim, directory: &Path) -> Result<Option<Given>, String> {
-    let reads_only = ["review", "completeness", "gap"]
+    let reads_only = contracts::READ_ONLY_KINDS
         .iter()
         .any(|key| !claim.workload[*key].is_null());
     if reads_only {
         return Ok(None);
     }
     // A run's directory is `<runs>/<repository>/<ticket>-<id>`.
-    let runs = directory
-        .parent()
-        .and_then(Path::parent)
+    let runs = layout::runs_above(directory)
         .ok_or("the run's directory has no runs directory above it")?;
     match Given::to(&claim.id, runs, run::environment) {
         Ok(database) => Ok(Some(database)),
@@ -753,7 +752,7 @@ fn make_run_directory(claim: &Claim, options: &Options) -> Result<PathBuf, Strin
     let ticket = safe(workload["ticket"]["number"].as_str().unwrap_or("0")).unwrap_or("0");
 
     let runs = run::runs_dir(options.runs_dir.as_deref())?;
-    let directory = runs.join(repository).join(format!("{ticket}-{id}"));
+    let directory = layout::run_directory(&runs, &repository, ticket, id);
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)

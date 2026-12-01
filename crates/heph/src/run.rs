@@ -149,7 +149,7 @@ pub(crate) fn executor_command(
     }
     // The runs of this machine share their package caches, kept beside the runs. A run's
     // record is at `<runs>/<repository>/<run>/record.json`.
-    if let Some(runs) = record.ancestors().nth(3) {
+    if let Some(runs) = record.parent().and_then(crate::layout::runs_above) {
         command.env(
             crate::caches::DIRECTORY_VARIABLE,
             crate::caches::beside(runs),

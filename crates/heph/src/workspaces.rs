@@ -18,6 +18,8 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
+use crate::layout;
+
 /// How long a run that ended keeps its checkout when nothing says: an hour, which is long
 /// enough to look at a failure as it happens. A retry after that starts from the base.
 pub const DEFAULT_KEEP_HOURS: u64 = 1;
@@ -189,7 +191,7 @@ fn checkouts(runs: &Path) -> impl Iterator<Item = (String, std::path::PathBuf)> 
             if !is_run_name(name) || fs::symlink_metadata(run.join("work")).is_err() {
                 return None;
             }
-            let id = name.split_once('-')?.1.to_owned();
+            let id = layout::parts(name)?.1.to_owned();
             Some((id, run))
         })
 }
@@ -344,7 +346,7 @@ fn due(run: &Path, keep: Duration, now: SystemTime) -> bool {
 
 /// `<ticket>-<workload id>`: digits, a hyphen, and a UUID.
 fn is_run_name(name: &str) -> bool {
-    let Some((ticket, id)) = name.split_once('-') else {
+    let Some((ticket, id)) = layout::parts(name) else {
         return false;
     };
     !ticket.is_empty()
@@ -387,7 +389,7 @@ pub fn earlier_change(run: &Path, own_id: &str) -> Result<Option<Continuation>, 
     else {
         return Ok(None);
     };
-    let Some((ticket, _)) = name.split_once('-') else {
+    let Some((ticket, _)) = layout::parts(name) else {
         return Ok(None);
     };
     let Some((earlier, id)) = newest_unfinished(repository, ticket, own_id) else {
@@ -433,7 +435,7 @@ fn newest_unfinished(
         let Some(earlier_name) = earlier.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        let Some((earlier_ticket, id)) = earlier_name.split_once('-') else {
+        let Some((earlier_ticket, id)) = layout::parts(earlier_name) else {
             continue;
         };
         if !is_run_name(earlier_name) || earlier_ticket != ticket || id == own_id {

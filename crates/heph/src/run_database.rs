@@ -6,7 +6,7 @@
 //! that trusts them.
 
 use std::fs::{File, OpenOptions};
-use std::io::{Read as _, Write as _};
+use std::io::Write as _;
 use std::net::TcpListener;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
@@ -15,6 +15,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use rustix::fs::{FlockOperation, flock};
+
+use crate::{layout, random};
 
 /// The variable the executor is given a run's database in. It is the only way one reaches a
 /// run: the executor makes, drops and names none.
@@ -168,10 +170,9 @@ impl Given {
                         "heph: the database or server of a run that got neither was left behind: {left}"
                     );
                 }
-                if why.contains(UNSAFE) {
-                    Err(Without::Unsafe(why))
-                } else {
-                    Err(Without::Unavailable(why))
+                match why {
+                    NotGiven::Unsafe(why) => Err(Without::Unsafe(why)),
+                    NotGiven::Failed(why) => Err(Without::Unavailable(why)),
                 }
             }
         }
@@ -236,10 +237,10 @@ pub fn drop_strays(runs: &Path, lookup: impl Fn(&str) -> Option<String>) -> Resu
         }
     }
     swept.left_alone = server
-        .admin(
+        .admin(&format!(
             "select d.datname from pg_database d join pg_roles r on r.oid = d.datdba \
-             where r.rolname = 'heph_admin' and not d.datistemplate and d.datname <> 'postgres' order by 1",
-        )?
+             where r.rolname = '{ADMIN}' and not d.datistemplate and d.datname <> 'postgres' order by 1",
+        ))?
         .lines()
         .map(str::to_owned)
         .collect();
@@ -266,13 +267,33 @@ fn held_runs(runs: &Path) -> Vec<String> {
         .filter(|run| crate::run_lock::is_held(run))
         .filter_map(|run| {
             let name = run.file_name()?.to_str()?;
-            name.split_once('-').map(|(_, id)| run_name(id))
+            layout::parts(name).map(|(_, id)| run_name(id))
         })
         .collect()
 }
 
-/// What says a role was refused, in the error that refuses it.
-const UNSAFE: &str = "so the run is not given it";
+/// Why the cluster did not give a run a database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotGiven {
+    /// The role made for it could drop what it did not make.
+    Unsafe(String),
+    /// It could not be made, or the cluster could not be asked about it.
+    Failed(String),
+}
+
+impl std::fmt::Display for NotGiven {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unsafe(why) | Self::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+impl From<String> for NotGiven {
+    fn from(why: String) -> Self {
+        Self::Failed(why)
+    }
+}
 
 /// A run's database, and how it is connected to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -400,7 +421,7 @@ impl Server {
     ///
     /// Returns why it could not be made, or that the role made could drop what it did not
     /// make, in which case it is not given.
-    pub fn database(&self, run: &str) -> Result<Database, String> {
+    pub fn database(&self, run: &str) -> Result<Database, NotGiven> {
         let name = run_name(run);
         self.drop_run(&name)?;
         let password = secret()?;
@@ -428,7 +449,7 @@ impl Server {
     /// # Errors
     ///
     /// Returns that the role could, or why the cluster could not say.
-    pub fn refuse_if_able_to_drop_others(&self, name: &str) -> Result<(), String> {
+    pub fn refuse_if_able_to_drop_others(&self, name: &str) -> Result<(), NotGiven> {
         let able = self.admin(&format!(
             "select r.rolsuper or exists (select 1 from pg_database d join pg_roles o on o.oid = d.datdba \
              where o.rolname <> r.rolname and pg_has_role(r.oid, o.oid, 'member')) \
@@ -437,9 +458,9 @@ impl Server {
         if able == "f" {
             return Ok(());
         }
-        Err(format!(
-            "the role {name} could drop a database the run did not make, {UNSAFE}"
-        ))
+        Err(NotGiven::Unsafe(format!(
+            "the role {name} could drop a database the run did not make, so the run is not given it"
+        )))
     }
 
     /// The runs that have a role here.
@@ -448,9 +469,10 @@ impl Server {
     ///
     /// Returns why the cluster could not say.
     pub fn runs(&self) -> Result<Vec<String>, String> {
-        let listed = self.admin(
-            "select rolname from pg_roles where rolname like 'heph\\_%' and rolname <> 'heph_admin' order by 1",
-        )?;
+        let listed = self.admin(&format!(
+            "select rolname from pg_roles where starts_with(rolname, '{PREFIX}') \
+             and rolname <> '{ADMIN}' order by 1",
+        ))?;
         Ok(listed.lines().map(str::to_owned).collect())
     }
 
@@ -665,12 +687,7 @@ fn lock(path: &Path) -> Result<File, String> {
 
 /// The lock on `path`, waited for no longer than `wait`.
 fn lock_within(path: &Path, wait: Duration) -> Result<File, String> {
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path)
-        .map_err(|e| format!("could not open {}: {e}", path.display()))?;
+    let file = crate::lockfile::open(path)?;
     let began = Instant::now();
     loop {
         match flock(&file, FlockOperation::NonBlockingLockExclusive) {
@@ -698,18 +715,11 @@ fn free_port() -> Result<u16, String> {
         .map_err(|e| format!("could not find a free port: {e}"))
 }
 
-/// 24 bytes from the system's own source, as hex.
+/// A password no one could guess: 24 random bytes, as hex.
 fn secret() -> Result<String, String> {
-    use std::fmt::Write as _;
-    let mut bytes = [0_u8; 24];
-    File::open("/dev/urandom")
-        .and_then(|mut source| source.read_exact(&mut bytes))
-        .map_err(|e| format!("could not read /dev/urandom: {e}"))?;
-    Ok(bytes.iter().fold(String::new(), |mut hex, byte| {
-        // Writing into a string cannot fail.
-        let _ = write!(hex, "{byte:02x}");
-        hex
-    }))
+    random::bytes::<24>()
+        .map(|bytes| random::hex(&bytes))
+        .map_err(|e| format!("could not get random bytes: {e}"))
 }
 
 #[cfg(test)]

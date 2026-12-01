@@ -132,7 +132,7 @@ pub fn run(
                 &mut stream,
             )?;
             match ended {
-                End::Done if read_only(&workload) => {
+                End::Done if workload.reads_only() => {
                     match judged(&workload, &workspace, before.as_ref(), stream.account()) {
                         Ok(said) => {
                             verdict = Some(said);
@@ -206,7 +206,7 @@ fn diagnose_if_asked<W: Write>(
 ) -> Result<(), Refused> {
     if with.workload.diagnose
         && matches!(outcome, Outcome::Failed | Outcome::TimedOut)
-        && !read_only(with.workload)
+        && !with.workload.reads_only()
         && !stream.met_limit()
     {
         diagnose(with, reason, steps, stream)?;
@@ -366,18 +366,14 @@ enum Said {
     Gap(contracts::v1alpha1::GapStep),
 }
 
-/// Whether the workload is held to changing nothing and ends with a verdict.
-fn read_only(workload: &Workload) -> bool {
-    workload.review.is_some() || workload.completeness.is_some() || workload.gap.is_some()
-}
-
 /// The workspace as it is before the agent of a run that must change nothing, for the
 /// comparison after; nothing for a run that may change it.
 fn snapshot_if_read_only(
     workload: &Workload,
     workspace: &Path,
 ) -> Result<Option<review::Snapshot>, String> {
-    read_only(workload)
+    workload
+        .reads_only()
         .then(|| review::snapshot(workspace))
         .transpose()
 }
@@ -541,7 +537,7 @@ fn prepare<W: Write>(
         // A run that will push finds out now whether it can, before any agent is paid for.
         if let (true, false, Some(token)) = (
             options.deliver,
-            read_only(workload),
+            workload.reads_only(),
             secrets.get(secrets::GITHUB_TOKEN),
         ) {
             deliver::check_push(workload, workspace, &options.gh, token, tick)?;
@@ -1227,7 +1223,7 @@ fn stops_to_ask<W: Write>(
 /// Whether the run reads its own change under lenses before it pushes: it was given lenses and
 /// rounds to read them in. A workload that is itself a read is never one that reads.
 fn reads_before_push(workload: &Workload) -> bool {
-    !workload.lenses.is_empty() && workload.prepush_rounds > 0 && !read_only(workload)
+    !workload.lenses.is_empty() && workload.prepush_rounds > 0 && !workload.reads_only()
 }
 
 /// Say that the agent of a step has started: its events follow, and this is what tells one

@@ -41,7 +41,7 @@ pub fn environment(
             environment.push((name.to_owned(), value));
         }
     }
-    if !reads_only(workload)
+    if !workload.reads_only()
         && let Some(url) = lookup(URL_VARIABLE).filter(|url| !url.is_empty())
     {
         // The tests that make a database beside the given one name it by this, so that two
@@ -52,10 +52,6 @@ pub fn environment(
         environment.push((DATABASE_URL.to_owned(), url));
     }
     environment
-}
-
-fn reads_only(workload: &Workload) -> bool {
-    workload.review.is_some() || workload.completeness.is_some() || workload.gap.is_some()
 }
 
 /// Whether the runtime gave this run a database.

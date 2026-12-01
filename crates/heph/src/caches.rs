@@ -6,7 +6,7 @@
 //! they succeeded. So every step of a run, whatever it does to a cache, is safe beside other
 //! runs, and nothing the agent writes afterwards reaches another run.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -178,12 +178,7 @@ fn hold(
 ) -> Result<File, String> {
     fs::create_dir_all(shared).map_err(|e| format!("could not make {}: {e}", shared.display()))?;
     let path = shared.join("lock");
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)
-        .map_err(|e| format!("could not open {}: {e}", path.display()))?;
+    let file = crate::lockfile::open(&path)?;
     let began = Instant::now();
     let mut beaten = Instant::now();
     loop {
