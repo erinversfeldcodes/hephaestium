@@ -75,11 +75,20 @@ defmodule ControlPlane.Webhooks.Handle do
   # An edit, or the label coming off, matters to a ticket the control plane has met: one whose
   # workload may still be waiting. A running workload is untouched, as intake leaves it.
   defp handle(%Event{kind: :ticket_edited, cause: cause} = event) do
-    if cause == :unapproved, do: unapproved(event.repository, event.number)
+    own? = cause == :unapproved and ReadyRemovals.own?(event.repository, event.number)
+    if cause == :unapproved and not own?, do: called_off(event.repository, event.number)
 
-    if Workloads.for_ticket(event.repository, event.number) == [],
-      do: :unknown_ticket,
-      else: Intake.ticket(event.repository, event.number)
+    result =
+      if Workloads.for_ticket(event.repository, event.number) == [],
+        do: :unknown_ticket,
+        else: Intake.ticket(event.repository, event.number)
+
+    # The note is spent when the delivery has been handled whole, so that one handled again
+    # after a failure is still known for the control plane's own.
+    if own? and not match?({:error, _}, result),
+      do: ReadyRemovals.take?(event.repository, event.number)
+
+    result
   end
 
   defp handle(%Event{kind: :ticket_closed} = event) do
@@ -148,12 +157,12 @@ defmodule ControlPlane.Webhooks.Handle do
   # The ready label stands for a run that has not started, so a person taking it off calls that
   # run off. A revision, a review or a judgement was never waiting on the label. The control
   # plane's own removal calls nothing off.
-  defp unapproved(repository, number) do
-    unless ReadyRemovals.take?(repository, number) do
-      _ =
-        Leases.cancel_queued(repository, number, "the ready label was removed", fn workload ->
-          ControlPlane.WorkloadKind.of(workload.workload) == "implementation"
-        end)
-    end
+  defp called_off(repository, number) do
+    _ =
+      Leases.cancel_queued(repository, number, "the ready label was removed", fn workload ->
+        ControlPlane.WorkloadKind.of(workload.workload) == "implementation"
+      end)
+
+    :ok
   end
 end

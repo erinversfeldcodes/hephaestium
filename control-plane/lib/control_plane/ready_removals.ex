@@ -4,8 +4,10 @@ defmodule ControlPlane.ReadyRemovals do
   starts a run, with the approver's login, so the delivery that says the label came off does not
   say who did it. Each removal is noted before it is made and taken when its delivery is heard.
 
-  A person can only take the label off after adding it again, and an approval makes a new run,
-  which forgets any note whose delivery never came.
+  A person can only take the label off after adding it again, and an approval makes a new run
+  on most paths, which forgets any note whose delivery never came. A note older than
+  `@fresh_seconds` is not heard for one, so a removal that was never delivered cannot swallow a
+  person's later one.
   """
 
   import Ecto.Query
@@ -13,6 +15,7 @@ defmodule ControlPlane.ReadyRemovals do
   alias ControlPlane.Repo
 
   @table "ready_removals"
+  @fresh_seconds 600
 
   @doc "Note that the label is about to be taken off."
   @spec expect(String.t(), integer()) :: :ok
@@ -24,11 +27,23 @@ defmodule ControlPlane.ReadyRemovals do
     :ok
   end
 
-  @doc "Whether the removal just heard is the control plane's, which it then is only once."
+  @doc "Whether the removal being heard is the control plane's. Nothing is spent by asking."
+  @spec own?(String.t(), integer()) :: boolean()
+  def own?(repository, number), do: Repo.exists?(fresh(repository, number))
+
+  @doc """
+  Spend the note once the delivery has been handled, so that a delivery handled again after a
+  failure still finds it. Whether there was one.
+  """
   @spec take?(String.t(), integer()) :: boolean()
   def take?(repository, number) do
     {count, _} = Repo.delete_all(note(repository, number))
     count > 0
+  end
+
+  defp fresh(repository, number) do
+    since = DateTime.add(DateTime.utc_now(), -@fresh_seconds, :second)
+    from(n in note(repository, number), where: n.noted_at >= ^since)
   end
 
   @doc "Forget any note: the removal was not made, or the ticket has since been approved again."

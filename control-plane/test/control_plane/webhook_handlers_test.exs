@@ -280,6 +280,36 @@ defmodule ControlPlane.WebhookHandlersTest do
       assert %{state: "queued"} = Workloads.get(copy.id)
     end
 
+    test "a removal whose handling failed and is tried again is still the control plane's" do
+      started = of_ticket_12()
+      state_of(started, "preparing")
+      :ok = ControlPlane.Tickets.started(Workloads.get(started))
+      state_of(started, "limited")
+      {:ok, copy} = Workloads.queue_again(Workloads.get(started), nil)
+      StandInSystems.answer(:tracker, :ticket, {:error, "GitHub is down"})
+
+      assert {:error, _} = Handle.run(event(:ticket_edited, cause: :unapproved))
+      assert %{state: "queued"} = Workloads.get(copy.id)
+
+      # The job is tried again.
+      assert {:error, _} = Handle.run(event(:ticket_edited, cause: :unapproved))
+      assert %{state: "queued"} = Workloads.get(copy.id)
+    end
+
+    test "a note whose delivery never came does not swallow a person's removal later" do
+      started = of_ticket_12()
+      :ok = ControlPlane.Tickets.started(Workloads.get(started))
+      state_of(started, "failed")
+
+      Repo.query!("UPDATE ready_removals SET noted_at = now() - interval '1 hour'")
+
+      waiting = of_ticket_12()
+
+      Handle.run(event(:ticket_edited, cause: :unapproved))
+
+      assert %{state: "cancelled"} = Workloads.get(waiting)
+    end
+
     test "after the control plane's own removal was heard, a person's cancels as before" do
       started = of_ticket_12()
       :ok = ControlPlane.Tickets.started(Workloads.get(started))
