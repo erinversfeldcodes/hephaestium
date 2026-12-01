@@ -1264,7 +1264,10 @@ fn finish_first_run<W: Write>(
 ) -> Result<(Outcome, String), Refused> {
     let (options, secrets) = (asking.options, asking.secrets);
     let delivering = options.deliver && secrets.get(secrets::GITHUB_TOKEN).is_some();
-    if let Some(question) = stops_to_ask(workload, workspace, delivering, stream) {
+    if let Some(mut question) = stops_to_ask(workload, workspace, delivering, stream) {
+        if delivering {
+            draft_for_resolved(asking, workload, workspace, &mut question, stream)?;
+        }
         stream.ask(&question);
         return Ok((Outcome::Blocked, blocked_reason(workload)));
     }
@@ -1359,6 +1362,62 @@ fn stops_to_ask<W: Write>(
         return account.map(str::to_owned);
     }
     None
+}
+
+/// When the agent found the base already fixes the ticket and left nothing changed, open the
+/// draft that says so and point the question at it. A draft that cannot be opened leaves the
+/// question, with why.
+fn draft_for_resolved<W: Write>(
+    asking: &Asking<'_>,
+    workload: &Workload,
+    workspace: &Path,
+    question: &mut String,
+    stream: &mut Stream<'_, W>,
+) -> Result<(), Refused> {
+    let (options, secrets) = (asking.options, asking.secrets);
+    // A question the agent wrote is what it stopped for, whatever else it left.
+    let asked = workspace.join(deliver::QUESTION_FILE).exists();
+    let (Some(token), Some(commit), true, false) = (
+        secrets.get(secrets::GITHUB_TOKEN),
+        deliver::resolved_by(workspace),
+        workload.revision.is_none(),
+        asked,
+    ) else {
+        return Ok(());
+    };
+    if deliver::tree_changed(workspace).unwrap_or(true) {
+        return Ok(());
+    }
+    let checked = stream
+        .account()
+        .unwrap_or("The agent said nothing of what it checked.")
+        .to_owned();
+    stream.emit(Kind::DeliveryBegan(DeliveryBegan {}))?;
+    let opened = beating(options.heartbeat, stream, |tick| {
+        deliver::open_resolved_draft(
+            workload,
+            workspace,
+            &options.gh,
+            token,
+            &commit,
+            &checked,
+            tick,
+        )
+    })?;
+    match opened {
+        Ok(pull_request) => {
+            // Writing into a string cannot fail.
+            let _ = write!(question, "\n\nDraft pull request: {}", pull_request.url);
+            stream.emit(Kind::PullRequestOpened(pull_request))?;
+        }
+        Err(why) => {
+            let _ = write!(
+                question,
+                "\n\nA draft pull request could not be opened: {why}"
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Whether the run reads its own change under lenses before it pushes: it was given lenses and

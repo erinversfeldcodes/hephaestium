@@ -1266,6 +1266,104 @@ fn open_pull_request(
         )
     })?;
 
+    opened_from(&lines, branch)
+}
+
+/// For a ticket the base already fixes: a draft pull request that changes nothing, saying what
+/// landed the fix and what the run looked at, for a person to read and close. Its branch is its
+/// own, so that a later run of the ticket never meets it.
+///
+/// # Errors
+///
+/// Returns why it could not be pushed or opened.
+///
+/// # Panics
+///
+/// If the workload has no repository; reading a workload refuses one without.
+pub fn open_resolved_draft(
+    workload: &Workload,
+    workspace: &Path,
+    gh: &str,
+    token: &str,
+    commit: &str,
+    checked: &str,
+    tick: &mut Tick<'_>,
+) -> Result<PullRequestOpened, String> {
+    let repository = workload.repository.as_ref().expect("checked when read");
+    let name = format!("{}/{}", repository.owner, repository.name);
+    let ticket = workload.ticket.clone().unwrap_or_default();
+    let branch = format!("{}-already-fixed", branch_of(workload));
+    let title = format!(
+        "chore: #{} is already fixed on the base branch",
+        ticket.number
+    );
+    run(
+        &["git", "switch", "-c", &branch],
+        workspace,
+        "",
+        "git switch",
+    )?;
+    run(
+        &["git", "commit", "-q", "--allow-empty", "-m", &title],
+        workspace,
+        "",
+        "git commit",
+    )?;
+    push_branch(workspace, gh, token, &branch, false, tick)?;
+    // The pull request that landed the commit, when the host knows of one. Not knowing leaves
+    // the commit, which is enough to find it.
+    let endpoint = format!("repos/{name}/commits/{commit}/pulls");
+    let landed = run_ticking(
+        &[gh, "api", &endpoint, "--jq", ".[0].html_url // empty"],
+        workspace,
+        token,
+        "could not ask which pull request landed the commit",
+        tick,
+    )
+    .ok()
+    .and_then(|lines| lines.into_iter().find(|line| line.starts_with("http")))
+    .map_or_else(String::new, |url| format!(", from {url}"));
+    let body = format!(
+        "The base branch already holds what this ticket asks for, by commit {commit}{landed}. This pull request changes nothing: it is a draft for a person to read and close.\n\n## What the run checked\n\n{checked}\n\nRefs #{}\n",
+        ticket.number
+    );
+    let body_file = workspace.join(".git").join("heph-already-fixed.md");
+    std::fs::write(&body_file, body)
+        .map_err(|e| format!("could not write {}: {e}", body_file.display()))?;
+    let lines = retrying("opening the draft pull request", |before| {
+        if before > 0
+            && let Some(url) = existing_pull_request(workspace, gh, token, &name, &branch, tick)?
+        {
+            return Ok(vec![url]);
+        }
+        run_ticking(
+            &[
+                gh,
+                "pr",
+                "create",
+                "--draft",
+                "--repo",
+                &name,
+                "--head",
+                &branch,
+                "--base",
+                &repository.base_branch,
+                "--title",
+                &title,
+                "--body-file",
+                &body_file.display().to_string(),
+            ],
+            workspace,
+            token,
+            "could not open the draft pull request",
+            tick,
+        )
+    })?;
+    opened_from(&lines, &branch)
+}
+
+/// The pull request `gh` says it opened.
+fn opened_from(lines: &[String], branch: &str) -> Result<PullRequestOpened, String> {
     let url = lines
         .iter()
         .rev()

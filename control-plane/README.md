@@ -210,6 +210,10 @@ and the design in [the walking skeleton](../docs/design/walking-skeleton.md).
   resumed it. A resume grants a fresh `HEPH_REVISIONS`, counted from the attempt the pull
   request had reached. An approval resumes once. A merged or closed pull request, one the
   runtime did not make, and one GitHub cannot be asked about are skipped with the reason.
+- Already fixed. A run that finds the base branch already holds what the ticket asks pushes an
+  empty commit to a branch ending `-already-fixed` and opens a draft pull request naming the
+  commit (and the pull request that landed it, when the host knows one) and what the run checked.
+  It ends blocked and asks a person; the draft only refers to the ticket and is never merged.
 - Start again. A person with write access labels a ticket `heph:restart` to have it started
   from the base as it is now: the ticket's open pull request is closed once, with a comment
   saying who asked, its branch is left, queued work is cancelled and one new implementation is

@@ -358,6 +358,50 @@ defmodule ControlPlane.SettleTest do
     assert Enum.count(results, &match?({:ok, _}, &1)) == 1
   end
 
+  # A run that found the base already fixes the ticket ends blocked with a draft that changes
+  # nothing. A person decides; it is never merged, whatever is turned on.
+  test "the draft of an already fixed ticket is not settled or merged", %{gh: gh, id: id} do
+    previous = Application.get_env(:control_plane, :settle)
+    on_exit(fn -> Application.put_env(:control_plane, :settle, previous) end)
+    Application.put_env(:control_plane, :settle, automerge: [@repo])
+
+    {:ok, run} = Workloads.create(Map.put(workload(), "id", Ecto.UUID.generate()))
+    {:ok, _} = Events.append(run.id, event(run.id, 1, started()))
+
+    {:ok, _} =
+      Events.append(run.id, event(run.id, 2, %{"deliveryBegan" => %{}}))
+
+    {:ok, _} =
+      Events.append(
+        run.id,
+        event(run.id, 3, %{
+          "pullRequestOpened" => %{
+            "url" => @pr_url,
+            "number" => "52",
+            "headBranch" => "heph/12-x-already-fixed"
+          }
+        })
+      )
+
+    {:ok, _} =
+      Events.append(run.id, event(run.id, 4, finished("OUTCOME_BLOCKED", "a person is asked")))
+
+    Workloads.keep_record(run.id, %{
+      "outcome" => "OUTCOME_BLOCKED",
+      "question" => "Should a person close the ticket?",
+      "pullRequest" => %{"url" => @pr_url}
+    })
+
+    assert Workloads.get(run.id).state == "blocked"
+    Workloads.settle(id)
+
+    assert Enum.find(Settle.run(), &(&1.workload_id == run.id)) == nil
+
+    refute Enum.any?(StandInGitHub.writes(gh), fn {_, endpoint, _} ->
+             String.ends_with?(endpoint, "/merge")
+           end)
+  end
+
   test "a merged pull request is done", %{gh: gh, id: id} do
     StandInGitHub.respond(gh, @pull, pull(%{"state" => "closed", "merged" => true}))
 

@@ -269,7 +269,8 @@ A first run that is to deliver and changed nothing ends blocked with the agent's
 question, when it left one; with no message it still fails, "nothing to deliver". A first run whose
 `.heph-resolution` says `resolved-by: <commit>` (a hexadecimal commit name) says the ticket's problem
 is already fixed on the base branch: it ends blocked with the question proposing that a person close
-the ticket, naming the commit, and nothing is opened. A revision that changes nothing is judged as
+the ticket, naming the commit. When it is to deliver and changed nothing else, it also opens a draft
+pull request that changes nothing, on a branch ending `-already-fixed`, naming what landed the fix. A revision that changes nothing is judged as
 before, and stays failed when it says what the head already says.
 
 A workload that carries `lenses` (every lens of the pinned Athenaeum release, with its text) and
