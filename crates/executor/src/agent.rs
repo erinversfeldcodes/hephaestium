@@ -247,7 +247,7 @@ pub fn answer(
     let mut costs = Vec::new();
     let mut models: Vec<String> = Vec::new();
     let ended = stream_with_input(
-        &contained(&plan, &environment),
+        &contained(plan, &environment),
         Path::new(&plan.working_directory),
         &environment,
         &plan.stdin,
@@ -404,7 +404,7 @@ fn run_untimed<W: Write>(
     };
 
     let ended = stream_with_input(
-        &contained(&plan, &environment),
+        &contained(plan, &environment),
         Path::new(&plan.working_directory),
         &environment,
         &plan.stdin,
