@@ -248,7 +248,10 @@ fn a_run_with_no_flag_never_calls_docker() {
     let ran = run_extra(rig, &agent_script(""), true, &[], &[("PATH", &path)]);
 
     assert_eq!(ran.code(), 0, "{}", ran.stderr());
-    assert!(calls_of(&ran.scratch.path("docker-calls.log")).is_empty());
+    assert_eq!(
+        calls_of(&ran.scratch.path("docker-calls.log")),
+        Vec::<Vec<String>>::new()
+    );
 }
 
 /// Whether the real Docker is there, with an image that has a shell. The tests that need it say
