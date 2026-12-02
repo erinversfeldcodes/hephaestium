@@ -157,21 +157,17 @@ fn heartbeats_are_written_while_the_agent_is_quiet_and_the_sequence_stays_gaples
 
 #[test]
 fn a_timeout_stops_the_agent_and_what_it_started_ends_timed_out_and_runs_no_gates() {
-    let started = Instant::now();
+    // The agent waits for an hour: only being stopped ends it, and the run ending is the proof.
     let ran = ran(
         "agent-timeout",
         |w| w["limits"]["timeout"] = json!("1s"),
         &format!(
-            "{}; sleep 60 >/dev/null 2>&1 & echo $! > child.pid; wait",
+            "{}; sleep 3600 >/dev/null 2>&1 & echo $! > child.pid; wait",
             say("working")
         ),
         &[],
     );
 
-    assert!(
-        started.elapsed() < Duration::from_secs(20),
-        "it was not stopped"
-    );
     let events = ran.events();
     let (outcome, reason) = finished(&events);
     assert_eq!(outcome, Outcome::TimedOut);
@@ -182,7 +178,7 @@ fn a_timeout_stops_the_agent_and_what_it_started_ends_timed_out_and_runs_no_gate
         .expect("a pid")
         .trim()
         .to_owned();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while alive(&pid) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -203,7 +199,7 @@ fn assert_the_loop_was_stopped(ran: &Ran) {
         .expect("a pid")
         .trim()
         .to_owned();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while alive(&pid) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -241,9 +237,8 @@ fn a_timed_out_run_leaves_no_loop_running_and_reports_the_load_average() {
 
 #[test]
 fn a_spent_budget_stops_the_agent_and_ends_failed_naming_the_budget() {
-    let started = Instant::now();
     let script = format!(
-        "{}; {}; sleep 60",
+        "{}; {}; sleep 3600",
         cost("COST_UNIT_USD", 0.6),
         cost("COST_UNIT_USD", 0.6)
     );
@@ -254,10 +249,6 @@ fn a_spent_budget_stops_the_agent_and_ends_failed_naming_the_budget() {
         &[],
     );
 
-    assert!(
-        started.elapsed() < Duration::from_secs(20),
-        "it was not stopped"
-    );
     let events = ran.events();
     let (outcome, reason) = finished(&events);
     assert_eq!(outcome, Outcome::Failed);

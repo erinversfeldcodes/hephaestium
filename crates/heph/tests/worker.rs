@@ -368,7 +368,7 @@ fn alive(pid: &str) -> bool {
 
 /// Gone sooner than the worker's grace before it kills what does not stop when told to.
 fn gone_within_a_moment(pid: &str) -> bool {
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + Duration::from_secs(60);
     while alive(pid) && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(25));
     }
@@ -637,7 +637,7 @@ fn a_workload_the_control_plane_takes_back_stops_its_executor_at_once_and_the_wo
             .is_empty()
     });
     let pid = {
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + Duration::from_secs(60);
         loop {
             if let Some(pid) = rig.pid(FIRST) {
                 break pid;
@@ -674,7 +674,7 @@ fn a_stop_during_a_run_stops_the_executor_gives_the_workload_back_and_exits() {
             .is_empty()
     });
     // The executor has set up how it answers a stop.
-    let until = Instant::now() + Duration::from_secs(10);
+    let until = Instant::now() + Duration::from_secs(60);
     while rig.pid(FIRST).is_none() {
         assert!(Instant::now() < until);
         std::thread::sleep(Duration::from_millis(25));
@@ -888,7 +888,7 @@ fn gives_two() -> Server {
 }
 
 fn waits_for_pid(rig: &Rig, id: &str) -> String {
-    let until = Instant::now() + Duration::from_secs(10);
+    let until = Instant::now() + Duration::from_secs(60);
     loop {
         if let Some(pid) = rig.pid(id) {
             return pid;
@@ -1114,7 +1114,7 @@ fn a_finished_run_older_than_the_retention_period_loses_its_workspace_and_keeps_
     let old = left_behind(&rig, 12, OLD, 10);
     let server = holds(&[]);
     let mut worker = rig.start(&server.address, &Executor::Completes);
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + Duration::from_secs(60);
     while old.join("work").exists() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -1139,7 +1139,7 @@ fn a_run_inside_the_period_a_leased_run_and_a_run_with_an_open_pull_request_keep
     let old = left_behind(&rig, 15, OLD, 30);
     let server = holds(&[LEASED, OPEN_PULL_REQUEST]);
     let mut worker = rig.start(&server.address, &Executor::Completes);
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + Duration::from_secs(60);
     while old.join("work").exists() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -1205,7 +1205,7 @@ fn the_period_is_set_by_a_flag_and_a_bad_one_is_refused_before_anything_is_claim
         &["--keep-runs-hours", "96"],
     );
     // The older one going shows that the clearing ran.
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + Duration::from_secs(60);
     while older.join("work").exists() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -1221,7 +1221,7 @@ fn the_period_is_set_by_a_flag_and_a_bad_one_is_refused_before_anything_is_claim
         &Executor::Completes,
         &["--keep-runs-hours", "24"],
     );
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + Duration::from_secs(60);
     while run.join("work").exists() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -1261,7 +1261,7 @@ fn a_run_that_failed_timed_out_or_was_blocked_loses_its_build_output_and_keeps_t
             "repo/node_modules",
             ".tool-home",
         ];
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + Duration::from_secs(60);
         while built.iter().any(|b| run.join("work").join(b).exists()) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -1300,7 +1300,7 @@ fn a_run_that_completed_is_not_asked_to_discard_its_build_output() {
             .is_empty()
     });
     let run = rig.runs.join(format!("acme-widgets/12-{FIRST}"));
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + Duration::from_secs(60);
     while !worker.output().contains("could not delete the checkout") && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(50));
     }

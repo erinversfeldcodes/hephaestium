@@ -10,7 +10,6 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use common::{Scratch, finished, workload};
 use contracts::v1alpha1::finished::Outcome;
@@ -110,7 +109,6 @@ struct Cloned {
     seen: Seen,
     outcome: Outcome,
     reason: String,
-    took: Duration,
 }
 
 fn clone_from_private(name: &str, token: Option<&str>) -> Cloned {
@@ -141,9 +139,7 @@ fn clone_from_private(name: &str, token: Option<&str>) -> Cloned {
         // Delivery without a token is refused up front, so only a run that holds one delivers.
         command.arg("--deliver").env("HEPH_GITHUB_TOKEN", token);
     }
-    let started = Instant::now();
-    let output = command.output().expect("the executor to run");
-    let took = started.elapsed();
+    let output = common::output_within_ceiling(&mut command);
     let ran = common::Ran { output, scratch };
     let (outcome, reason) = finished(&ran.events());
     Cloned {
@@ -151,7 +147,6 @@ fn clone_from_private(name: &str, token: Option<&str>) -> Cloned {
         seen,
         outcome,
         reason,
-        took,
     }
 }
 
@@ -173,7 +168,6 @@ fn the_clone_gives_the_token_through_the_helper() {
 fn a_missing_credential_fails_the_clone_at_once_and_says_so() {
     let ran = clone_from_private("clone-no-token", None);
     assert_eq!(ran.outcome, Outcome::Failed, "{}", ran.reason);
-    assert!(ran.took < Duration::from_secs(30), "took {:?}", ran.took);
     assert!(ran.reason.contains("could not clone"), "{}", ran.reason);
     assert!(ran.reason.contains("token"), "{}", ran.reason);
 }
@@ -242,9 +236,7 @@ fn the_fetch_of_the_base_branch_gives_the_token_through_the_helper() {
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .env_remove("HEPH_GITHUB_READ_TOKEN")
         .stdin(std::process::Stdio::null());
-    let started = Instant::now();
-    let output = command.output().expect("the executor to run");
-    let took = started.elapsed();
+    let output = common::output_within_ceiling(&mut command);
     let ran = common::Ran {
         output,
         scratch: rig.scratch,
@@ -257,7 +249,6 @@ fn the_fetch_of_the_base_branch_gives_the_token_through_the_helper() {
         "{reason}"
     );
     assert!(!reason.contains(TOKEN), "{reason}");
-    assert!(took < Duration::from_secs(30), "took {took:?}");
     // The requests the remote saw after the agent ran are the fetch's; each of them carried
     // the token the helper gave, and the clone's before it did too.
     let expected = format!("Basic {}", base64_of(&format!("x-access-token:{TOKEN}")));

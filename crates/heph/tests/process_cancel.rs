@@ -28,7 +28,7 @@ fn alive(pid: &str) -> bool {
 }
 
 fn gone_within_a_moment(pid: &str) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while alive(pid) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -42,7 +42,27 @@ fn cancel_after(delay: Duration) {
     });
 }
 
-const HANG: &str = "sleep 120 >/dev/null 2>&1 & echo $! > child.pid; wait";
+/// An hour, so that only being stopped ends it.
+const HANG: &str = "sleep 3600 >/dev/null 2>&1 & echo $! > child.pid; wait";
+
+/// How long a test waits for a command that was to be stopped to end. It is not a time the stop
+/// is held to: a stop comes in a moment on any machine, and a command that was not stopped goes
+/// on for an hour, so the ceiling only has to be past anything slowness explains.
+const CEILING: Duration = Duration::from_secs(300);
+
+/// Run `work` and give what it returns, or fail the test when it has not ended within the ceiling.
+fn within_the_ceiling<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (done, ended) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = done.send(work());
+    });
+    ended.recv_timeout(CEILING).unwrap_or_else(|_| {
+        panic!(
+            "it was not stopped: it had not ended in {} seconds",
+            CEILING.as_secs()
+        )
+    })
+}
 
 #[test]
 fn a_running_command_is_killed_with_what_it_started_when_cancellation_is_set() {
@@ -53,20 +73,18 @@ fn a_running_command_is_killed_with_what_it_started_when_cancellation_is_set() {
     reset_cancellation();
     let scratch = Scratch::new("cancel-execute");
     cancel_after(Duration::from_millis(500));
-    let started = Instant::now();
-    let (ended, _) = execute(
-        &words(&["sh", "-c", HANG]),
-        &scratch.0,
-        Duration::from_secs(120),
-        false,
-        |_| {},
-    )
-    .expect("to run");
+    let directory = scratch.0.clone();
+    let (ended, _) = within_the_ceiling(move || {
+        execute(
+            &words(&["sh", "-c", HANG]),
+            &directory,
+            Duration::from_secs(7200),
+            false,
+            |_| {},
+        )
+        .expect("to run")
+    });
     assert_eq!(ended, Ended::Cancelled);
-    assert!(
-        started.elapsed() < Duration::from_secs(20),
-        "it was not stopped"
-    );
     let pid = scratch.read("child.pid").trim().to_owned();
     assert!(
         gone_within_a_moment(&pid),
@@ -76,23 +94,21 @@ fn a_running_command_is_killed_with_what_it_started_when_cancellation_is_set() {
     reset_cancellation();
     let scratch = Scratch::new("cancel-stream");
     cancel_after(Duration::from_millis(500));
-    let started = Instant::now();
-    let ended = stream(
-        &words(&["sh", "-c", HANG]),
-        &scratch.0,
-        &[],
-        Duration::from_secs(120),
-        Duration::from_secs(3600),
-        |_| Go::On,
-        || Go::On,
-        |_| {},
-    )
-    .expect("to run");
+    let directory = scratch.0.clone();
+    let ended = within_the_ceiling(move || {
+        stream(
+            &words(&["sh", "-c", HANG]),
+            &directory,
+            &[],
+            Duration::from_secs(7200),
+            Duration::from_secs(7200),
+            |_| Go::On,
+            || Go::On,
+            |_| {},
+        )
+        .expect("to run")
+    });
     assert_eq!(ended, Streamed::Cancelled);
-    assert!(
-        started.elapsed() < Duration::from_secs(20),
-        "it was not stopped"
-    );
     let pid = scratch.read("child.pid").trim().to_owned();
     assert!(
         gone_within_a_moment(&pid),

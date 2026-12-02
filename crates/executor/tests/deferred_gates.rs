@@ -5,8 +5,6 @@
 
 mod common;
 
-use std::time::{Duration, Instant};
-
 use common::{IDENTITY, agent_script, finished, gh_was_called, manifest, rig, run};
 use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::finished::Outcome;
@@ -140,16 +138,11 @@ fn a_gate_that_ran_and_failed_is_a_failure_whatever_check_names_it() {
 
 #[test]
 fn a_gate_that_timed_out_and_names_a_ci_check_is_deferred_and_one_that_does_not_fails() {
-    let started = Instant::now();
     let (ran, body) = delivered(
         "defer-timeout",
-        &gate("slow", "sleep 30", 1, "ci_check = \"slow\"\n"),
+        &gate("slow", "sleep 3600", 1, "ci_check = \"slow\"\n"),
     );
 
-    assert!(
-        started.elapsed() < Duration::from_secs(25),
-        "the gate was not stopped"
-    );
     let events = ran.events();
     assert_eq!(finished(&events).0, Outcome::Completed, "{}", ran.stderr());
     let results = gate_results(&events);

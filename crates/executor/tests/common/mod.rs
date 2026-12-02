@@ -183,7 +183,7 @@ pub fn run_with_env(
     environment: &[(&str, &str)],
 ) -> Ran {
     let mut command = command_for(&scratch, workload, transcript, extra, environment);
-    let output = command.output().expect("the executor to run");
+    let output = output_within_ceiling(&mut command);
     Ran { output, scratch }
 }
 
@@ -361,4 +361,54 @@ pub fn has_branch(source: &Path) -> bool {
 
 pub fn gh_was_called(ran: &Ran) -> bool {
     ran.scratch.path("seen/gh-args.txt").exists()
+}
+
+/// How long a run of the executor may take before a test gives up on it. A run that was to be
+/// stopped (an agent past its time, a gate past its timeout) ends on its own long before this,
+/// and one that was not stopped goes on for much longer than any machine's slowness would
+/// explain, because what the tests start to be stopped sleeps for an hour. So a test does not
+/// time the stop: it asks that the run end, and this is how long it waits for that.
+pub const CEILING: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Run the command to its end and give what it wrote, or stop it and say so when it has not
+/// ended within [`CEILING`].
+pub fn output_within_ceiling(command: &mut Command) -> Output {
+    use std::io::Read as _;
+    use std::process::Stdio;
+
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the executor to run");
+    // What it writes is read while it runs, so that a full pipe never holds it.
+    let mut out = child.stdout.take().expect("a pipe");
+    let mut err = child.stderr.take().expect("a pipe");
+    let out = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = out.read_to_end(&mut bytes);
+        bytes
+    });
+    let err = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = err.read_to_end(&mut bytes);
+        bytes
+    });
+    let deadline = std::time::Instant::now() + CEILING;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("to wait") {
+            break status;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "it was not stopped: the run had not ended in {} seconds",
+            CEILING.as_secs()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    Output {
+        status,
+        stdout: out.join().expect("output"),
+        stderr: err.join().expect("output"),
+    }
 }

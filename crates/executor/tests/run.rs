@@ -5,7 +5,6 @@ mod common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
 
 use common::{
     SKILL_SHA, Scratch, finished, git, kinds, manifest, run_with, source, transcript, workload,
@@ -140,16 +139,11 @@ fn a_failing_bootstrap_step_ends_the_workload_as_failed_before_any_agent_event()
 #[test]
 fn a_bootstrap_step_past_its_timeout_is_stopped_and_fails_the_workload() {
     let scratch = Scratch::new("bootstrap-hangs");
-    let steps: [(&[&str], Option<&str>, u64); 1] = [(&["sleep", "30"], None, 1)];
+    let steps: [(&[&str], Option<&str>, u64); 1] = [(&["sleep", "3600"], None, 1)];
     let (_, commit) = source(&scratch, &manifest(&steps));
 
-    let started = Instant::now();
     let ran = run_with(scratch, &workload(&commit), Some(&transcript()), &[]);
 
-    assert!(
-        started.elapsed() < Duration::from_secs(20),
-        "it was not stopped"
-    );
     let events = ran.events();
     assert_eq!(kinds(&events), ["started", "workspace_ready", "finished"]);
     let (outcome, reason) = finished(&events);
