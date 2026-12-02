@@ -269,7 +269,9 @@ pub fn answer(
         || (tick.call)(),
         say,
     )
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| error.to_string());
+    heph::container::finished();
+    let ended = ended?;
     match ended {
         Streamed::Exited(0) => Ok((said, costs, models)),
         Streamed::Exited(code) => Err(format!("the call exited with code {code}")),
@@ -324,6 +326,13 @@ pub fn given_skills(workload: &Workload) -> Vec<SkillLoaded> {
             r#use: skill_loaded::Use::Given as i32,
         })
         .collect()
+}
+
+/// However a contained command ended, what it left running is stopped and what it wrote into the
+/// git directory is undone, before anything of the host's reads the workspace.
+fn after_contained<T>(ended: T) -> T {
+    heph::container::finished();
+    ended
 }
 
 /// The command that starts the agent, in the run's container when it has one.
@@ -387,7 +396,6 @@ fn run_untimed<W: Write>(
     }));
 
     let budget = limits.budget.as_ref().expect("checked when read");
-
     let out = RefCell::new(stream_out);
     let line_number = Cell::new(0_usize);
     let stopped_because: RefCell<Option<String>> = RefCell::new(None);
@@ -449,7 +457,8 @@ fn run_untimed<W: Write>(
         || emit(Kind::Heartbeat(Heartbeat {})),
         say,
     )
-    .map_err(|error| Refused(format!("waiting for the agent failed: {error}")))?;
+    .map_err(|error| Refused(format!("waiting for the agent failed: {error}")));
+    let ended = after_contained(ended)?;
 
     // Whatever the agent left running outside its process group goes too, however it ended,
     // before anything reads the workspace or the next step starts.

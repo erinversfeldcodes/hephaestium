@@ -32,6 +32,8 @@ pub struct Spec {
 static SPEC: Mutex<Option<Spec>> = Mutex::new(None);
 static STARTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static NUMBER: AtomicU64 = AtomicU64::new(0);
+/// The repository configuration as it was before a contained command could write to it.
+static GIT_CONFIGS: Mutex<Vec<(PathBuf, Vec<u8>)>> = Mutex::new(Vec::new());
 
 /// Contain what is started from here on, or, with none, nothing.
 pub fn set(spec: Option<Spec>) {
@@ -69,6 +71,7 @@ pub fn wrap(command: &[String], directory: &Path, environment: &[(String, String
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .push(name.clone());
 
+    keep_git_config(directory);
     let mount = spec.mount.display();
     // A command is started with only the environment it was given, which holds neither a search
     // path that finds `docker` nor the place its configuration and its daemon are named, so
@@ -147,6 +150,48 @@ fn client_environment() -> Vec<String> {
         }
     }
     assignments
+}
+
+/// A contained command can write anywhere in the mounted directory, including the repository's own
+/// `.git`, whose config and hooks the host's git (which holds the credential that pushes) would
+/// run and obey. So the config is kept as it was before the first command started, and put back,
+/// and the hooks taken away, whenever a contained command ends.
+fn keep_git_config(directory: &Path) {
+    let Some(git) = directory
+        .ancestors()
+        .map(|d| d.join(".git"))
+        .find(|g| g.is_dir())
+    else {
+        return;
+    };
+    let mut kept = GIT_CONFIGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if kept.iter().all(|(known, _)| *known != git)
+        && let Ok(bytes) = std::fs::read(git.join("config"))
+    {
+        kept.push((git, bytes));
+    }
+}
+
+/// Put back what a contained command may have changed in the repository's git directory.
+pub fn restore_git() {
+    let kept = GIT_CONFIGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (git, bytes) in kept.iter() {
+        let _ = std::fs::write(git.join("config"), bytes);
+        let _ = std::fs::remove_dir_all(git.join("hooks"));
+        let _ = std::fs::remove_file(git.join("info/attributes"));
+        let _ = std::fs::remove_file(git.join("config.worktree"));
+    }
+}
+
+/// What to do when a contained command has ended, however it ended: remove what it left running
+/// and put back what it may have changed.
+pub fn finished() {
+    remove_started();
+    restore_git();
 }
 
 /// Remove every container this process started, which a command that was killed may have left.

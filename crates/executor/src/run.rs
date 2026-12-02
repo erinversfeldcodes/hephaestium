@@ -314,7 +314,7 @@ fn or_cancelled(outcome: Outcome, reason: String) -> (Outcome, String) {
 /// the run started outlives it.
 fn clean_up(workspace: &Path) {
     let _ = heph::process::stop_processes_under(workspace);
-    heph::container::remove_started();
+    heph::container::finished();
 }
 
 /// Run the agent that makes the change. A run that reads its own change says which agent is
@@ -2781,7 +2781,7 @@ fn bootstrap_once(
     };
     let described = format!("bootstrap step {number} (`{}`)", step.run.join(" "));
     let said = RefCell::new(String::new());
-    match execute_with_tail(
+    let executed = execute_with_tail(
         &heph::container::wrap(
             &gate::wrap(manifest, &step.run, environment),
             &directory,
@@ -2797,7 +2797,9 @@ fn bootstrap_once(
         },
         Some(tail),
         Some(tick.reborrow()),
-    ) {
+    );
+    heph::container::finished();
+    match executed {
         Ok((Ended::Exited(0), _)) => Ok(()),
         Ok((Ended::Exited(code), _)) => Err(format!("{described} exited with code {code}")),
         Ok((Ended::TimedOut, _)) => Err(format!(
