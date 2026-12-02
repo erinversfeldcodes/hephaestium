@@ -14,7 +14,7 @@ use contracts::v1alpha1::{
     CostTotal, Event, Finished, GateFinished, GateRun, PullRequestOpened, PushedBranch, RunRecord,
     SkillLoaded, TokenBreakdown, Workload,
 };
-use contracts::v1alpha1::{Diagnosis, FindingAccount, PrepushFinding, prepush_finding};
+use contracts::v1alpha1::{Diagnosis, FindingAccount, PrepushFinding, TestProof, prepush_finding};
 use pbjson_types::Timestamp;
 
 /// The name a kind has in the contract.
@@ -111,6 +111,8 @@ pub struct Stream<'a, W: Write> {
     pushed_branch: Option<PushedBranch>,
     finding_accounts: Vec<FindingAccount>,
     prepush_findings: Vec<PrepushFinding>,
+    proofs: Vec<TestProof>,
+    untested: bool,
     diagnosis: Option<Diagnosis>,
     /// The usage limit that refused a request of this run, if one did.
     limit: Option<Limit>,
@@ -142,6 +144,8 @@ impl<'a, W: Write> Stream<'a, W> {
             pushed_branch: None,
             finding_accounts: Vec::new(),
             prepush_findings: Vec::new(),
+            proofs: Vec::new(),
+            untested: false,
             diagnosis: None,
         }
     }
@@ -242,6 +246,12 @@ impl<'a, W: Write> Stream<'a, W> {
                 said_by: String::new(),
             });
         }
+    }
+
+    /// Keep what the red-first check found, for the record.
+    pub fn keep_proofs(&mut self, proofs: Vec<TestProof>, untested: bool) {
+        self.proofs = proofs;
+        self.untested = untested;
     }
 
     /// What a person is to be asked about findings that cannot be met, if any.
@@ -503,6 +513,8 @@ impl<'a, W: Write> Stream<'a, W> {
             finding_accounts: self.finding_accounts,
             prepush_findings: self.prepush_findings,
             loads: Vec::new(),
+            proofs: self.proofs,
+            untested: self.untested,
             diagnosis: self.diagnosis,
             ticket_sha256: ticket_sha256(workload),
         })

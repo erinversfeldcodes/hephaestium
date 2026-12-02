@@ -29,6 +29,7 @@ use crate::deliver;
 use crate::diagnosis;
 use crate::gap;
 use crate::prepush::{self, Reading};
+use crate::proof;
 use crate::redact::Redactor;
 use crate::review;
 use crate::secrets::{self, Secrets};
@@ -1118,6 +1119,7 @@ fn deliver_if_asked<W: Write>(
     asking: &Asking<'_>,
     workload: &Workload,
     workspace: &Path,
+    (manifest, since): (&Manifest, &str),
     deferred: &[deliver::Deferred],
     stream: &mut Stream<'_, W>,
 ) -> Result<(Outcome, String), Refused> {
@@ -1140,6 +1142,7 @@ fn deliver_if_asked<W: Write>(
             "nothing to bring in: the branch already holds the base branch".to_owned(),
         ));
     }
+    prove(workload, workspace, manifest, since, stream);
     // Reading the pull request's description reaches the network, before anything is published.
     let worth_delivering = beating(options.heartbeat, stream, |tick| {
         deliver::refuse_unchanged_description(
@@ -1172,6 +1175,27 @@ fn deliver_if_asked<W: Write>(
         Ok(delivered) => finish_delivery(delivered, stream),
         Err(reason) => Ok((Outcome::Failed, reason)),
     }
+}
+
+/// Run the red-first check on what the run is about to deliver, and keep what it found in the
+/// record and for the description. A check that cannot be made says nothing and stops nothing.
+fn prove<W: Write>(
+    workload: &Workload,
+    workspace: &Path,
+    manifest: &Manifest,
+    since: &str,
+    stream: &mut Stream<'_, W>,
+) {
+    let Ok(changed) = changed_files(workspace, since) else {
+        return;
+    };
+    let environment =
+        crate::toolenv::environment(workload, workspace, |name| std::env::var(name).ok());
+    let found = proof::check(manifest, workspace, since, &changed, &environment, &say);
+    if let Ok(text) = serde_json::to_string(&found) {
+        let _ = std::fs::write(proof::found_path(workspace), text);
+    }
+    stream.keep_proofs(proof::for_the_record(&found), found.untested);
 }
 
 /// How a run ends whose work reached the code host.
@@ -1334,7 +1358,14 @@ fn finish_first_run<W: Write>(
         options.heartbeat,
         stream,
     )? {
-        Ok(deferred) => deliver_if_asked(asking, workload, workspace, &deferred, stream),
+        Ok(deferred) => deliver_if_asked(
+            asking,
+            workload,
+            workspace,
+            (manifest, &since),
+            &deferred,
+            stream,
+        ),
         Err(failed) => Ok((Outcome::Failed, failed.summary)),
     }
 }
@@ -1887,6 +1918,7 @@ fn read_before_push<W: Write>(
         round += 1;
     }
 
+    prove(workload, workspace, manifest, since, stream);
     let worth_delivering = beating(options.heartbeat, stream, |tick| {
         deliver::refuse_unchanged_description(
             workload,

@@ -777,6 +777,7 @@ pub fn refuse_unchanged_description(
     let message = read_message(workspace)?;
     let resolution = read_resolution(workspace);
     let loads = crate::agent::loads_of(workspace);
+    let proofs = crate::proof::read(workspace);
     let written = written_description(workspace);
     let description = Description {
         message: &message,
@@ -784,6 +785,7 @@ pub fn refuse_unchanged_description(
         deferred,
         resolution: &resolution,
         loads: &loads,
+        proofs: &proofs,
     };
     let number = workload.ticket.as_ref().map_or(0, |ticket| ticket.number);
     let new = body(workload, &description, number);
@@ -908,6 +910,7 @@ pub fn push_and_open(
 
     let resolution = read_resolution(workspace);
     let loads = crate::agent::loads_of(workspace);
+    let proofs = crate::proof::read(workspace);
     let written = written_description(workspace);
     let description = Description {
         message: &message,
@@ -915,6 +918,7 @@ pub fn push_and_open(
         deferred,
         resolution: &resolution,
         loads: &loads,
+        proofs: &proofs,
     };
 
     // A revision's pull request exists, and the push above put the work on it. The push
@@ -1442,6 +1446,39 @@ struct Description<'a> {
     resolution: &'a Resolution,
     /// The artificial loads the run made, as they were noted.
     loads: &'a [contracts::v1alpha1::Load],
+    /// What the red-first check found of the tests the run added.
+    proofs: &'a crate::proof::Found,
+}
+
+/// What was found of the tests the change added: each with what running it without and with the
+/// change said, and what is flagged. Nothing when there is nothing to say.
+fn tests_section(found: &crate::proof::Found) -> String {
+    if found.proofs.is_empty() && !found.untested {
+        return String::new();
+    }
+    let mut text = String::from("## Tests\n\n");
+    for proof in &found.proofs {
+        let said = match proof.verdict.as_str() {
+            "proven" => "proven: it fails without the change and passes with it".to_owned(),
+            "passes on the base" => {
+                "NOT PROVEN: it passes without the change, so it does not show it".to_owned()
+            }
+            "fails on the change" => "FAILS with the change".to_owned(),
+            _ => "could not be run, so it is not proven".to_owned(),
+        };
+        let _ = writeln!(
+            text,
+            "- `{}`: {said} (without the change {}, with it {}).",
+            proof.path, proof.base, proof.change
+        );
+    }
+    if found.untested {
+        text.push_str(
+            "- NOT PROVEN: the change touches code that has tests to run, and adds or changes no test.\n",
+        );
+    }
+    text.push('\n');
+    text
 }
 
 /// A gate the workspace could not run and left to a check on the pull request.
@@ -1466,6 +1503,7 @@ fn body(workload: &Workload, description: &Description<'_>, number: i64) -> Stri
         deferred,
         resolution,
         loads,
+        proofs,
     } = description;
     // The description the agent wrote is the pull request's account; without one, the
     // commit message's body is.
@@ -1494,6 +1532,7 @@ fn body(workload: &Workload, description: &Description<'_>, number: i64) -> Stri
         }
         text.push('\n');
     }
+    text.push_str(&tests_section(proofs));
     if !loads.is_empty() {
         text.push_str("## Load\n\n");
         for load in *loads {
