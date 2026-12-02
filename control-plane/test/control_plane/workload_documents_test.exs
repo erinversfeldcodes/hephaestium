@@ -97,6 +97,21 @@ defmodule ControlPlane.WorkloadDocumentsTest do
     assert workload == %{} and record == %{}
   end
 
+  test "the workloads of a change, and those awaiting settlement, are listed with no document" do
+    made = kept()
+    Repo.update_all(from(w in Workload, where: w.id == ^made.id), set: [settled_at: nil])
+
+    assert [%Workload{id: id, workload: workload, record: record}] =
+             Workloads.for_change(@repo, 9, [])
+
+    assert id == made.id and workload == %{} and record == %{}
+
+    assert [%Workload{workload: workload, record: record}] =
+             Workloads.awaiting_settlement(@repo, [])
+
+    assert workload == %{} and record == %{}
+  end
+
   test "a workload found without its documents can be had in full" do
     made = kept()
     [slim] = Workloads.for_ticket(@repo, 12, [])

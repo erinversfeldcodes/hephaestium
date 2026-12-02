@@ -142,7 +142,7 @@ defmodule ControlPlane.Webhooks do
     do: repository in (Application.get_env(:control_plane, :intake, [])[:repositories] || [])
 
   defp enqueue(source, id, event) do
-    job = event |> Event.to_args() |> HandleEvent.new()
+    job = event |> Event.to_args() |> HandleEvent.new(job_options(event))
 
     result =
       Multi.new()
@@ -171,6 +171,24 @@ defmodule ControlPlane.Webhooks do
       {:error, _step, reason, _} -> failed(reason)
     end
   end
+
+  # A commit's CI sends one event for each of its check runs, a dozen or more within seconds,
+  # and each would settle the same workloads again. The ones that completed are one job for
+  # the commit, held a short quiet time so that the last check run is in what it reads. One
+  # that began is not held back: it only moves the record of the checks.
+  @quiet_seconds 20
+  defp job_options(%Event{kind: :checks_completed, head: head}) when is_binary(head) do
+    [
+      schedule_in: @quiet_seconds,
+      unique: [
+        keys: [:kind, :repository, :number, :head],
+        period: :infinity,
+        states: [:available, :scheduled]
+      ]
+    ]
+  end
+
+  defp job_options(_event), do: []
 
   defp failed(reason) do
     Logger.error(

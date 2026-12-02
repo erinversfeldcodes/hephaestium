@@ -355,12 +355,12 @@ defmodule ControlPlane.Workloads do
   awaiting settlement and those settled in the last fortnight. A webhook names a change, and this
   is how it finds the workload without asking the code host.
   """
-  @spec for_change(String.t(), integer() | String.t()) :: [%Workload{}]
-  def for_change(repository, number) do
+  @spec for_change(String.t(), integer() | String.t(), :all | keyword()) :: [%Workload{}]
+  def for_change(repository, number, parts \\ :all) do
     since = DateTime.add(DateTime.utc_now(), -14 * 86_400, :second)
     url = "https://github.com/#{repository}/pull/#{number}"
 
-    Repo.all(
+    query =
       from w in Workload,
         where:
           w.repository == ^repository and w.state == "completed" and
@@ -369,7 +369,10 @@ defmodule ControlPlane.Workloads do
             fragment("?->'completeness' IS NULL", w.workload) and
             fragment("?->'pullRequest'->>'url' = ?", w.record, ^url),
         order_by: [w.inserted_at, w.id]
-    )
+
+    query
+    |> select_parts(parts)
+    |> Repo.all()
     |> Enum.group_by(& &1.ticket_number)
     |> Enum.map(fn {_ticket, workloads} -> List.last(workloads) end)
   end
@@ -836,9 +839,11 @@ defmodule ControlPlane.Workloads do
   end
 
   @doc "The same, for one repository, chosen by the database rather than after loading all."
-  @spec awaiting_settlement(String.t()) :: [%Workload{}]
-  def awaiting_settlement(repository) do
-    Repo.all(from(w in awaiting_settlement_query(), where: w.repository == ^repository))
+  @spec awaiting_settlement(String.t(), :all | keyword()) :: [%Workload{}]
+  def awaiting_settlement(repository, parts \\ :all) do
+    from(w in awaiting_settlement_query(), where: w.repository == ^repository)
+    |> select_parts(parts)
+    |> Repo.all()
   end
 
   defp awaiting_settlement_query do
