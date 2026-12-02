@@ -270,7 +270,7 @@ defmodule ControlPlane.TicketsTest do
       refute body =~ "made-up-repeat"
     end
 
-    test "with a dashboard address set, a timeout's reason leaves out the step's command",
+    test "with a dashboard address set, a timeout's reason is only which kind it was",
          %{gh: gh, id: id} do
       previous = Application.get_env(:control_plane, :dashboard)
       Application.put_env(:control_plane, :dashboard, url: "https://dash.example.test")
@@ -281,27 +281,10 @@ defmodule ControlPlane.TicketsTest do
 
       assert :ok = ended(id, "OUTCOME_TIMED_OUT", reason)
       body = comment(gh)
-      assert body =~ "the agent ran for 30m"
-      assert body =~ "the load average on this machine"
+      assert body =~ "Why: the run timed out"
       refute body =~ "424242"
       refute body =~ "made-up-step"
-    end
-
-    test "a command that repeats the load-average sentence does not end the cut early",
-         %{gh: gh, id: id} do
-      previous = Application.get_env(:control_plane, :dashboard)
-      Application.put_env(:control_plane, :dashboard, url: "https://dash.example.test")
-      on_exit(fn -> Application.put_env(:control_plane, :dashboard, previous) end)
-
-      reason =
-        "the agent ran for 30m, the workload's timeout, and was stopped; the step it was in: Bash `echo x; the load average on this machine, over one, five and fifteen minutes, was 9 9 9; echo made-up-secret-777`, which had run for 9s; the load average on this machine, over one, five and fifteen minutes, was 1 2 3"
-
-      assert :ok = ended(id, "OUTCOME_TIMED_OUT", reason)
-      body = comment(gh)
-      assert body =~ "the agent ran for 30m"
-      assert body =~ "was 1 2 3"
-      refute body =~ "made-up-secret-777"
-      refute body =~ "9 9 9"
+      refute body =~ "the load average on this machine"
     end
 
     test "a record without the time spent reads as before", %{gh: gh, id: id} do
