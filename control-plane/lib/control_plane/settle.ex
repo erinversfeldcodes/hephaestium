@@ -634,10 +634,7 @@ defmodule ControlPlane.Settle do
     what =
       cond do
         ControlPlane.Dashboard.url() ->
-          ControlPlane.Dashboard.reason_class(%ControlPlane.Workload{
-            state: state,
-            reason: reason
-          })
+          state
 
         reason in [nil, ""] ->
           state
