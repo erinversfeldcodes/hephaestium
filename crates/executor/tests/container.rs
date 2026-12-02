@@ -91,21 +91,6 @@ fn the_setup_the_agent_and_the_gates_each_run_in_a_container_with_only_the_work_
     let ran = run_extra(rig, &agent_script(""), true, &FLAGS, &[("PATH", &path)]);
 
     assert_eq!(ran.code(), 0, "{}", ran.stderr());
-    eprintln!(
-        "CALLS: {}",
-        std::fs::read_to_string(ran.scratch.path("docker-calls.log"))
-            .unwrap_or_default()
-            .replace('\u{1f}', " ")
-    );
-    eprintln!("STDERR: {}", ran.stderr());
-    eprintln!(
-        "ERR: {}",
-        std::fs::read_to_string(ran.scratch.path("docker-calls.log.err")).unwrap_or_default()
-    );
-    eprintln!(
-        "ENV: {}",
-        std::fs::read_to_string(ran.scratch.path("docker-calls.log.env")).unwrap_or_default()
-    );
     let (outcome, reason) = common::finished(&ran.events());
     assert_eq!(outcome, Outcome::Completed, "{reason}");
     assert!(
