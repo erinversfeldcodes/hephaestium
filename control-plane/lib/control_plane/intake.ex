@@ -139,7 +139,7 @@ defmodule ControlPlane.Intake do
 
   defp none_under_way(repo, number) do
     if Enum.any?(
-         Workloads.for_ticket(repo, number),
+         Workloads.for_ticket(repo, number, []),
          &(&1.state in ["preparing", "running", "gating"])
        ),
        do: {:skip, :run_under_way},
@@ -448,7 +448,7 @@ defmodule ControlPlane.Intake do
   defp not_started(repo, number, at) do
     started? =
       repo
-      |> Workloads.for_ticket(number)
+      |> Workloads.for_ticket(number, workload: ["approval"])
       |> Enum.any?(fn workload ->
         with text when is_binary(text) <- get_in(workload.workload, ["approval", "approvedAt"]),
              {:ok, given, _} <- DateTime.from_iso8601(text) do

@@ -245,9 +245,9 @@ defmodule ControlPlane.Workloads do
   given time, the latest for each ticket. A pull request that is merged after its ticket was
   settled is only seen by looking at these again.
   """
-  @spec settled_with_pull_request([String.t()], DateTime.t()) :: [%Workload{}]
-  def settled_with_pull_request(repositories, since) do
-    Repo.all(
+  @spec settled_with_pull_request([String.t()], DateTime.t(), :all | keyword()) :: [%Workload{}]
+  def settled_with_pull_request(repositories, since, parts \\ :all) do
+    query =
       from w in Workload,
         where:
           w.repository in ^repositories and not is_nil(w.settled_at) and w.updated_at >= ^since and
@@ -255,44 +255,99 @@ defmodule ControlPlane.Workloads do
             fragment("?->'completeness' IS NULL", w.workload) and
             fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
         order_by: [w.inserted_at, w.id]
-    )
+
+    query
+    |> select_parts(parts)
+    |> Repo.all()
     |> Enum.group_by(&{&1.repository, &1.ticket_number})
     |> Enum.map(fn {_ticket, workloads} -> List.last(workloads) end)
   end
 
   @doc "Every completeness evaluation of these repositories, oldest first."
-  @spec evaluations([String.t()]) :: [%Workload{}]
-  def evaluations(repositories) do
-    Repo.all(
+  @spec evaluations([String.t()], :all | keyword()) :: [%Workload{}]
+  def evaluations(repositories, parts \\ :all) do
+    query =
       from w in Workload,
         where:
           w.repository in ^repositories and
             fragment("?->'completeness' IS NOT NULL", w.workload),
         order_by: [w.inserted_at, w.started_at, w.id]
-    )
+
+    query |> select_parts(parts) |> Repo.all()
   end
 
   @doc "Every step of the questioning of these repositories' tickets, oldest first."
-  @spec steps([String.t()]) :: [%Workload{}]
-  def steps(repositories) do
-    Repo.all(
+  @spec steps([String.t()], :all | keyword()) :: [%Workload{}]
+  def steps(repositories, parts \\ :all) do
+    query =
       from w in Workload,
         where: w.repository in ^repositories and fragment("?->'gap' IS NOT NULL", w.workload),
         order_by: [w.inserted_at, w.started_at, w.id]
-    )
+
+    query |> select_parts(parts) |> Repo.all()
   end
 
   @doc """
   The workloads of a ticket, oldest first. Workloads made in the same instant are ordered by id,
   so the order is the same on every call rather than whatever the database happens to return.
   """
-  @spec for_ticket(String.t(), integer()) :: [%Workload{}]
-  def for_ticket(repository, number) do
-    Repo.all(
+  @spec for_ticket(String.t(), integer(), :all | keyword()) :: [%Workload{}]
+  def for_ticket(repository, number, parts \\ :all) do
+    query =
       from w in Workload,
         where: w.repository == ^repository and w.ticket_number == ^number,
         order_by: [w.inserted_at, w.id]
+
+    query |> select_parts(parts) |> Repo.all()
+  end
+
+  # Choose which parts of the two documents a listing selects. The documents are large and a pass
+  # reads many workloads, so each call names what it reads: `:all`, or `workload:`, `present:`
+  # and `record:`, each a list of top-level keys. A `present:` key of the workload is kept as an
+  # empty map, to say that it is there without its text. What is not named is an empty map.
+  @type parts :: :all | [workload: [String.t()], present: [String.t()], record: [String.t()]]
+
+  defp select_parts(query, :all), do: query
+
+  defp select_parts(query, parts) do
+    names = Keyword.get(parts, :workload, [])
+    present = Keyword.get(parts, :present, [])
+    record = Keyword.get(parts, :record, [])
+
+    from(w in exclude(query, :select),
+      select_merge: %{
+        workload:
+          type(
+            fragment(
+              "coalesce((select jsonb_object_agg(e.key, case when e.key = any(?) then '{}'::jsonb else e.value end) from jsonb_each(?) e where e.key = any(?) or e.key = any(?)), '{}'::jsonb)",
+              ^present,
+              w.workload,
+              ^names,
+              ^present
+            ),
+            :map
+          ),
+        record:
+          type(
+            fragment(
+              "coalesce((select jsonb_object_agg(e.key, e.value) from jsonb_each(?) e where e.key = any(?)), '{}'::jsonb)",
+              w.record,
+              ^record
+            ),
+            :map
+          )
+      }
     )
+  end
+
+  @doc "Listed workloads, found without their documents, as they are in full."
+  @spec in_full([%Workload{}]) :: [%Workload{}]
+  def in_full([]), do: []
+
+  def in_full(workloads) do
+    ids = Enum.map(workloads, & &1.id)
+    found = Repo.all(from w in Workload, where: w.id in ^ids) |> Map.new(&{&1.id, &1})
+    for w <- workloads, full = found[w.id], do: full
   end
 
   @doc """
@@ -580,7 +635,7 @@ defmodule ControlPlane.Workloads do
   @doc "How many times the ticket has been started again."
   @spec restarts(String.t(), integer()) :: non_neg_integer()
   def restarts(repository, number) do
-    for_ticket(repository, number)
+    for_ticket(repository, number, workload: ["restart"])
     |> Enum.map(&(get_in(&1.workload, ["restart"]) || 0))
     |> Enum.max(fn -> 0 end)
   end

@@ -575,7 +575,7 @@ defmodule ControlPlane.Api.Read do
   @spec verdicts(String.t(), integer()) :: [map()]
   def verdicts(repository, number) do
     for %Workload{state: "completed", record: %{"completeness" => %{} = verdict}} = w <-
-          Workloads.for_ticket(repository, number) do
+          Workloads.for_ticket(repository, number, record: ["completeness"]) do
       %{workload: w.id, at: w.finished_at || w.inserted_at, verdict: verdict}
     end
   end
@@ -595,7 +595,12 @@ defmodule ControlPlane.Api.Read do
   """
   @spec review_effort(String.t(), integer()) :: map()
   def review_effort(repository, number) do
-    workloads = Workloads.for_ticket(repository, number)
+    workloads =
+      Workloads.for_ticket(repository, number,
+        workload: ["review"],
+        present: ["completeness", "gap", "revision"],
+        record: ["steps", "review"]
+      )
 
     steps =
       for %Workload{record: %{"steps" => steps}} <- workloads,

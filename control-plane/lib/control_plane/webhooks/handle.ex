@@ -79,7 +79,7 @@ defmodule ControlPlane.Webhooks.Handle do
     if cause == :unapproved and not own?, do: called_off(event.repository, event.number)
 
     result =
-      if Workloads.for_ticket(event.repository, event.number) == [],
+      if Workloads.for_ticket(event.repository, event.number, []) == [],
         do: :unknown_ticket,
         else: Intake.ticket(event.repository, event.number)
 

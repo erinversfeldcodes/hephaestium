@@ -401,7 +401,9 @@ defmodule ControlPlane.Leases do
           [Ecto.UUID.t()]
   def cancel_queued(repository, number, reason, called_off? \\ fn _ -> true end) do
     repository
-    |> Workloads.for_ticket(number)
+    |> Workloads.for_ticket(number,
+      present: ["review", "completeness", "gap", "revision"]
+    )
     |> Enum.filter(&(&1.state == "queued" and called_off?.(&1)))
     |> Enum.filter(fn queued ->
       cancelled =

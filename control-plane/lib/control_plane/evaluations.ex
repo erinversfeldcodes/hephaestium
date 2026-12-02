@@ -145,11 +145,13 @@ defmodule ControlPlane.Evaluations do
 
     judged =
       repositories
-      |> Workloads.evaluations()
+      |> Workloads.evaluations([])
       |> MapSet.new(&{&1.repository, &1.ticket_number})
 
     repositories
-    |> Workloads.settled_with_pull_request(DateTime.add(now, -14 * 86_400, :second))
+    |> Workloads.settled_with_pull_request(DateTime.add(now, -14 * 86_400, :second),
+      record: ["pullRequest"]
+    )
     |> Enum.reject(&MapSet.member?(judged, {&1.repository, &1.ticket_number}))
     |> Enum.flat_map(&look_for_merge/1)
   end
@@ -162,7 +164,7 @@ defmodule ControlPlane.Evaluations do
   def merged_workload(%Workload{} = workload) do
     judged? =
       [workload.repository]
-      |> Workloads.evaluations()
+      |> Workloads.evaluations([])
       |> Enum.any?(&(&1.ticket_number == workload.ticket_number))
 
     if enabled?(workload.repository) and not judged?, do: look_for_merge(workload), else: []
@@ -182,9 +184,14 @@ defmodule ControlPlane.Evaluations do
   defp look_for_merge(workload) do
     with {:ok, number} <- Workloads.pull_request_number(workload) do
       case CodeHost.change(workload.repository, number) do
-        {:ok, %{merged: true}} -> [after_merge(workload)]
-        {:ok, _} -> []
-        {:error, message} -> [{:skipped, {:github_error, message}}]
+        {:ok, %{merged: true}} ->
+          workload |> List.wrap() |> Workloads.in_full() |> Enum.map(&after_merge/1)
+
+        {:ok, _} ->
+          []
+
+        {:error, message} ->
+          [{:skipped, {:github_error, message}}]
       end
     else
       _ -> []
@@ -234,7 +241,7 @@ defmodule ControlPlane.Evaluations do
 
   defp child_approval(repository, children) do
     children
-    |> Enum.flat_map(&Workloads.for_ticket(repository, &1.key))
+    |> Enum.flat_map(&Workloads.for_ticket(repository, &1.key, workload: ["approval"]))
     |> Enum.filter(&match?(%{"approval" => %{"approvedBy" => _}}, &1.workload))
     |> List.last()
     |> case do
@@ -256,7 +263,7 @@ defmodule ControlPlane.Evaluations do
 
     judged =
       repository
-      |> Workloads.for_ticket(number)
+      |> Workloads.for_ticket(number, present: ["completeness"])
       |> Enum.filter(&evaluation?/1)
       |> Enum.map(& &1.inserted_at)
 
@@ -277,10 +284,11 @@ defmodule ControlPlane.Evaluations do
   @spec recheck(DateTime.t()) :: [result()]
   def recheck(now \\ DateTime.utc_now()) do
     (settings()[:completeness] || [])
-    |> Workloads.evaluations()
+    |> Workloads.evaluations([])
     |> Enum.group_by(&{&1.repository, &1.ticket_number})
     |> Enum.flat_map(fn {_ticket, evaluations} ->
-      latest = List.last(evaluations)
+      # Only the newest of a ticket's is read in full.
+      [latest] = Workloads.in_full([List.last(evaluations)])
 
       if (owed?(latest) or failed?(latest)) and length(evaluations) < 1 + rechecks() and
            waited?(latest, now),
@@ -314,7 +322,7 @@ defmodule ControlPlane.Evaluations do
   # What the latest evaluation of the ticket said is owed, as the next one is told it.
   defp open_items(repository, number) do
     repository
-    |> Workloads.for_ticket(number)
+    |> Workloads.for_ticket(number, present: ["completeness"], record: ["completeness"])
     |> Enum.filter(&evaluation?/1)
     |> List.last()
     |> items()
@@ -355,7 +363,7 @@ defmodule ControlPlane.Evaluations do
   defp not_evaluating(repository, number) do
     evaluating? =
       repository
-      |> Workloads.for_ticket(number)
+      |> Workloads.for_ticket(number, present: ["completeness"])
       |> Enum.any?(&(evaluation?(&1) and &1.state in @active))
 
     if evaluating?, do: {:skip, :already_evaluating}, else: :ok
@@ -373,7 +381,7 @@ defmodule ControlPlane.Evaluations do
 
     count =
       repository
-      |> Workloads.for_ticket(number)
+      |> Workloads.for_ticket(number, present: ["completeness"], workload: ["approval"])
       |> Enum.count(
         &(evaluation?(&1) and approved?(&1, approved_at) and
             DateTime.compare(&1.inserted_at, since) != :lt)
