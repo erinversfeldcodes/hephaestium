@@ -441,6 +441,9 @@ token from `HEPH_WORKER_TOKEN`, `HEPH_WORKER_TOKEN_FILE` or `~/.config/hephaesti
 | `POST /api/workloads/:id/cancel` | session + CSRF | Cancels a workload. A queued one with no lease ends `cancelled` at once (`200`), keeping the reason "cancelled by <login>", and is never claimed afterwards; one an executor holds is asked to stop through its lease (`202`) and ends `cancelled` when the executor says so; one that has ended is `409` and unchanged; none is `404`. Present with the executor link on or off. |
 | `GET /api/schedule` | session | `open`, `limit`, `in_flight`, `needs_you`: the tickets counted against the limit on open ones. |
 | `GET /api/queue` | session | `waiting`: the runs not yet given, in the order they would be, each with its ticket, kind, age, due time, whether it is pinned and what it waits for. |
+| `GET /api/tickets/:owner/:name/:number/findings` | session | Every finding the lenses made on the ticket, those read before a push and those of the reviews: lens, round, text, whether it was fixed or raised again as far as the next reading says, and whether a person marked it wrong. |
+| `POST /api/findings/mark` | session and CSRF token | `{"workload", "key", "wrong"}`: a person's word that a finding was wrong, or taking it back. Kept with their login. |
+| `GET /api/lenses/precision?repository=` | session | For each lens, the findings raised, fixed, raised again and marked wrong, and the share not wrong. |
 | `POST /api/workloads/:id/move` | session + CSRF | `{"to": "top"|"bottom"}`, `{"up": n}`, `{"down": n}`, `{"before": id}` or `{"after": id}`. Pins what it takes to give that order. `200`; `400` for a body that is not a move; `404` for no workload; `409` for one not waiting. |
 | `GET /api/device-tokens` | session | The person's own tokens: name, when made, last seen, revoked. |
 | `POST /api/device-tokens` | session + CSRF | `{"name": "laptop"}`: makes a token. It is in the answer once and is kept only as a hash. |

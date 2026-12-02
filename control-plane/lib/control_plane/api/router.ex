@@ -141,6 +141,24 @@ defmodule ControlPlane.Api.Router do
     %{method: "GET", path: ~w(api schedule), access: :session, handler: {Endpoints, :schedule}},
     %{method: "GET", path: ~w(api queue), access: :session, handler: {Endpoints, :queue}},
     %{
+      method: "GET",
+      path: ~w(api tickets :owner :name :number findings),
+      access: :session,
+      handler: {Endpoints, :findings}
+    },
+    %{
+      method: "GET",
+      path: ~w(api lenses precision),
+      access: :session,
+      handler: {Endpoints, :precision}
+    },
+    %{
+      method: "POST",
+      path: ~w(api findings mark),
+      access: :session_write,
+      handler: {Endpoints, :mark_finding}
+    },
+    %{
       method: "POST",
       path: ~w(api workloads :id move),
       access: :session_write,

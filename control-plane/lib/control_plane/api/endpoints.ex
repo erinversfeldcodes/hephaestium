@@ -56,6 +56,43 @@ defmodule ControlPlane.Api.Endpoints do
     end
   end
 
+  def findings(conn, params, _settings, _login) do
+    case ticket_params(params) do
+      {:ok, repository, number} ->
+        json(conn, 200, %{findings: ControlPlane.Findings.of_ticket(repository, number)})
+
+      _ ->
+        not_found(conn)
+    end
+  end
+
+  def precision(conn, _params, _settings, _login) do
+    conn = fetch_query_params(conn)
+
+    case conn.query_params["repository"] do
+      repository when is_binary(repository) and repository != "" ->
+        json(conn, 200, %{lenses: ControlPlane.Findings.precision(repository)})
+
+      _ ->
+        bad(conn, "repository is needed")
+    end
+  end
+
+  # A mark is a few bytes: which workload, which finding, and whether it is wrong.
+  def mark_finding(conn, _params, _settings, login) do
+    with {:ok, %{"workload" => id, "key" => key, "wrong" => wrong}, conn}
+         when is_boolean(wrong) and is_binary(key) <-
+           sent(conn),
+         {:ok, id} <- Ecto.UUID.cast(id) do
+      case ControlPlane.Findings.mark(id, key, wrong, login) do
+        :ok -> json(conn, 200, %{marked: wrong})
+        {:error, :unknown} -> not_found(conn)
+      end
+    else
+      _ -> bad(conn, "a mark names a workload and a finding, and says whether it is wrong")
+    end
+  end
+
   def ticket(conn, params, _settings, _login) do
     with {:ok, repository, number} <- ticket_params(params),
          %{} = ticket <- Read.ticket(repository, number) do
