@@ -55,7 +55,7 @@ const REFUSED_BECAUSE: &str = "Never run `pkill`, `killall` or `kill` by name or
 /// How an agent shows a change under load, and what is refused, said where it reads.
 fn load_section(workspace: &Path) -> String {
     format!(
-        "To show that a test fails or passes under CPU load, run the test as `{helper} <command>` and in no other way. It starts the load itself and ends it with the command: at most 120 seconds for each load and 5 minutes of load in the whole run, at most half the machine's cores and at the lowest priority, and none at all when the machine is already loaded, in which case it says so and the command runs without it; use the load average it prints instead. Never write a loop, a background process or a command for load yourself: `yes`, `stress`, `stress-ng`, `while true`, `while :` and `until false` are refused here, because a load left running stopped other people's runs once. What each load was goes in the run's record and the pull request's description.\n\n",
+        "To show a test under CPU load, run it as `{helper} <command>` and no other way: it ends the load with the command, at most 120 seconds each and 5 minutes in all, at most half the cores, and none when the machine is already loaded (it says so; use the load average it prints). Write no loop or background process for load: `yes`, `stress`, `stress-ng`, `while true`, `while :` and `until false` are refused. Each load goes in the record and the description.\n\n",
         helper = crate::agent::load_path(workspace).display()
     )
 }
