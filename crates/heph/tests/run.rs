@@ -185,6 +185,63 @@ impl Rig {
         heph_with_env(&self.home.0, &arguments, &all)
     }
 
+    /// A project checkout under this rig's home whose only remote is `origin`, with a
+    /// directory inside it, and that directory.
+    fn project_with_origin(&self, origin: Option<&str>) -> PathBuf {
+        let project = self.home.0.join("projects/widgets");
+        let inside = project.join("crates/deep");
+        std::fs::create_dir_all(&inside).expect("a directory");
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&project)
+            .args(["init", "-q", "-b", "main"])
+            .status()
+            .expect("git");
+        assert!(status.success());
+        if let Some(url) = origin {
+            let status = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&project)
+                .args(["remote", "add", "origin", url])
+                .status()
+                .expect("git");
+            assert!(status.success());
+        }
+        inside
+    }
+
+    /// `run`, from this directory.
+    fn run_in(&self, directory: &Path, args: &[&str]) -> Output {
+        let path = format!(
+            "{}:{}",
+            self.gh.bin().display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let home = self.home.0.to_string_lossy().into_owned();
+        let config = self.config_dir().to_string_lossy().into_owned();
+        let gh_dir = self.gh.scratch.0.to_string_lossy().into_owned();
+        let executor = self.executor().to_string_lossy().into_owned();
+        let runs = self.runs_dir().to_string_lossy().into_owned();
+        let mut arguments = vec!["run"];
+        arguments.extend_from_slice(args);
+        arguments.extend(["--executor", &executor, "--runs-dir", &runs]);
+        heph_with_env(
+            directory,
+            &arguments,
+            &[
+                ("PATH", &path),
+                ("HOME", &home),
+                ("XDG_CONFIG_HOME", &config),
+                ("XDG_STATE_HOME", ""),
+                ("HEPH_TEST_GH_DIR", &gh_dir),
+                ("HEPH_GITHUB_TOKEN", ""),
+                ("HEPH_GITHUB_TOKEN_FILE", ""),
+                ("CLAUDE_CODE_OAUTH_TOKEN", ""),
+                ("CLAUDE_CODE_OAUTH_TOKEN_FILE", ""),
+            ],
+        )
+    }
+
     /// The one run directory under the runs directory, if exactly one was made.
     fn run_directory(&self) -> Option<PathBuf> {
         let repository = std::fs::read_dir(self.runs_dir().join("acme-widgets")).ok()?;
@@ -1224,4 +1281,71 @@ fn resuming_what_is_not_a_run_says_so() {
         "{}",
         stderr(&output)
     );
+}
+
+// "From inside any project": the repository is found from the checkout, wherever in it the
+// command is run, with nothing laid out by hand.
+#[test]
+fn run_from_inside_a_checkout_finds_the_repository_from_its_remote_and_needs_only_a_ticket() {
+    let rig = rig("run-anywhere");
+    rig.token_file("github-token");
+    let inside = rig.project_with_origin(Some("git@github.com:acme/widgets.git"));
+
+    let output = rig.run_in(&inside, &["12"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let directory = rig.run_directory().expect("a run under acme-widgets");
+    let workload: serde_json::Value =
+        serde_json::from_str(&read(&directory.join("workload.json"))).expect("JSON");
+    assert_eq!(workload["repository"]["owner"], "acme");
+    assert_eq!(workload["repository"]["name"], "widgets");
+    assert_eq!(workload["ticket"]["number"], "12");
+    // The run is outside the project, and the project was not written to.
+    assert!(directory.starts_with(rig.runs_dir()));
+    assert!(!inside.join("work").exists());
+}
+
+#[test]
+fn a_directory_that_is_not_a_checkout_is_refused_with_what_to_do() {
+    let rig = rig("run-not-a-checkout");
+    let elsewhere = rig.home.0.join("not-a-project");
+    std::fs::create_dir_all(&elsewhere).expect("a directory");
+
+    let output = rig.run_in(&elsewhere, &["12"]);
+
+    assert_ne!(output.status.code(), Some(0));
+    let said = stderr(&output);
+    assert!(said.contains("not inside a git repository"), "{said}");
+    assert!(said.contains("--repo"), "{said}");
+    assert_eq!(rig.seen("args.txt"), "", "nothing was run");
+}
+
+#[test]
+fn a_checkout_whose_origin_is_not_on_github_is_refused_with_what_to_do() {
+    let rig = rig("run-elsewhere");
+    let inside = rig.project_with_origin(Some("https://example.org/acme/widgets.git"));
+
+    let output = rig.run_in(&inside, &["12"]);
+
+    assert_ne!(output.status.code(), Some(0));
+    let said = stderr(&output);
+    assert!(said.contains("not on github.com"), "{said}");
+    assert!(said.contains("--repo"), "{said}");
+    assert_eq!(rig.seen("args.txt"), "", "nothing was run");
+}
+
+#[test]
+fn a_checkout_with_no_remote_is_refused_with_what_to_do() {
+    let rig = rig("run-no-remote");
+    let inside = rig.project_with_origin(None);
+
+    let output = rig.run_in(&inside, &["12"]);
+
+    assert_ne!(output.status.code(), Some(0));
+    assert!(
+        stderr(&output).contains("no origin remote"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(rig.seen("args.txt"), "", "nothing was run");
 }

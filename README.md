@@ -147,7 +147,7 @@ be an open issue. You are the approver: the workload names the signed-in GitHub 
 the time, unless `--approver` names a login and `--approved-at` a time, which is how the
 control plane records the maintainer who labelled the ticket. It changes nothing and runs nothing.
 
-`heph run TICKET` is the one command: from inside any project it builds the ticket's
+`heph run TICKET` is the one command: from inside any project, in any directory of its checkout, it finds the repository from the checkout's `origin` remote (a directory that is not a checkout, or whose origin is not on github.com, is refused and told to name the repository with `--repo OWNER/NAME`) and builds the ticket's
 workload as `heph workload` does, runs the executor on it with delivery, shows what is
 happening one line at a time (the workspace, what the agent says and does, each gate,
 the pull request), and ends with the outcome, the cost, a line for each step the record lists (what it was, what a reading ended in, and what it spent, each unit written apart) and the pull request. The run is

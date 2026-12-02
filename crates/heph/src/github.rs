@@ -231,6 +231,20 @@ pub fn repository_of(root: &Path, flag: Option<&str>) -> Result<String, CouldNot
         return valid(flag)
             .ok_or_else(|| CouldNotRead(format!("--repo '{flag}' is not OWNER/NAME")));
     }
+    // Said apart from a checkout with no remote, because what to do differs: this is not run
+    // from a project at all.
+    let inside = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["rev-parse", "--git-dir"])
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !inside {
+        return Err(CouldNotRead(format!(
+            "{} is not inside a git repository; run this from a project's checkout, or name the repository with --repo OWNER/NAME",
+            root.display()
+        )));
+    }
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
