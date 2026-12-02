@@ -105,8 +105,8 @@ defmodule ControlPlane.Api.Read do
     # Every other open ticket waits on a person, if only to be closed or tried again.
     needing =
       Enum.count(keys, fn key ->
-        {repository, number} = key
-        row = %{settled_at: nil, waiting: nil, repository: repository, number: number}
+        # What holds a judged ticket open is for the board's row, not for the count.
+        row = %{settled_at: nil, waiting: nil}
         waiting_on_pull? = match?(%{state: "open"}, pulls[key])
 
         needs(row, asked[key], Map.get(runs, key, []), pulls[key]) != nil or
@@ -198,15 +198,16 @@ defmodule ControlPlane.Api.Read do
 
   # What keeps a judged ticket open, as its comment says, from the verdict the run kept.
   defp holding(%{repository: repository, number: number}) do
+    # Only what the reasons are made from is read: not the whole of either document.
     latest =
-      Repo.one(
-        from w in Workload,
-          where:
-            w.repository == ^repository and w.ticket_number == ^number and w.state == "completed" and
-              fragment("?->'completeness' IS NOT NULL", w.workload),
-          order_by: [desc: w.inserted_at, desc: w.id],
-          limit: 1
+      repository
+      |> Workloads.for_ticket(number,
+        workload: ["ticket"],
+        present: ["completeness"],
+        record: ["completeness"]
       )
+      |> Enum.filter(&(&1.state == "completed" and is_map(&1.workload["completeness"])))
+      |> List.last()
 
     case latest do
       %Workload{record: %{"completeness" => verdict}} = workload when is_map(verdict) ->

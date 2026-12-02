@@ -16,6 +16,8 @@ use serde_json::json;
 const SCOPE: &str = "---\nname: scope-request\n---\nAsk what is not clear.\n";
 const AUDIT: &str = "---\nname: completion-audit\n---\nCheck each requirement.\n";
 
+const LOCK: &str = "schema_version = 0\nsource = \"https://github.com/erinversfeldcodes/athenaeum\"\nrev = \"v0.6.0\"\ncommit = \"a5f4489d1a6b0e3c7f2b9d8e4c5a6b7c8d9e0f12\"\nskills = [\"completion-audit\", \"scope-request\"]\nharnesses = [\"claude-code\"]\n";
+
 /// A checkout holding two vendored skills, as a repository synced to its lock does.
 fn workspace_with_skills(name: &str) -> (PathBuf, PathBuf) {
     let directory =
@@ -27,6 +29,7 @@ fn workspace_with_skills(name: &str) -> (PathBuf, PathBuf) {
         std::fs::create_dir_all(&at).expect("a directory");
         std::fs::write(at.join("SKILL.md"), text).expect("a skill");
     }
+    std::fs::write(workspace.join(".athenaeum/lock.toml"), LOCK).expect("a lock");
     (directory, workspace)
 }
 
@@ -65,6 +68,60 @@ fn the_configuration_holds_the_vendored_skills_and_no_other() {
     assert_eq!(
         std::fs::read_to_string(config.join("skills/scope-request/SKILL.md")).expect("a skill"),
         SCOPE
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn a_skill_the_lock_does_not_name_is_not_installed() {
+    let (directory, workspace) = workspace_with_skills("unlocked");
+    let extra = workspace.join(".athenaeum/skills/slipped-in");
+    std::fs::create_dir_all(&extra).expect("a directory");
+    std::fs::write(extra.join("SKILL.md"), "not pinned").expect("a skill");
+
+    ClaudeCode
+        .prepare(&a_workload(), &workspace)
+        .expect("to prepare");
+
+    let installed = names_in(&directory.join("run-1.claude-config/skills"));
+    assert_eq!(installed, ["completion-audit", "scope-request"]);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn no_skill_is_installed_when_there_is_no_lock_to_say_which_are_pinned() {
+    let (directory, workspace) = workspace_with_skills("no-lock");
+    std::fs::remove_file(workspace.join(".athenaeum/lock.toml")).expect("a lock to remove");
+
+    ClaudeCode
+        .prepare(&a_workload(), &workspace)
+        .expect("to prepare");
+
+    assert_eq!(
+        names_in(&directory.join("run-1.claude-config")),
+        ["settings.json"]
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn a_skills_directory_that_is_a_link_out_of_the_checkout_is_not_followed() {
+    let (directory, workspace) = workspace_with_skills("linked");
+    let elsewhere = directory.join("someones-own-skills");
+    for name in ["scope-request", "completion-audit"] {
+        std::fs::create_dir_all(elsewhere.join(name)).expect("a directory");
+        std::fs::write(elsewhere.join(name).join("SKILL.md"), "from outside").expect("a skill");
+    }
+    std::fs::remove_dir_all(workspace.join(".athenaeum/skills")).expect("to remove");
+    std::os::unix::fs::symlink(&elsewhere, workspace.join(".athenaeum/skills")).expect("a link");
+
+    ClaudeCode
+        .prepare(&a_workload(), &workspace)
+        .expect("to prepare");
+
+    assert_eq!(
+        names_in(&directory.join("run-1.claude-config")),
+        ["settings.json"]
     );
     let _ = std::fs::remove_dir_all(&directory);
 }
@@ -179,6 +236,7 @@ fn run_loading(name: &str, skill: &str) -> common::Ran {
         std::fs::create_dir_all(&at).expect("a directory");
         std::fs::write(at.join("SKILL.md"), text).expect("a skill");
     }
+    std::fs::write(source_dir.join(".athenaeum/lock.toml"), LOCK).expect("a lock");
     git(&source_dir, &["add", "."]);
     git(&source_dir, &["commit", "-q", "-m", "vendor skills"]);
     let commit = git(&source_dir, &["rev-parse", "HEAD"]);

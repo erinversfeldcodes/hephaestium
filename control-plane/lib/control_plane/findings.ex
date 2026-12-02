@@ -47,11 +47,17 @@ defmodule ControlPlane.Findings do
   end
 
   defp in_review(workloads) do
+    # A review that gave no verdict made no round: one that failed, was ended as not needed or
+    # is still waiting has not read the change again, and so has not seen anything fixed.
     reviews =
-      for %Workload{id: id, workload: %{"review" => %{"lens" => lens}}, record: record} <-
-            workloads,
+      for %Workload{
+            id: id,
+            workload: %{"review" => %{"lens" => lens}},
+            record: %{"review" => %{"findings" => findings}}
+          } <- workloads,
           is_binary(lens),
-          do: {id, lens, List.wrap(get_in(record || %{}, ["review", "findings"]))}
+          is_list(findings),
+          do: {id, lens, findings}
 
     reviews
     |> Enum.group_by(&elem(&1, 1))

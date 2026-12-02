@@ -119,6 +119,20 @@ defmodule ControlPlane.FindingsTest do
              ]
     end
 
+    test "a review that failed or was not needed is not a round that found nothing" do
+      reviewed("rust", [review_finding("an unwrap")])
+
+      {:ok, failed} =
+        Fixtures.workload()
+        |> Map.put("id", Ecto.UUID.generate())
+        |> Map.put("review", %{"pullRequestNumber" => "52", "lens" => "rust"})
+        |> Workloads.create()
+
+      Repo.update_all(from(w in Workload, where: w.id == ^failed.id), set: [state: "failed"])
+
+      assert [%{title: "an unwrap", outcome: nil}] = Findings.of_ticket(@repo, 12)
+    end
+
     test "a person marks one wrong, and is named; a second mark of the same finding changes nothing" do
       id = ran_with([finding("an unwrap")])
       [%{key: key}] = Findings.of_ticket(@repo, 12)

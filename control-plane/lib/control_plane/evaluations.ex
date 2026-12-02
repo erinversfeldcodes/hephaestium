@@ -288,9 +288,9 @@ defmodule ControlPlane.Evaluations do
     |> Enum.group_by(&{&1.repository, &1.ticket_number})
     |> Enum.flat_map(fn {_ticket, evaluations} ->
       # Only the newest of a ticket's is read in full.
-      [latest] = Workloads.in_full([List.last(evaluations)])
+      latest = Workloads.newest_in_full(evaluations)
 
-      if (owed?(latest) or failed?(latest)) and length(evaluations) < 1 + rechecks() and
+      if (latest && (owed?(latest) or failed?(latest))) and length(evaluations) < 1 + rechecks() and
            waited?(latest, now) and not waiting_on_someone?(latest),
          do: [after_merge(latest)],
          else: []

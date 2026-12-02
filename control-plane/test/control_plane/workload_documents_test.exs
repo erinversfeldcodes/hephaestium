@@ -65,6 +65,72 @@ defmodule ControlPlane.WorkloadDocumentsTest do
     assert record == %{"completeness" => %{"verdict" => "owed"}}
   end
 
+  # What leaves the database is what the SELECT names, so it is the statement that is read.
+  defp statement_of(fun) do
+    test = self()
+    id = {__MODULE__, System.unique_integer()}
+
+    :telemetry.attach(
+      id,
+      [:control_plane, :repo, :query],
+      fn _event, _measurements, meta, _config -> send(test, {:statement, meta.query}) end,
+      nil
+    )
+
+    fun.()
+    :telemetry.detach(id)
+
+    receive do
+      {:statement, text} -> text
+    after
+      1_000 -> flunk("no statement was run")
+    end
+  end
+
+  # The columns the statement returns: what is between SELECT and the first FROM that is not
+  # inside a subquery's own parentheses.
+  defp selected(statement) do
+    [_, rest] = String.split(statement, "SELECT ", parts: 2)
+
+    {columns, _} =
+      Enum.reduce_while(String.graphemes(rest), {"", 0}, fn
+        "(", {text, depth} ->
+          {:cont, {text <> "(", depth + 1}}
+
+        ")", {text, depth} ->
+          {:cont, {text <> ")", depth - 1}}
+
+        _, {text, 0}
+        when byte_size(text) > 4 and binary_part(text, byte_size(text) - 4, 4) == "FROM" ->
+          {:halt, {text, 0}}
+
+        char, {text, depth} ->
+          {:cont, {text <> char, depth}}
+      end)
+
+    columns
+  end
+
+  test "the statement selects neither document as a column when none is asked for" do
+    kept()
+
+    for listing <- [
+          fn -> Workloads.for_ticket(@repo, 12, []) end,
+          fn -> Workloads.evaluations([@repo], []) end,
+          fn -> Workloads.steps([@repo], []) end,
+          fn -> Workloads.for_change(@repo, 9, []) end,
+          fn -> Workloads.awaiting_settlement(@repo, []) end,
+          fn ->
+            Workloads.settled_with_pull_request([@repo], DateTime.add(@settled, -86_400), [])
+          end
+        ] do
+      columns = statement_of(listing) |> selected()
+
+      refute columns =~ ~s|w0."workload",|, columns
+      refute columns =~ ~s|w0."record",|, columns
+    end
+  end
+
   test "asking for everything gives everything, as before" do
     made = kept()
 

@@ -114,7 +114,7 @@ defmodule ControlPlane.Gaps do
     |> Workloads.evaluations([])
     |> Enum.group_by(&{&1.repository, &1.ticket_number})
     |> Enum.flat_map(fn {{repository, number}, evaluations} ->
-      [latest] = Workloads.in_full([List.last(evaluations)])
+      latest = Workloads.newest_in_full(evaluations)
 
       with %Workload{
              state: "completed",
@@ -152,11 +152,12 @@ defmodule ControlPlane.Gaps do
     evaluations
     |> Enum.group_by(&{&1.repository, &1.ticket_number})
     |> Enum.flat_map(fn {{repository, number}, evaluations} ->
-      [latest] = Workloads.in_full([List.last(evaluations)])
+      latest = Workloads.newest_in_full(evaluations)
 
-      if closed_on_evidence?(latest) and not stepped_since?(repository, number, latest),
-        do: reopened_since(repository, number, latest),
-        else: []
+      if (latest && closed_on_evidence?(latest)) and
+           not stepped_since?(repository, number, latest),
+         do: reopened_since(repository, number, latest),
+         else: []
     end)
   end
 
@@ -225,9 +226,9 @@ defmodule ControlPlane.Gaps do
     steps
     |> Enum.group_by(&{&1.repository, &1.ticket_number})
     |> Enum.flat_map(fn {{repository, number}, steps} ->
-      [latest] = Workloads.in_full([List.last(steps)])
+      latest = Workloads.newest_in_full(steps)
 
-      if waiting?(latest), do: answered(repository, number, latest), else: []
+      if latest && waiting?(latest), do: answered(repository, number, latest), else: []
     end)
   end
 

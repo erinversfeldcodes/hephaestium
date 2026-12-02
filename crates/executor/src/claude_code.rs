@@ -53,20 +53,34 @@ pub struct ClaudeCode;
 /// each skill's regular files and nothing else, so no link leads out of the directory; a
 /// repository with none leaves the agent none.
 fn install_skills(workspace: &Path, config: &Path) -> std::io::Result<()> {
-    let vendored = workspace.join(".athenaeum/skills");
-    let Ok(entries) = std::fs::read_dir(&vendored) else {
+    // Only those the lock names, and only from directories that are the checkout's own: a link
+    // anywhere on the way is not followed, so nothing outside the checkout is read.
+    let athenaeum = workspace.join(".athenaeum");
+    let vendored = athenaeum.join("skills");
+    if !is_real_directory(&athenaeum) || !is_real_directory(&vendored) {
         return Ok(());
-    };
-    for entry in entries.flatten() {
-        let from = entry.path();
-        let name = entry.file_name();
-        let is_directory = std::fs::symlink_metadata(&from).is_ok_and(|m| m.is_dir());
-        if !is_directory || !from.join("SKILL.md").is_file() {
+    }
+    let lock = athenaeum.join("lock.toml");
+    let named = std::fs::symlink_metadata(&lock)
+        .ok()
+        .filter(|m| m.file_type().is_file())
+        .and_then(|_| std::fs::read_to_string(&lock).ok())
+        .and_then(|text| heph::lock::parse(&text).ok())
+        .map_or_else(Vec::new, |lock| lock.skills);
+    for name in named {
+        let from = vendored.join(&name);
+        if name.contains('/') || name.contains("..") || !is_real_directory(&from) {
             continue;
         }
-        copy_files(&from, &config.join("skills").join(name))?;
+        if from.join("SKILL.md").is_file() {
+            copy_files(&from, &config.join("skills").join(name))?;
+        }
     }
     Ok(())
+}
+
+fn is_real_directory(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir())
 }
 
 fn copy_files(from: &Path, to: &Path) -> std::io::Result<()> {

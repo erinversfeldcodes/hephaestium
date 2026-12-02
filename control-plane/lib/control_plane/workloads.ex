@@ -314,7 +314,12 @@ defmodule ControlPlane.Workloads do
     present = Keyword.get(parts, :present, [])
     record = Keyword.get(parts, :record, [])
 
+    # Every column but the two documents is named, so that they are not returned and then
+    # replaced: what a select_merge adds to a query with no select of its own is the whole row.
+    columns = Workload.__schema__(:fields) -- [:workload, :record]
+
     from(w in exclude(query, :select),
+      select: struct(w, ^columns),
       select_merge: %{
         workload:
           type(
@@ -339,6 +344,14 @@ defmodule ControlPlane.Workloads do
       }
     )
   end
+
+  @doc """
+  The newest of these listed workloads in full, or nil when it has gone since it was listed: a
+  pass reading many must not stop for one that was deleted meanwhile.
+  """
+  @spec newest_in_full([%Workload{}]) :: %Workload{} | nil
+  def newest_in_full(workloads),
+    do: workloads |> List.last() |> List.wrap() |> in_full() |> List.first()
 
   @doc "Listed workloads, found without their documents, as they are in full."
   @spec in_full([%Workload{}]) :: [%Workload{}]

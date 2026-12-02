@@ -130,7 +130,7 @@ defmodule ControlPlane.Webhooks.Handle do
   defp handle(%Event{kind: :checks_completed, number: nil} = event) do
     # Each is read in full when it is its turn to be settled, and not before.
     for slim <- Workloads.awaiting_settlement(event.repository, []),
-        [workload] = Workloads.in_full([slim]) do
+        workload <- Workloads.in_full([slim]) do
       Settle.one(workload)
     end
   end
@@ -149,15 +149,21 @@ defmodule ControlPlane.Webhooks.Handle do
 
   # Awaiting settlement: whichever of these happened, the settling looks at the change. The
   # workload is read in full here, as it is settled, and not when the changes were listed.
-  defp change(_kind, %{settled_at: nil} = slim), do: Settle.one(full(slim))
+  defp change(_kind, %{settled_at: nil} = slim), do: with_full(slim, &Settle.one/1)
 
   # Settled already: a merge is judged, and a head that moved is kept current. Anything else
   # is nothing to do, because a settled workload is not settled again, and nothing is read.
-  defp change(:change_merged, slim), do: Evaluations.merged_workload(full(slim))
-  defp change(:change_updated, slim), do: Settle.keep_current(full(slim))
+  defp change(:change_merged, slim), do: with_full(slim, &Evaluations.merged_workload/1)
+  defp change(:change_updated, slim), do: with_full(slim, &Settle.keep_current/1)
   defp change(_kind, _slim), do: :settled
 
-  defp full(slim), do: slim |> List.wrap() |> Workloads.in_full() |> hd()
+  # A workload that has gone since it was listed has nothing left to settle.
+  defp with_full(slim, fun) do
+    case Workloads.in_full([slim]) do
+      [workload] -> fun.(workload)
+      [] -> :gone
+    end
+  end
 
   # The ready label stands for a run that has not started, so a person taking it off calls that
   # run off. A revision, a review or a judgement was never waiting on the label. The control
