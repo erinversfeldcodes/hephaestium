@@ -31,6 +31,13 @@ outcome, whatever it was, 1 if it could not be run, and 2 on a usage error.
                       left, applied to the clone as a patch
   --continue-own      go on from the change an earlier run of this workload left in its
                       own checkout under --work-dir, which is then cleared
+  --container IMAGE   run the agent, the setup and the gates in a Docker container of this
+                      image, with only the work directory mounted [env HEPH_CONTAINER]
+  --container-network NAME --container-proxy URL
+                      the internal Docker network the container is on, and the proxy on it that
+                      allows what the run needs: both, or --container-open-network
+                      [env HEPH_CONTAINER_NETWORK, HEPH_CONTAINER_PROXY]
+  --container-open-network  say that the container's network is not limited
   --gh PROGRAM        the GitHub command-line tool to use [default: gh]
   --heartbeat-seconds N  how often a heartbeat is written while the agent runs
                       [default: 30]
@@ -57,6 +64,33 @@ pub struct Options {
     /// Go on from what an earlier run of this workload left in its own checkout, beside
     /// `--work-dir`, which is cleared once its change is taken.
     pub continue_own: bool,
+    /// Where the agent, the setup and the gates run, when it is a container.
+    pub container: Container,
+}
+
+/// What the run's commands are contained in, when they are.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Container {
+    /// The image they run in; none means they are not contained.
+    pub image: Option<String>,
+    /// The internal Docker network, and the proxy on it that allows what the run needs.
+    pub network: Option<String>,
+    pub proxy: Option<String>,
+    /// Said by the operator: the network is not limited.
+    pub open: bool,
+}
+
+impl Container {
+    /// What the environment says, which the flags then override.
+    fn from_environment() -> Self {
+        let named = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+        Self {
+            image: named("HEPH_CONTAINER"),
+            network: named("HEPH_CONTAINER_NETWORK"),
+            proxy: named("HEPH_CONTAINER_PROXY"),
+            open: false,
+        }
+    }
 }
 
 /// How often a heartbeat is written when nothing says otherwise.
@@ -86,6 +120,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
     let mut deliver = false;
     let mut resume_delivery = false;
     let mut continue_own = false;
+    let mut container = Container::from_environment();
     let mut gh = "gh".to_owned();
     let mut continue_patch = None;
     let mut continued_attempt = None;
@@ -110,6 +145,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
             "--deliver" => deliver = true,
             "--resume-delivery" => resume_delivery = true,
             "--continue-own" => continue_own = true,
+            "--container" => container.image = Some(value("--container")?),
+            "--container-network" => container.network = Some(value("--container-network")?),
+            "--container-proxy" => container.proxy = Some(value("--container-proxy")?),
+            "--container-open-network" => container.open = true,
             "--gh" => gh = value("--gh")?,
             "--continue-patch" => continue_patch = Some(PathBuf::from(value("--continue-patch")?)),
             "--continued-attempt" => continued_attempt = Some(value("--continued-attempt")?),
@@ -145,6 +184,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
         deliver: deliver || resume_delivery,
         resume_delivery,
         continue_own,
+        container,
         gh,
         continue_from: match (continue_patch, continued_attempt) {
             (Some(patch), Some(attempt)) => Some((patch, attempt)),

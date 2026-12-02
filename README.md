@@ -147,6 +147,17 @@ be an open issue. You are the approver: the workload names the signed-in GitHub 
 the time, unless `--approver` names a login and `--approved-at` a time, which is how the
 control plane records the maintainer who labelled the ticket. It changes nothing and runs nothing.
 
+**Running in a container.** `executor run --container IMAGE` (or `HEPH_CONTAINER`) runs the agent, the
+setup steps and the gates each in a Docker container of that image, with the run's work directory
+mounted at the same path and nothing else: not your home, not the worker's files, not its device
+token. The variables the run holds are passed by name, so no value is in a command line; the
+container runs as your user, with no capabilities and no way to gain any. Its network must be
+limited: `--container-network NAME --container-proxy URL` name an internal Docker network and the
+proxy on it that allows only the hosts in `docs/container-allowlist.txt` (`scripts/container-network.sh up`
+makes both), or `--container-open-network` says that it is not limited. Git, which holds the
+credential that clones and pushes, is never run in a container. The image holds the agent's own
+program and the project's tools. Without the flag a run is as it always was.
+
 `heph run TICKET` is the one command: from inside any project, in any directory of its checkout, it finds the repository from the checkout's `origin` remote (a directory that is not a checkout, or whose origin is not on github.com, is refused and told to name the repository with `--repo OWNER/NAME`) and builds the ticket's
 workload as `heph workload` does, runs the executor on it with delivery, shows what is
 happening one line at a time (the workspace, what the agent says and does, each gate,

@@ -27,6 +27,15 @@ impl Scratch {
         Self(directory)
     }
 
+    /// A directory of one test's own under `base`, for a test whose files must be where a
+    /// container's host can share them, which the system's temporary directory may not be.
+    pub fn under(base: &Path, name: &str) -> Self {
+        let directory = base.join(format!("executor-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("a scratch directory");
+        Self(directory)
+    }
+
     pub fn path(&self, relative: &str) -> PathBuf {
         self.0.join(relative)
     }
@@ -313,7 +322,10 @@ pub struct Rig {
 }
 
 pub fn rig(name: &str, manifest_text: &str) -> Rig {
-    let scratch = Scratch::new(name);
+    rig_in_scratch(Scratch::new(name), manifest_text)
+}
+
+pub fn rig_in_scratch(scratch: Scratch, manifest_text: &str) -> Rig {
     let (source_dir, commit) = source(&scratch, manifest_text);
     Rig {
         scratch,
@@ -342,6 +354,37 @@ pub fn run(
     let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let ran = run_with_env(rig.scratch, &workload(&rig.commit), None, &refs, env);
     (ran, rig.source, rig.commit)
+}
+
+/// As [`run`], with more arguments for the executor, and the run only: the answer.
+pub fn run_extra(
+    rig: Rig,
+    script: &str,
+    deliver: bool,
+    extra: &[&str],
+    env: &[(&str, &str)],
+) -> Ran {
+    let gh = stand_in_gh(&rig.scratch, 0);
+    let mut arguments = vec![
+        "--agent-command".to_owned(),
+        json!(["sh", "-c", script]).to_string(),
+        "--gh".to_owned(),
+        gh.display().to_string(),
+    ];
+    if deliver {
+        arguments.push("--deliver".to_owned());
+    }
+    arguments.extend(extra.iter().map(|word| (*word).to_owned()));
+    let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let mut environment: Vec<(&str, &str)> = IDENTITY.to_vec();
+    environment.extend_from_slice(env);
+    run_with_env(
+        rig.scratch,
+        &workload(&rig.commit),
+        None,
+        &refs,
+        &environment,
+    )
 }
 
 pub fn has_branch(source: &Path) -> bool {

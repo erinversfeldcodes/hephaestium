@@ -247,7 +247,7 @@ pub fn answer(
     let mut costs = Vec::new();
     let mut models: Vec<String> = Vec::new();
     let ended = stream_with_input(
-        &plan.command,
+        &contained(&plan, &environment),
         Path::new(&plan.working_directory),
         &environment,
         &plan.stdin,
@@ -326,6 +326,15 @@ pub fn given_skills(workload: &Workload) -> Vec<SkillLoaded> {
         .collect()
 }
 
+/// The command that starts the agent, in the run's container when it has one.
+fn contained(plan: &LaunchPlan, environment: &[(String, String)]) -> Vec<String> {
+    heph::container::wrap(
+        &plan.command,
+        Path::new(&plan.working_directory),
+        environment,
+    )
+}
+
 /// The skill a call of the `Skill` tool loads, as an event with its hash, when it is one of those
 /// offered.
 fn loaded_skill(adapter: &dyn Adapter, workspace: &Path, kind: &Kind) -> Option<Kind> {
@@ -395,7 +404,7 @@ fn run_untimed<W: Write>(
     };
 
     let ended = stream_with_input(
-        &plan.command,
+        &contained(&plan, &environment),
         Path::new(&plan.working_directory),
         &environment,
         &plan.stdin,

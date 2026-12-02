@@ -11,6 +11,7 @@ pub mod apply;
 pub mod apply_settings;
 pub mod baseline;
 pub mod caches;
+pub mod container;
 pub mod gate;
 pub mod github;
 pub mod layout;

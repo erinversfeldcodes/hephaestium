@@ -314,6 +314,7 @@ fn or_cancelled(outcome: Outcome, reason: String) -> (Outcome, String) {
 /// the run started outlives it.
 fn clean_up(workspace: &Path) {
     let _ = heph::process::stop_processes_under(workspace);
+    heph::container::remove_started();
 }
 
 /// Run the agent that makes the change. A run that reads its own change says which agent is
@@ -460,6 +461,29 @@ fn reviewed(
         }
     }
     review::verdict(workspace, commit, &review.lens)
+}
+
+/// Contain what the run starts in the container the options name, or nothing when they name none.
+/// A container whose network is not limited is not started unless the operator said so.
+fn contain(options: &Options) -> Result<(), Refused> {
+    let container = &options.container;
+    let Some(image) = &container.image else {
+        heph::container::set(None);
+        return Ok(());
+    };
+    let limited = container.network.is_some() && container.proxy.is_some();
+    if !limited && !container.open {
+        return Err(Refused(
+            "--container needs --container-network and --container-proxy, which limit what the run can reach, or --container-open-network to say that it is not limited".to_owned(),
+        ));
+    }
+    heph::container::set(Some(heph::container::Spec {
+        image: image.clone(),
+        network: container.network.clone(),
+        proxy: container.proxy.clone(),
+        mount: options.work_dir.clone(),
+    }));
+    Ok(())
 }
 
 /// The options, with what a lost run of this workload left in its own checkout as the change to
@@ -2758,7 +2782,11 @@ fn bootstrap_once(
     let described = format!("bootstrap step {number} (`{}`)", step.run.join(" "));
     let said = RefCell::new(String::new());
     match execute_with_tail(
-        &gate::wrap(manifest, &step.run, environment),
+        &heph::container::wrap(
+            &gate::wrap(manifest, &step.run, environment),
+            &directory,
+            tools,
+        ),
         &directory,
         Duration::from_secs(step.timeout_seconds),
         false,
@@ -2816,6 +2844,7 @@ fn resolved(options: &Options) -> Result<Options, Refused> {
     };
     let mut resolved = options.clone();
     resolved.work_dir = absolute(&options.work_dir)?;
+    contain(&resolved)?;
     resolved.transcript = options.transcript.as_deref().map(absolute).transpose()?;
     if let Some(source) = &options.source
         && Path::new(source).exists()

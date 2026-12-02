@@ -420,7 +420,7 @@ jobs:
       - name: Linted
         run: |
           shellcheck -x -P SCRIPTDIR scripts/deploy-control-plane.sh scripts/cleanup-preview.sh \
-            scripts/sweep-preview-orphans.sh scripts/test-deploy-scripts.sh scripts/lib/*.sh
+            scripts/sweep-preview-orphans.sh scripts/test-deploy-scripts.sh scripts/container-network.sh scripts/lib/*.sh
       - name: Tested
         run: scripts/test-deploy-scripts.sh
       - name: An edit to a pull request neither cancels nor repeats the run on its code

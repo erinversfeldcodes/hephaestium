@@ -366,6 +366,10 @@ pub fn run_with_env(
     clippy::too_many_arguments,
     reason = "each says one separate thing: which gate, how to run it, where, with what, and the three things the caller does while it runs"
 )]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "a public signature that callers build the command for; it is now only read, to be put in a container"
+)]
 pub fn run_with_tail(
     name: &str,
     gate: &Gate,
@@ -378,6 +382,8 @@ pub fn run_with_tail(
 ) -> Result<GateResult, CouldNotRun> {
     let wants_report = gate.result == Some(ResultKind::Json);
     let started = Instant::now();
+    // In the run's container, when it has one.
+    let command = crate::container::wrap(&command, directory, environment);
     let (ended, captured) = execute_with_tail(
         &command,
         directory,
