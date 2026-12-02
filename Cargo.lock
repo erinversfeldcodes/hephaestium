@@ -218,6 +218,7 @@ dependencies = [
  "pbjson-types",
  "ring",
  "rustix",
+ "serde",
  "serde_json",
 ]
 

@@ -111,6 +111,11 @@ message RunRecord {
   // Each artificial load the run made while it showed its change under load, as the helper noted
   // it.
   repeated Load loads = 32;
+
+  // The tests the run added or changed, each run against the base without the change and on it.
+  repeated TestProof proofs = 33;
+  // The change touches code that has tests to run, and the run added or changed none.
+  bool untested = 34;
 }
 
 // What stopped a run, as one short call of the runtime read it. A finding, not a fact.
@@ -122,6 +127,30 @@ message Diagnosis {
   string said = 2;
   // Whether the cause is in the system that runs the work and not in the ticket or its code.
   bool harness = 3;
+}
+
+// One test the run added or changed, and what running it without and with the change said.
+message TestProof {
+  enum Verdict {
+    VERDICT_UNSPECIFIED = 0;
+    // It failed on the base and passes on the change.
+    VERDICT_PROVEN = 1;
+    // It passed on the base, so it does not show the change.
+    VERDICT_PASSES_ON_BASE = 2;
+    // It fails on the change.
+    VERDICT_FAILS_ON_CHANGE = 3;
+    // It could not be run: its component names no command for it, or the command could not start.
+    VERDICT_COULD_NOT_RUN = 4;
+  }
+
+  // The test file, relative to the repository.
+  string path = 1;
+  // The SHA-256 of its text as the run left it.
+  string sha256 = 2;
+  // `passed`, `failed`, `timed out` or `not run`.
+  string base = 3;
+  string change = 4;
+  Verdict verdict = 5;
 }
 
 // One artificial CPU load made under `heph load`, which holds it to fixed bounds.
