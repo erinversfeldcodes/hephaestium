@@ -240,6 +240,16 @@ defmodule ControlPlane.FindingsTest do
       assert request(:post, "/api/findings/mark", %{body | "key" => "nonsense"}).status == 404
     end
 
+    test "the soak report is read behind the login, and says it does not pass with no runs" do
+      assert request(:get, "/api/soak?hours=24&slots=2", nil, session: false).status == 401
+
+      conn = request(:get, "/api/soak?hours=24&slots=2")
+
+      assert conn.status == 200
+      assert %{"passes" => false, "runs" => 0, "why" => [_ | _]} = Jason.decode!(conn.resp_body)
+      assert request(:get, "/api/soak?hours=0").status == 400
+    end
+
     test "a lens's precision is read behind the login" do
       ran_with([finding("an unwrap")])
 

@@ -56,6 +56,21 @@ defmodule ControlPlane.Api.Endpoints do
     end
   end
 
+  # `GET /api/soak?hours=24&slots=2`: what the last `hours` hours of running showed, for a test
+  # of `slots` slots.
+  def soak(conn, _params, _settings, _login) do
+    conn = fetch_query_params(conn)
+
+    with {:ok, hours} <- int(conn, "hours", 24, 1..720),
+         {:ok, slots} <- int(conn, "slots", 1, 1..64) do
+      to = DateTime.utc_now()
+      from = DateTime.add(to, -hours * 3600, :second)
+      json(conn, 200, ControlPlane.Soak.report(from, to, slots))
+    else
+      _ -> bad(conn, "hours is a whole number from 1 to 720 and slots one from 1 to 64")
+    end
+  end
+
   def findings(conn, params, _settings, _login) do
     case ticket_params(params) do
       {:ok, repository, number} ->

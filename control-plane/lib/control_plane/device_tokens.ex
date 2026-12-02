@@ -65,10 +65,18 @@ defmodule ControlPlane.DeviceTokens do
 
   @doc """
   Say how many workloads the executor of this token may run at once. A bad number is ignored,
-  and an executor that says nothing is one that runs one at a time.
+  and an executor that says nothing is one that runs one at a time. Where the operator has set
+  how many slots a soak has proved safe (`HEPH_PROVEN_SLOTS`), a worker that declares more is
+  counted at that many: parallelism is raised only after a soak passes (`ControlPlane.Soak`).
   """
   @spec slots(%DeviceToken{}, term()) :: :ok
   def slots(%DeviceToken{id: id}, slots) when is_integer(slots) and slots >= 1 and slots <= 64 do
+    slots =
+      case (Application.get_env(:control_plane, :parallelism) || [])[:proven] do
+        proven when is_integer(proven) and proven >= 1 -> min(slots, proven)
+        _ -> slots
+      end
+
     Repo.update_all(from(t in DeviceToken, where: t.id == ^id and t.slots != ^slots),
       set: [slots: slots]
     )

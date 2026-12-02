@@ -325,6 +325,22 @@ if review_app != [], do: config(:control_plane, :review_app, review_app)
 # The App the control plane acts as on GitHub, with a token of its installation on the repository
 # each call concerns, in place of a personal token. Set up the same way as the review App: its id
 # and its key, in a file or in a variable. With neither, `gh` acts with the credential it holds.
+# How many slots a soak has shown safe, which a worker's declared slots are held to. With none
+# set, a worker's own number stands. Raise it only after a passing soak report (`/api/soak`).
+case System.get_env("HEPH_PROVEN_SLOTS", "") |> String.trim() do
+  "" ->
+    :ok
+
+  text ->
+    case Integer.parse(text) do
+      {proven, ""} when proven >= 1 and proven <= 64 ->
+        config :control_plane, :parallelism, proven: proven
+
+      _ ->
+        raise "HEPH_PROVEN_SLOTS must be a whole number from 1 to 64, not #{inspect(text)}"
+    end
+end
+
 control_app =
   for {name, key} <- [
         {"HEPH_APP_ID", :app_id},

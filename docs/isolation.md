@@ -1,0 +1,40 @@
+# What parallel and unattended runs share, and what keeps them apart
+
+Runs that go at once share one machine, one control plane and one code host, and each of the
+things below has caused an outage when it was shared without a bound. Each is named with how it
+is isolated or bounded now, and where that is shown. What a day of running shows of all of it is
+`GET /api/soak` (see the end).
+
+| Shared | Isolated or bounded by | Shown by |
+| --- | --- | --- |
+| **Processes**: what an agent or a gate starts | Each command runs in a process group of its own; what a run started in its workspace is stopped when it ends, however it ended, and a process outside the group is found by its working directory. A command that stops processes by pattern (`pkill`, `killall`) is refused to the agent, since a pattern that finds a run's processes finds every run's. In a container (`--container`), a run's processes are the container's and end with it. | `crates/heph/tests/process_cancel.rs`, `crates/executor/tests/agent.rs`, `crates/executor/tests/container.rs` |
+| **CPU load**: a test shown under load | `heph load` bounds it: 120 seconds each and 5 minutes in a run, at most half the cores at the lowest priority, none on a machine already loaded, and it ends with the command that asked for it. The commands that make load otherwise (`yes`, `stress`, endless loops) are refused to the agent. | `crates/heph/tests/load.rs`, `crates/executor/tests/load_run.rs` |
+| **The database a test needs** | A run is given a database of its own on a server that holds nothing else, made and dropped with the run, and a role that can drop nothing it did not make. A run that only reads is given none. The cluster's lock is waited for within a bound, and every command on it has one. | ADR 0043; `crates/heph/tests/run_database.rs`, `crates/heph/tests/worker.rs` |
+| **The disk** | A workspace is the run's own directory and is removed when the run completes, and kept for an hour otherwise; the machine's free space is looked at before a claim, and a worker below its minimum takes none; the shared tool caches are filled from and published back within a size limit. | `crates/heph/tests/worker.rs`, `crates/heph/tests/caches.rs` |
+| **Branches** | A ticket has one implementation or revision queued or running at a time, and a newer request replaces the queued one; its branch is its own (`heph/<ticket>-…`, and `-restart-<n>` when it is started again), pushed plain, never forced, so a branch that has moved is refused and merged in. | `control-plane/test/control_plane/scheduling_test.exs`, `resume_test.exs`; `crates/executor/tests/deliver*.rs` |
+| **What is open**: how many tickets are in hand | New tickets start only within a limit on open ones (1.5 times the connected slots), nothing starves, and a person's move is respected. | ADR 0046; `scheduling_test.exs` |
+| **The network** | In a container, a network that is internal and reaches only a proxy that allows the hosts in `docs/container-allowlist.txt`. | `crates/executor/tests/container.rs`; `scripts/container-network.sh` (not run against a real proxy) |
+| **Credentials** | The agent has its own model token and nothing else: not the worker's device token, not the GitHub token that pushes (which only delivery holds), not the home directory. In a container the work directory is the only thing it can see. A gate is given the secrets it declares and the agent none. | ADR 0027; `crates/executor/tests/container.rs`, `gate_secrets.rs` |
+| **The control plane's database** | When it struggles, nothing new is taken on and the wait grows only once for each wait that ends; how long each outage lasted is logged. | `control-plane/test/control_plane/backpressure_test.exs` |
+| **The code host** | The control plane acts as an App with a token of its installation on each repository, short-lived and renewed, rather than as a person. | `control_app_test.exs`, `github_acts_as_app_test.exs` |
+| **A worker's slots** | The control plane counts a worker's slots at no more than a soak has shown safe (`HEPH_PROVEN_SLOTS`), when that is set. | `control-plane/test/control_plane/soak_test.exs` |
+
+## Raising the parallelism
+
+Slots are raised only after a soak passes. A soak is a stretch of unattended running, a day at
+least, of the number of slots to be raised to. `GET /api/soak?hours=24&slots=N` (behind the
+login) reads what the control plane kept over the last hours and says:
+
+- how many runs there were and the most that were under way at once;
+- each **collision**: a run that failed over something it shares (a branch that moved, a database
+  or a workspace that already existed, a full disk, a lock or an address in use);
+- each **loss**: a run lost because its executor or the control plane stopped, or put back on the
+  queue;
+- each **intervention**: a run a person cancelled, a ticket started again, a move in the queue.
+
+It passes only when the window is a day, at least N runs were really at once, and there was none
+of those. Then `HEPH_PROVEN_SLOTS` is set to N, and not before: a worker that declares more is
+counted at that many.
+
+What a soak has not yet shown is not shown here: no day has been run. The report and the cap are
+built and tested against made-up days; #471 stays open until a day of real runs passes.

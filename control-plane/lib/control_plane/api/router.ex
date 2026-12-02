@@ -140,6 +140,7 @@ defmodule ControlPlane.Api.Router do
     %{method: "GET", path: ~w(api questions), access: :session, handler: {Endpoints, :questions}},
     %{method: "GET", path: ~w(api schedule), access: :session, handler: {Endpoints, :schedule}},
     %{method: "GET", path: ~w(api queue), access: :session, handler: {Endpoints, :queue}},
+    %{method: "GET", path: ~w(api soak), access: :session, handler: {Endpoints, :soak}},
     %{
       method: "GET",
       path: ~w(api tickets :owner :name :number findings),
