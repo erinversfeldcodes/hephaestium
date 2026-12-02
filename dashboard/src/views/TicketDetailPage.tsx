@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { AgentText, Client, Gate, ReviewEffort, Run, TicketDetail, Verdict } from "../api";
+import type { AgentText, Client, Finding, Gate, ReviewEffort, Run, TicketDetail, Verdict } from "../api";
 import { ago, amount, amounts, when } from "../format";
 import { isActive, runWord } from "../runwords";
 import { span, timelineOf } from "../timeline";
@@ -439,6 +439,65 @@ function RunsPanel({ detail, now }: { readonly detail: TicketDetail; readonly no
   );
 }
 
+/** Every finding the lenses made on the ticket, each of which a person may call wrong. */
+function FindingsPanel({
+  client,
+  repository,
+  number,
+}: {
+  readonly client: Client;
+  readonly repository: string;
+  readonly number: number;
+}) {
+  // Counted up after each mark, so that the list is read again.
+  const [read, setRead] = useState(0);
+  const [said, setSaid] = useState<string | null>(null);
+  const found = useRemote(() => client.findings(repository, number), [client, repository, number, read]);
+
+  async function mark(finding: Finding, wrong: boolean) {
+    const answer = await client.markFinding(finding.workload, finding.key, wrong);
+    setSaid(answer.ok ? null : `The mark was not made: ${answer.error}`);
+    setRead((n) => n + 1);
+  }
+
+  return (
+    <section className="panel" aria-labelledby="findings-heading">
+      <h3 id="findings-heading">Findings</h3>
+      {said !== null && <p role="status">{said}</p>}
+      <Shown state={found}>
+        {(all) =>
+          all.length === 0 ? (
+            <p>No lens has found anything on this ticket.</p>
+          ) : (
+            <ul className="findings">
+              {all.map((finding) => (
+                <li key={`${finding.workload}-${finding.key}`}>
+                  <strong>{finding.title}</strong>
+                  <span className="small">{` ${finding.lens}, round ${finding.round}, ${finding.source}${finding.location === null ? "" : `, ${finding.location}`}`}</span>
+                  {finding.evidence !== null && <p>{finding.evidence}</p>}
+                  <p className="small">
+                    {finding.outcome === null
+                      ? "Not yet read again."
+                      : `${finding.outcome === "fixed" ? "Fixed" : "Raised again"}, by ${finding.saidBy ?? "a later reading"}.`}
+                    {finding.wrong !== null && ` Marked wrong by ${finding.wrong.by}.`}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void mark(finding, finding.wrong === null)}
+                  >
+                    {finding.wrong === null ? "Mark wrong" : "Take back"}
+                    <span className="sr-only">{`: ${finding.title}`}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </Shown>
+    </section>
+  );
+}
+
 export function TicketDetailPage({
   client,
   repository,
@@ -494,6 +553,8 @@ export function TicketDetailPage({
                 {(value) => <ReviewEffortPanel effort={value} />}
               </Shown>
             </section>
+
+            <FindingsPanel client={client} repository={repository} number={number} />
 
             <section className="panel" aria-labelledby="spend-heading">
               <h3 id="spend-heading">Spend</h3>

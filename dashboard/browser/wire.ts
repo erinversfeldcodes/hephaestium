@@ -186,3 +186,23 @@ export function eventStream(): string {
     .map((e, i) => `id: ${i + 1}\ndata: ${JSON.stringify({ sequence: i + 1, time: "2026-11-20T10:00:06Z", ...e })}\n\n`)
     .join("");
 }
+
+/** Two findings a lens made on the ticket: one fixed, one not yet read again. */
+export function wireFindings() {
+  const finding = (key: string, title: string, outcome: string | null) => ({
+    workload: "w-2",
+    key,
+    source: "before the push",
+    lens: "rust",
+    round: 1,
+    title,
+    severity: "P1",
+    location: "src/guards.rs:41",
+    evidence: "The guard is parsed before the pattern it guards, so a guard that names a binding fails.",
+    revision: "Parse the pattern first.",
+    outcome,
+    said_by: outcome === null ? null : "the next reading",
+    wrong: null,
+  });
+  return { findings: [finding("a1", "An unchecked unwrap in the guard parser", "fixed"), finding("b2", "A clone inside the loop", null)] };
+}

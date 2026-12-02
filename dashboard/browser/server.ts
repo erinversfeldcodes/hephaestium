@@ -8,6 +8,7 @@ import {
   wireDays,
   wireGates,
   wireQuestions,
+  wireFindings,
   wireReviewEffort,
   wireRun,
   wireTicket,
@@ -77,6 +78,7 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
         }),
       );
     if (head === "workloads" && b === "move" && post) return route.fulfill(json({ moved: true }));
+    if (head === "findings" && a === "mark" && post) return route.fulfill(json({ marked: true }));
     if (head === "schedule") return route.fulfill(json({ open: 3, limit: 3, in_flight: 2, needs_you: 1 }));
     if (head === "csrf") return route.fulfill(json({ csrfToken: "csrf-token" }));
     if (head === "tickets" && parts.length === 1) return route.fulfill(json(wireTickets(world.tickets)));
@@ -84,6 +86,7 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
       if (d === undefined) return route.fulfill(json(wireTicket(world.detail)));
       if (d === "verdicts") return route.fulfill(json(wireVerdicts()));
       if (d === "review-effort") return route.fulfill(json(wireReviewEffort()));
+      if (d === "findings") return route.fulfill(json(wireFindings()));
       if (d === "reply" && post) return route.fulfill(json({ commented: true, approved: true }));
     }
     if (head === "questions") return route.fulfill(json(wireQuestions(world.questions)));

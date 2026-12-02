@@ -1,0 +1,80 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import type { Finding } from "./api";
+import { fakeClient } from "./fixtures";
+import { TicketDetailPage } from "./views/TicketDetailPage";
+
+const finding = (key: string, title: string, over: Partial<Finding> = {}): Finding => ({
+  workload: "w1",
+  key,
+  source: "before the push",
+  lens: "rust",
+  round: 1,
+  title,
+  severity: "P1",
+  location: "src/a.rs:4",
+  evidence: "it shows",
+  revision: "change it",
+  outcome: null,
+  saidBy: null,
+  wrong: null,
+  ...over,
+});
+
+function page(findings: readonly Finding[], over: Parameters<typeof fakeClient>[0] = {}) {
+  render(<TicketDetailPage client={fakeClient({ findings: async () => findings, ...over })} repository="o/r" number={12} />);
+}
+
+const panel = async () => within(await screen.findByRole("region", { name: "Findings" }));
+
+describe("the findings panel on the ticket page", () => {
+  it("lists each finding with its lens, round, place, text and what became of it", async () => {
+    page([
+      finding("a", "an unchecked unwrap", { outcome: "fixed", saidBy: "the next reading" }),
+      finding("b", "a clone in a loop", { round: 2, source: "review" }),
+    ]);
+
+    const list = await panel();
+    const first = (await list.findByText("an unchecked unwrap")).closest("li") as HTMLElement;
+    expect(first).toHaveTextContent("rust, round 1, before the push");
+    expect(first).toHaveTextContent("src/a.rs:4");
+    expect(first).toHaveTextContent("Fixed, by the next reading");
+    const second = (await list.findByText("a clone in a loop")).closest("li") as HTMLElement;
+    expect(second).toHaveTextContent("review");
+    expect(second).toHaveTextContent("Not yet read again");
+  });
+
+  it("says when there are none", async () => {
+    page([]);
+
+    expect(await (await panel()).findByText("No lens has found anything on this ticket.")).toBeInTheDocument();
+  });
+
+  it("marks a finding wrong by keyboard, says who did, and reads the list again", async () => {
+    let current = [finding("a", "an unchecked unwrap")];
+    const mark = vi.fn(async () => {
+      current = [finding("a", "an unchecked unwrap", { wrong: { by: "octocat", at: "2026-12-01T10:00:00Z" } })];
+      return { ok: true as const, value: null };
+    });
+    page(current, { findings: async () => current, markFinding: mark });
+
+    const list = await panel();
+    const button = await list.findByRole("button", { name: "Mark wrong: an unchecked unwrap" });
+    button.focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(mark).toHaveBeenCalledWith("w1", "a", true);
+    expect(await list.findByText(/Marked wrong by octocat/)).toBeInTheDocument();
+    expect(list.getByRole("button", { name: "Take back: an unchecked unwrap" })).toBeInTheDocument();
+  });
+
+  it("shows why a mark was refused", async () => {
+    const mark = vi.fn(async () => ({ ok: false as const, error: "Your session cannot make this change: sign in again." }));
+    page([finding("a", "an unchecked unwrap")], { markFinding: mark });
+
+    await userEvent.click(await (await panel()).findByRole("button", { name: /Mark wrong/ }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("sign in again");
+  });
+});

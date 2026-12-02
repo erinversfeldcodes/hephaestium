@@ -172,6 +172,27 @@ export interface Gate {
   readonly durationMs: number | null;
 }
 
+/** One finding a lens made, and what is known of it. The text is the lens's own words. */
+export interface Finding {
+  readonly workload: string;
+  /** Names it among the workload's findings, for a mark. */
+  readonly key: string;
+  /** `before the push` or `review`. */
+  readonly source: string;
+  readonly lens: string;
+  readonly round: number;
+  readonly title: string;
+  readonly severity: string | null;
+  readonly location: string | null;
+  readonly evidence: string | null;
+  readonly revision: string | null;
+  /** `fixed` or `rejected` where a later reading said; null where none has. */
+  readonly outcome: string | null;
+  readonly saidBy: string | null;
+  /** A person's word that it was wrong. */
+  readonly wrong: { readonly by: string; readonly at: string } | null;
+}
+
 /** One completeness verdict of a ticket, as given. The requirements are the agent's words. */
 export interface Verdict {
   readonly workload: string;
@@ -304,6 +325,10 @@ export interface Client {
   verdicts(repository: string, number: number): Promise<readonly Verdict[]>;
   /** How much reviewing a ticket needed. */
   reviewEffort(repository: string, number: number): Promise<ReviewEffort>;
+  /** Every finding the lenses made on a ticket, with whether a person marked it wrong. */
+  findings(repository: string, number: number): Promise<readonly Finding[]>;
+  /** Say a finding was wrong, or take that back. Never raises for a refusal. */
+  markFinding(workload: string, key: string, wrong: boolean): Promise<Written<null>>;
   /** The signed-in person's device tokens, newest first as the API gives them. */
   deviceTokens(): Promise<readonly DeviceToken[]>;
   /** Make a device token. Never raises for a refusal. */
@@ -354,6 +379,29 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
           };
         }),
       ),
+    findings: (repository, number) =>
+      read(`/api/tickets/${repository}/${number}/findings`, (body) =>
+        list(fields(body)["findings"]).map((raw) => {
+          const row = fields(raw);
+          const wrong = row["wrong"] === null || row["wrong"] === undefined ? null : fields(row["wrong"]);
+          return {
+            workload: text(row["workload"]),
+            key: text(row["key"]),
+            source: text(row["source"]),
+            lens: text(row["lens"]),
+            round: count(row["round"]),
+            title: text(row["title"]),
+            severity: maybeText(row["severity"]),
+            location: maybeText(row["location"]),
+            evidence: maybeText(row["evidence"]),
+            revision: maybeText(row["revision"]),
+            outcome: maybeText(row["outcome"]),
+            saidBy: maybeText(row["said_by"]),
+            wrong: wrong === null ? null : { by: text(wrong["by"]), at: text(wrong["at"]) },
+          };
+        }),
+      ),
+    markFinding: (workload, key, wrong) => write("/api/findings/mark", { workload, key, wrong }, () => null),
     move: (workloadId, to) => write(`/api/workloads/${encodeURIComponent(workloadId)}/move`, to, () => null),
     schedule: () =>
       read("/api/schedule", (body) => {
