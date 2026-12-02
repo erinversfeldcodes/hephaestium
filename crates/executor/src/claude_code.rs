@@ -32,7 +32,18 @@ const ALLOWED_TOOLS: &str = "Read Edit Write Glob Grep Bash Skill";
 /// share a machine, so a pattern that names a run's own tests names every other run's, and
 /// stopping them ends runs that did nothing wrong. A process the agent started it stops by the
 /// id it was given.
-const REFUSED_COMMANDS: [&str; 2] = ["pkill", "killall"];
+const REFUSED_COMMANDS: [&str; 8] = [
+    "pkill",
+    "killall",
+    // Loops that never end, which are how load was once made and left running: a load is made
+    // with the helper, which bounds it.
+    "yes",
+    "stress",
+    "stress-ng",
+    "while true",
+    "while :",
+    "until false",
+];
 
 /// What the description must hold for each test, because the reviewers refuse a claim that
 /// is only said to be shown. One wording for a first run, a revision and a pre-push fix.
@@ -40,6 +51,14 @@ const PROOF: &str = "For each new or changed test, paste in a fenced block the c
 
 /// Why a command is refused, said where the agent reads its instructions.
 const REFUSED_BECAUSE: &str = "Never run `pkill`, `killall` or `kill` by name or pattern; stop only a process id you started. Other runs share this machine, and a pattern that matches your processes matches theirs, and stops their work. `pkill` and `killall` are refused here for that reason.";
+
+/// How an agent shows a change under load, and what is refused, said where it reads.
+fn load_section(workspace: &Path) -> String {
+    format!(
+        "To show that a test fails or passes under CPU load, run the test as `{helper} <command>` and in no other way. It starts the load itself and ends it with the command: at most 120 seconds for each load and 5 minutes of load in the whole run, at most half the machine's cores and at the lowest priority, and none at all when the machine is already loaded, in which case it says so and the command runs without it; use the load average it prints instead. Never write a loop, a background process or a command for load yourself: `yes`, `stress`, `stress-ng`, `while true`, `while :` and `until false` are refused here, because a load left running stopped other people's runs once. What each load was goes in the run's record and the pull request's description.\n\n",
+        helper = crate::agent::load_path(workspace).display()
+    )
+}
 
 /// The environment the run may have: where to find programs, and its token.
 const ENVIRONMENT: [&str; 2] = ["PATH", "CLAUDE_CODE_OAUTH_TOKEN"];
@@ -163,6 +182,7 @@ fn prompt(workload: &Workload, workspace: &Path) -> String {
         "If the change needs a database migration, make it with `mix ecto.gen.migration`, which stamps the version with the time to the second, and never write or edit a migration's version by hand: agents working at once who each pick a round number pick the same one, and a repeated version stops the migrations from running.\n\n",
     );
     text.push_str(&time_section(workload, workspace));
+    text.push_str(&load_section(workspace));
     text.push_str(&crate::toolenv::prompt_section(
         crate::toolenv::has_database(|name| std::env::var(name).ok()),
     ));

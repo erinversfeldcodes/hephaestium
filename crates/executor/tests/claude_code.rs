@@ -357,7 +357,16 @@ fn pkill_and_killall_are_refused_and_the_agent_is_told_why() {
     .expect("JSON");
     assert_eq!(
         settings["permissions"]["deny"],
-        json!(["Bash(pkill:*)", "Bash(killall:*)"])
+        json!([
+            "Bash(pkill:*)",
+            "Bash(killall:*)",
+            "Bash(yes:*)",
+            "Bash(stress:*)",
+            "Bash(stress-ng:*)",
+            "Bash(while true:*)",
+            "Bash(while ::*)",
+            "Bash(until false:*)"
+        ])
     );
     let _ = std::fs::remove_dir_all(&directory);
     assert!(

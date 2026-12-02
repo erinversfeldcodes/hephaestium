@@ -107,6 +107,10 @@ message RunRecord {
   // Each blocking finding a lens made on the run's own change before it was pushed, and what
   // became of it as far as the next reading says.
   repeated PrepushFinding prepush_findings = 31;
+
+  // Each artificial load the run made while it showed its change under load, as the helper noted
+  // it.
+  repeated Load loads = 32;
 }
 
 // What stopped a run, as one short call of the runtime read it. A finding, not a fact.
@@ -118,6 +122,20 @@ message Diagnosis {
   string said = 2;
   // Whether the cause is in the system that runs the work and not in the ticket or its code.
   bool harness = 3;
+}
+
+// One artificial CPU load made under `heph load`, which holds it to fixed bounds.
+message Load {
+  // The command the load was made for.
+  string command = 1;
+  // How many loops burned; none where the load was refused.
+  int32 loops = 2;
+  double seconds = 3;
+  // The one-minute load average before and after, as the machine said it.
+  double load_before = 4;
+  double load_after = 5;
+  // Why none was made, or empty.
+  string refused = 6;
 }
 
 // One blocking finding a lens made when the run read its own change before pushing.

@@ -502,6 +502,7 @@ impl<'a, W: Write> Stream<'a, W> {
             pushed_branch: self.pushed_branch,
             finding_accounts: self.finding_accounts,
             prepush_findings: self.prepush_findings,
+            loads: Vec::new(),
             diagnosis: self.diagnosis,
             ticket_sha256: ticket_sha256(workload),
         })

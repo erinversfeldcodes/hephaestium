@@ -182,6 +182,7 @@ pub fn run(
     clean_up(&workspace);
     let mut record = stream.finish(&workload, outcome, &reason, executor_version)?;
     record.steps = steps.into_inner();
+    record.loads = agent::loads_of(&workspace);
     keep(&mut record, verdict)?;
     write_record(&options.record, &record, &redactor)
 }

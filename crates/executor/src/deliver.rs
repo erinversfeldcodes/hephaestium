@@ -776,12 +776,14 @@ pub fn refuse_unchanged_description(
     };
     let message = read_message(workspace)?;
     let resolution = read_resolution(workspace);
+    let loads = crate::agent::loads_of(workspace);
     let written = written_description(workspace);
     let description = Description {
         message: &message,
         written: written.as_deref(),
         deferred,
         resolution: &resolution,
+        loads: &loads,
     };
     let number = workload.ticket.as_ref().map_or(0, |ticket| ticket.number);
     let new = body(workload, &description, number);
@@ -905,12 +907,14 @@ pub fn push_and_open(
     let message = read_message(workspace)?;
 
     let resolution = read_resolution(workspace);
+    let loads = crate::agent::loads_of(workspace);
     let written = written_description(workspace);
     let description = Description {
         message: &message,
         written: written.as_deref(),
         deferred,
         resolution: &resolution,
+        loads: &loads,
     };
 
     // A revision's pull request exists, and the push above put the work on it. The push
@@ -1436,6 +1440,8 @@ struct Description<'a> {
     written: Option<&'a str>,
     deferred: &'a [Deferred],
     resolution: &'a Resolution,
+    /// The artificial loads the run made, as they were noted.
+    loads: &'a [contracts::v1alpha1::Load],
 }
 
 /// A gate the workspace could not run and left to a check on the pull request.
@@ -1459,6 +1465,7 @@ fn body(workload: &Workload, description: &Description<'_>, number: i64) -> Stri
         written,
         deferred,
         resolution,
+        loads,
     } = description;
     // The description the agent wrote is the pull request's account; without one, the
     // commit message's body is.
@@ -1484,6 +1491,25 @@ fn body(workload: &Workload, description: &Description<'_>, number: i64) -> Stri
                 "- `{}`: {}. The repository says the check `{}` runs the same work.",
                 left.gate, left.reason, left.ci_check
             );
+        }
+        text.push('\n');
+    }
+    if !loads.is_empty() {
+        text.push_str("## Load\n\n");
+        for load in *loads {
+            if load.refused.is_empty() {
+                let _ = writeln!(
+                    text,
+                    "- `{}`: {} loops for {:.0} seconds, load average {:.2} before and {:.2} after.",
+                    load.command, load.loops, load.seconds, load.load_before, load.load_after
+                );
+            } else {
+                let _ = writeln!(
+                    text,
+                    "- `{}`: no load was made, because {} (load average {:.2}).",
+                    load.command, load.refused, load.load_before
+                );
+            }
         }
         text.push('\n');
     }

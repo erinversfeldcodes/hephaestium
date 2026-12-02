@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::skill_loaded;
-use contracts::v1alpha1::{Cost, Heartbeat, LaunchPlan, SkillLoaded, Workload};
+use contracts::v1alpha1::{Cost, Heartbeat, LaunchPlan, Load, SkillLoaded, Workload};
 use heph::process::{Go, Streamed, Tick, stream_with_input};
 
 use crate::adapter::Adapter;
@@ -88,6 +88,59 @@ fn write_clock(workspace: &Path, timeout: Duration) -> std::io::Result<()> {
         clock_path(workspace),
         clock_script(started, started + timeout.as_secs()),
     )
+}
+
+/// The script an agent runs a command under artificial load with, beside the workspace: the
+/// bounded helper, with the ledger it notes each load in.
+#[must_use]
+pub fn load_path(workspace: &Path) -> PathBuf {
+    sibling(workspace, "load")
+}
+
+/// Where each load is noted, one JSON object a line.
+#[must_use]
+pub fn load_ledger_path(workspace: &Path) -> PathBuf {
+    sibling(workspace, "load.jsonl")
+}
+
+fn sibling(workspace: &Path, extension: &str) -> PathBuf {
+    let name = workspace
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    workspace.with_file_name(format!("{name}.{extension}"))
+}
+
+/// Write the helper script. It runs this very executor as `load`, so it needs nothing else to
+/// be installed, and it notes in the run's own ledger.
+fn write_load_helper(workspace: &Path) -> std::io::Result<()> {
+    let program = std::env::current_exe()?;
+    let script = format!(
+        "#!/bin/sh\nHEPH_LOAD_LEDGER='{ledger}' exec '{program}' load -- \"$@\"\n",
+        ledger = load_ledger_path(workspace).display(),
+        program = program.display()
+    );
+    let path = load_path(workspace);
+    std::fs::write(&path, script)?;
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+}
+
+/// The loads the run made, as the helper noted them.
+#[must_use]
+pub fn loads_of(workspace: &Path) -> Vec<Load> {
+    std::fs::read_to_string(load_ledger_path(workspace))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .map(|note| Load {
+            command: note["command"].as_str().unwrap_or_default().to_owned(),
+            loops: i32::try_from(note["loops"].as_i64().unwrap_or(0)).unwrap_or(0),
+            seconds: note["seconds"].as_f64().unwrap_or(0.0),
+            load_before: note["load_before"].as_f64().unwrap_or(0.0),
+            load_after: note["load_after"].as_f64().unwrap_or(0.0),
+            refused: note["refused"].as_str().unwrap_or_default().to_owned(),
+        })
+        .collect()
 }
 
 /// The environment the agent has: the secrets its adapter names, and for an evaluation
@@ -310,6 +363,7 @@ fn run_untimed<W: Write>(
     if let Err(error) = adapter
         .prepare(workload, workspace)
         .and_then(|()| write_clock(workspace, timeout))
+        .and_then(|()| write_load_helper(workspace))
     {
         return Ok(End::Failed(format!(
             "the agent could not be prepared: {error}"
