@@ -99,7 +99,10 @@ defmodule ControlPlane.WorkloadDocumentsTest do
 
   test "the workloads of a change, and those awaiting settlement, are listed with no document" do
     made = kept()
-    Repo.update_all(from(w in Workload, where: w.id == ^made.id), set: [settled_at: nil])
+
+    Repo.update_all(from(w in Workload, where: w.id == ^made.id),
+      set: [settled_at: nil, state: "completed"]
+    )
 
     assert [%Workload{id: id, workload: workload, record: record}] =
              Workloads.for_change(@repo, 9, [])
