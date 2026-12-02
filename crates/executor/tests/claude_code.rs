@@ -306,7 +306,10 @@ fn the_launch_carries_the_prompt_the_model_the_permissions_and_the_tools() {
     assert!(command.iter().any(|a| a == "--no-session-persistence"));
     assert_eq!(flag("--model"), "claude-opus-4");
     assert_eq!(flag("--permission-mode"), "dontAsk");
-    assert_eq!(flag("--allowedTools"), "Read Edit Write Glob Grep Bash");
+    assert_eq!(
+        flag("--allowedTools"),
+        "Read Edit Write Glob Grep Bash Skill"
+    );
     assert_eq!(
         flag("--settings"),
         "/work/run-1.claude-config/settings.json"

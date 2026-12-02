@@ -15,9 +15,10 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use contracts::v1alpha1::event::Kind;
+use contracts::v1alpha1::skill_loaded;
 use contracts::v1alpha1::{
-    AgentMessage, Cost, CostUnit, LaunchPlan, ModelAnswered, TokenBreakdown, ToolCall, ToolResult,
-    Workload, cost,
+    AgentMessage, Cost, CostUnit, LaunchPlan, ModelAnswered, SkillLoaded, TokenBreakdown, ToolCall,
+    ToolResult, Workload, cost,
 };
 use serde_json::{Value, json};
 
@@ -25,7 +26,7 @@ use crate::adapter::{Adapter, Limit};
 
 /// The tools the agent may use. Anything else is denied, never prompted for, so
 /// a run cannot wait on a person.
-const ALLOWED_TOOLS: &str = "Read Edit Write Glob Grep Bash";
+const ALLOWED_TOOLS: &str = "Read Edit Write Glob Grep Bash Skill";
 
 /// The commands that stop a process by a name or a pattern, which the agent may not run. Runs
 /// share a machine, so a pattern that names a run's own tests names every other run's, and
@@ -47,6 +48,40 @@ pub struct ClaudeCode;
 
 /// The run's own configuration directory, beside the workspace so that nothing
 /// in it is part of the repository.
+/// Put the skills the repository vendors under its lock, which are the pinned release's, into
+/// the agent's own configuration, so that it can load them when they apply. What is copied is
+/// each skill's regular files and nothing else, so no link leads out of the directory; a
+/// repository with none leaves the agent none.
+fn install_skills(workspace: &Path, config: &Path) -> std::io::Result<()> {
+    let vendored = workspace.join(".athenaeum/skills");
+    let Ok(entries) = std::fs::read_dir(&vendored) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let from = entry.path();
+        let name = entry.file_name();
+        let is_directory = std::fs::symlink_metadata(&from).is_ok_and(|m| m.is_dir());
+        if !is_directory || !from.join("SKILL.md").is_file() {
+            continue;
+        }
+        copy_files(&from, &config.join("skills").join(name))?;
+    }
+    Ok(())
+}
+
+fn copy_files(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)?.flatten() {
+        let kind = std::fs::symlink_metadata(entry.path())?.file_type();
+        if kind.is_dir() {
+            copy_files(&entry.path(), &to.join(entry.file_name()))?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), to.join(entry.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
 fn config_directory(workspace: &Path) -> PathBuf {
     let name = workspace
         .file_name()
@@ -414,7 +449,47 @@ impl Adapter for ClaudeCode {
             // pattern that finds this run's agent.
             "permissions": {"deny": REFUSED_COMMANDS.map(|name| format!("Bash({name}:*)"))},
         });
-        std::fs::write(directory.join("settings.json"), settings.to_string())
+        std::fs::write(directory.join("settings.json"), settings.to_string())?;
+        install_skills(workspace, &directory)
+    }
+
+    fn offered_skills(&self, workspace: &Path) -> Vec<SkillLoaded> {
+        let installed = config_directory(workspace).join("skills");
+        let mut names: Vec<String> = std::fs::read_dir(installed)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+            .iter()
+            .filter_map(|name| self.skill_named(workspace, name))
+            .map(|skill| SkillLoaded {
+                r#use: skill_loaded::Use::Offered as i32,
+                ..skill
+            })
+            .collect()
+    }
+
+    fn skill_named(&self, workspace: &Path, name: &str) -> Option<SkillLoaded> {
+        // A name is a directory name and never a path.
+        if name.is_empty() || name.contains('/') || name.contains("..") {
+            return None;
+        }
+        let file = config_directory(workspace)
+            .join("skills")
+            .join(name)
+            .join("SKILL.md");
+        let text = std::fs::read(&file).ok()?;
+        Some(SkillLoaded {
+            name: name.to_owned(),
+            path: format!(".athenaeum/skills/{name}/SKILL.md"),
+            sha256: crate::stream::sha256_hex(&text),
+            r#use: skill_loaded::Use::Loaded as i32,
+        })
     }
 
     fn plan(&self, workload: &Workload, workspace: &Path) -> LaunchPlan {

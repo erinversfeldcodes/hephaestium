@@ -224,6 +224,42 @@ pub fn answer(
     }
 }
 
+fn over_budget(spent: f64, budget: f64) -> String {
+    format!("the agent spent {spent} against a budget of {budget}, and was stopped")
+}
+
+/// Say what the agent is left able to load, before it starts, so that a run records what it had
+/// and not only what it used.
+fn say_offered_skills<W: Write>(
+    adapter: &dyn Adapter,
+    workspace: &Path,
+    stream: &mut Stream<'_, W>,
+) -> std::io::Result<()> {
+    for skill in adapter.offered_skills(workspace) {
+        stream.emit(Kind::SkillLoaded(skill))?;
+    }
+    Ok(())
+}
+
+/// The skill a call of the `Skill` tool loads, as an event with its hash, when it is one of those
+/// offered.
+fn loaded_skill(adapter: &dyn Adapter, workspace: &Path, kind: &Kind) -> Option<Kind> {
+    let name = skill_asked_for(kind)?;
+    adapter.skill_named(workspace, &name).map(Kind::SkillLoaded)
+}
+
+/// The name of the skill a call of the `Skill` tool asks for.
+fn skill_asked_for(kind: &Kind) -> Option<String> {
+    let Kind::ToolCall(call) = kind else {
+        return None;
+    };
+    if call.name != "Skill" {
+        return None;
+    }
+    let input = serde_json::to_value(call.input.as_ref()?).ok()?;
+    input["skill"].as_str().map(str::to_owned)
+}
+
 fn run_untimed<W: Write>(
     adapter: &dyn Adapter,
     workload: &Workload,
@@ -247,6 +283,7 @@ fn run_untimed<W: Write>(
             "the agent could not be prepared: {error}"
         )));
     }
+    say_offered_skills(adapter, workspace, stream_out)?;
     let plan = adapter.plan(workload, workspace);
     let mut environment = environment_for(&plan.env_names, workload, secrets);
     // What `mix`, `npm` and `npx` need to run a workspace's tests: a home and a database.
@@ -293,6 +330,11 @@ fn run_untimed<W: Write>(
                     return Go::Stop;
                 }
             };
+            // The agent asking for a skill is the skill being loaded: it follows, with its hash.
+            let kinds = kinds.into_iter().flat_map(|kind| {
+                let loaded = loaded_skill(adapter, workspace, &kind);
+                std::iter::once(kind).chain(loaded)
+            });
             for kind in kinds {
                 if let Kind::Cost(cost) = &kind
                     && cost.unit == budget.unit
@@ -304,11 +346,7 @@ fn run_untimed<W: Write>(
                 }
             }
             if spent.get() > budget.amount {
-                *stopped_because.borrow_mut() = Some(format!(
-                    "the agent spent {} against a budget of {}, and was stopped",
-                    spent.get(),
-                    budget.amount
-                ));
+                *stopped_because.borrow_mut() = Some(over_budget(spent.get(), budget.amount));
                 return Go::Stop;
             }
             Go::On

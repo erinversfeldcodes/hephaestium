@@ -329,6 +329,15 @@ impl<'a, W: Write> Stream<'a, W> {
                     .or_default()
                     .add(cost);
             }
+            // One skill is one record for each way the agent came to have it.
+            Kind::SkillLoaded(skill)
+                if self
+                    .skills
+                    .iter()
+                    .any(|s| s.name == skill.name && s.r#use == skill.r#use) =>
+            {
+                return Ok(());
+            }
             Kind::SkillLoaded(skill) => self.skills.push(skill.clone()),
             Kind::PullRequestOpened(pr) => self.pull_request = Some(pr.clone()),
             Kind::AgentMessage(said) => self.last_message = Some(said.text.clone()),
@@ -458,6 +467,20 @@ impl<'a, W: Write> Stream<'a, W> {
             ticket_sha256: ticket_sha256(workload),
         })
     }
+}
+
+/// The SHA-256 of these bytes, as lower-case hexadecimal.
+#[must_use]
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            // Writing into a string cannot fail.
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }
 
 /// A hash of what was set up that could change what the agent does: the runtime, the model it
