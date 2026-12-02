@@ -81,4 +81,40 @@ defmodule ControlPlane.GitHubActsAsAppTest do
 
     assert tokens(dir) == []
   end
+
+  describe "the workload heph builds" do
+    alias ControlPlane.Intake
+
+    @approval %{login: "maint", text: "2026-11-18T07:00:00Z"}
+
+    test "heph reads GitHub as the App, with the installation's token", %{gh: gh, dir: dir} do
+      StandInGitHub.heph_prints(gh, ControlPlane.Fixtures.workload())
+      acts_as(fn repository -> {:ok, %{token: "token-for-" <> repository, login: "cp[bot]"}} end)
+
+      Intake.build(@repo, 12, @approval)
+
+      assert File.read!(Path.join(dir, "heph-tokens.log")) == "token-for-#{@repo}\n"
+    end
+
+    test "a repository the App is not installed on is not built, and heph is not run", %{
+      gh: gh,
+      dir: dir
+    } do
+      StandInGitHub.heph_prints(gh, ControlPlane.Fixtures.workload())
+      acts_as(fn repository -> {:error, "the GitHub App is not installed on #{repository}"} end)
+
+      assert {:could_not_build, message} = Intake.build(@repo, 12, @approval)
+
+      assert message =~ "not installed on #{@repo}"
+      assert File.exists?(Path.join(dir, "heph-calls.log")) == false
+    end
+
+    test "with no App, heph is given nothing of its own", %{gh: gh, dir: dir} do
+      StandInGitHub.heph_prints(gh, ControlPlane.Fixtures.workload())
+
+      Intake.build(@repo, 12, @approval)
+
+      assert File.exists?(Path.join(dir, "heph-tokens.log")) == false
+    end
+  end
 end

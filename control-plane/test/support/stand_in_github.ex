@@ -76,6 +76,7 @@ defmodule ControlPlane.StandInGitHub do
     #!/bin/sh
     d=#{dir}
     echo "$*" >> $d/heph-calls.log
+    case "$GH_TOKEN" in token-for-*|fake-installation-*) echo "$GH_TOKEN" >> $d/heph-tokens.log;; esac
     if [ "$1" = lenses ]; then
       shift
       while [ $# -gt 0 ]; do

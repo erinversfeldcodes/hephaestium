@@ -519,10 +519,9 @@ defmodule ControlPlane.Intake do
       Integer.to_string(timeout_seconds())
     ]
 
-    if Programs.allowed?(heph()) do
-      run_heph(arguments, number, approval)
-    else
-      {:could_not_build, Programs.refusal(heph())}
+    with true <- Programs.allowed?(heph()) || {:could_not_build, Programs.refusal(heph())},
+         {:ok, environment} <- credential(repo) do
+      run_heph(arguments, number, approval, environment)
     end
   rescue
     error in ErlangError ->
@@ -532,17 +531,27 @@ defmodule ControlPlane.Intake do
   # heph prints the workload on its standard output and may warn on its error output
   # while succeeding, so the two are kept apart; the error output is what a failure
   # says.
-  defp run_heph(arguments, number, approval) do
+  # `heph` reads the ticket and the repository through `gh`, so it acts as the control plane does.
+  defp credential(repo) do
+    case ControlPlane.GitHub.environment_for(repo) do
+      {:ok, environment} -> {:ok, environment}
+      {:error, message} -> {:could_not_build, message}
+    end
+  end
+
+  defp run_heph(arguments, number, approval, environment) do
     errors = Path.join(System.tmp_dir!(), "heph-errors-#{System.unique_integer([:positive])}")
 
     try do
-      case System.cmd("/bin/sh", [
-             "-c",
-             ~s(errors=$1; shift; exec "$@" 2>"$errors"),
-             "sh",
-             errors,
-             heph() | arguments
-           ]) do
+      case System.cmd(
+             "/bin/sh",
+             [
+               "-c",
+               ~s(errors=$1; shift; exec "$@" 2>"$errors"),
+               "sh",
+               errors,
+               heph() | arguments
+             ], env: environment) do
         {output, 0} ->
           check_built(output, number, approval)
 

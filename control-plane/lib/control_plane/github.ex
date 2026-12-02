@@ -122,6 +122,14 @@ defmodule ControlPlane.GitHub do
     error in ErlangError -> {:error, "gh could not be run: #{inspect(error.original)}"}
   end
 
+  @doc """
+  The environment a program that reads GitHub through `gh` (as `heph` does) is started with for
+  this repository: the control App's installation token as `GH_TOKEN`, or nothing where no App is
+  configured. A repository the App is not installed on is an error, with the reason.
+  """
+  @spec environment_for(String.t()) :: {:ok, [{String.t(), String.t()}]} | {:error, String.t()}
+  def environment_for(repository), do: acting_as(["api", "repos/#{repository}"], [])
+
   # Whose credential `gh` acts with for these arguments: the one a caller gave, else the control
   # App's installation on the repository they name, else its own.
   defp acting_as(arguments, options) do
