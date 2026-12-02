@@ -101,6 +101,50 @@ defmodule ControlPlane.CompletenessCommentTest do
       refute text =~ "is closing this ticket"
     end
 
+    test "an owed item that needs an action says what is to be done and by whom" do
+      text =
+        CompletenessComment.render(
+          verdict(%{
+            "verdict" => "owed",
+            "owed" => [
+              %{
+                "what" => "a cold run completes inside its limit",
+                "run" => "gh run list",
+                "when" => "after the caches are cleared",
+                "settled_by" => "under 10 minutes",
+                "arrival" => "needs_action",
+                "action" => %{"do" => "delete the caches and run CI", "who" => "a maintainer"}
+              },
+              %{
+                "what" => "a day of runs",
+                "run" => "gh run list",
+                "when" => "tomorrow",
+                "settled_by" => "no failures",
+                "arrival" => "arrives"
+              }
+            ]
+          })
+        )
+
+      assert text =~ "Needs action: delete the caches and run CI (a maintainer)"
+      assert text =~ "a cold run completes inside its limit"
+
+      refute text =~
+               "a day of runs (run: `gh run list`; when: tomorrow; settled by: no failures) Needs"
+    end
+
+    test "an owed item with none of the new fields is shown as it was" do
+      text =
+        CompletenessComment.render(
+          verdict(%{
+            "owed" => [%{"what" => "x", "run" => "r", "when" => "w", "settled_by" => "s"}]
+          })
+        )
+
+      assert text =~ "- x (run: `r`; when: w; settled by: s)"
+      refute text =~ "Needs action"
+    end
+
     test "gives each requirement with what settles it, its status and its evidence" do
       text = CompletenessComment.render(verdict())
 

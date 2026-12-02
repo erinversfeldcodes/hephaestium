@@ -380,6 +380,54 @@ defmodule ControlPlane.EvaluationsTest do
              ]
     end
 
+    @needs_action Map.merge(@owed, %{
+                    "arrival" => "needs_action",
+                    "action" => %{"do" => "delete the caches and run CI", "who" => "a maintainer"}
+                  })
+
+    defp comments_on_the_ticket(gh, comments) do
+      StandInGitHub.respond(
+        gh,
+        "repos/#{@repo}/issues/12/comments?per_page=100",
+        for({body, at} <- comments, do: %{"body" => body, "created_at" => at})
+      )
+    end
+
+    test "a verdict whose owed item needs an action is not judged again on the day's schedule",
+         %{gh: gh} do
+      evaluated(verdict("owed", [@needs_action]))
+      comments_on_the_ticket(gh, [{"**Hephaestium:** judged: owed.", "2026-11-18T07:00:10Z"}])
+
+      assert Evaluations.recheck(later(48)) == []
+      assert length(all_evaluations()) == 1
+    end
+
+    test "it is judged again once a person has said something on the ticket since", %{gh: gh} do
+      evaluated(verdict("owed", [@needs_action]))
+      StandInGitHub.heph_prints(gh, Map.put(workload(), "id", Ecto.UUID.generate()))
+
+      comments_on_the_ticket(gh, [
+        {"**Hephaestium:** judged: owed.", "2026-11-18T07:00:10Z"},
+        {"Deleted the caches and re-ran CI.", "2026-11-19T09:00:00Z"}
+      ])
+
+      assert [{:started, _}] = Evaluations.recheck(later(48))
+    end
+
+    test "a comment from before the verdict is not saying it was done", %{gh: gh} do
+      evaluated(verdict("owed", [@needs_action]))
+      comments_on_the_ticket(gh, [{"Looking at it.", "2026-11-18T06:00:00Z"}])
+
+      assert Evaluations.recheck(later(48)) == []
+    end
+
+    test "an item that arrives by itself is judged on the schedule, with the others", %{gh: gh} do
+      evaluated(verdict("owed", [@needs_action, Map.put(@owed, "arrival", "arrives")]))
+      StandInGitHub.heph_prints(gh, Map.put(workload(), "id", Ecto.UUID.generate()))
+
+      assert [{:started, _}] = Evaluations.recheck(later(25))
+    end
+
     test "nothing is judged again before the interval has passed" do
       evaluated(verdict("owed"))
 

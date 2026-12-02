@@ -291,11 +291,37 @@ defmodule ControlPlane.Evaluations do
       [latest] = Workloads.in_full([List.last(evaluations)])
 
       if (owed?(latest) or failed?(latest)) and length(evaluations) < 1 + rechecks() and
-           waited?(latest, now),
+           waited?(latest, now) and not waiting_on_someone?(latest),
          do: [after_merge(latest)],
          else: []
     end)
   end
+
+  # Everything owed needs someone to act, so judging again on the day's schedule would only
+  # spend a judgement to find nothing has changed. It waits until a person says something on the
+  # ticket after the verdict, which is how they say it was done. One that cannot be read
+  # leaves the judgement to happen, as before.
+  defp waiting_on_someone?(%Workload{
+         state: "completed",
+         finished_at: %DateTime{} = ended,
+         repository: repository,
+         ticket_number: number,
+         record: %{"completeness" => %{"owed" => [_ | _] = owed}}
+       }) do
+    if Enum.all?(owed, &(&1["arrival"] == "needs_action")) do
+      case Tracker.comments(repository, number) do
+        {:ok, comments} ->
+          not Enum.any?(comments, &ControlPlane.Gaps.person_replied_after?(&1, ended))
+
+        {:error, _} ->
+          false
+      end
+    else
+      false
+    end
+  end
+
+  defp waiting_on_someone?(_), do: false
 
   defp owed?(%Workload{state: "completed", record: %{"completeness" => %{"verdict" => "owed"}}}),
     do: true

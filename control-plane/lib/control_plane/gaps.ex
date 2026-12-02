@@ -258,10 +258,14 @@ defmodule ControlPlane.Gaps do
 
   # A person's comment is any that Hephaestium did not write: it comments under the
   # person's own login, so its comments are told apart by how they begin.
-  defp replied_after?(%{at: %DateTime{} = at, body: body}, ended) when is_binary(body),
+  @doc "Whether a comment was made by a person after the time: Hephaestium's own are not."
+  @spec person_replied_after?(map(), DateTime.t()) :: boolean()
+  def person_replied_after?(%{at: %DateTime{} = at, body: body}, ended) when is_binary(body),
     do: DateTime.compare(at, ended) == :gt and not String.starts_with?(body, @own)
 
-  defp replied_after?(_comment, _ended), do: false
+  def person_replied_after?(_comment, _ended), do: false
+
+  defp replied_after?(comment, ended), do: person_replied_after?(comment, ended)
 
   @doc """
   Make a proposal into tickets: each is created, then made a sub-issue of the ticket it is

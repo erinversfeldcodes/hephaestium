@@ -353,7 +353,9 @@ a setting that stays off until it is named, so a repository chooses how far it g
   read-only GitHub token of its own ([`docs/tokens.md`](./docs/tokens.md)). Its verdict (met,
   not met, owed or cannot judge, with the evidence for each requirement and who should decide)
   is commented on the ticket, and a ticket whose verdict is owed, or whose evaluation failed, is
-  judged again daily, up to a limit. A ticket's labels never change. Where a repository opts in
+  judged again daily, up to a limit. An owed item says whether it arrives by itself or needs an
+  action, and the comment names the action and who does it; a ticket whose every owed item needs
+  an action is judged again only once a person has commented since the verdict. A ticket's labels never change. Where a repository opts in
   (`HEPH_CLOSURES`), a ticket is closed by Hephaestium when its verdict is met on observed or
   tested evidence, nothing needs a person and it is not an epic; the reason is commented first.
   An epic is judged when its last sub-issue closes, and only a person closes it. When the goal

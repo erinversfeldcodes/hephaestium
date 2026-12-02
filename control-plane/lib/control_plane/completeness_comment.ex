@@ -227,11 +227,18 @@ defmodule ControlPlane.CompletenessComment do
   defp owed(items) do
     lines =
       for item <- items do
-        "- #{line(item["what"])} (run: `#{code(item["run"])}`; when: #{line(item["when"])}; settled by: #{line(item["settled_by"])})"
+        "- #{line(item["what"])} (run: `#{code(item["run"])}`; when: #{line(item["when"])}; settled by: #{line(item["settled_by"])})#{needs_action(item)}"
       end
 
     Enum.join(["Owed:" | lines], "\n")
   end
+
+  # An item that never comes about by itself says what is to be done and who does it. One
+  # without the fields is shown as before.
+  defp needs_action(%{"arrival" => "needs_action", "action" => %{"do" => what, "who" => who}}),
+    do: " Needs action: #{line(what)} (#{line(who)})"
+
+  defp needs_action(_), do: ""
 
   defp list(_title, []), do: ""
 
