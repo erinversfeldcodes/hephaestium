@@ -16,7 +16,9 @@ defmodule ControlPlane.BoundaryGuardTest do
 
   @allowed [
     "control_plane/github.ex",
+    "control_plane/github_app.ex",
     "control_plane/review_app.ex",
+    "control_plane/control_app.ex",
     "control_plane/systems.ex"
   ]
 

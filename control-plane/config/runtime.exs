@@ -322,6 +322,27 @@ review_app =
 
 if review_app != [], do: config(:control_plane, :review_app, review_app)
 
+# The App the control plane acts as on GitHub, with a token of its installation on the repository
+# each call concerns, in place of a personal token. Set up the same way as the review App: its id
+# and its key, in a file or in a variable. With neither, `gh` acts with the credential it holds.
+control_app =
+  for {name, key} <- [
+        {"HEPH_APP_ID", :app_id},
+        {"HEPH_APP_KEY", :key},
+        {"HEPH_APP_KEY_FILE", :key_file}
+      ],
+      value = System.get_env(name, "") |> String.trim(),
+      value != "",
+      do:
+        {key,
+         case key do
+           :key_file -> Path.expand(value)
+           :key -> String.trim_trailing(System.get_env(name)) <> "\n"
+           _ -> value
+         end}
+
+if control_app != [], do: config(:control_plane, :control_app, control_app)
+
 settle =
   for({"HEPH_RERUNS", count} <- integer.("HEPH_RERUNS"), do: {:reruns, count}) ++
     for({"HEPH_REVISIONS", count} <- integer.("HEPH_REVISIONS"), do: {:revisions, count}) ++

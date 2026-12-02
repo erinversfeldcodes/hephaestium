@@ -21,7 +21,8 @@
 # preview:         NEON_STAGING_API_KEY NEON_STAGING_PROJECT_ID
 #                  (NEON_PARENT_BRANCH, default production; PREVIEW_SUFFIX, optional)
 # production:      NEON_PRODUCTION_API_KEY NEON_PRODUCTION_PROJECT_ID HEPH_WEBHOOK_SECRET
-#                  CONTROL_PLANE_GH_TOKEN HEPH_API_ALLOWED_LOGINS HEPH_REPOSITORIES
+#                  (HEPH_APP_ID and HEPH_APP_KEY together: the App the control plane acts as; or,
+#                  without them, CONTROL_PLANE_GH_TOKEN) HEPH_API_ALLOWED_LOGINS HEPH_REPOSITORIES
 #                  (HEPH_REVIEW_APP_ID and HEPH_REVIEW_APP_KEY together, optional;
 #                   each of these is passed to the control plane only when set, so a deployment
 #                   that leaves one out keeps the behaviour it has without it:
@@ -106,7 +107,14 @@ case $mode in
     ;;
   production)
     require NEON_PRODUCTION_API_KEY NEON_PRODUCTION_PROJECT_ID HEPH_WEBHOOK_SECRET \
-      CONTROL_PLANE_GH_TOKEN HEPH_API_ALLOWED_LOGINS HEPH_REPOSITORIES
+      HEPH_API_ALLOWED_LOGINS HEPH_REPOSITORIES
+    # The control plane acts as its own App; a personal token is the fallback, for when there
+    # is no App.
+    if [[ -n ${HEPH_APP_ID:-} || -n ${HEPH_APP_KEY:-} ]]; then
+      require HEPH_APP_ID HEPH_APP_KEY
+    else
+      require CONTROL_PLANE_GH_TOKEN
+    fi
     if [[ -n ${HEPH_REVIEW_APP_ID:-} || -n ${HEPH_REVIEW_APP_KEY:-} ]]; then
       require HEPH_REVIEW_APP_ID HEPH_REVIEW_APP_KEY
     fi
@@ -194,8 +202,14 @@ secrets+=("DATABASE_URL=${pooled}" "HEPH_MIGRATION_DATABASE_URL=${direct}"
   "HEPH_API_GITHUB_CLIENT_ID=${HEPH_API_GITHUB_CLIENT_ID}"
   "HEPH_API_GITHUB_CLIENT_SECRET=${HEPH_API_GITHUB_CLIENT_SECRET}")
 if [[ $mode == production ]]; then
-  secrets+=("HEPH_WEBHOOK_SECRET=${HEPH_WEBHOOK_SECRET}" "GH_TOKEN=${CONTROL_PLANE_GH_TOKEN}"
+  secrets+=("HEPH_WEBHOOK_SECRET=${HEPH_WEBHOOK_SECRET}"
     "HEPH_API_ALLOWED_LOGINS=${HEPH_API_ALLOWED_LOGINS}" "HEPH_REPOSITORIES=${HEPH_REPOSITORIES}")
+  # The App's, when there is one; otherwise the personal token `gh` acts with.
+  if [[ -n ${HEPH_APP_ID:-} ]]; then
+    secrets+=("HEPH_APP_ID=${HEPH_APP_ID}" "HEPH_APP_KEY=${HEPH_APP_KEY}")
+  else
+    secrets+=("GH_TOKEN=${CONTROL_PLANE_GH_TOKEN}")
+  fi
   if [[ -n ${HEPH_REVIEW_APP_ID:-} ]]; then
     secrets+=("HEPH_REVIEW_APP_ID=${HEPH_REVIEW_APP_ID}" "HEPH_REVIEW_APP_KEY=${HEPH_REVIEW_APP_KEY}")
   fi

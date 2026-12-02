@@ -36,9 +36,13 @@ From the code, not from the documents:
   exchanges the code for a user token and reads `GET /user`. No private key is read.
 - **Everything else the control plane does on GitHub** (intake, settling, merging, comments,
   checks, the collaborator-permission check a reply makes) runs `gh api` as a child process
-  (`ControlPlane.GitHub`). `gh` takes its identity from `GH_TOKEN` in the environment. The
-  control plane has no code that mints an installation token for these calls. On the laptop the
-  identity is the signed-in `gh`.
+  (`ControlPlane.GitHub`). `gh` takes its identity from `GH_TOKEN` in the environment. With the
+  control plane's own App configured (`HEPH_APP_ID` and `HEPH_APP_KEY`, the `hephaestium-cp` App
+  that is also the webhook and login App), each call about a repository is made with a
+  short-lived token of that App's installation on the repository, minted and renewed by the
+  control plane and handed to `gh` as `GH_TOKEN` for that one call; a repository the App is not
+  installed on is refused, naming it. Without it, `gh` uses the `GH_TOKEN` it was given, which
+  is how a laptop runs: the signed-in `gh`.
 - **The review App** (`HEPH_REVIEW_APP_ID`, `HEPH_REVIEW_APP_KEY`) is the one place an App's key is
   used: it mints a per-repository installation token, for approving a pull request only.
 - **A reply** (comment and ready label) is made with the signed-in person's user token, passed
@@ -52,13 +56,16 @@ What the hosted skeleton therefore has, as of this change:
 | Needed | State |
 | --- | --- |
 | `gh` in the image | In the image: GitHub's own release, pinned by version and checked against its checksum (`GH_VERSION` in `control-plane/Dockerfile`). Debian's package is not used, because its `gh` lacks `--slurp`. |
-| An identity for `gh` | **Only a token in `GH_TOKEN`.** An installation token lasts about an hour, so the deployed value has to be a fine-grained personal access token, which is a person's identity, not an App's. This differs from what ADR 0037 recommends (an App that mints short-lived tokens). Use a dedicated machine account, not your own, so that the labels and comments the control plane writes are not yours. A label the control plane applies as you would be read by intake as your approval. |
+| An identity for `gh` | **The control plane's own App**, `hephaestium-cp`: set `HEPH_APP_ID` (an Actions variable) and `HEPH_APP_KEY` (a secret, its private key) and each call is made with a token of its installation on that repository. Comments, labels and merges then appear as the App, which is not a person, so a label it applies is not read as anyone's approval. A fine-grained personal access token in `GH_TOKEN` (`CONTROL_PLANE_GH_TOKEN`) remains as the fallback for a deploy with no App; if you use it, use a dedicated machine account, not your own. A call that names no repository (the signed-in user) is made with `gh`'s own credential. |
 | `heph` in the image | In the image at `/usr/local/bin/heph`, and `HEPH_BIN` points to it. Intake builds every workload with `heph workload`. |
 
-The identity for `gh` is still a finding, not fixed: a token source for every `gh` call (an App
-key, a per-repository installation token, an App decided on, ADR 0037's open question about
-which identity the control plane writes as). Until it exists the deployed `GH_TOKEN` is a
-fine-grained personal access token.
+**Moving production from the personal token to the App.** The App's repository permissions are
+the table above; install it on the repositories in `HEPH_REPOSITORIES`. Then, in order:
+set the variable `HEPH_APP_ID` and the secret `HEPH_APP_KEY` (the downloaded private key, whole),
+deploy, and check that a ticket labelled ready opens a pull request, as the App. Only then delete
+the secret `CONTROL_PLANE_GH_TOKEN`: the deploy takes the App's id and key together, or the
+token, and refuses to run with neither. `HEPH_REVIEW_APP_*` stays the reviewer, which only
+approves.
 
 ## Prerequisites (you)
 
@@ -163,18 +170,18 @@ repository permissions above allow and the person may do, so the reply's two cal
 `POST .../labels`) need only Issues write. The `GET /user` that names the person needs nothing
 *(inferred)*.
 
-None of the above is used by the control plane's own `gh` calls today, which run as the
-`GH_TOKEN` token, not as the App (see the first section). They are what the App needs for the
-user-token calls and for the day the control plane runs as the App.
+The control plane's own `gh` calls run as the App when `HEPH_APP_ID` and `HEPH_APP_KEY` are set,
+with a token of its installation on the repository, and as the `GH_TOKEN` token when they are not
+(see the first section). Everything above is what the App needs for both.
 
 **Where each credential goes**
 
 - Client id and a client secret (Generate a new client secret): into the two Actions secrets
   `HEPH_API_GITHUB_CLIENT_ID` and `HEPH_API_GITHUB_CLIENT_SECRET` of the `production` environment.
 - Webhook secret: `HEPH_WEBHOOK_SECRET`.
-- The App's private key (Generate a private key): **not read by any code today.** Keep the
-  downloaded file offline. It becomes `HEPH_REVIEW_APP_KEY` only if this App is also used as the
-  review App, which ADR 0037 recommends against.
+- The App's private key (Generate a private key): `HEPH_APP_KEY`, the secret the control plane
+  signs its installation-token requests with. It is never the review App's key (`HEPH_REVIEW_APP_KEY`):
+  the reviewer is a separate App, which only approves.
 
 **Which installation**: install the App on the account that owns the repositories, on the
 repositories in `HEPH_REPOSITORIES` only. Webhooks arrive for the repositories the App is

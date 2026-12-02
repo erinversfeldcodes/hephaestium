@@ -54,6 +54,11 @@ defmodule ControlPlane.BackpressureTest do
 
   # What a longer wait is to be set from: how long the database really struggled.
   test "when the database is well again, the log says how long it struggled and how it began" do
+    # The tests log only errors; this one reads a warning.
+    level = Logger.level()
+    Logger.configure(level: :warning)
+    on_exit(fn -> Logger.configure(level: level) end)
+
     Backpressure.failed(@trouble, 1_000)
     Backpressure.failed(@trouble, 1_010)
 
@@ -66,6 +71,10 @@ defmodule ControlPlane.BackpressureTest do
   end
 
   test "a success when nothing was held back says nothing" do
+    level = Logger.level()
+    Logger.configure(level: :warning)
+    on_exit(fn -> Logger.configure(level: level) end)
+
     said = ExUnit.CaptureLog.capture_log(fn -> Backpressure.succeeded() end)
 
     assert said == ""

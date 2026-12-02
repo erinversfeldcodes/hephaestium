@@ -1,10 +1,14 @@
 defmodule ControlPlane.GitHub do
   @moduledoc """
-  Reading GitHub by running `gh`, which holds the credentials: the control plane
-  holds no token. Everything it reads, it reads through here.
+  Reading and changing GitHub by running `gh`. Everything the control plane does there goes
+  through here. `gh` acts with the credential it holds, unless the control plane acts as its own
+  App (`ControlPlane.ControlApp`): then each call about a repository is made with the token of
+  the App's installation on that repository, handed to `gh` through its environment, and a
+  repository the App is not installed on is refused with the reason before `gh` is run. A call
+  that names no repository (the signed-in user, a search) is made with `gh`'s own credential.
   """
 
-  alias ControlPlane.Programs
+  alias ControlPlane.{ControlApp, Programs}
 
   @doc "The command that is run: `gh`, or what the configuration says."
   def command, do: Application.get_env(:control_plane, :intake, []) |> Keyword.get(:gh, "gh")
@@ -16,15 +20,15 @@ defmodule ControlPlane.GitHub do
   @doc "Read an endpoint that answers with text, not JSON: a job's log."
   @spec text(String.t()) :: {:ok, String.t()} | {:error, String.t()}
   def text(endpoint) do
-    if Programs.allowed?(command()) do
+    with true <- Programs.allowed?(command()) || {:error, Programs.refusal(command())},
+         {:ok, environment} <- acting_as(["api", endpoint], []) do
       case System.cmd(command(), ["api", "--allow-escape-sequences", endpoint],
-             stderr_to_stdout: true
+             stderr_to_stdout: true,
+             env: environment
            ) do
         {output, 0} -> {:ok, strip_escapes(output)}
         {output, _} -> {:error, String.trim(output)}
       end
-    else
-      {:error, Programs.refusal(command())}
     end
   rescue
     error in ErlangError -> {:error, "gh could not be run: #{inspect(error.original)}"}
@@ -37,17 +41,17 @@ defmodule ControlPlane.GitHub do
   @doc "Read a file's own text from the contents API, not the JSON that wraps it."
   @spec raw(String.t()) :: {:ok, String.t()} | {:error, String.t()}
   def raw(endpoint) do
-    if Programs.allowed?(command()) do
+    with true <- Programs.allowed?(command()) || {:error, Programs.refusal(command())},
+         {:ok, environment} <- acting_as(["api", endpoint], []) do
       case System.cmd(
              command(),
              ["api", "-H", "Accept: application/vnd.github.raw+json", endpoint],
-             stderr_to_stdout: true
+             stderr_to_stdout: true,
+             env: environment
            ) do
         {output, 0} -> {:ok, output}
         {output, _} -> {:error, String.trim(output)}
       end
-    else
-      {:error, Programs.refusal(command())}
     end
   rescue
     error in ErlangError -> {:error, "gh could not be run: #{inspect(error.original)}"}
@@ -99,23 +103,70 @@ defmodule ControlPlane.GitHub do
   end
 
   defp execute(arguments, options) do
-    environment =
-      case options[:token] do
-        token when is_binary(token) -> [{"GH_TOKEN", token}]
-        _ -> []
+    with {:ok, environment} <- acting_as(arguments, options) do
+      case System.cmd(command(), arguments, stderr_to_stdout: true, env: environment) do
+        {output, 0} ->
+          case Jason.decode(output) do
+            {:ok, decoded} ->
+              {:ok, decoded}
+
+            {:error, _} ->
+              {:error, "gh did not answer with JSON: #{String.slice(output, 0, 200)}"}
+          end
+
+        {output, _status} ->
+          {:error, String.trim(output)}
       end
-
-    case System.cmd(command(), arguments, stderr_to_stdout: true, env: environment) do
-      {output, 0} ->
-        case Jason.decode(output) do
-          {:ok, decoded} -> {:ok, decoded}
-          {:error, _} -> {:error, "gh did not answer with JSON: #{String.slice(output, 0, 200)}"}
-        end
-
-      {output, _status} ->
-        {:error, String.trim(output)}
     end
   rescue
     error in ErlangError -> {:error, "gh could not be run: #{inspect(error.original)}"}
+  end
+
+  # Whose credential `gh` acts with for these arguments: the one a caller gave, else the control
+  # App's installation on the repository they name, else its own.
+  defp acting_as(arguments, options) do
+    case options[:token] do
+      token when is_binary(token) ->
+        {:ok, [{"GH_TOKEN", token}]}
+
+      _ ->
+        with repository when is_binary(repository) <- repository_of(arguments),
+             true <- ControlApp.enabled?() or is_function(app_settings()[:token], 1) do
+          case ControlApp.token(repository) do
+            {:ok, %{token: token}} -> {:ok, [{"GH_TOKEN", token}]}
+            {:error, message} -> {:error, message}
+            :disabled -> {:ok, []}
+          end
+        else
+          _ -> {:ok, []}
+        end
+    end
+  end
+
+  defp app_settings, do: Application.get_env(:control_plane, :control_app) || []
+
+  # The repository an `api` call is about: from `repos/OWNER/NAME/...`, or, for GraphQL, from the
+  # `owner` and `name` it is given.
+  defp repository_of(arguments) do
+    endpoint =
+      Enum.find(arguments, &(is_binary(&1) and Regex.match?(~r{^/?repos/[^/]+/[^/?]+}, &1)))
+
+    case endpoint && Regex.run(~r{^/?repos/([^/]+)/([^/?]+)}, endpoint) do
+      [_, owner, name] -> owner <> "/" <> name
+      _ -> graphql_repository(arguments)
+    end
+  end
+
+  defp graphql_repository(arguments) do
+    owner = Enum.find_value(arguments, &variable(&1, "owner"))
+    name = Enum.find_value(arguments, &variable(&1, "name"))
+    if owner && name, do: owner <> "/" <> name
+  end
+
+  defp variable(argument, name) do
+    case is_binary(argument) && String.split(argument, "=", parts: 2) do
+      [^name, value] -> value
+      _ -> nil
+    end
   end
 end

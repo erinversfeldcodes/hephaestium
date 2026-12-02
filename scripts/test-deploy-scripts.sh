@@ -264,6 +264,33 @@ expect "production reads the default branch of the production project and makes 
 grep -q "^fly deploy --config control-plane/fly.toml --app hephaestium-control-plane --ha=false --yes --env HEPH_API_BASE_URL=https://hephaestium-control-plane.fly.dev" "$CALLS"
 expect "production deploys the one file" $?
 
+# The control plane acts as its own App: with the App's id and key, no personal token is needed
+# and none is set; with neither, the token is still required.
+reset
+echo hephaestium-control-plane >>"$FIXTURES/apps-existing"
+CONTROL_PLANE_GH_TOKEN="" HEPH_APP_ID=77 HEPH_APP_KEY="-----BEGIN KEY-----
+PLANTEDAPPKEYBODY
+-----END KEY-----" run deploy-control-plane.sh production
+grep -q '^deployed ' "$scratch/out"
+expect "production deploys as the App with no personal token" $?
+secrets_line=$(tr '\n' ' ' <"$CALLS")
+[[ $secrets_line == *" HEPH_APP_ID=77 "* || $secrets_line == *" HEPH_APP_ID=77" ]] && [[ $secrets_line == *" HEPH_APP_KEY="* ]]
+expect "production passes the App's id and key" $?
+[[ $secrets_line != *" GH_TOKEN="* ]]
+expect "production sets no personal token when it acts as the App" $?
+! grep -q "PLANTEDAPPKEYBODY" "$scratch/out"
+expect "the App's key is never printed" $?
+
+reset
+CONTROL_PLANE_GH_TOKEN="" run deploy-control-plane.sh production
+[[ $status -ne 0 ]] && grep -q "CONTROL_PLANE_GH_TOKEN" "$scratch/out"
+expect "production with neither the App nor a token is refused, naming the token" $?
+
+reset
+HEPH_APP_ID=77 HEPH_APP_KEY="" run deploy-control-plane.sh production
+[[ $status -ne 0 ]] && grep -q "HEPH_APP_KEY" "$scratch/out"
+expect "the App's id without its key is refused" $?
+
 # The settings that are passed only when set.
 settings="HEPH_ATHENAEUM_REF=v1 HEPH_REVISIONS=3 HEPH_RERUNS=1 HEPH_REVIEWS=a/b HEPH_COMPLETENESS=a/b HEPH_CLOSURES=a/b HEPH_AUTOMERGE=c/d"
 reset
