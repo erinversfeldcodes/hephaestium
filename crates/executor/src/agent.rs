@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use contracts::v1alpha1::event::Kind;
-use contracts::v1alpha1::{Cost, Heartbeat, LaunchPlan, Workload};
+use contracts::v1alpha1::skill_loaded;
+use contracts::v1alpha1::{Cost, Heartbeat, LaunchPlan, SkillLoaded, Workload};
 use heph::process::{Go, Streamed, Tick, stream_with_input};
 
 use crate::adapter::Adapter;
@@ -232,13 +233,44 @@ fn over_budget(spent: f64, budget: f64) -> String {
 /// and not only what it used.
 fn say_offered_skills<W: Write>(
     adapter: &dyn Adapter,
+    workload: &Workload,
     workspace: &Path,
     stream: &mut Stream<'_, W>,
 ) -> std::io::Result<()> {
-    for skill in adapter.offered_skills(workspace) {
+    for skill in adapter
+        .offered_skills(workspace)
+        .into_iter()
+        .chain(given_skills(workload))
+    {
         stream.emit(Kind::SkillLoaded(skill))?;
     }
     Ok(())
+}
+
+/// The skills whose text the workload puts in the agent's prompt, each with the hash of that
+/// text: what a judgement and a step of the questioning follow.
+#[must_use]
+pub fn given_skills(workload: &Workload) -> Vec<SkillLoaded> {
+    let given = [
+        (
+            "ticket-completeness",
+            workload.completeness.as_ref().map(|c| &c.skill_document),
+        ),
+        (
+            "close-the-gap",
+            workload.gap.as_ref().map(|g| &g.skill_document),
+        ),
+    ];
+    given
+        .into_iter()
+        .filter_map(|(name, text)| Some((name, text?)))
+        .map(|(name, text)| SkillLoaded {
+            name: name.to_owned(),
+            path: format!(".athenaeum/skills/{name}/SKILL.md"),
+            sha256: crate::stream::sha256_hex(text.as_bytes()),
+            r#use: skill_loaded::Use::Given as i32,
+        })
+        .collect()
 }
 
 /// The skill a call of the `Skill` tool loads, as an event with its hash, when it is one of those
@@ -283,7 +315,7 @@ fn run_untimed<W: Write>(
             "the agent could not be prepared: {error}"
         )));
     }
-    say_offered_skills(adapter, workspace, stream_out)?;
+    say_offered_skills(adapter, workload, workspace, stream_out)?;
     let plan = adapter.plan(workload, workspace);
     let mut environment = environment_for(&plan.env_names, workload, secrets);
     // What `mix`, `npm` and `npx` need to run a workspace's tests: a home and a database.

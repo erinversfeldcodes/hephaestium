@@ -109,6 +109,23 @@ fn each_skill_offered_is_said_with_the_hash_of_its_text() {
 }
 
 #[test]
+fn a_skill_whose_text_is_in_the_prompt_is_given_and_hashed() {
+    let mut judging = a_workload();
+    judging.completeness = Some(contracts::v1alpha1::Completeness {
+        skill_document: "the method".to_owned(),
+        ..Default::default()
+    });
+
+    let given = executor::agent::given_skills(&judging);
+
+    assert_eq!(given.len(), 1);
+    assert_eq!(given[0].name, "ticket-completeness");
+    assert_eq!(given[0].r#use, Use::Given as i32);
+    assert_eq!(given[0].sha256, executor::stream::sha256_hex(b"the method"));
+    assert_eq!(executor::agent::given_skills(&a_workload()), Vec::new());
+}
+
+#[test]
 fn the_skill_tool_is_one_the_agent_may_use() {
     let plan = ClaudeCode.plan(&a_workload(), Path::new("/work/run-1"));
     let at = plan
