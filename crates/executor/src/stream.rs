@@ -14,7 +14,7 @@ use contracts::v1alpha1::{
     CostTotal, Event, Finished, GateFinished, GateRun, PullRequestOpened, PushedBranch, RunRecord,
     SkillLoaded, TokenBreakdown, Workload,
 };
-use contracts::v1alpha1::{Diagnosis, FindingAccount};
+use contracts::v1alpha1::{Diagnosis, FindingAccount, PrepushFinding, prepush_finding};
 use pbjson_types::Timestamp;
 
 /// The name a kind has in the contract.
@@ -110,6 +110,7 @@ pub struct Stream<'a, W: Write> {
     timing: Timing,
     pushed_branch: Option<PushedBranch>,
     finding_accounts: Vec<FindingAccount>,
+    prepush_findings: Vec<PrepushFinding>,
     diagnosis: Option<Diagnosis>,
     /// The usage limit that refused a request of this run, if one did.
     limit: Option<Limit>,
@@ -140,6 +141,7 @@ impl<'a, W: Write> Stream<'a, W> {
             limit: None,
             pushed_branch: None,
             finding_accounts: Vec::new(),
+            prepush_findings: Vec::new(),
             diagnosis: None,
         }
     }
@@ -204,6 +206,42 @@ impl<'a, W: Write> Stream<'a, W> {
     /// What the revision says of each blocking finding it was started by.
     pub fn keep_accounts(&mut self, accounts: Vec<FindingAccount>) {
         self.finding_accounts = accounts;
+    }
+
+    /// Say what the reading of `lens` in `round` found: the findings it raised, and with them
+    /// what became of those the same lens raised in the round before. A reading that raised a
+    /// finding again has not seen it fixed; one that did not has. A lens that was not read says
+    /// nothing, and `raised` is then `None`.
+    pub fn keep_reading(&mut self, lens: &str, round: i32, raised: &[crate::prepush::Finding]) {
+        for earlier in self
+            .prepush_findings
+            .iter_mut()
+            .filter(|f| f.lens == lens && f.round == round - 1 && f.said_by.is_empty())
+        {
+            let again = raised.iter().any(|f| {
+                f.title == earlier.title
+                    && f.location.clone().unwrap_or_default() == earlier.location
+            });
+            earlier.outcome = if again {
+                prepush_finding::Outcome::Rejected
+            } else {
+                prepush_finding::Outcome::Fixed
+            } as i32;
+            "the next reading".clone_into(&mut earlier.said_by);
+        }
+        for finding in raised {
+            self.prepush_findings.push(PrepushFinding {
+                lens: lens.to_owned(),
+                round,
+                title: finding.title.clone(),
+                severity: finding.severity.clone(),
+                location: finding.location.clone().unwrap_or_default(),
+                evidence: finding.evidence.clone(),
+                revision: finding.revision.clone(),
+                outcome: prepush_finding::Outcome::Unspecified as i32,
+                said_by: String::new(),
+            });
+        }
     }
 
     /// What a person is to be asked about findings that cannot be met, if any.
@@ -463,6 +501,7 @@ impl<'a, W: Write> Stream<'a, W> {
             time_spent: self.timing.finish(millis_of(&finished_at), &self.redactor),
             pushed_branch: self.pushed_branch,
             finding_accounts: self.finding_accounts,
+            prepush_findings: self.prepush_findings,
             diagnosis: self.diagnosis,
             ticket_sha256: ticket_sha256(workload),
         })

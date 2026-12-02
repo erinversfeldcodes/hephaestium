@@ -1768,6 +1768,13 @@ fn read_before_push<W: Write>(
             };
             // A lens that does not block is read and reported, and never stops the push.
             let outcome = prepush::outcome(&said);
+            // What a lens found is kept as it was found, and says what became of what it found
+            // the round before. A reading that gave no verdict says nothing of either.
+            match &outcome {
+                prepush::Outcome::Approved => stream.keep_reading(&lens.pack, round, &[]),
+                prepush::Outcome::Revise(found) => stream.keep_reading(&lens.pack, round, found),
+                prepush::Outcome::Unread(_) => {}
+            }
             if prepush::blocks(lens) && !matches!(outcome, prepush::Outcome::Approved) {
                 unsatisfied.push((lens.pack.clone(), outcome));
             }

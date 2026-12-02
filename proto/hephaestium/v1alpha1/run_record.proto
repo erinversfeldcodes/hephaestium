@@ -103,6 +103,10 @@ message RunRecord {
   // The models that answered the run, in the order each first did, as the runtime named them.
   // Empty where the runtime named none. The model asked for is in `workload`.
   repeated string models_answered = 30;
+
+  // Each blocking finding a lens made on the run's own change before it was pushed, and what
+  // became of it as far as the next reading says.
+  repeated PrepushFinding prepush_findings = 31;
 }
 
 // What stopped a run, as one short call of the runtime read it. A finding, not a fact.
@@ -114,6 +118,32 @@ message Diagnosis {
   string said = 2;
   // Whether the cause is in the system that runs the work and not in the ticket or its code.
   bool harness = 3;
+}
+
+// One blocking finding a lens made when the run read its own change before pushing.
+message PrepushFinding {
+  enum Outcome {
+    OUTCOME_UNSPECIFIED = 0;
+    // The next reading by the same lens did not raise it again.
+    OUTCOME_FIXED = 1;
+    // The agent was sent to fix it, and the next reading raised it again.
+    OUTCOME_REJECTED = 2;
+  }
+
+  string lens = 1;
+  // The round of reading that made it, from 1.
+  int32 round = 2;
+  string title = 3;
+  string severity = 4;
+  // `path:line`, empty where the finding is not one place.
+  string location = 5;
+  string evidence = 6;
+  // What the reader said to change.
+  string revision = 7;
+  // Unspecified until a later reading says; the last reading of a lens says nothing of its own.
+  Outcome outcome = 8;
+  // Who said so: `the next reading`. Empty while unspecified.
+  string said_by = 9;
 }
 
 // What a revision says of one blocking finding: what it changed and what shows it, or why it
