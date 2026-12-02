@@ -13,6 +13,7 @@ use heph::baseline;
 use heph::gate;
 use heph::github;
 use heph::lenses;
+use heph::load;
 use heph::lock;
 use heph::manifest::{self, Invalid};
 use heph::run;
@@ -243,6 +244,7 @@ fn main() -> ExitCode {
         ["run", "--resume", reference, rest @ ..] => resume_run(reference, rest),
         ["run", rest @ ..] => WorkloadRequest::parse(rest, true)
             .map_or_else(run_usage_error, |request| run_ticket(&request)),
+        ["load", rest @ ..] => load::run(rest),
         ["worker", rest @ ..] => {
             Worker::parse(rest).map_or_else(worker_usage_error, |request| run_worker(&request))
         }

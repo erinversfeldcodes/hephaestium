@@ -1,0 +1,210 @@
+//! `heph load -- COMMAND`: a command run under artificial CPU load that has fixed bounds. The
+//! bounds are what these tests hold it to: it ends by itself, it never uses more than half the
+//! cores, it starts none on a machine that is already loaded, and nothing it started outlives it.
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+struct Machine {
+    directory: PathBuf,
+    cores: &'static str,
+    load_average: &'static str,
+}
+
+impl Machine {
+    fn new(name: &str, cores: &'static str, load_average: &'static str) -> Self {
+        let directory =
+            std::env::temp_dir().join(format!("heph-load-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("a directory");
+        Self {
+            directory,
+            cores,
+            load_average,
+        }
+    }
+
+    fn ledger(&self) -> PathBuf {
+        self.directory.join("load.jsonl")
+    }
+
+    /// Run `heph load -- sh -c SCRIPT` on this machine, with a load that lasts `seconds`.
+    fn run(&self, seconds: &str, script: &str) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_heph"))
+            .args(["load", "--", "sh", "-c", script])
+            .env("HEPH_LOAD_CORES", self.cores)
+            .env("HEPH_LOADAVG", self.load_average)
+            .env("HEPH_LOAD_SECONDS", seconds)
+            .env("HEPH_LOAD_LEDGER", self.ledger())
+            .output()
+            .expect("heph to run")
+    }
+
+    fn records(&self) -> Vec<Value> {
+        std::fs::read_to_string(self.ledger())
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("a record"))
+            .collect()
+    }
+}
+
+/// How many processes of this program that burn are alive, from the process table.
+fn burners_alive() -> usize {
+    let listing = Command::new("ps")
+        .args(["-Ao", "command"])
+        .output()
+        .expect("ps to run");
+    String::from_utf8_lossy(&listing.stdout)
+        .lines()
+        .filter(|line| line.contains("load --burn"))
+        .count()
+}
+
+#[test]
+fn the_load_ends_at_its_duration_even_when_the_command_it_wraps_goes_on() {
+    let machine = Machine::new("duration", "8", "0.1");
+    let started = Instant::now();
+    // The burners end themselves ten seconds late; if none is alive two and a half seconds in,
+    // it is the helper that ended them, at the one second it was asked for.
+    let watcher = std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(2_500));
+        burners_alive()
+    });
+
+    let output = machine.run("1", "sleep 4; echo done");
+
+    assert_eq!(
+        watcher.join().expect("a count"),
+        0,
+        "the load was still there past its duration"
+    );
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "done");
+    let [record] = machine.records().try_into().expect("one record");
+    let seconds = record["seconds"].as_f64().expect("seconds");
+    assert!(
+        (0.9..2.0).contains(&seconds),
+        "the load lasted {seconds} seconds"
+    );
+    assert!(
+        started.elapsed() >= Duration::from_secs(4),
+        "the command was let finish"
+    );
+}
+
+#[test]
+fn it_never_starts_more_than_half_the_cores() {
+    for (cores, loops) in [("8", 4), ("6", 3), ("3", 1), ("2", 1)] {
+        let machine = Machine::new(&format!("cores-{cores}"), cores, "0.1");
+
+        machine.run("1", "true");
+
+        assert_eq!(machine.records()[0]["loops"], loops, "on {cores} cores");
+    }
+}
+
+#[test]
+fn a_machine_with_one_core_gets_no_load_and_the_command_still_runs() {
+    let machine = Machine::new("one-core", "1", "0.1");
+
+    let output = machine.run("1", "echo ran");
+
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "ran");
+    assert_eq!(machine.records()[0]["loops"], 0);
+}
+
+#[test]
+fn it_starts_none_when_the_machine_is_already_loaded_and_says_what_it_measured() {
+    let machine = Machine::new("loaded", "8", "9.5");
+
+    let output = machine.run("1", "echo ran");
+
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "ran",
+        "the command still runs"
+    );
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        said.contains("already loaded") && said.contains("9.5"),
+        "{said}"
+    );
+    let record = &machine.records()[0];
+    assert_eq!(record["loops"], 0);
+    assert_eq!(record["load_before"], 9.5);
+    assert!(
+        record["refused"]
+            .as_str()
+            .expect("a reason")
+            .contains("already loaded")
+    );
+}
+
+#[test]
+fn nothing_it_started_is_left_after_it_returns() {
+    let machine = Machine::new("left", "8", "0.1");
+
+    machine.run("30", "sleep 1");
+
+    // The burners were told 30 seconds; they ended because the helper did.
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(burners_alive(), 0);
+}
+
+#[test]
+fn a_load_is_cut_to_what_is_left_of_five_minutes_and_refused_when_none_is() {
+    let machine = Machine::new("total", "8", "0.1");
+    let spent = |seconds: u64| {
+        serde_json::json!({"command": "earlier", "loops": 4, "seconds": seconds, "load_before": 0.1, "load_after": 0.2, "refused": null})
+            .to_string()
+    };
+
+    std::fs::write(machine.ledger(), format!("{}\n", spent(295))).expect("a ledger");
+    let output = machine.run("120", "true");
+    let cut = machine.records().last().expect("a record")["seconds"]
+        .as_f64()
+        .expect("seconds");
+    assert!(cut <= 5.5, "ten seconds were not left: {cut}");
+    assert!(output.status.success());
+
+    std::fs::write(machine.ledger(), format!("{}\n", spent(300))).expect("a ledger");
+    let output = machine.run("120", "echo ran");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "ran");
+    let record = machine.records().last().expect("a record").clone();
+    assert_eq!(record["loops"], 0);
+    assert!(
+        record["refused"]
+            .as_str()
+            .expect("a reason")
+            .contains("5 minutes"),
+        "{record}"
+    );
+}
+
+#[test]
+fn the_wrapped_command_is_the_one_whose_answer_is_given() {
+    let machine = Machine::new("exit", "8", "0.1");
+
+    let output = machine.run("1", "exit 7");
+
+    assert_eq!(output.status.code(), Some(7));
+}
+
+#[test]
+fn a_duration_over_the_limit_is_cut_to_it() {
+    let machine = Machine::new("limit", "8", "0.1");
+
+    machine.run("100000", "true");
+
+    // Only the command's own length is spent; what is recorded is never above the bound.
+    assert!(machine.records()[0]["seconds"].as_f64().expect("seconds") <= 120.0);
+}

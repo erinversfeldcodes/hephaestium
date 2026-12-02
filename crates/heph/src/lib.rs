@@ -16,6 +16,7 @@ pub mod github;
 pub mod layout;
 pub mod lenses;
 pub mod link;
+pub mod load;
 pub mod lock;
 pub mod lockfile;
 pub mod manifest;
