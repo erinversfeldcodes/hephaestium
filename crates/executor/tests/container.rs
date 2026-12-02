@@ -81,7 +81,7 @@ const FLAGS: [&str; 6] = [
 #[test]
 fn the_setup_the_agent_and_the_gates_each_run_in_a_container_with_only_the_work_directory() {
     let rig = a_rig("container-mounts", &with_a_step_and_a_gate());
-    let (bin, calls) = stand_in_docker(&rig.scratch);
+    let (bin, _) = stand_in_docker(&rig.scratch);
     let path = format!(
         "{}:{}",
         bin.display(),
@@ -156,7 +156,7 @@ fn the_setup_the_agent_and_the_gates_each_run_in_a_container_with_only_the_work_
 #[test]
 fn what_the_run_holds_is_named_to_docker_and_never_put_in_a_command_line() {
     let rig = a_rig("container-secrets", &manifest(&[]));
-    let (bin, calls) = stand_in_docker(&rig.scratch);
+    let (bin, _) = stand_in_docker(&rig.scratch);
     let path = format!(
         "{}:{}",
         bin.display(),
@@ -185,7 +185,6 @@ fn what_the_run_holds_is_named_to_docker_and_never_put_in_a_command_line() {
         !log.contains("DEVICE-TOKEN-VALUE"),
         "the device token reached docker"
     );
-    let _ = calls;
 }
 
 #[test]

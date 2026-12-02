@@ -404,7 +404,7 @@ fn run_untimed<W: Write>(
     };
 
     let ended = stream_with_input(
-        &contained(plan, &environment),
+        &contained(&plan, &environment),
         Path::new(&plan.working_directory),
         &environment,
         &plan.stdin,
