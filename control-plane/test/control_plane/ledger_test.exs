@@ -139,6 +139,33 @@ defmodule ControlPlane.LedgerTest do
              }
     end
 
+    test "the run says what its tests proved, and that code was left with none" do
+      %{id: id} =
+        kept(
+          record(%{
+            "proofs" => [
+              %{"path" => "a_test.exs", "verdict" => "VERDICT_PROVEN"},
+              %{"path" => "b_test.exs", "verdict" => "VERDICT_PASSES_ON_BASE"}
+            ],
+            "untested" => true
+          }),
+          &asked_for_sonnet/1
+        )
+
+      assert ControlPlane.Api.Read.workload(Workloads.get(id)).tests == %{
+               proven: 1,
+               flagged: ["b_test.exs"],
+               untested: true
+             }
+    end
+
+    test "a run with no tests found shows none of this" do
+      %{id: id} = kept(record(%{}), &asked_for_sonnet/1)
+
+      assert ControlPlane.Api.Read.workload(Workloads.get(id)).tests ==
+               %{proven: 0, flagged: [], untested: false}
+    end
+
     test "a run kept before this shows what answered as unknown" do
       %{id: id} = kept(record(%{}), &asked_for_sonnet/1)
 

@@ -463,7 +463,20 @@ defmodule ControlPlane.Api.Read do
       ticket_sha256: get_in(w.record || %{}, ["ticketSha256"]),
       verdict: get_in(w.record || %{}, ["completeness", "verdict"]),
       provenance: provenance(w),
-      agent: agent(w)
+      agent: agent(w),
+      tests: tests(w)
+    }
+  end
+
+  # What the run's red-first check found: how many tests it proved, which it flags and whether
+  # code with tests to run was left without one.
+  defp tests(%Workload{record: record}) do
+    proofs = List.wrap((record || %{})["proofs"])
+
+    %{
+      proven: Enum.count(proofs, &(&1["verdict"] == "VERDICT_PROVEN")),
+      flagged: for(p <- proofs, p["verdict"] != "VERDICT_PROVEN", do: p["path"]),
+      untested: (record || %{})["untested"] == true
     }
   end
 
