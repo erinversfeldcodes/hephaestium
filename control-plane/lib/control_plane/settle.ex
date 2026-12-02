@@ -604,15 +604,49 @@ defmodule ControlPlane.Settle do
   defp revise_for(workload, _pull, _number, findings, why) do
     lenses = findings |> Enum.map(& &1.lens) |> Enum.uniq()
 
-    {:ok, {:failed, lenses, not_revised(workload, why) <> "\n\n" <> found(findings), :review},
+    where = {workload.repository, workload.ticket_number}
+
+    {:ok,
+     {:failed, lenses, not_revised(workload, why) <> "\n\n" <> found(findings, where), :review},
      nil}
   end
 
-  defp found(findings) do
-    Enum.map_join(findings, "\n", fn %{lens: lens, finding: finding} ->
-      "- #{lens} [#{finding["severity"]}] #{finding["title"]}: #{finding["evidence"]}" <>
-        if(finding["revision"], do: " Revise: #{finding["revision"]}", else: "")
-    end)
+  @doc false
+  # What held a pull request back, for the ticket. The findings are the lenses' words about the
+  # code, so where the dashboard holds them the ticket says how many and where to read them.
+  def found(findings, {repository, number}) do
+    case ControlPlane.Dashboard.ticket_link(repository, number) do
+      nil ->
+        Enum.map_join(findings, "\n", fn %{lens: lens, finding: finding} ->
+          "- #{lens} [#{finding["severity"]}] #{finding["title"]}: #{finding["evidence"]}" <>
+            if(finding["revision"], do: " Revise: #{finding["revision"]}", else: "")
+        end)
+
+      link ->
+        "#{length(findings)} blocking #{if length(findings) == 1, do: "finding", else: "findings"}. Read them, signed in, on the dashboard: #{link}"
+    end
+  end
+
+  @doc false
+  # How one revision ended, for the ticket: in the executor's words, or, where the dashboard holds
+  # them, only as which kind it was.
+  def revision_line(state, reason, index) do
+    what =
+      cond do
+        ControlPlane.Dashboard.url() ->
+          ControlPlane.Dashboard.reason_class(%ControlPlane.Workload{
+            state: state,
+            reason: reason
+          })
+
+        reason in [nil, ""] ->
+          state
+
+        true ->
+          "#{state}: #{reason}"
+      end
+
+    "revision #{index}: #{what}"
   end
 
   defp finding_name(lens, finding), do: "#{lens} review: #{finding["title"]}"
@@ -1186,8 +1220,7 @@ defmodule ControlPlane.Settle do
   defp failed(workload, names, true, :exhausted) do
     lines =
       for {w, index} <- Enum.with_index(Workloads.chain(workload)), index > 0 do
-        what = if w.reason in [nil, ""], do: w.state, else: "#{w.state}: #{w.reason}"
-        "- revision #{index}: #{what}\n\n" <> Account.public_section(w)
+        "- " <> revision_line(w.state, w.reason, index) <> "\n\n" <> Account.public_section(w)
       end
 
     {:failed, names,

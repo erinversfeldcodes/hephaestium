@@ -213,6 +213,68 @@ defmodule ControlPlane.AgentTextPointerTest do
     end
   end
 
+  describe "the other places a reason is posted, with the dashboard's address configured" do
+    setup do
+      configure()
+    end
+
+    defp evaluation_that(id, outcome, reason) do
+      current = Workloads.get(id).workload
+
+      ControlPlane.Repo.update_all(from(w in ControlPlane.Workload, where: w.id == ^id),
+        set: [workload: Map.put(current, "completeness", %{"skillDocument" => "x"})]
+      )
+
+      {:ok, _} = Events.append(id, event(id, 1, started()))
+      {:ok, _} = Events.append(id, event(id, 2, finished(outcome, reason)))
+      Workloads.keep_record(id, %{"outcome" => outcome})
+      Tickets.ended(Workloads.get(id))
+    end
+
+    test "a judgement that failed says only which kind, and not what the executor said", %{
+      gh: gh,
+      id: id
+    } do
+      assert :ok = evaluation_that(id, "OUTCOME_FAILED", "REASON_SENTINEL at /Users/payroll")
+
+      body = ticket_comment(gh)
+      assert body =~ "could not be completed"
+      refute body =~ "REASON_SENTINEL"
+      refute body =~ "payroll"
+    end
+
+    test "the findings that held a pull request back are counted and pointed to, not quoted" do
+      text =
+        ControlPlane.Settle.found(
+          [
+            %{
+              lens: "rust",
+              finding: %{
+                "severity" => "P1",
+                "title" => "TITLE_SENTINEL",
+                "evidence" => "keys.pem is read",
+                "revision" => "REVISION_SENTINEL"
+              }
+            }
+          ],
+          {@repo, 12}
+        )
+
+      assert text =~ "1 blocking finding"
+      assert text =~ "#{@dashboard}/tickets/#{@repo}/12"
+      refute text =~ "TITLE_SENTINEL"
+      refute text =~ "keys.pem"
+    end
+
+    test "each revision's reason, when the revisions ran out, is only a kind" do
+      assert ControlPlane.Settle.revision_line("failed", "REASON_SENTINEL in /Users/x", 1) =~
+               "revision 1: failed"
+
+      refute ControlPlane.Settle.revision_line("failed", "REASON_SENTINEL in /Users/x", 1) =~
+               "SENTINEL"
+    end
+  end
+
   describe "a review, with the dashboard's address configured" do
     setup do
       configure()
@@ -318,6 +380,21 @@ defmodule ControlPlane.AgentTextPointerTest do
   end
 
   describe "without the dashboard's address" do
+    test "the findings that held a pull request back are quoted, as they were" do
+      text =
+        ControlPlane.Settle.found(
+          [
+            %{
+              lens: "rust",
+              finding: %{"severity" => "P1", "title" => "A TITLE", "evidence" => "e"}
+            }
+          ],
+          {@repo, 12}
+        )
+
+      assert text =~ "A TITLE"
+    end
+
     test "the account and the question stay on the ticket, as they were", %{gh: gh, id: id} do
       assert :ok = end_run(id, "OUTCOME_FAILED")
       body = ticket_comment(gh)
