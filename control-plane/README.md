@@ -294,8 +294,11 @@ provider.
 
 While the database is struggling (a connection that cannot be had in time, a statement cancelled
 for time, too many connections) intake starts nothing and a claim is answered 503. The wait begins
-at thirty seconds, doubles with each failure to ten minutes, and ends at the first settle pass that
-gets through.
+at ten seconds (four times the slowest start of the production database's compute that Neon has
+recorded), doubles with each wait that runs out and meets the failure again, to ten minutes, and
+ends at the first settle pass that gets through. When it ends, the log says how long the database
+struggled, in how many waits, and what began it: the ten minutes is unmeasured and is to be set
+from those lines.
 
 A run whose branch is pushed and whose pull request could not be opened ends `pushed`, not failed,
 and the next settle pass opens the pull request from what the record keeps, once. Where the code host refused, the run ends failed and

@@ -31,15 +31,15 @@ defmodule ControlPlane.BackpressureTest do
     assert Backpressure.wait_seconds(1_000) == 0
 
     for _ <- 1..5, do: Backpressure.failed(@trouble, 1_000)
-    assert Backpressure.wait_seconds(1_000) == 30
+    assert Backpressure.wait_seconds(1_000) == 10
 
-    Backpressure.failed(@trouble, 1_029)
-    assert Backpressure.wait_seconds(1_029) == 1, "a failure inside the wait changes nothing"
+    Backpressure.failed(@trouble, 1_009)
+    assert Backpressure.wait_seconds(1_009) == 1, "a failure inside the wait changes nothing"
 
-    Backpressure.failed(@trouble, 1_030)
-    assert Backpressure.wait_seconds(1_030) == 60
+    Backpressure.failed(@trouble, 1_010)
+    assert Backpressure.wait_seconds(1_010) == 20
 
-    Enum.reduce(1..10, 1_030, fn _, at ->
+    Enum.reduce(1..10, 1_010, fn _, at ->
       now = at + Backpressure.wait_seconds(at)
       Backpressure.failed(@trouble, now)
       now
@@ -49,7 +49,26 @@ defmodule ControlPlane.BackpressureTest do
     Backpressure.succeeded()
     assert Backpressure.wait_seconds(1_000) == 0
     Backpressure.failed(@trouble, 1_000)
-    assert Backpressure.wait_seconds(1_000) == 30, "and the delay starts again from the least"
+    assert Backpressure.wait_seconds(1_000) == 10, "and the delay starts again from the least"
+  end
+
+  # What a longer wait is to be set from: how long the database really struggled.
+  test "when the database is well again, the log says how long it struggled and how it began" do
+    Backpressure.failed(@trouble, 1_000)
+    Backpressure.failed(@trouble, 1_010)
+
+    said =
+      ExUnit.CaptureLog.capture_log(fn -> Backpressure.succeeded(1_045) end)
+
+    assert said =~ "struggled for 45 seconds"
+    assert said =~ "2 waits"
+    assert said =~ "connection not available"
+  end
+
+  test "a success when nothing was held back says nothing" do
+    said = ExUnit.CaptureLog.capture_log(fn -> Backpressure.succeeded() end)
+
+    assert said == ""
   end
 
   test "nothing is held back, by the real clock, when nothing has failed" do

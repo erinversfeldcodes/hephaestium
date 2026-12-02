@@ -14,12 +14,15 @@ defmodule ControlPlane.Backpressure do
 
   require Logger
 
-  # Neither wait is measured: no outage of the database has been timed, since what would time
-  # it is kept in that database. They are set by what they cost. The first delays work by half
-  # a minute after a blip. The longest leaves work waiting at most ten minutes after a
-  # database has recovered, unless a settle pass succeeds sooner, and asks a database that is
-  # still down six times an hour.
-  @first_seconds 30
+  # The first wait is set from a measurement: the production database's compute started in 0.36
+  # to 2.4 seconds (Neon's operations of 23 to 25 November 2026), so ten seconds is about four
+  # times the slowest start seen, and a blip delays work by no more than that. The longest is
+  # not measured, because no outage of the database has been timed yet, since what would time
+  # it is kept in that database; it is set by what it costs: work waits at most ten minutes
+  # after a database has recovered, unless a settle pass succeeds sooner, and a database that
+  # is still down is asked six times an hour. Each hold now logs how long it lasted when it
+  # ends, so that it can be set from outages that really happened.
+  @first_seconds 10
   @longest_seconds 600
 
   # What Postgres says when it is struggling, as opposed to refusing a statement.
@@ -35,7 +38,7 @@ defmodule ControlPlane.Backpressure do
   def start_link(_opts), do: Agent.start_link(&clear/0, name: __MODULE__)
 
   # No time stands for "nothing is held back": the monotonic clock may be negative.
-  defp clear, do: %{delay: 0, until: nil}
+  defp clear, do: %{delay: 0, until: nil, began: nil, waits: 0}
 
   @doc "Whether an error says the database is struggling."
   @spec database_trouble?(Exception.t()) :: boolean()
@@ -52,9 +55,13 @@ defmodule ControlPlane.Backpressure do
         %{until: until} = state when is_integer(until) and now < until ->
           {nil, state}
 
-        %{delay: delay} ->
+        %{delay: delay} = state ->
           delay = min(max(delay * 2, @first_seconds), @longest_seconds)
-          {delay, %{delay: delay, until: now + delay}}
+          # The first failure of a run of them is how the trouble began.
+          began = state[:began] || {now, Exception.message(error)}
+
+          {delay,
+           %{delay: delay, until: now + delay, began: began, waits: (state[:waits] || 0) + 1}}
       end)
       |> case do
         nil ->
@@ -70,9 +77,25 @@ defmodule ControlPlane.Backpressure do
     :ok
   end
 
-  @doc "Note that work got through: nothing is held back, and the delay starts again."
-  @spec succeeded() :: :ok
-  def succeeded, do: Agent.update(__MODULE__, fn _ -> clear() end)
+  @doc """
+  Note that work got through: nothing is held back, and the delay starts again. A hold that
+  ends says how long the database struggled and what began it, which is what the waits are to
+  be set from.
+  """
+  @spec succeeded(integer()) :: :ok
+  def succeeded(now \\ now()) do
+    ended = Agent.get_and_update(__MODULE__, fn state -> {state, clear()} end)
+
+    case ended do
+      %{began: {at, reason}, waits: waits} ->
+        Logger.warning(
+          "the database struggled for #{max(now - at, 0)} seconds (#{waits} #{if waits == 1, do: "wait", else: "waits"}), and is well again; it began with: #{String.slice(reason, 0, 200)}"
+        )
+
+      _ ->
+        :ok
+    end
+  end
 
   @doc "How many seconds nothing new is to be taken on for; zero when nothing is held back."
   @spec wait_seconds(integer()) :: non_neg_integer()
