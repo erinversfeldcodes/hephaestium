@@ -326,6 +326,14 @@ mod tests {
             "https://github.com/owner",
             "https://github.com/owner/name/extra",
             "git@gitlab.com:owner/name.git",
+            // Hosts that only look like it.
+            "https://notgithub.com/owner/name",
+            "https://github.com.evil.example/owner/name",
+            "https://example.org/github.com/owner/name",
+            "git@github.com.evil.example:owner/name.git",
+            "ssh://git@github.com.evil.example/owner/name.git",
+            "https://user:pass@github.com/owner/name",
+            "http://github.com/owner/name",
             "",
         ] {
             assert_eq!(from_remote(url), None, "{url}");
