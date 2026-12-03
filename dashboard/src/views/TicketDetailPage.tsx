@@ -7,7 +7,7 @@ import { trackOf, stageWords } from "../track";
 import { TableScroll } from "../TableScroll";
 import { Link } from "../Link";
 import { runPath } from "../route";
-import { Shown, useRemote, type Remote } from "../useRemote";
+import { Shown, useReloadable, useRemote, type Remote } from "../useRemote";
 import { QuestionPanel } from "./QuestionPanel";
 
 type Words =
@@ -449,21 +449,21 @@ function FindingsPanel({
   readonly repository: string;
   readonly number: number;
 }) {
-  // Counted up after each mark, so that the list is read again.
-  const [read, setRead] = useState(0);
   const [said, setSaid] = useState<string | null>(null);
-  const found = useRemote(() => client.findings(repository, number), [client, repository, number, read]);
+  const [found, reload] = useReloadable(() => client.findings(repository, number), [client, repository, number]);
 
   async function mark(finding: Finding, wrong: boolean) {
     const answer = await client.markFinding(finding.workload, finding.key, wrong);
-    setSaid(answer.ok ? null : `The mark was not made: ${answer.error}`);
-    setRead((n) => n + 1);
+    setSaid(
+      answer.ok ? (wrong ? "Marked wrong." : "Taken back.") : `The mark was not made: ${answer.error}`,
+    );
+    reload();
   }
 
   return (
     <section className="panel" aria-labelledby="findings-heading">
       <h3 id="findings-heading">Findings</h3>
-      {said !== null && <p role="status">{said}</p>}
+      <p aria-live="polite">{said}</p>
       <Shown state={found}>
         {(all) =>
           all.length === 0 ? (

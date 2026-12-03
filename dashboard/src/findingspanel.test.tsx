@@ -66,6 +66,7 @@ describe("the findings panel on the ticket page", () => {
 
     expect(mark).toHaveBeenCalledWith("w1", "a", true);
     expect(await list.findByText(/Marked wrong by octocat/)).toBeInTheDocument();
+    expect(list.getByText("Marked wrong.")).toBeInTheDocument();
     expect(list.getByRole("button", { name: "Take back: an unchecked unwrap" })).toBeInTheDocument();
   });
 
@@ -75,6 +76,6 @@ describe("the findings panel on the ticket page", () => {
 
     await userEvent.click(await (await panel()).findByRole("button", { name: /Mark wrong/ }));
 
-    expect(await screen.findByRole("status")).toHaveTextContent("sign in again");
+    expect(await screen.findByText(/sign in again/)).toBeInTheDocument();
   });
 });

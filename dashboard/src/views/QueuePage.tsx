@@ -3,7 +3,7 @@ import type { Client, Move, QueueEntry } from "../api";
 import { ago } from "../board";
 import { Link } from "../Link";
 import { ticketPath } from "../route";
-import { Shown, useRemote } from "../useRemote";
+import { Shown, useReloadable } from "../useRemote";
 
 const name = (entry: QueueEntry) => entry.title ?? `#${entry.ticket}`;
 
@@ -22,21 +22,19 @@ function dueIn(at: number, now: Date): string {
 }
 
 export function QueuePage({ client }: { readonly client: Client }) {
-  // Counted up after each move, so that the list is read again.
-  const [read, setRead] = useState(0);
   const [said, setSaid] = useState<string | null>(null);
-  const queue = useRemote(() => client.queue(), [client, read]);
+  const [queue, reload] = useReloadable(() => client.queue(), [client]);
 
   async function move(entry: QueueEntry, to: Move) {
     const answer = await client.move(entry.id, to);
     setSaid(answer.ok ? `Moved ${name(entry)}.` : `${name(entry)} was not moved: ${answer.error}`);
-    setRead((n) => n + 1);
+    reload();
   }
 
   return (
     <section aria-labelledby="queue-heading">
       <h2 id="queue-heading">Queue</h2>
-      {said !== null && <p role="status">{said}</p>}
+      <p role="status">{said}</p>
       <Shown state={queue}>
         {(rows) =>
           rows.length === 0 ? (
@@ -63,11 +61,11 @@ function Row({
   readonly entry: QueueEntry;
   readonly first: boolean;
   readonly last: boolean;
-  readonly move: (entry: QueueEntry, to: Move) => void;
+  readonly move: (entry: QueueEntry, to: Move) => Promise<void>;
 }) {
   const why = `why-${entry.id}`;
   const control = (label: string, to: Move, cannot: boolean) => (
-    <button type="button" disabled={cannot} aria-describedby={cannot ? why : undefined} onClick={() => move(entry, to)}>
+    <button type="button" disabled={cannot} aria-describedby={cannot ? why : undefined} onClick={() => void move(entry, to)}>
       {label}
     </button>
   );
@@ -90,7 +88,7 @@ function Row({
         {control("Move to bottom", { to: "bottom" }, last)}
         {(first || last) && (
           <span id={why} className="small">
-            {first ? "It is already first." : "It is already last."}
+            {first && last ? "It is the only one waiting." : first ? "It is already first." : "It is already last."}
           </span>
         )}
       </div>

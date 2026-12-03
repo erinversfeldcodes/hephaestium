@@ -80,6 +80,55 @@ describe("the queue page", () => {
     expect(screen.getAllByRole("link").map((l) => l.textContent)).toEqual(["Ticket 2", "Ticket 1", "Ticket 3"]);
   });
 
+  it.each([
+    ["Move up", { up: 1 }],
+    ["Move down", { down: 1 }],
+    ["Move to bottom", { to: "bottom" }],
+  ] as const)("%s sends exactly that move for the run it is on", async (label, sent) => {
+    const move = vi.fn(async () => ({ ok: true as const, value: null }));
+    render(<QueuePage client={fakeClient({ queue: async () => rows, move })} />);
+    await screen.findByRole("link", { name: "Ticket 1" });
+
+    await userEvent.click(button("Ticket 2", label));
+
+    expect(move).toHaveBeenCalledExactlyOnceWith("b", sent);
+  });
+
+  it("marks only the run that is pinned", async () => {
+    render(<QueuePage client={fakeClient({ queue: async () => rows })} />);
+    await screen.findByRole("link", { name: "Ticket 1" });
+
+    expect(row("Ticket 2")).toHaveTextContent("pinned");
+    expect(row("Ticket 1")).not.toHaveTextContent("pinned");
+    expect(row("Ticket 3")).not.toHaveTextContent("pinned");
+  });
+
+  it("says a run that is alone is the only one, and not that it is first", async () => {
+    render(<QueuePage client={fakeClient({ queue: async () => [rows[0]!] })} />);
+    await screen.findByRole("link", { name: "Ticket 1" });
+
+    expect(button("Ticket 1", "Move up")).toHaveAccessibleDescription("It is the only one waiting.");
+  });
+
+  it("keeps the list in place while it is read again, so the keyboard keeps its place", async () => {
+    let reads = 0;
+    const queue = async () => {
+      reads += 1;
+      return reads === 1 ? rows : new Promise<typeof rows>(() => undefined);
+    };
+    const move = async () => ({ ok: true as const, value: null });
+    render(<QueuePage client={fakeClient({ queue, move })} />);
+    await screen.findByRole("link", { name: "Ticket 1" });
+    const before = button("Ticket 2", "Move down");
+
+    await userEvent.click(before);
+    await screen.findByText("Moved Ticket 2.");
+
+    expect(reads).toBe(2);
+    expect(screen.queryByText("Loading")).not.toBeInTheDocument();
+    expect(button("Ticket 2", "Move down")).toBe(before);
+  });
+
   it("says why a move was refused", async () => {
     const move = async () => ({ ok: false as const, error: "the workload is not waiting" });
     render(<QueuePage client={fakeClient({ queue: async () => rows, move })} />);
