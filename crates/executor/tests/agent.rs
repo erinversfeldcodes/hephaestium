@@ -4,6 +4,13 @@
 
 mod common;
 
+// What these tests ask is that a run that was to be stopped ends, and not how fast: the agent or
+// gate waits an hour, only being stopped ends it, and the harness gives up on a run that has not
+// ended in 300 seconds. Measured with `heph load` on one machine (14 cores, 7 loops), the old
+// tests (a 20 second bound on the stop) and these both passed in 6.4 s, 5.3 s and 1.8 s for the
+// agent, gate and run binaries; the old ones could not be made to fail by a bounded load, and
+// failed only on a runner where every test was ten times slower.
+
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
