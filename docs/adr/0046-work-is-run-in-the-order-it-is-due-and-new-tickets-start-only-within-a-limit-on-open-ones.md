@@ -62,42 +62,7 @@ For each run, when it was queued and when it was given, and for each worker slot
 
 ## Worked example
 
-Production, 2026-11-25 07:53:54 UTC: thirteen runs were waiting. Assuming no failures and no blocks:
-
-| Run | Queued | Due | Given |
-| --- | --- | --- | --- |
-| two reviews of ticket 391 | 07:52:07 | 07:53:07 | first |
-| three reviews of ticket 385 | 07:53:10 | 07:54:10 | next |
-| three reviews of ticket 397 | 07:53:54 | 07:54:54 | next |
-| revision of ticket 338 | 07:46:39 | 08:01:39 | **replaced** by the newer one queued ten seconds later |
-| revision of ticket 391 | 07:46:42 | 08:01:42 | after the reviews |
-| revision of ticket 338 | 07:46:49 | 08:01:49 | after 391's |
-| questioning step of ticket 361 | 07:47:36 | 08:17:36 | after the revisions |
-| implementation of ticket 373 | 07:47:53 | 11:47:53 | last |
-
-The order is close to what happened that morning. The difference is later: a revision queued at 11:35 would be due at 11:50, so the implementation of 373, waiting since 07:47, would be given before it. Before this decision it would have waited behind every revision and review that arrived.
-
-## Tests the build tickets owe
-
-**One run at a time and the limit**
-
-- At the limit nothing new starts, and a revision still does.
-- Closing an in-flight ticket frees nothing while the total is still at the limit.
-- A ticket that blocks an open one starts over the limit, and so does a pinned one.
-- Two requests for one ticket leave one queued.
-- A merged ticket whose verdict waits on a person counts and is listed under *needs you*.
-- A held ticket says why.
-
-**The order**
-
-- An old implementation is given before newer revisions once it is due.
-- A pinned run stays pinned through a recalculation.
-- A ticket that unblocks seven is due eight times sooner.
-- Recalculation never moves a due time later.
-- The same error twice holds the ticket and tells a person; another error from the same check is revised.
-- The waiting time of each run and the idle time of each slot are recorded.
-
-**The reserved slot**: one slot; several slots; the reviewing slot's worker lost; the last pull request closing.
+On 2026-11-25 at 07:53 thirteen runs were waiting. The order is close to what happened that morning: reviews first (due within a minute), then revisions, then the questioning step, and last an implementation of ticket 373 queued at 07:47 and due at 11:47. The difference is later in the day: a revision queued at 11:35 is due at 11:50, so 373, waiting since 07:47, is given before it. Before this decision it would have waited behind every revision and review that arrived.
 
 ## Consequences
 
@@ -107,4 +72,4 @@ The order is close to what happened that morning. The difference is later: a rev
 
 ## Open
 
-Nothing is left open from the epic's list. The patience for judging and questioning steps, and "drops it" meaning that the ticket is closed, were not in the decisions of 2026-11-25 and are this record's own.
+The patience for judging and questioning steps, and "drops it" meaning that the ticket is closed, were not in the decisions of 2026-11-25 and are this record's own.

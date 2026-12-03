@@ -802,9 +802,8 @@ defmodule ControlPlane.Workloads do
   end
 
   # One call to find an open pull request and one to open it for each, so a pass makes at most
-  # forty. Production had never left a run in this state when this was set (none of 899 runs on
-  # 2026-12-01), so twenty is far above what is expected and only bounds a bad day. What is
-  # left over is tried first by the next pass.
+  # forty. A run is rarely in this state, so twenty only bounds a bad day. What is left over is
+  # tried first by the next pass.
   @opened_each_pass 20
 
   @doc """

@@ -236,8 +236,8 @@ pub const FORMER_KEEP_RUNS_VARIABLE: &str = "HEPH_WORKER_KEEP_RUNS";
 
 /// How often the worker looks for workspaces to clear. A workspace is kept an hour by
 /// default, so looking six times as often removes one within ten minutes of its time. A look
-/// that finds nothing walks the run directories, which took under a tenth of a second for the
-/// 701 entries of one machine's, and one that finds something asks the control plane once.
+/// that finds nothing only walks the run directories; one that finds something asks the control
+/// plane once.
 const CLEAR_EVERY: Duration = Duration::from_mins(10);
 
 /// How long finished runs keep their workspaces: the flag's number of hours, else the

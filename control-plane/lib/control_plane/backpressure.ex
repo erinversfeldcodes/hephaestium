@@ -14,14 +14,11 @@ defmodule ControlPlane.Backpressure do
 
   require Logger
 
-  # The first wait is set from a measurement: the production database's compute started in 0.36
-  # to 2.4 seconds (Neon's operations of 23 to 25 November 2026), so ten seconds is about four
-  # times the slowest start seen, and a blip delays work by no more than that. The longest is
-  # not measured, because no outage of the database has been timed yet, since what would time
-  # it is kept in that database; it is set by what it costs: work waits at most ten minutes
-  # after a database has recovered, unless a settle pass succeeds sooner, and a database that
-  # is still down is asked six times an hour. Each hold now logs how long it lasted when it
-  # ends, so that it can be set from outages that really happened.
+  # The first wait is about four times the slowest start of the database's compute that was seen
+  # (0.36 to 2.4 seconds), so a blip delays work by no more than that. The longest is not
+  # measured: it is what it costs, work waiting at most ten minutes after the database has
+  # recovered and a database still down being asked six times an hour. Each hold logs how long it
+  # lasted when it ends, so that the longest can be set from outages that really happened.
   @first_seconds 10
   @longest_seconds 600
 
