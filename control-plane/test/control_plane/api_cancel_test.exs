@@ -10,7 +10,7 @@ defmodule ControlPlane.ApiCancelTest do
   import Plug.Conn
   import Plug.Test
 
-  alias ControlPlane.Api.{Csrf, Router, Session, Settings, UsedStates}
+  alias ControlPlane.Api.{Csrf, Router, Session, UsedStates}
   alias ControlPlane.{DeviceTokens, Events, Fixtures, Leases, StandInGitHub, Workloads}
 
   @person "octocat"
@@ -36,17 +36,7 @@ defmodule ControlPlane.ApiCancelTest do
     %{gh: gh, token_record: token_record, bearer: bearer}
   end
 
-  defp settings do
-    Settings.build!(
-      secret_key_base: @secret,
-      client_id: "the-client-id",
-      client_secret: "the-client-secret",
-      base_url: "https://heph.test",
-      allowed_logins: [@person],
-      github: ControlPlane.StandInGitHubLogin,
-      session_ttl: 3600
-    )
-  end
+  defp settings, do: Fixtures.api_settings(@secret, @person)
 
   defp queued(number \\ 12) do
     {:ok, created} =

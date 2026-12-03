@@ -81,9 +81,7 @@ defmodule ControlPlane.AgentTextPointerTest do
     Tickets.ended(Workloads.get(id))
   end
 
-  defp comments(gh, endpoint) do
-    for {"POST", ^endpoint, ["body=" <> body]} <- StandInGitHub.writes(gh), do: body
-  end
+  defp comments(gh, endpoint), do: StandInGitHub.comment_bodies(gh, endpoint)
 
   defp ticket_comment(gh), do: gh |> comments(@issue <> "/comments") |> hd()
 

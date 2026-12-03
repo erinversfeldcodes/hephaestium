@@ -44,4 +44,20 @@ defmodule ControlPlane.Fixtures do
 
   def finished(outcome \\ "OUTCOME_COMPLETED", reason \\ ""),
     do: %{"finished" => %{"outcome" => outcome, "reason" => reason}}
+
+  @doc """
+  The settings of the API for a test: one allowed person, the stand-in GitHub for the login, and
+  a secret to sign sessions with.
+  """
+  def api_settings(secret, person) do
+    ControlPlane.Api.Settings.build!(
+      secret_key_base: secret,
+      client_id: "the-client-id",
+      client_secret: "the-client-secret",
+      base_url: "https://heph.test",
+      allowed_logins: [person],
+      github: ControlPlane.StandInGitHubLogin,
+      session_ttl: 3600
+    )
+  end
 end

@@ -78,8 +78,7 @@ defmodule ControlPlane.SettleTest do
   defp removed(gh),
     do: for({"DELETE", @issue <> "/labels/" <> label, _} <- StandInGitHub.writes(gh), do: label)
 
-  defp comments(gh),
-    do: for({"POST", @issue <> "/comments", [body]} <- StandInGitHub.writes(gh), do: body)
+  defp comments(gh), do: StandInGitHub.comment_bodies(gh, @issue <> "/comments")
 
   defp result(id), do: Enum.find(Settle.run(), &(&1.workload_id == id)).result
 

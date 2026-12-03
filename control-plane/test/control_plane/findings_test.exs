@@ -12,7 +12,7 @@ defmodule ControlPlane.FindingsTest do
   import Plug.Test
   import Ecto.Query
 
-  alias ControlPlane.Api.{Csrf, Router, Session, Settings, UsedStates}
+  alias ControlPlane.Api.{Csrf, Router, Session, UsedStates}
   alias ControlPlane.{Fixtures, Findings, Repo, Workload, Workloads}
 
   @person "octocat"
@@ -24,17 +24,7 @@ defmodule ControlPlane.FindingsTest do
     :ok
   end
 
-  defp settings do
-    Settings.build!(
-      secret_key_base: @secret,
-      client_id: "the-client-id",
-      client_secret: "the-client-secret",
-      base_url: "https://heph.test",
-      allowed_logins: [@person],
-      github: ControlPlane.StandInGitHubLogin,
-      session_ttl: 3600
-    )
-  end
+  defp settings, do: Fixtures.api_settings(@secret, @person)
 
   defp finding(title, extra \\ %{}) do
     Map.merge(

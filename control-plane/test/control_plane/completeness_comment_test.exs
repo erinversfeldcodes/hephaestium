@@ -365,8 +365,7 @@ defmodule ControlPlane.CompletenessCommentTest do
       Tickets.ended(Workloads.get(id))
     end
 
-    defp comments(gh),
-      do: for({"POST", @issue <> "/comments", [body]} <- StandInGitHub.writes(gh), do: body)
+    defp comments(gh), do: StandInGitHub.comment_bodies(gh, @issue <> "/comments")
 
     defp label_writes(gh),
       do: for({_, @issue <> "/labels" <> _, _} = write <- StandInGitHub.writes(gh), do: write)

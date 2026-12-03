@@ -180,6 +180,15 @@ defmodule ControlPlane.StandInGitHub do
   def clear_write_failure(%{dir: dir}, method, endpoint),
     do: File.rm!(Path.join(dir, "data/#{name(endpoint)}.#{method}.err"))
 
+  @doc """
+  The text of each comment posted to this endpoint (`repos/OWNER/NAME/issues/N/comments`), oldest
+  first.
+  """
+  def comment_bodies(gh, endpoint) do
+    for {"POST", ^endpoint, [field]} <- writes(gh),
+        do: String.replace_prefix(field, "body=", "")
+  end
+
   @doc "The writes the stand-in `gh` was asked for, as `{method, endpoint, fields}`."
   def writes(%{dir: dir}) do
     case File.read(Path.join(dir, "writes.log")) do
