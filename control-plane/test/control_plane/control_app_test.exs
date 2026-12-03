@@ -1,7 +1,7 @@
 defmodule ControlPlane.ControlAppTest do
   @moduledoc """
   The control plane acts on GitHub as its own App, with a short-lived installation token for the
-  repository it is working on, not as a person (#298). The token is minted for each installation,
+  repository it is working on, not as a person. The token is minted for each installation,
   kept until shortly before it ends and asked for again after, and a repository the App is not
   installed on is refused with a reason. The HTTP exchange is proven against a local server that
   answers in the shapes GitHub gives; it does not prove that GitHub accepts this particular key.

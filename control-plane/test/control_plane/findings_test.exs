@@ -2,7 +2,7 @@ defmodule ControlPlane.FindingsTest do
   @moduledoc """
   Every finding a ticket's lenses made is kept: those read before a push and those of the
   reviews on the pull request, each with its lens, round and text, what became of it as far as
-  the next reading says, and whether a person marked it wrong (#491). A lens's precision is
+  the next reading says, and whether a person marked it wrong. A lens's precision is
   read from them.
   """
 

@@ -1,6 +1,6 @@
 defmodule ControlPlane.Recovery do
   @moduledoc """
-  What becomes of the workloads a stopped control plane left running (#133, #363).
+  What becomes of the workloads a stopped control plane left running.
 
   A workload that was preparing, running or gating when the control plane stopped has no
   one reading its executor any more: the executor exits on its broken pipe, and nothing

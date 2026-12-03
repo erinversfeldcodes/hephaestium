@@ -1,6 +1,6 @@
 defmodule ControlPlane.Findings do
   @moduledoc """
-  Every finding the lenses made on a ticket, kept with whether it was right (#491).
+  Every finding the lenses made on a ticket, kept with whether it was right.
 
   Those read before the push are in the record of the run that read them, each with its lens,
   round and text and, once a later reading says, fixed or rejected. Those of the reviews on the

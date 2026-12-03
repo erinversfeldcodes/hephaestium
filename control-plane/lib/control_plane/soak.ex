@@ -1,6 +1,6 @@
 defmodule ControlPlane.Soak do
   @moduledoc """
-  What a stretch of unattended running shows about running work in parallel (#471).
+  What a stretch of unattended running shows about running work in parallel.
 
   Parallel runs share processes, a database, a disk, branches and a network, and each of those
   has caused an outage. The report reads what the control plane kept over a window and counts

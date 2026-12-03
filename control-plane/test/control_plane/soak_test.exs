@@ -2,7 +2,7 @@ defmodule ControlPlane.SoakTest do
   @moduledoc """
   The soak report: what a stretch of unattended running of the configured number of slots shows,
   read from what the control plane kept. A run of parallel work is safe when, over a day, no two
-  runs collided over what they share, no run was lost, and no person had to step in (#471).
+  runs collided over what they share, no run was lost, and no person had to step in.
   """
 
   use ControlPlane.DataCase

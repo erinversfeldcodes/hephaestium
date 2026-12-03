@@ -2,7 +2,7 @@ defmodule ControlPlane.GitHubActsAsAppTest do
   @moduledoc """
   With the control App configured, what the control plane does on GitHub it does as the App,
   with the token of the installation on the repository it concerns, and not with the credential
-  `gh` holds (#298). A repository the App is not installed on is refused before `gh` is run, and
+  `gh` holds. A repository the App is not installed on is refused before `gh` is run, and
   with no App configured nothing changes.
   """
 

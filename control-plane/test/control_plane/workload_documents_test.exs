@@ -1,7 +1,7 @@
 defmodule ControlPlane.WorkloadDocumentsTest do
   @moduledoc """
   The queries that list workloads select the documents (`workload` and `record`) only for the
-  parts a caller reads, since each is large and every pass reads them over the network (#443).
+  parts a caller reads, since each is large and every pass reads them over the network.
   What is not asked for is empty, so a caller that reads it finds it missing and not stale.
   """
 
