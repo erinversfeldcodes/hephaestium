@@ -295,6 +295,12 @@ fn real_docker_image() -> Option<&'static str> {
 #[test]
 fn in_a_real_container_the_agent_reaches_the_work_directory_and_nothing_the_worker_holds() {
     let Some(image) = real_docker_image() else {
+        // Where it is the only proof that Docker enforces the limits, a missing Docker is a
+        // failure and not a pass: whoever runs the tests there says so.
+        assert!(
+            std::env::var_os("HEPH_REQUIRE_DOCKER").is_none(),
+            "HEPH_REQUIRE_DOCKER is set, and there is no Docker image to run in"
+        );
         eprintln!("no Docker image to run in: this test is not run here");
         return;
     };
