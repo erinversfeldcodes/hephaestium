@@ -10,11 +10,11 @@
 
 use std::fs::OpenOptions;
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
-use serde_json::json;
+use serde::{Deserialize, Serialize};
 
 /// The longest one load lasts.
 const MOST_SECONDS: u64 = 120;
@@ -24,6 +24,29 @@ const MOST_TOTAL_SECONDS: u64 = 300;
 const SELF_END_AFTER: u64 = 10;
 /// The ledger a run's loads are noted in, when the caller gives none.
 const DEFAULT_LEDGER: &str = ".heph-load.jsonl";
+
+/// What one load did, as the helper notes it in the ledger and the run's record is made from it.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Note {
+    pub command: String,
+    pub loops: u32,
+    pub seconds: f64,
+    pub load_before: Option<f64>,
+    pub load_after: Option<f64>,
+    /// Why no load was given, when none was.
+    pub refused: Option<String>,
+}
+
+/// Every load a ledger holds, oldest first. A line that is not a note is passed over.
+#[must_use]
+pub fn notes(ledger: &Path) -> Vec<Note> {
+    std::fs::read_to_string(ledger)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
+}
 
 /// What `heph load` does with a command line, which is its own arguments after `load`.
 #[must_use]
@@ -49,7 +72,11 @@ fn load_and_run(command: &[&str]) -> ExitCode {
         .and_then(|text| text.parse::<u64>().ok())
         .map_or(MOST_SECONDS, |seconds| seconds.min(MOST_SECONDS));
 
-    let (loops, seconds, refused) = plan(cores, before, spent, wanted);
+    let Plan {
+        loops,
+        seconds,
+        refused,
+    } = plan(cores, before, spent, wanted);
     if let Some(reason) = &refused {
         eprintln!("heph: load: {reason}; the command runs without it");
     }
@@ -94,14 +121,14 @@ fn load_and_run(command: &[&str]) -> ExitCode {
 
     note(
         &ledger,
-        &json!({
-            "command": command.join(" "),
-            "loops": loops,
-            "seconds": (lasted * 100.0).round() / 100.0,
-            "load_before": before,
-            "load_after": load_average(),
-            "refused": refused,
-        }),
+        &Note {
+            command: command.join(" "),
+            loops: u32::try_from(loops).unwrap_or(u32::MAX),
+            seconds: (lasted * 100.0).round() / 100.0,
+            load_before: before,
+            load_after: load_average(),
+            refused,
+        },
     );
     ExitCode::from(
         status
@@ -110,42 +137,46 @@ fn load_and_run(command: &[&str]) -> ExitCode {
     )
 }
 
-/// How many loops, for how long, and why none when none: from what the machine is and what the
-/// run has had.
-fn plan(
-    cores: usize,
-    load_average: Option<f64>,
-    spent: u64,
-    wanted: u64,
-) -> (usize, u64, Option<String>) {
+/// How many loops, for how long, and why none when none.
+#[derive(Debug, PartialEq, Eq)]
+struct Plan {
+    loops: usize,
+    seconds: u64,
+    refused: Option<String>,
+}
+
+impl Plan {
+    fn none(why: String) -> Self {
+        Self {
+            loops: 0,
+            seconds: 0,
+            refused: Some(why),
+        }
+    }
+}
+
+/// How much load, from what the machine is and what the run has had.
+fn plan(cores: usize, load_average: Option<f64>, spent: u64, wanted: u64) -> Plan {
     let left = MOST_TOTAL_SECONDS.saturating_sub(spent);
     let loops = cores / 2;
     if left == 0 {
-        return (
-            0,
-            0,
-            Some("this run has had its 5 minutes of load".to_owned()),
-        );
+        return Plan::none("this run has had its 5 minutes of load".to_owned());
     }
     if loops == 0 {
-        return (
-            0,
-            0,
-            Some(format!("{cores} core is too few to load by half")),
-        );
+        return Plan::none(format!("{cores} core is too few to load by half"));
     }
     if let Some(average) = load_average
         && average > f64::from(u32::try_from(cores).unwrap_or(u32::MAX))
     {
-        return (
-            0,
-            0,
-            Some(format!(
-                "the machine is already loaded (load average {average}, on {cores} cores), so none is added and that figure is what was measured"
-            )),
-        );
+        return Plan::none(format!(
+            "the machine is already loaded (load average {average}, on {cores} cores), so none is added and that figure is what was measured"
+        ));
     }
-    (loops, wanted.min(left), None)
+    Plan {
+        loops,
+        seconds: wanted.min(left),
+        refused: None,
+    }
 }
 
 /// How many cores the machine has, or fewer where the environment says so: it can ask for less
@@ -183,19 +214,18 @@ fn load_average() -> Option<f64> {
     clippy::cast_sign_loss,
     reason = "a number of seconds a ledger line gave, never negative and never near the limit"
 )]
-fn seconds_spent(ledger: &PathBuf) -> u64 {
-    std::fs::read_to_string(ledger)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter_map(|record| record["seconds"].as_f64())
-        .map(|seconds| seconds.ceil() as u64)
+fn seconds_spent(ledger: &Path) -> u64 {
+    notes(ledger)
+        .iter()
+        .map(|note| note.seconds.ceil() as u64)
         .sum()
 }
 
-fn note(ledger: &PathBuf, record: &serde_json::Value) {
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(ledger) {
-        let _ = writeln!(file, "{record}");
+fn note(ledger: &Path, record: &Note) {
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(ledger)
+        && let Ok(line) = serde_json::to_string(record)
+    {
+        let _ = writeln!(file, "{line}");
     }
 }
 
@@ -275,4 +305,83 @@ fn burn(seconds: &str) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CORES: usize = 8;
+
+    #[test]
+    fn half_the_cores_for_as_long_as_was_asked_when_the_machine_is_idle() {
+        assert_eq!(
+            plan(CORES, Some(0.5), 0, 60),
+            Plan {
+                loops: 4,
+                seconds: 60,
+                refused: None
+            }
+        );
+    }
+
+    #[test]
+    fn a_core_count_is_halved_and_rounded_down() {
+        for (cores, loops) in [(8, 4), (7, 3), (3, 1), (2, 1)] {
+            assert_eq!(plan(cores, None, 0, 10).loops, loops, "{cores} cores");
+        }
+        assert_eq!(plan(1, None, 0, 10).loops, 0);
+        assert!(plan(1, None, 0, 10).refused.is_some());
+    }
+
+    #[test]
+    fn the_load_is_cut_to_what_is_left_of_five_minutes() {
+        assert_eq!(plan(CORES, None, 0, 120).seconds, 120);
+        assert_eq!(plan(CORES, None, 250, 120).seconds, 50);
+        assert_eq!(plan(CORES, None, 299, 120).seconds, 1);
+    }
+
+    #[test]
+    fn nothing_is_given_once_five_minutes_have_been() {
+        for spent in [300, 301, 10_000] {
+            let plan = plan(CORES, None, spent, 10);
+            assert_eq!((plan.loops, plan.seconds), (0, 0), "{spent} seconds spent");
+            assert!(plan.refused.expect("a reason").contains("5 minutes"));
+        }
+    }
+
+    #[test]
+    fn a_machine_as_loaded_as_it_has_cores_is_given_load_and_one_above_it_is_not() {
+        assert_eq!(plan(CORES, Some(8.0), 0, 10).loops, 4, "equal is not above");
+        assert_eq!(plan(CORES, Some(7.99), 0, 10).loops, 4);
+        let busy = plan(CORES, Some(8.01), 0, 10);
+        assert_eq!(busy.loops, 0);
+        assert!(busy.refused.expect("a reason").contains("already loaded"));
+    }
+
+    #[test]
+    fn a_ledger_is_read_back_as_it_was_noted_and_a_bad_line_is_passed_over() {
+        let ledger = std::env::temp_dir().join(format!("heph-ledger-{}", std::process::id()));
+        let _ = std::fs::remove_file(&ledger);
+        let said = Note {
+            command: "cargo test".to_owned(),
+            loops: 4,
+            seconds: 12.5,
+            load_before: Some(1.5),
+            load_after: None,
+            refused: None,
+        };
+
+        note(&ledger, &said);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&ledger)
+            .and_then(|mut file| writeln!(file, "not json"))
+            .expect("a line");
+        note(&ledger, &said);
+
+        assert_eq!(notes(&ledger), vec![said.clone(), said]);
+        assert_eq!(seconds_spent(&ledger), 26);
+        let _ = std::fs::remove_file(&ledger);
+    }
 }

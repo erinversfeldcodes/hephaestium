@@ -128,17 +128,15 @@ fn write_load_helper(workspace: &Path) -> std::io::Result<()> {
 /// The loads the run made, as the helper noted them.
 #[must_use]
 pub fn loads_of(workspace: &Path) -> Vec<Load> {
-    std::fs::read_to_string(load_ledger_path(workspace))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+    heph::load::notes(&load_ledger_path(workspace))
+        .into_iter()
         .map(|note| Load {
-            command: note["command"].as_str().unwrap_or_default().to_owned(),
-            loops: i32::try_from(note["loops"].as_i64().unwrap_or(0)).unwrap_or(0),
-            seconds: note["seconds"].as_f64().unwrap_or(0.0),
-            load_before: note["load_before"].as_f64().unwrap_or(0.0),
-            load_after: note["load_after"].as_f64().unwrap_or(0.0),
-            refused: note["refused"].as_str().unwrap_or_default().to_owned(),
+            command: note.command,
+            loops: i32::try_from(note.loops).unwrap_or(i32::MAX),
+            seconds: note.seconds,
+            load_before: note.load_before.unwrap_or(0.0),
+            load_after: note.load_after.unwrap_or(0.0),
+            refused: note.refused.unwrap_or_default(),
         })
         .collect()
 }

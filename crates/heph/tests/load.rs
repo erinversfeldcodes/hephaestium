@@ -52,15 +52,18 @@ impl Machine {
     }
 }
 
-/// How many processes of this program that burn are alive, from the process table.
-fn burners_alive() -> usize {
+/// How many processes of this program that burn for this long (the seconds a load was asked for,
+/// and the ten after it that a burner ends itself) are alive, from the process table. A load
+/// asked for a length of its own is counted apart from what other tests run at the same time.
+fn burners_alive(asked: u64) -> usize {
+    let burning = format!("load --burn {}", asked + 10);
     let listing = Command::new("ps")
         .args(["-Ao", "command"])
         .output()
         .expect("ps to run");
     String::from_utf8_lossy(&listing.stdout)
         .lines()
-        .filter(|line| line.contains("load --burn"))
+        .filter(|line| line.contains(&burning))
         .count()
 }
 
@@ -68,14 +71,14 @@ fn burners_alive() -> usize {
 fn the_load_ends_at_its_duration_even_when_the_command_it_wraps_goes_on() {
     let machine = Machine::new("duration", "8", "0.1");
     let started = Instant::now();
-    // The burners end themselves ten seconds late; if none is alive two and a half seconds in,
-    // it is the helper that ended them, at the one second it was asked for.
+    // The burners end themselves ten seconds late; if none is alive a second and a half past the
+    // two seconds it was asked for, it is the helper that ended them.
     let watcher = std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_millis(2_500));
-        burners_alive()
+        std::thread::sleep(Duration::from_millis(3_500));
+        burners_alive(2)
     });
 
-    let output = machine.run("1", "sleep 4; echo done");
+    let output = machine.run("2", "sleep 5; echo done");
 
     assert_eq!(
         watcher.join().expect("a count"),
@@ -92,11 +95,11 @@ fn the_load_ends_at_its_duration_even_when_the_command_it_wraps_goes_on() {
     let [record] = machine.records().try_into().expect("one record");
     let seconds = record["seconds"].as_f64().expect("seconds");
     assert!(
-        (0.9..2.0).contains(&seconds),
+        (1.9..3.5).contains(&seconds),
         "the load lasted {seconds} seconds"
     );
     assert!(
-        started.elapsed() >= Duration::from_secs(4),
+        started.elapsed() >= Duration::from_secs(5),
         "the command was let finish"
     );
 }
@@ -179,7 +182,7 @@ fn nothing_it_started_is_left_after_it_returns() {
 
     // The burners were told 30 seconds; they ended because the helper did.
     std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(burners_alive(), 0);
+    assert_eq!(burners_alive(30), 0);
 }
 
 #[test]
