@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { Finding } from "./api";
+import { when } from "./format";
 import { fakeClient } from "./fixtures";
 import { TicketDetailPage } from "./views/TicketDetailPage";
 
@@ -41,8 +42,33 @@ describe("the findings panel on the ticket page", () => {
     expect(first).toHaveTextContent("src/a.rs:4");
     expect(first).toHaveTextContent("Fixed, by the next reading");
     const second = (await list.findByText("a clone in a loop")).closest("li") as HTMLElement;
-    expect(second).toHaveTextContent("review");
+    expect(second).toHaveTextContent("round 2, review");
     expect(second).toHaveTextContent("Not yet read again");
+  });
+
+  it("shows how severe each finding is and what change the lens asked for", async () => {
+    page([finding("a", "an unchecked unwrap", { severity: "P1", revision: "return the error" }), finding("b", "a clone", { severity: null, revision: null })]);
+
+    const list = await panel();
+    const first = (await list.findByText("an unchecked unwrap")).closest("li") as HTMLElement;
+    expect(first).toHaveTextContent("Severity P1");
+    expect(first).toHaveTextContent("Asked to change: return the error");
+    const second = list.getByText("a clone").closest("li") as HTMLElement;
+    expect(second).not.toHaveTextContent("Severity");
+    expect(second).not.toHaveTextContent("Asked to change");
+  });
+
+  it("says when a finding was marked wrong, and takes the mark back", async () => {
+    const at = "2026-12-01T10:00:00Z";
+    const mark = vi.fn(async () => ({ ok: true as const, value: null }));
+    page([finding("a", "an unchecked unwrap", { wrong: { by: "octocat", at } })], { markFinding: mark });
+
+    const list = await panel();
+    expect((await list.findByText("an unchecked unwrap")).closest("li")).toHaveTextContent(`Marked wrong by octocat, ${when(at)}`);
+    await userEvent.click(list.getByRole("button", { name: "Take back: an unchecked unwrap" }));
+
+    expect(mark).toHaveBeenCalledExactlyOnceWith("w1", "a", false);
+    expect(await list.findByText("Taken back.")).toBeInTheDocument();
   });
 
   it("says in its own word what a later reading made of each finding", async () => {
