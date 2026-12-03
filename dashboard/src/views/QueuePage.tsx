@@ -7,13 +7,9 @@ import { Shown, useReloadable } from "../useRemote";
 
 const name = (entry: QueueEntry) => entry.title ?? `#${entry.ticket}`;
 
-/**
- * The runs not yet given, in the order they would be. A move pins: the run is held in the
- * place a person gives it whatever its due time says.
- */
 /** When a run is due, as a person reads it. */
-function dueIn(at: number, now: Date): string {
-  const left = at - now.getTime();
+function dueIn(at: number, now: number): string {
+  const left = at - now;
   if (left <= 0) return "due now";
   const minutes = Math.floor(left / 60_000);
   if (minutes < 1) return "due in under a minute";
@@ -21,11 +17,15 @@ function dueIn(at: number, now: Date): string {
   return `due in ${Math.floor(minutes / 60)} h`;
 }
 
+/**
+ * The runs not yet given, in the order they would be. A move pins: the run is held in the
+ * place a person gives it whatever its due time says.
+ */
 export function QueuePage({ client }: { readonly client: Client }) {
   const [said, setSaid] = useState<string | null>(null);
   const [queue, reload] = useReloadable(() => client.queue(), [client]);
 
-  async function move(entry: QueueEntry, to: Move) {
+  async function move(entry: QueueEntry, to: Move): Promise<void> {
     const answer = await client.move(entry.id, to);
     setSaid(answer.ok ? `Moved ${name(entry)}.` : `${name(entry)} was not moved: ${answer.error}`);
     reload();
@@ -36,17 +36,18 @@ export function QueuePage({ client }: { readonly client: Client }) {
       <h2 id="queue-heading">Queue</h2>
       <p role="status">{said}</p>
       <Shown state={queue}>
-        {(rows) =>
-          rows.length === 0 ? (
+        {(rows) => {
+          const now = Date.now();
+          return rows.length === 0 ? (
             <p>Nothing is waiting.</p>
           ) : (
             <ol className="rows">
               {rows.map((entry, i) => (
-                <Row key={entry.id} entry={entry} first={i === 0} last={i === rows.length - 1} move={move} />
+                <Row key={entry.id} entry={entry} now={now} first={i === 0} last={i === rows.length - 1} move={move} />
               ))}
             </ol>
-          )
-        }
+          );
+        }}
       </Shown>
     </section>
   );
@@ -54,11 +55,13 @@ export function QueuePage({ client }: { readonly client: Client }) {
 
 function Row({
   entry,
+  now,
   first,
   last,
   move,
 }: {
   readonly entry: QueueEntry;
+  readonly now: number;
   readonly first: boolean;
   readonly last: boolean;
   readonly move: (entry: QueueEntry, to: Move) => Promise<void>;
@@ -74,11 +77,11 @@ function Row({
     <li className="row queued">
       <div className="title">
         <Link to={ticketPath(entry.repository, entry.ticket)}>{name(entry)}</Link>
-        <span className="where">{`${entry.repository} #${entry.ticket} \u00b7 ${entry.kind}${entry.lens === null ? "" : ` ${entry.lens}`} \u00b7 queued ${ago(Date.parse(entry.createdAt), Date.now())}`}</span>
+        <span className="where">{`${entry.repository} #${entry.ticket} \u00b7 ${entry.kind}${entry.lens === null ? "" : ` ${entry.lens}`} \u00b7 queued ${ago(Date.parse(entry.createdAt), now)}`}</span>
       </div>
       <div className="small">
         {entry.waitsFor}
-        {entry.dueAt !== null && ` \u00b7 ${dueIn(Date.parse(entry.dueAt), new Date())}`}
+        {entry.dueAt !== null && ` \u00b7 ${dueIn(Date.parse(entry.dueAt), now)}`}
         {entry.pinned && <b> · pinned</b>}
       </div>
       <div className="moves">

@@ -1,9 +1,12 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClient, type QueueEntry } from "./api";
 import { fakeClient } from "./fixtures";
 import { QueuePage } from "./views/QueuePage";
+
+const NOW = Date.parse("2026-12-01T12:00:00Z");
+const from = (ms: number) => new Date(NOW + ms).toISOString();
 
 const entry = (id: string, ticket: number, over: Partial<QueueEntry> = {}): QueueEntry => ({
   id,
@@ -12,8 +15,8 @@ const entry = (id: string, ticket: number, over: Partial<QueueEntry> = {}): Queu
   title: `Ticket ${ticket}`,
   kind: "implementation",
   lens: null,
-  createdAt: new Date(Date.now() - 600_000).toISOString(),
-  dueAt: new Date(Date.now() + 600_000).toISOString(),
+  createdAt: from(-600_000),
+  dueAt: from(600_000),
   pinned: false,
   waitsFor: "a free worker",
   ...over,
@@ -25,26 +28,37 @@ const row = (name: string) => screen.getByRole("link", { name }).closest("li") a
 const button = (name: string, label: string) => within(row(name)).getByRole("button", { name: label });
 
 describe("the queue page", () => {
+  // Only the clock is held: the page's reads and the keyboard still run on real timers.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("lists what waits in the order given, with its kind, what it waits for and whether it is pinned", async () => {
     render(<QueuePage client={fakeClient({ queue: async () => rows })} />);
 
     await screen.findByRole("link", { name: "Ticket 1" });
     expect(screen.getAllByRole("link").map((l) => l.textContent)).toEqual(["Ticket 1", "Ticket 2", "Ticket 3"]);
-    expect(row("Ticket 2")).toHaveTextContent("o/r #2 \u00b7 review spec");
+    expect(row("Ticket 2")).toHaveTextContent("o/r #2 \u00b7 review spec \u00b7 queued 10 min ago");
     expect(row("Ticket 2")).toHaveTextContent("pinned");
     expect(row("Ticket 3")).toHaveTextContent("held at the limit: open 3/3");
   });
 
   it("says when each run is due, and that one already past its time is due now", async () => {
-    const soon = entry("a", 1, { dueAt: new Date(Date.now() + 25 * 60_000 + 5_000).toISOString() });
-    const hours = entry("b", 2, { dueAt: new Date(Date.now() + 3 * 3_600_000 + 5_000).toISOString() });
-    const late = entry("c", 3, { dueAt: new Date(Date.now() - 60_000).toISOString() });
+    const soon = entry("a", 1, { dueAt: from(25 * 60_000) });
+    const hours = entry("b", 2, { dueAt: from(3 * 3_600_000) });
+    const under = entry("e", 5, { dueAt: from(30_000) });
+    const late = entry("c", 3, { dueAt: from(-60_000) });
     const unknown = entry("d", 4, { dueAt: null });
-    render(<QueuePage client={fakeClient({ queue: async () => [soon, hours, late, unknown] })} />);
+    render(<QueuePage client={fakeClient({ queue: async () => [soon, hours, under, late, unknown] })} />);
 
     await screen.findByRole("link", { name: "Ticket 1" });
     expect(row("Ticket 1")).toHaveTextContent("due in 25 min");
     expect(row("Ticket 2")).toHaveTextContent("due in 3 h");
+    expect(row("Ticket 5")).toHaveTextContent("due in under a minute");
     expect(row("Ticket 3")).toHaveTextContent("due now");
     expect(row("Ticket 4")).not.toHaveTextContent("due");
   });
