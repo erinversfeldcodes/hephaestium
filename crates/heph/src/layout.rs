@@ -15,6 +15,14 @@ pub fn runs_above(run: &Path) -> Option<&Path> {
     run.parent().and_then(Path::parent)
 }
 
+/// The workload a run's directory keeps, as the document it was written as, or nothing where it
+/// is not there or cannot be read.
+#[must_use]
+pub fn stored_workload(directory: &Path) -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string(directory.join("workload.json")).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
 /// The ticket and the workload id a run's directory is named for.
 #[must_use]
 pub fn parts(name: &str) -> Option<(&str, &str)> {

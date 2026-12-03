@@ -430,8 +430,7 @@ pub fn clear_for_a_new_start(
 
 /// The base commit the workload kept in a run's directory names.
 fn base_of(directory: &Path) -> Option<String> {
-    let text = fs::read_to_string(directory.join("workload.json")).ok()?;
-    let value: Value = serde_json::from_str(&text).ok()?;
+    let value = crate::layout::stored_workload(directory)?;
     value["repository"]["baseCommit"]
         .as_str()
         .or_else(|| value["repository"]["base_commit"].as_str())

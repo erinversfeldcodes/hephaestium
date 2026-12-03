@@ -704,7 +704,7 @@ fn keeping_the_lease<T: Send>(
     let (finished, ended) = std::sync::mpsc::channel::<()>();
     std::thread::scope(|scope| {
         scope.spawn(move || {
-            let every = (claim.lease / 4).max(Duration::from_millis(10));
+            let every = claim.heartbeat_every().max(Duration::from_millis(10));
             while ended.recv_timeout(every) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
                 let _ = client.heartbeat(&claim.id);
             }
@@ -946,9 +946,7 @@ fn clean_up_after(id: &str, value: &Value, directory: &Path) {
 
 /// Whether the workload in this directory is of a ticket a person had started again.
 fn started_again(directory: &Path) -> bool {
-    std::fs::read_to_string(directory.join("workload.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    layout::stored_workload(directory)
         .is_some_and(|workload| workload["restart"].as_i64().is_some_and(|again| again > 0))
 }
 
@@ -1064,7 +1062,7 @@ impl Sending<'_> {
         stop: &dyn Fn() -> bool,
     ) -> Followed {
         let (client, claim) = (self.client, self.claim);
-        let heartbeat_every = claim.lease / 4;
+        let heartbeat_every = claim.heartbeat_every();
         let mut batch: Vec<String> = Vec::new();
         let mut told_to_stop = false;
         let mut gone: Option<(String, Instant)> = None;

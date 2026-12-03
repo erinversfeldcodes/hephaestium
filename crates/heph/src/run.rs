@@ -237,11 +237,10 @@ pub fn resume(
     let directory = run_named(reference, &runs)
         .ok_or_else(|| format!("there is no run {reference} to resume"))?;
     let _held = crate::run_lock::hold(&directory)?;
-    let text = std::fs::read_to_string(directory.join("workload.json"))
-        .map_err(|e| format!("could not read the run's workload: {e}"))?;
-    let id = serde_json::from_str::<serde_json::Value>(&text)
-        .ok()
-        .and_then(|value| value["id"].as_str().map(str::to_owned))
+    let id = crate::layout::stored_workload(&directory)
+        .ok_or("could not read the run's workload")?["id"]
+        .as_str()
+        .map(str::to_owned)
         .ok_or("the run's workload names no id")?;
     // What the first run said is kept beside what this one says.
     let record = directory.join("record.json");

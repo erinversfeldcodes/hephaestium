@@ -86,6 +86,15 @@ pub struct Claim {
     pub next_sequence: u64,
 }
 
+impl Claim {
+    /// How often a run's lease is renewed while it is held: a quarter of it, so that a few
+    /// renewals may be missed before it lapses.
+    #[must_use]
+    pub fn heartbeat_every(&self) -> Duration {
+        self.lease / 4
+    }
+}
+
 /// A connection to one control plane.
 #[derive(Clone, Debug)]
 pub struct Client {
