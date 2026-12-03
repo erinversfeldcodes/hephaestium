@@ -239,19 +239,8 @@ defmodule ControlPlane.Evaluations do
     end
   end
 
-  defp child_approval(repository, children) do
-    children
-    |> Enum.flat_map(&Workloads.for_ticket(repository, &1.key, workload: ["approval"]))
-    |> Enum.filter(&match?(%{"approval" => %{"approvedBy" => _}}, &1.workload))
-    |> List.last()
-    |> case do
-      nil ->
-        {:skip, :no_approval}
-
-      %Workload{workload: %{"approval" => approval}} ->
-        {:ok, %{login: approval["approvedBy"], text: approval["approvedAt"]}}
-    end
-  end
+  defp child_approval(repository, children),
+    do: Workloads.latest_approval(repository, Enum.map(children, & &1.key))
 
   # What closed last decides whether an earlier judgement still stands.
   defp not_judged_since_last_closed(repository, number, children) do

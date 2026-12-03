@@ -362,17 +362,5 @@ defmodule ControlPlane.Gaps do
   defp step?(_), do: false
 
   # Who approved the ticket, from the latest workload that carries it.
-  defp approval(repository, number) do
-    repository
-    |> Workloads.for_ticket(number, workload: ["approval"])
-    |> Enum.filter(&match?(%{"approval" => %{"approvedBy" => _}}, &1.workload))
-    |> List.last()
-    |> case do
-      %Workload{workload: %{"approval" => approval}} ->
-        {:ok, %{login: approval["approvedBy"], text: approval["approvedAt"]}}
-
-      nil ->
-        {:skip, :no_approval}
-    end
-  end
+  defp approval(repository, number), do: Workloads.latest_approval(repository, [number])
 end

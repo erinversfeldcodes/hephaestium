@@ -266,6 +266,27 @@ defmodule ControlPlane.Workloads do
   end
 
   @doc """
+  Who approved the ticket, and when, as the last run built on an approval says: `{:ok, %{login,
+  text}}`, or `{:skip, :no_approval}` when none of the ticket's runs carries one. Of several
+  tickets the last approval of any is the one.
+  """
+  @spec latest_approval(String.t(), [integer()]) ::
+          {:ok, %{login: String.t(), text: String.t()}} | {:skip, :no_approval}
+  def latest_approval(repository, numbers) do
+    numbers
+    |> Enum.flat_map(&for_ticket(repository, &1, workload: ["approval"]))
+    |> Enum.filter(&match?(%{"approval" => %{"approvedBy" => _}}, &1.workload))
+    |> List.last()
+    |> case do
+      %Workload{workload: %{"approval" => approval}} ->
+        {:ok, %{login: approval["approvedBy"], text: approval["approvedAt"]}}
+
+      nil ->
+        {:skip, :no_approval}
+    end
+  end
+
+  @doc """
   The runs of a repository that made findings, before a push or in a review, oldest first, with
   the parts of their documents asked for.
   """
