@@ -698,21 +698,19 @@ fn keeping_the_lease<T: Send>(
     claim: &Claim,
     work: impl FnOnce() -> T + Send,
 ) -> T {
-    let done = std::sync::atomic::AtomicBool::new(false);
+    // The sender is dropped when the work ends, however it ends (a panic included), which is what
+    // ends the heartbeat: it waits a quarter of the lease for that, and sends one when it does not
+    // come.
+    let (finished, ended) = std::sync::mpsc::channel::<()>();
     std::thread::scope(|scope| {
-        scope.spawn(|| {
-            let every = claim.lease / 4;
-            let mut last = Instant::now();
-            while !done.load(std::sync::atomic::Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_millis(50));
-                if last.elapsed() >= every {
-                    let _ = client.heartbeat(&claim.id);
-                    last = Instant::now();
-                }
+        scope.spawn(move || {
+            let every = (claim.lease / 4).max(Duration::from_millis(10));
+            while ended.recv_timeout(every) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                let _ = client.heartbeat(&claim.id);
             }
         });
         let result = work();
-        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        drop(finished);
         result
     })
 }
