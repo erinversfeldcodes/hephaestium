@@ -370,6 +370,7 @@ dependencies = [
  "athenaeum",
  "contracts",
  "globset",
+ "heph",
  "jsonschema",
  "pbjson-types",
  "rustix",

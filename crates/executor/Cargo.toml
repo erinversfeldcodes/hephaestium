@@ -17,6 +17,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 
 [dev-dependencies]
+heph = { path = "../heph", features = ["test-hooks"] }
 rustix = { version = "1.1.6", features = ["fs"] }
 
 [lints]

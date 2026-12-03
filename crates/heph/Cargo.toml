@@ -22,5 +22,14 @@ toml_edit = "0.25.19"
 yaml-rust2 = "0.13.0"
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 
+# `test-hooks` lets a test say what the machine's load is. It is on only when the tests are built,
+# so a binary that is shipped cannot be told, by an agent that sets a variable, that the machine is
+# idle.
+[features]
+test-hooks = []
+
+[dev-dependencies]
+heph = { path = ".", features = ["test-hooks"] }
+
 [lints]
 workspace = true

@@ -158,8 +158,11 @@ fn cores() -> usize {
         .map_or(real, |said| said.min(real))
 }
 
-/// The one-minute load average, from the machine, or as a test says it.
+/// The one-minute load average, from the machine. A test build lets a test say it, and a shipped
+/// binary reads only the machine: what the agent that runs it sets in its environment cannot make
+/// the machine look idle.
 fn load_average() -> Option<f64> {
+    #[cfg(feature = "test-hooks")]
     if let Ok(text) = std::env::var("HEPH_LOADAVG") {
         return text.parse().ok();
     }
