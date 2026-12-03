@@ -76,6 +76,22 @@ defmodule ControlPlane.SoakTest do
       assert Enum.any?(report.why, &(&1 =~ "collided"))
     end
 
+    test "a run that timed out over what it shares counts as one that failed over it" do
+      ran(1, 1, 5, "timed_out", "database \"run_1\" already exists while it waited")
+
+      assert length(report().collisions) == 1
+    end
+
+    test "a day in which most runs failed does not pass because none failed over a collision" do
+      for ticket <- 1..4, do: ran(ticket, 1, 30, "failed", "gate test failed")
+      ran(5, 1, 30)
+
+      report = report(2)
+
+      refute report.passes
+      assert Enum.any?(report.why, &(&1 =~ "ended well"))
+    end
+
     test "a run lost when its executor or the control plane stopped" do
       ran(
         1,

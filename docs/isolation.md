@@ -17,7 +17,7 @@ is isolated or bounded now, and where that is shown. What a day of running shows
 | **Credentials** | The agent has its own model token and nothing else: not the worker's device token, not the GitHub token that pushes (which only delivery holds), not the home directory. In a container the work directory is the only thing it can see. A gate is given the secrets it declares and the agent none. | ADR 0027; `crates/executor/tests/container.rs`, `gate_secrets.rs` |
 | **The control plane's database** | When it struggles, nothing new is taken on and the wait grows only once for each wait that ends; how long each outage lasted is logged. | `control-plane/test/control_plane/backpressure_test.exs` |
 | **The code host** | The control plane acts as an App with a token of its installation on each repository, short-lived and renewed, rather than as a person. | `control_app_test.exs`, `github_acts_as_app_test.exs` |
-| **A worker's slots** | The control plane counts a worker's slots at no more than a soak has shown safe (`HEPH_PROVEN_SLOTS`), when that is set. | `control-plane/test/control_plane/soak_test.exs` |
+| **A worker's slots** | The control plane counts a worker's slots at no more than a soak has shown safe (`HEPH_PROVEN_SLOTS`), and at one until that is set. | `control-plane/test/control_plane/soak_test.exs` |
 
 ## Raising the parallelism
 
@@ -33,8 +33,7 @@ login) reads what the control plane kept over the last hours and says:
 - each **intervention**: a run a person cancelled, a ticket started again, a move in the queue.
 
 It passes only when the window is a day, at least N runs were really at once, and there was none
-of those. Then `HEPH_PROVEN_SLOTS` is set to N, and not before: a worker that declares more is
-counted at that many.
+of those, and at least half of the runs ended well. Then `HEPH_PROVEN_SLOTS` is set to N, and not before: a worker that declares more is counted at that many, and until it is set at one.
 
 What a soak has not yet shown is not shown here: no day has been run. The report and the cap are
 built and tested against made-up days; #471 stays open until a day of real runs passes.

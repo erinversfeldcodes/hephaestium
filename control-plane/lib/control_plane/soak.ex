@@ -61,10 +61,10 @@ defmodule ControlPlane.Soak do
 
     window = DateTime.diff(to, from, :second)
 
-    collisions =
-      for w <- workloads, w.state == "failed", matches?(w.reason, @collisions), do: found(w)
-
-    lost = for w <- workloads, w.state == "failed", matches?(w.reason, @losses), do: found(w)
+    ended_badly = Enum.filter(workloads, &(&1.state in ["failed", "timed_out"]))
+    collisions = for w <- ended_badly, matches?(w.reason, @collisions), do: found(w)
+    lost = for w <- ended_badly, matches?(w.reason, @losses), do: found(w)
+    completed = Enum.count(workloads, &(&1.state == "completed"))
     put_back = put_back(workloads)
     losses = lost ++ put_back
 
@@ -76,6 +76,10 @@ defmodule ControlPlane.Soak do
       |> add(window < @day, "the window is #{div(window, 3600)} hours, not a day")
       |> add(workloads == [], "no run was made in it")
       |> add(workloads != [] and most < slots, "at most #{most} ran at once, not #{slots}")
+      |> add(
+        workloads != [] and completed * 2 < length(workloads),
+        "only #{completed} of #{length(workloads)} runs ended well"
+      )
       |> add(collisions != [], "#{length(collisions)} runs collided over what they share")
       |> add(losses != [], "#{length(losses)} runs were lost or put back")
       |> add(interventions != [], "a person stepped in #{length(interventions)} times")

@@ -25,6 +25,9 @@ config :control_plane, recover_on_start: false
 
 config :logger, level: :error
 
+# The tests declare as many slots as they like.
+config :control_plane, :parallelism, proven: 64
+
 # Tests that are about diagnoses turn them on; the others compare workloads without them.
 config :control_plane, :diagnose, false
 

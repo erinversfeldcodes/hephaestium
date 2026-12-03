@@ -328,8 +328,9 @@ if review_app != [], do: config(:control_plane, :review_app, review_app)
 # How many slots a soak has shown safe, which a worker's declared slots are held to. With none
 # set, a worker's own number stands. Raise it only after a passing soak report (`/api/soak`).
 case System.get_env("HEPH_PROVEN_SLOTS", "") |> String.trim() do
+  # Until a soak has passed at more, a worker is counted at one slot. The tests set their own.
   "" ->
-    :ok
+    if config_env() != :test, do: config(:control_plane, :parallelism, proven: 1)
 
   text ->
     case Integer.parse(text) do
