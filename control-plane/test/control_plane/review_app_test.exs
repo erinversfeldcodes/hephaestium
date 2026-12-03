@@ -8,17 +8,12 @@ defmodule ControlPlane.ReviewAppTest do
 
   use ExUnit.Case, async: false
 
-  alias ControlPlane.ReviewApp
+  alias ControlPlane.{ReviewApp, StandInAppServer}
 
   @repo "erinversfeldcodes/gazebolang"
 
   setup do
-    key = :public_key.generate_key({:rsa, 2048, 65_537})
-    dir = Path.join(System.tmp_dir!(), "cp-review-app-#{System.unique_integer([:positive])}")
-    File.mkdir_p!(dir)
-    path = Path.join(dir, "app.pem")
-    pem = :public_key.pem_encode([:public_key.pem_entry_encode(:RSAPrivateKey, key)])
-    File.write!(path, pem)
+    keys = StandInAppServer.keypair("cp-review-app")
 
     previous = Application.get_env(:control_plane, :review_app)
     ReviewApp.forget()
@@ -26,80 +21,16 @@ defmodule ControlPlane.ReviewAppTest do
     on_exit(fn ->
       Application.put_env(:control_plane, :review_app, previous)
       ReviewApp.forget()
-      File.rm_rf(dir)
+      File.rm_rf(keys.dir)
     end)
 
-    {:RSAPrivateKey, _, modulus, exponent, _, _, _, _, _, _, _} = key
-    %{path: path, public: {:RSAPublicKey, modulus, exponent}, pem: pem}
+    Map.take(keys, [:path, :public, :pem])
   end
 
   defp configure(settings), do: Application.put_env(:control_plane, :review_app, settings)
 
-  # A local server that answers the three requests a token needs, and tells the test
-  # what it was asked, one request per connection.
-  defp serve(answers) do
-    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
-    {:ok, port} = :inet.port(listener)
-    test = self()
-
-    spawn_link(fn -> accept(listener, test, answers) end)
-    "http://127.0.0.1:#{port}"
-  end
-
-  defp accept(listener, test, answers) do
-    case :gen_tcp.accept(listener, 5_000) do
-      {:ok, socket} ->
-        {:ok, request} = :gen_tcp.recv(socket, 0, 5_000)
-        [head | _] = String.split(request, "\r\n\r\n", parts: 2)
-        [line | headers] = String.split(head, "\r\n")
-        [method, path | _] = String.split(line, " ")
-        authorization = Enum.find_value(headers, &header(&1, "authorization"))
-        send(test, {:asked, method, path, authorization})
-
-        {status, body} = Map.get(answers, {method, path}, {404, ~s({"message":"Not Found"})})
-
-        :gen_tcp.send(
-          socket,
-          "HTTP/1.1 #{status} X\r\ncontent-type: application/json\r\ncontent-length: #{byte_size(body)}\r\nconnection: close\r\n\r\n#{body}"
-        )
-
-        :gen_tcp.close(socket)
-        accept(listener, test, answers)
-
-      {:error, _} ->
-        :ok
-    end
-  end
-
-  defp header(line, name) do
-    case String.split(line, ": ", parts: 2) do
-      [key, value] -> if String.downcase(key) == name, do: value
-      _ -> nil
-    end
-  end
-
-  defp answers(token \\ "ghs_a_token", expires \\ 3_600) do
-    expires_at =
-      DateTime.utc_now()
-      |> DateTime.add(expires)
-      |> DateTime.truncate(:second)
-      |> DateTime.to_iso8601()
-
-    %{
-      {"GET", "/app"} => {200, ~s({"slug":"hephaestium-reviewer"})},
-      {"GET", "/repos/#{@repo}/installation"} => {200, ~s({"id":184350266})},
-      {"POST", "/app/installations/184350266/access_tokens"} =>
-        {201, Jason.encode!(%{"token" => token, "expires_at" => expires_at})}
-    }
-  end
-
-  defp asked do
-    receive do
-      {:asked, method, path, authorization} -> [{method, path, authorization} | asked()]
-    after
-      50 -> []
-    end
-  end
+  defp answers(token \\ "ghs_a_token", expires \\ 3_600),
+    do: StandInAppServer.answers("hephaestium-reviewer", @repo, token, expires)
 
   describe "the signed assertion" do
     test "names the App, is short-lived, and its signature is the key's", %{
@@ -198,13 +129,13 @@ defmodule ControlPlane.ReviewAppTest do
 
   describe "the installation token" do
     test "is exchanged for the repository's installation, and says whose it is", %{path: path} do
-      url = serve(answers())
+      url = StandInAppServer.serve(answers())
       configure(app_id: "5862313", key_file: path, api_url: url)
 
       assert {:ok, %{token: "ghs_a_token", login: "hephaestium-reviewer[bot]"}} =
                ReviewApp.token(@repo)
 
-      requests = asked()
+      requests = StandInAppServer.asked()
 
       assert Enum.map(requests, fn {method, path, _} -> {method, path} end) |> Enum.sort() ==
                [
@@ -219,28 +150,28 @@ defmodule ControlPlane.ReviewAppTest do
     end
 
     test "is kept until shortly before it expires, and not asked for again", %{path: path} do
-      url = serve(answers())
+      url = StandInAppServer.serve(answers())
       configure(app_id: "5862313", key_file: path, api_url: url)
 
       assert {:ok, first} = ReviewApp.token(@repo)
-      assert length(asked()) == 3
+      assert length(StandInAppServer.asked()) == 3
       assert {:ok, ^first} = ReviewApp.token(@repo)
-      assert asked() == []
+      assert StandInAppServer.asked() == []
     end
 
     test "one about to expire is asked for again", %{path: path} do
-      url = serve(answers("ghs_short", 30))
+      url = StandInAppServer.serve(answers("ghs_short", 30))
       configure(app_id: "5862313", key_file: path, api_url: url)
 
       assert {:ok, %{token: "ghs_short"}} = ReviewApp.token(@repo)
-      assert length(asked()) == 3
+      assert length(StandInAppServer.asked()) == 3
       assert {:ok, %{token: "ghs_short"}} = ReviewApp.token(@repo)
-      assert length(asked()) == 3
+      assert length(StandInAppServer.asked()) == 3
     end
 
     test "a repository the App is not installed on has no token", %{path: path} do
       url =
-        serve(%{
+        StandInAppServer.serve(%{
           {"GET", "/app"} => {200, ~s({"slug":"hephaestium-reviewer"})},
           {"GET", "/repos/#{@repo}/installation"} => {404, ~s({"message":"Not Found"})}
         })
@@ -254,7 +185,7 @@ defmodule ControlPlane.ReviewAppTest do
 
     test "GitHub refusing the exchange is an error, and nothing is kept", %{path: path} do
       url =
-        serve(%{
+        StandInAppServer.serve(%{
           {"GET", "/app"} => {200, ~s({"slug":"hephaestium-reviewer"})},
           {"GET", "/repos/#{@repo}/installation"} => {200, ~s({"id":184350266})},
           {"POST", "/app/installations/184350266/access_tokens"} =>
@@ -296,7 +227,7 @@ defmodule ControlPlane.ReviewAppTest do
 
     test "the key's text and the token never appear in an error", %{path: path, pem: pem} do
       url =
-        serve(%{
+        StandInAppServer.serve(%{
           {"GET", "/app"} => {200, ~s({"slug":"hephaestium-reviewer"})},
           {"GET", "/repos/#{@repo}/installation"} => {200, ~s({"id":184350266})},
           {"POST", "/app/installations/184350266/access_tokens"} => {500, ~s({"message":"boom"})}
