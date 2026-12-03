@@ -246,32 +246,32 @@ pub fn answer(
     let mut said = String::new();
     let mut costs = Vec::new();
     let mut models: Vec<String> = Vec::new();
-    let ended = stream_with_input(
-        &contained(plan, &environment),
-        Path::new(&plan.working_directory),
-        &environment,
-        &plan.stdin,
-        timeout,
-        tick.every,
-        |line| {
-            for kind in adapter.translate(line).unwrap_or_default() {
-                match kind {
-                    Kind::AgentMessage(message) => said = message.text,
-                    Kind::Cost(cost) => costs.push(cost),
-                    Kind::ModelAnswered(answered) if !models.contains(&answered.model) => {
-                        models.push(answered.model);
+    let ended = heph::container::contained(|| {
+        stream_with_input(
+            &contained(plan, &environment),
+            Path::new(&plan.working_directory),
+            &environment,
+            &plan.stdin,
+            timeout,
+            tick.every,
+            |line| {
+                for kind in adapter.translate(line).unwrap_or_default() {
+                    match kind {
+                        Kind::AgentMessage(message) => said = message.text,
+                        Kind::Cost(cost) => costs.push(cost),
+                        Kind::ModelAnswered(answered) if !models.contains(&answered.model) => {
+                            models.push(answered.model);
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
-            }
-            Go::On
-        },
-        || (tick.call)(),
-        say,
-    )
-    .map_err(|error| error.to_string());
-    heph::container::finished();
-    let ended = ended?;
+                Go::On
+            },
+            || (tick.call)(),
+            say,
+        )
+    })
+    .map_err(|error| error.to_string())?;
     match ended {
         Streamed::Exited(0) => Ok((said, costs, models)),
         Streamed::Exited(code) => Err(format!("the call exited with code {code}")),
@@ -328,13 +328,6 @@ pub fn given_skills(workload: &Workload) -> Vec<SkillLoaded> {
         .collect()
 }
 
-/// However a contained command ended, what it left running is stopped and what it wrote into the
-/// git directory is undone, before anything of the host's reads the workspace.
-fn after_contained<T>(ended: T) -> T {
-    heph::container::finished();
-    ended
-}
-
 /// The command that starts the agent, in the run's container when it has one.
 fn contained(plan: &LaunchPlan, environment: &[(String, String)]) -> Vec<String> {
     heph::container::wrap(
@@ -361,6 +354,17 @@ fn skill_asked_for(kind: &Kind) -> Option<String> {
     }
     let input = serde_json::to_value(call.input.as_ref()?).ok()?;
     input["skill"].as_str().map(str::to_owned)
+}
+
+/// Stops what the agent left running in the workspace outside its process group, and says each.
+fn stop_what_the_agent_left(workspace: &Path, say: impl Fn(&str)) {
+    for process in heph::process::stop_processes_under(workspace) {
+        say(&format!(
+            "stopped process {} the agent left running in {}",
+            process.pid,
+            process.directory.display()
+        ));
+    }
 }
 
 fn run_untimed<W: Write>(
@@ -411,64 +415,59 @@ fn run_untimed<W: Write>(
         }
     };
 
-    let ended = stream_with_input(
-        &contained(&plan, &environment),
-        Path::new(&plan.working_directory),
-        &environment,
-        &plan.stdin,
-        timeout,
-        heartbeat,
-        |line| {
-            line_number.set(line_number.get() + 1);
-            if let Some(limit) = adapter.limit(line) {
-                out.borrow_mut().limited(limit);
-            }
-            let kinds = match adapter.translate(line) {
-                Ok(kinds) => kinds,
-                Err(error) => {
-                    *stopped_because.borrow_mut() = Some(format!(
-                        "the agent's output line {} {error}",
-                        line_number.get()
-                    ));
+    let ended = heph::container::contained(|| {
+        stream_with_input(
+            &contained(&plan, &environment),
+            Path::new(&plan.working_directory),
+            &environment,
+            &plan.stdin,
+            timeout,
+            heartbeat,
+            |line| {
+                line_number.set(line_number.get() + 1);
+                if let Some(limit) = adapter.limit(line) {
+                    out.borrow_mut().limited(limit);
+                }
+                let kinds = match adapter.translate(line) {
+                    Ok(kinds) => kinds,
+                    Err(error) => {
+                        *stopped_because.borrow_mut() = Some(format!(
+                            "the agent's output line {} {error}",
+                            line_number.get()
+                        ));
+                        return Go::Stop;
+                    }
+                };
+                // The agent asking for a skill is the skill being loaded: it follows, with its hash.
+                let kinds = kinds.into_iter().flat_map(|kind| {
+                    let loaded = loaded_skill(adapter, workspace, &kind);
+                    std::iter::once(kind).chain(loaded)
+                });
+                for kind in kinds {
+                    if let Kind::Cost(cost) = &kind
+                        && cost.unit == budget.unit
+                    {
+                        spent.set(spent.get() + cost.amount);
+                    }
+                    if emit(kind) == Go::Stop {
+                        return Go::Stop;
+                    }
+                }
+                if spent.get() > budget.amount {
+                    *stopped_because.borrow_mut() = Some(over_budget(spent.get(), budget.amount));
                     return Go::Stop;
                 }
-            };
-            // The agent asking for a skill is the skill being loaded: it follows, with its hash.
-            let kinds = kinds.into_iter().flat_map(|kind| {
-                let loaded = loaded_skill(adapter, workspace, &kind);
-                std::iter::once(kind).chain(loaded)
-            });
-            for kind in kinds {
-                if let Kind::Cost(cost) = &kind
-                    && cost.unit == budget.unit
-                {
-                    spent.set(spent.get() + cost.amount);
-                }
-                if emit(kind) == Go::Stop {
-                    return Go::Stop;
-                }
-            }
-            if spent.get() > budget.amount {
-                *stopped_because.borrow_mut() = Some(over_budget(spent.get(), budget.amount));
-                return Go::Stop;
-            }
-            Go::On
-        },
-        || emit(Kind::Heartbeat(Heartbeat {})),
-        say,
-    )
-    .map_err(|error| Refused(format!("waiting for the agent failed: {error}")));
-    let ended = after_contained(ended)?;
+                Go::On
+            },
+            || emit(Kind::Heartbeat(Heartbeat {})),
+            say,
+        )
+    })
+    .map_err(|error| Refused(format!("waiting for the agent failed: {error}")))?;
 
     // Whatever the agent left running outside its process group goes too, however it ended,
     // before anything reads the workspace or the next step starts.
-    for process in heph::process::stop_processes_under(workspace) {
-        say(&format!(
-            "stopped process {} the agent left running in {}",
-            process.pid,
-            process.directory.display()
-        ));
-    }
+    stop_what_the_agent_left(workspace, say);
 
     if let Some(error) = write_failed.into_inner() {
         return Err(error.into());

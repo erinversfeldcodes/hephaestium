@@ -2799,24 +2799,25 @@ fn bootstrap_once(
     };
     let described = format!("bootstrap step {number} (`{}`)", step.run.join(" "));
     let said = RefCell::new(String::new());
-    let executed = execute_with_tail(
-        &heph::container::wrap(
-            &gate::wrap(manifest, &step.run, environment),
+    let executed = heph::container::contained(|| {
+        execute_with_tail(
+            &heph::container::wrap(
+                &gate::wrap(manifest, &step.run, environment),
+                &directory,
+                tools,
+            ),
             &directory,
+            Duration::from_secs(step.timeout_seconds),
+            false,
             tools,
-        ),
-        &directory,
-        Duration::from_secs(step.timeout_seconds),
-        false,
-        tools,
-        |message| {
-            say(message);
-            message.clone_into(&mut said.borrow_mut());
-        },
-        Some(tail),
-        Some(tick.reborrow()),
-    );
-    heph::container::finished();
+            |message| {
+                say(message);
+                message.clone_into(&mut said.borrow_mut());
+            },
+            Some(tail),
+            Some(tick.reborrow()),
+        )
+    });
     match executed {
         Ok((Ended::Exited(0), _)) => Ok(()),
         Ok((Ended::Exited(code), _)) => Err(format!("{described} exited with code {code}")),

@@ -384,19 +384,19 @@ pub fn run_with_tail(
     let started = Instant::now();
     // In the run's container, when it has one.
     let command = crate::container::wrap(&command, directory, environment);
-    let ended_and_captured = execute_with_tail(
-        &command,
-        directory,
-        Duration::from_secs(gate.timeout_seconds),
-        wants_report,
-        environment,
-        notify,
-        tail,
-        tick,
-    )
-    .map_err(CouldNotRun::Wait);
-    crate::container::finished();
-    let (ended, captured) = ended_and_captured?;
+    let (ended, captured) = crate::container::contained(|| {
+        execute_with_tail(
+            &command,
+            directory,
+            Duration::from_secs(gate.timeout_seconds),
+            wants_report,
+            environment,
+            notify,
+            tail,
+            tick,
+        )
+    })
+    .map_err(CouldNotRun::Wait)?;
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
 
     let (outcome, exit_code) = match &ended {

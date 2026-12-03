@@ -187,6 +187,20 @@ pub fn restore_git() {
     }
 }
 
+/// Runs what starts a contained command, and when it ends, however it ended (a failure, an early
+/// return or a panic included), removes what the command left running and puts back what it may
+/// have changed, before anything of the host's reads the workspace.
+pub fn contained<T>(run: impl FnOnce() -> T) -> T {
+    struct Finishing;
+    impl Drop for Finishing {
+        fn drop(&mut self) {
+            finished();
+        }
+    }
+    let _finishing = Finishing;
+    run()
+}
+
 /// What to do when a contained command has ended, however it ended: remove what it left running
 /// and put back what it may have changed.
 pub fn finished() {
