@@ -375,58 +375,11 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
     },
 
     tickets: () => read("/api/tickets?limit=200", parseTickets),
-    queue: () =>
-      read("/api/queue", (body) =>
-        list(fields(body)["waiting"]).map((raw) => {
-          const row = fields(raw);
-          return {
-            id: text(row["id"]),
-            repository: text(row["repository"]),
-            ticket: count(row["ticket"]),
-            title: maybeText(row["title"]),
-            kind: text(row["kind"]),
-            lens: maybeText(row["lens"]),
-            createdAt: text(row["created_at"]),
-            dueAt: maybeText(row["due_at"]),
-            pinned: row["pinned"] === true,
-            waitsFor: text(row["waits_for"]),
-          };
-        }),
-      ),
-    findings: (repository, number) =>
-      read(`/api/tickets/${repository}/${number}/findings`, (body) =>
-        list(fields(body)["findings"]).map((raw) => {
-          const row = fields(raw);
-          const wrong = row["wrong"] === null || row["wrong"] === undefined ? null : fields(row["wrong"]);
-          return {
-            workload: text(row["workload"]),
-            key: text(row["key"]),
-            source: text(row["source"]),
-            lens: text(row["lens"]),
-            round: count(row["round"]),
-            title: text(row["title"]),
-            severity: maybeText(row["severity"]),
-            location: maybeText(row["location"]),
-            evidence: maybeText(row["evidence"]),
-            revision: maybeText(row["revision"]),
-            outcome: maybeText(row["outcome"]),
-            saidBy: maybeText(row["said_by"]),
-            wrong: wrong === null ? null : { by: text(wrong["by"]), at: text(wrong["at"]) },
-          };
-        }),
-      ),
+    queue: () => read("/api/queue", parseQueue),
+    findings: (repository, number) => read(`/api/tickets/${repository}/${number}/findings`, parseFindings),
     markFinding: (workload, key, wrong) => write("/api/findings/mark", { workload, key, wrong }, () => null),
     move: (workloadId, to) => write(`/api/workloads/${encodeURIComponent(workloadId)}/move`, moveOnTheWire(to), () => null),
-    schedule: () =>
-      read("/api/schedule", (body) => {
-        const row = fields(body);
-        return {
-          open: count(row["open"]),
-          limit: count(row["limit"]),
-          inFlight: count(row["in_flight"]),
-          needsYou: count(row["needs_you"]),
-        };
-      }),
+    schedule: () => read("/api/schedule", parseSchedule),
 
     async workload(id) {
       const response = await get(`/api/workloads/${encodeURIComponent(id)}`);
@@ -562,6 +515,10 @@ function maybeText(value: unknown): string | null {
   return value === null || value === undefined ? null : text(value);
 }
 
+function maybeFields(value: unknown): Fields | null {
+  return value === null || value === undefined ? null : fields(value);
+}
+
 function totals(value: unknown): Totals {
   const entries = Object.entries(fields(value)).map(([unit, amount]) => [unit, count(amount)] as const);
   return Object.fromEntries(entries);
@@ -586,8 +543,8 @@ function parsePullRequest(value: unknown): PullRequest | null {
 function parseTickets(body: unknown): readonly TicketSummary[] {
   return list(fields(body)["tickets"]).map((raw) => {
     const row = fields(raw);
-    const latest = row["latest"] === null || row["latest"] === undefined ? null : fields(row["latest"]);
-    const waiting = row["waiting"] === null || row["waiting"] === undefined ? null : fields(row["waiting"]);
+    const latest = maybeFields(row["latest"]);
+    const waiting = maybeFields(row["waiting"]);
     return {
       repository: text(row["repository"]),
       number: count(row["number"]),
@@ -622,6 +579,60 @@ function parseTickets(body: unknown): readonly TicketSummary[] {
       ...(row["held"] === undefined ? {} : { held: maybeText(row["held"]) }),
     };
   });
+}
+
+function parseQueue(body: unknown): readonly QueueEntry[] {
+  return list(fields(body)["waiting"]).map((raw) => {
+    const row = fields(raw);
+    return {
+      id: text(row["id"]),
+      repository: text(row["repository"]),
+      ticket: count(row["ticket"]),
+      title: maybeText(row["title"]),
+      kind: text(row["kind"]),
+      lens: maybeText(row["lens"]),
+      createdAt: text(row["created_at"]),
+      dueAt: maybeText(row["due_at"]),
+      pinned: row["pinned"] === true,
+      waitsFor: text(row["waits_for"]),
+    };
+  });
+}
+
+function parseWrong(value: unknown): Finding["wrong"] {
+  const wrong = maybeFields(value);
+  return wrong && { by: text(wrong["by"]), at: text(wrong["at"]) };
+}
+
+function parseFindings(body: unknown): readonly Finding[] {
+  return list(fields(body)["findings"]).map((raw) => {
+    const row = fields(raw);
+    return {
+      workload: text(row["workload"]),
+      key: text(row["key"]),
+      source: text(row["source"]),
+      lens: text(row["lens"]),
+      round: count(row["round"]),
+      title: text(row["title"]),
+      severity: maybeText(row["severity"]),
+      location: maybeText(row["location"]),
+      evidence: maybeText(row["evidence"]),
+      revision: maybeText(row["revision"]),
+      outcome: maybeText(row["outcome"]),
+      saidBy: maybeText(row["said_by"]),
+      wrong: parseWrong(row["wrong"]),
+    };
+  });
+}
+
+function parseSchedule(body: unknown): Schedule {
+  const row = fields(body);
+  return {
+    open: count(row["open"]),
+    limit: count(row["limit"]),
+    inFlight: count(row["in_flight"]),
+    needsYou: count(row["needs_you"]),
+  };
 }
 
 function parseNeeds(raw: unknown): Needs | null {
