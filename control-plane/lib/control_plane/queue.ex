@@ -58,29 +58,36 @@ defmodule ControlPlane.Queue do
     {:ok, result} =
       Repo.transaction(fn ->
         :ok = Workloads.lock_claims()
-        waiting = waiting()
-
-        case Enum.find_index(waiting, &(&1.id == id)) do
-          nil ->
-            if Workloads.get(id), do: {:error, :not_waiting}, else: {:error, :unknown}
-
-          from ->
-            {moved, rest} = List.pop_at(waiting, from)
-
-            case target(move, from, rest) do
-              nil ->
-                {:error, :bad_move}
-
-              to ->
-                pin(List.insert_at(rest, to, moved), to)
-                exempt(moved, to < from)
-                record(id, login, from + 1, to + 1)
-                :ok
-            end
-        end
+        place(waiting(), id, move, login)
       end)
 
     result
+  end
+
+  # Put the run where the move says in the order a claim takes, and keep that order.
+  defp place(waiting, id, move, login) do
+    with {:ok, from} <- position_of(waiting, id),
+         {moved, rest} = List.pop_at(waiting, from),
+         {:ok, to} <- target_of(move, from, rest) do
+      pin(List.insert_at(rest, to, moved), to)
+      exempt(moved, to < from)
+      record(id, login, from + 1, to + 1)
+      :ok
+    end
+  end
+
+  defp position_of(waiting, id) do
+    case Enum.find_index(waiting, &(&1.id == id)) do
+      nil -> if Workloads.get(id), do: {:error, :not_waiting}, else: {:error, :unknown}
+      at -> {:ok, at}
+    end
+  end
+
+  defp target_of(move, from, rest) do
+    case target(move, from, rest) do
+      nil -> {:error, :bad_move}
+      to -> {:ok, to}
+    end
   end
 
   # A run a person moved earlier may start over the limit on open tickets. Those pinned only
@@ -100,7 +107,10 @@ defmodule ControlPlane.Queue do
   defp target(%{"before" => other}, _from, rest), do: Enum.find_index(rest, &(&1.id == other))
 
   defp target(%{"after" => other}, _from, rest) do
-    with at when at != nil <- Enum.find_index(rest, &(&1.id == other)), do: at + 1
+    case Enum.find_index(rest, &(&1.id == other)) do
+      nil -> nil
+      at -> at + 1
+    end
   end
 
   defp target(_, _, _), do: nil
@@ -109,9 +119,8 @@ defmodule ControlPlane.Queue do
   # already pinned, and then down until what is left is in the order its due times give.
   defp pin(order, moved_to) do
     last_pinned =
-      order
-      |> Enum.with_index()
-      |> Enum.reduce(-1, fn {w, i}, last -> if w.pin_position, do: i, else: last end)
+      for({w, i} <- Enum.with_index(order), w.pin_position, do: i)
+      |> Enum.max(fn -> -1 end)
 
     least = max(moved_to, last_pinned) + 1
 
