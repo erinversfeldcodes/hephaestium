@@ -271,9 +271,9 @@ jobs:
   # this can show those. It is reported but is not yet in the `ci` gate: a browser test that
   # flakes would block every merge, so it joins the gate's `needs` once it has passed ten runs in
   # a row. A test that fails once is retried once, and the retry is reported as a warning.
-  # Measured locally: build under 1s, the whole suite 66s wall (128 tests, slowest 9.7s). On a runner
-  # the install of Chromium and its libraries adds a few minutes, so 15 minutes is a wide margin;
-  # past it GitHub cancels the job, which is reported as failed and costs at most 15 runner minutes.
+  # The whole suite runs in a few minutes and the install of Chromium and its libraries adds a few
+  # more, so 15 minutes is a wide margin; past it GitHub cancels the job, which is reported as
+  # failed and costs at most 15 runner minutes.
   dashboard-browser:
     if: github.event.action != 'edited'
     runs-on: ubuntu-latest

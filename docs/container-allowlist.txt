@@ -8,11 +8,7 @@ codeload.github.com
 .githubusercontent.com
 .githubassets.com
 registry.npmjs.org
-index.crates.io
-static.crates.io
 .crates.io
 .hex.pm
-repo.hex.pm
-builds.hex.pm
 pypi.org
 files.pythonhosted.org

@@ -43,8 +43,8 @@ From the code, not from the documents:
   control plane and handed to `gh` as `GH_TOKEN` for that one call; a repository the App is not
   installed on is refused, naming it. Without it, `gh` uses the `GH_TOKEN` it was given, which
   is how a laptop runs: the signed-in `gh`.
-- **The review App** (`HEPH_REVIEW_APP_ID`, `HEPH_REVIEW_APP_KEY`) is the one place an App's key is
-  used: it mints a per-repository installation token, for approving a pull request only.
+- **The review App** (`HEPH_REVIEW_APP_ID`, `HEPH_REVIEW_APP_KEY`) is a second App, a reviewer's: it
+  mints a per-repository installation token, for approving a pull request only.
 - **A reply** (comment and ready label) is made with the signed-in person's user token, passed
   to `gh` as `GH_TOKEN` for that one request. It also needs the control plane's own identity,
   because the permission check (`collaborators/<login>/permission`) is made as the control plane.
@@ -92,7 +92,8 @@ approves.
    | `HEPH_API_SECRET_KEY_BASE` | one per environment (`production`, `preview`) | `openssl rand -base64 48`. Different in each, so a session from one is no good in the other. |
    | `HEPH_API_GITHUB_CLIENT_ID`, `HEPH_API_GITHUB_CLIENT_SECRET` | per environment | the App's, see below. A preview needs them because the API refuses to start without them. |
    | `HEPH_WEBHOOK_SECRET` | `production` only | `openssl rand -hex 32`. The same value goes into the App. |
-   | `CONTROL_PLANE_GH_TOKEN` | `production` only | the machine account's fine-grained token, see above. Set on Fly as `GH_TOKEN`. |
+   | `HEPH_APP_ID` (variable), `HEPH_APP_KEY` | `production` | the control plane's own App, see above. With these set no personal token is needed. |
+   | `CONTROL_PLANE_GH_TOKEN` | `production`, until the App is set | the machine account's fine-grained token, see above. Set on Fly as `GH_TOKEN`; delete it once a ticket has opened a pull request as the App. |
    | `HEPH_REVIEW_APP_KEY` | `production`, optional | the review App's private key, only if it is to approve from the hosted control plane. Set with `HEPH_REVIEW_APP_ID` (a variable, below). Never printed. |
 
    Variables (not secrets), environment `production`: `HEPH_API_ALLOWED_LOGINS` (the logins that may
@@ -200,7 +201,7 @@ preview has its own host name.
   host is new each time, so a preview cannot be added to it. A sign-in attempted on a preview
   ends on GitHub's "redirect_uri is not associated with this application".
 - **Repositories**: a preview must not read or write the real repositories. It has no
-  `HEPH_REPOSITORIES` and no `GH_TOKEN`, so intake and settling have nothing to act on, and two
+  `HEPH_REPOSITORIES`, no `GH_TOKEN` and no App key, so intake and settling have nothing to act on, and two
   control planes do not work the same tickets.
 
 So a preview proves that the image builds, migrates the branch's database, starts, serves the
@@ -226,8 +227,8 @@ as the first deploy in [the checklist](#verify).
 1. **Production**: push to `main`, or run `deploy-production.yml` by hand. It reads the
    production Neon project's default branch, gets its pooled and direct strings from the Neon
    API, sets the Fly secrets (`DATABASE_URL`, `HEPH_MIGRATION_DATABASE_URL`, `HEPH_API_SECRET_KEY_BASE`,
-   `HEPH_API_GITHUB_CLIENT_ID`, `HEPH_API_GITHUB_CLIENT_SECRET`, `HEPH_WEBHOOK_SECRET`, `GH_TOKEN`,
-   `HEPH_API_ALLOWED_LOGINS`, `HEPH_REPOSITORIES`, the review App's two and each of the optional settings above that is set), then runs
+   `HEPH_API_GITHUB_CLIENT_ID`, `HEPH_API_GITHUB_CLIENT_SECRET`, `HEPH_WEBHOOK_SECRET`, `GH_TOKEN` or
+   `HEPH_APP_ID` and `HEPH_APP_KEY`, `HEPH_API_ALLOWED_LOGINS`, `HEPH_REPOSITORIES`, the review App's two and each of the optional settings above that is set), then runs
    `fly deploy`. The release command, `/app/bin/migrate`, runs on a temporary machine from the new
    image first, over the direct string; if it fails the old version keeps serving.
 2. **A preview**: opening or updating a pull request runs the checks, then, if they pass, makes
@@ -306,8 +307,8 @@ Against production, in this order. Each step names what a pass looks like.
 8. **A reply shows the person as the actor**: when a run has ended blocked with a question,
    answer it on the dashboard. On GitHub the ticket's event list shows the `labeled` event with
    *you* as the actor, and the comment is yours. This is the check ADR 0037 asks for before the
-   reply is relied on. It also needs the `GH_TOKEN` identity to have write access to the
-   repository, for the permission check.
+   reply is relied on. It also needs the control plane's own identity (its App, or the `GH_TOKEN`)
+   to have write access to the repository, for the permission check.
 
 ## Roll back
 

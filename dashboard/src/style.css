@@ -362,19 +362,6 @@ pre {
   color: var(--muted);
 }
 
-/* Text for assistive technology only: out of sight, with no box that could move the layout. */
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  border: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 .group {
   margin: 1.25rem 0 0;
 }
