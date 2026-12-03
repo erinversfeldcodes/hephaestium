@@ -80,6 +80,16 @@ defmodule ControlPlane.WebhookReceiverTest do
       assert deliveries() == 14
     end
 
+    test "when the job runs, the fourteen are handled once, and the deliveries stay kept" do
+      completed_check_runs(14)
+
+      assert %{success: 1, failure: 0, snoozed: 0, discard: 0, cancelled: 0} =
+               Oban.drain_queue(queue: :intake, with_scheduled: true)
+
+      assert jobs() == []
+      assert deliveries() == 14
+    end
+
     test "that job is held for a short quiet time, so the last check run is in it" do
       completed_check_runs(2)
 
