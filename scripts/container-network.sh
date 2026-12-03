@@ -34,30 +34,31 @@ http_access deny all
 cache deny all
 SQUID
 
-commands() {
-  cat <<COMMANDS
-docker network create --internal $internal
-docker network create $outside
-docker run -d --name $proxy --restart unless-stopped --network $outside -v $allowed:/etc/squid/allowed.txt:ro -v $config:/etc/squid/squid.conf:ro $image
-docker network connect $internal $proxy
-COMMANDS
+# What `up` runs, said once: `docker` runs each, or `print` says each.
+bring_up() {
+  exists "$internal" || run network create --internal "$internal"
+  exists "$outside" || run network create "$outside"
+  run rm -f "$proxy"
+  run run -d --name "$proxy" --restart unless-stopped --network "$outside" \
+    -v "$allowed:/etc/squid/allowed.txt:ro" -v "$config:/etc/squid/squid.conf:ro" "$image"
+  run network connect "$internal" "$proxy"
 }
 
 case ${1:-} in
   print)
-    commands
+    exists() { return 1; }
+    run() { printf 'docker'; printf ' %q' "$@"; echo; }
+    bring_up
     ;;
   up)
     # The configuration is kept where the proxy can read it for as long as it runs.
     install -d "$HOME/.config/hephaestium"
     cp "$config" "$HOME/.config/hephaestium/proxy-squid.conf"
     config=$HOME/.config/hephaestium/proxy-squid.conf
-    docker network inspect "$internal" >/dev/null 2>&1 || docker network create --internal "$internal" >/dev/null
-    docker network inspect "$outside" >/dev/null 2>&1 || docker network create "$outside" >/dev/null
-    docker rm -f "$proxy" >/dev/null 2>&1 || true
-    docker run -d --name "$proxy" --restart unless-stopped --network "$outside" \
-      -v "$allowed:/etc/squid/allowed.txt:ro" -v "$config:/etc/squid/squid.conf:ro" "$image" >/dev/null
-    docker network connect "$internal" "$proxy"
+    exists() { docker network inspect "$1" >/dev/null 2>&1; }
+    # A proxy of an earlier start is replaced, and one that is not there is not an error.
+    run() { if [ "$1" = rm ]; then docker "$@" >/dev/null 2>&1 || true; else docker "$@" >/dev/null; fi; }
+    bring_up
     echo "the proxy is http://$proxy:3128, on the network $internal"
     ;;
   down)
