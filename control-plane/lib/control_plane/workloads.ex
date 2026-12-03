@@ -217,8 +217,8 @@ defmodule ControlPlane.Workloads do
   The settled workloads, in any repository, that opened a pull request, settled since the
   given time, the latest for each ticket.
   """
-  @spec settled_pull_requests(DateTime.t()) :: [%Workload{}]
-  def settled_pull_requests(since) do
+  @spec settled_pull_requests(DateTime.t(), :all | keyword()) :: [%Workload{}]
+  def settled_pull_requests(since, parts \\ :all) do
     repositories =
       Repo.all(
         from w in Workload,
@@ -227,7 +227,7 @@ defmodule ControlPlane.Workloads do
           select: w.repository
       )
 
-    settled_with_pull_request(repositories, since)
+    settled_with_pull_request(repositories, since, parts)
   end
 
   @doc "Make a settled workload awaiting settlement again, so it is looked at on the next pass."
@@ -849,6 +849,12 @@ defmodule ControlPlane.Workloads do
   """
   def awaiting_settlement do
     Repo.all(awaiting_settlement_query())
+  end
+
+  @doc "The same, listed without their documents; `in_full/1` reads each when its turn comes."
+  @spec awaiting_settlement_listed() :: [%Workload{}]
+  def awaiting_settlement_listed do
+    awaiting_settlement_query() |> select_parts([]) |> Repo.all()
   end
 
   @doc "The same, for one repository, chosen by the database rather than after loading all."

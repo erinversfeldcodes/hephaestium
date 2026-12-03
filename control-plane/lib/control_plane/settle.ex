@@ -58,7 +58,8 @@ defmodule ControlPlane.Settle do
   def run do
     open_pending()
 
-    for workload <- Workloads.awaiting_settlement() do
+    # Each is read in full when its turn comes, and not when they were listed.
+    for slim <- Workloads.awaiting_settlement_listed(), workload <- Workloads.in_full([slim]) do
       %{workload_id: workload.id, result: settle_safely(workload)}
     end
   end
@@ -241,13 +242,23 @@ defmodule ControlPlane.Settle do
   green is left, because looking again would announce its failure again.
   """
   @spec stale() :: [%{workload_id: String.t(), result: :unsettled}]
-  def stale, do: Enum.flat_map(settled_since(), &keep_current/1)
+  def stale, do: Enum.flat_map(settled_since(), &keep_current_in_full/1)
 
   @doc "`stale/0` for the pull requests of one repository, which is what a push to its base moves."
   @spec stale(String.t()) :: [%{workload_id: String.t(), result: :unsettled}]
   def stale(repository),
     do:
-      for(w <- settled_since(), w.repository == repository, result <- keep_current(w), do: result)
+      for(
+        w <- settled_since(),
+        w.repository == repository,
+        result <- keep_current_in_full(w),
+        do: result
+      )
+
+  # Listed without their documents, each is read in full as its turn comes and not before, so a
+  # push to a base branch does not hold the documents of every settled pull request at once.
+  defp keep_current_in_full(slim),
+    do: slim |> List.wrap() |> Workloads.in_full() |> Enum.flat_map(&keep_current/1)
 
   @doc "`stale/0` for one settled workload: it is made awaiting again if its base has moved on."
   @spec keep_current(%Workload{}) :: [%{workload_id: String.t(), result: :unsettled}]
@@ -261,7 +272,8 @@ defmodule ControlPlane.Settle do
   end
 
   defp settled_since,
-    do: Workloads.settled_pull_requests(DateTime.add(DateTime.utc_now(), -14 * 86_400, :second))
+    do:
+      Workloads.settled_pull_requests(DateTime.add(DateTime.utc_now(), -14 * 86_400, :second), [])
 
   defp stale?(workload) do
     with {:ok, number} <- Workloads.pull_request_number(workload),

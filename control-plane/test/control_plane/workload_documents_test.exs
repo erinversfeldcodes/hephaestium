@@ -65,54 +65,44 @@ defmodule ControlPlane.WorkloadDocumentsTest do
     assert record == %{"completeness" => %{"verdict" => "owed"}}
   end
 
-  # What leaves the database is what the SELECT names, so it is the statement that is read.
-  defp statement_of(fun) do
+  # What leaves the database is the columns of each result, so those are what is read, and not
+  # the text of the statement. Each query run while the function runs is kept.
+  defp columns_returned(fun) do
     test = self()
     id = {__MODULE__, System.unique_integer()}
 
     :telemetry.attach(
       id,
       [:control_plane, :repo, :query],
-      fn _event, _measurements, meta, _config -> send(test, {:statement, meta.query}) end,
+      fn _event, _measurements, meta, _config ->
+        case meta.result do
+          {:ok, %{columns: columns}} when is_list(columns) -> send(test, {:columns, columns})
+          _ -> :ok
+        end
+      end,
       nil
     )
 
-    fun.()
-    :telemetry.detach(id)
-
-    receive do
-      {:statement, text} -> text
+    try do
+      fun.()
     after
-      1_000 -> flunk("no statement was run")
+      :telemetry.detach(id)
+    end
+
+    receive_all([])
+  end
+
+  defp receive_all(found) do
+    receive do
+      {:columns, columns} -> receive_all([columns | found])
+    after
+      0 -> Enum.reverse(found)
     end
   end
 
-  # The columns the statement returns: what is between SELECT and the first FROM that is not
-  # inside a subquery's own parentheses.
-  defp selected(statement) do
-    [_, rest] = String.split(statement, "SELECT ", parts: 2)
-
-    {columns, _} =
-      Enum.reduce_while(String.graphemes(rest), {"", 0}, fn
-        "(", {text, depth} ->
-          {:cont, {text <> "(", depth + 1}}
-
-        ")", {text, depth} ->
-          {:cont, {text <> ")", depth - 1}}
-
-        _, {text, 0}
-        when byte_size(text) > 4 and binary_part(text, byte_size(text) - 4, 4) == "FROM" ->
-          {:halt, {text, 0}}
-
-        char, {text, depth} ->
-          {:cont, {text <> char, depth}}
-      end)
-
-    columns
-  end
-
-  test "the statement selects neither document as a column when none is asked for" do
+  test "no listing returns a document column when none is asked for" do
     kept()
+    since = DateTime.add(@settled, -86_400)
 
     for listing <- [
           fn -> Workloads.for_ticket(@repo, 12, []) end,
@@ -120,15 +110,32 @@ defmodule ControlPlane.WorkloadDocumentsTest do
           fn -> Workloads.steps([@repo], []) end,
           fn -> Workloads.for_change(@repo, 9, []) end,
           fn -> Workloads.awaiting_settlement(@repo, []) end,
-          fn ->
-            Workloads.settled_with_pull_request([@repo], DateTime.add(@settled, -86_400), [])
-          end
+          fn -> Workloads.awaiting_settlement_listed() end,
+          fn -> Workloads.settled_with_pull_request([@repo], since, []) end,
+          fn -> Workloads.settled_pull_requests(since, []) end
         ] do
-      columns = statement_of(listing) |> selected()
+      results = columns_returned(listing)
 
-      refute columns =~ ~s|w0."workload",|, columns
-      refute columns =~ ~s|w0."record",|, columns
+      assert Enum.any?(results, &("id" in &1)), "the workloads were listed: #{inspect(results)}"
+
+      for columns <- results do
+        refute "workload" in columns, inspect(columns)
+        refute "record" in columns, inspect(columns)
+      end
     end
+  end
+
+  test "a push to a base branch, and a pass of settling, read a document only for the one settled" do
+    kept()
+
+    # A pull request that is not behind its base is looked at and left, so each is read in full
+    # one by one, and the listing before it holds none.
+    results = columns_returned(fn -> ControlPlane.Settle.stale(@repo) end)
+
+    listing = Enum.find(results, &("settled_at" in &1 and "id" in &1))
+    assert listing, inspect(results)
+    refute "workload" in listing
+    refute "record" in listing
   end
 
   test "asking for everything gives everything, as before" do
