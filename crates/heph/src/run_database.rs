@@ -11,7 +11,6 @@ use std::net::TcpListener;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use rustix::fs::{FlockOperation, flock};
@@ -54,7 +53,7 @@ const PROGRAM: Duration = Duration::from_mins(2);
 /// twice that long, it is stuck.
 const LOCK_WAIT: Duration = Duration::from_mins(2);
 
-/// How often a wait for the lock looks again.
+/// How often a wait for the lock, or for a command, looks again.
 const LOCK_POLL: Duration = Duration::from_millis(50);
 
 /// The longest a Postgres name may be.
@@ -531,32 +530,40 @@ fn bounded(command: &mut Command, input: &str, limit: Duration) -> Result<Output
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
-    let stdin = child.stdin.take();
-    let pid = rustix::process::Pid::from_raw(i32::try_from(child.id()).unwrap_or_default());
+    // Threads of their own write and read, so that a command which does neither cannot hold this
+    // one past the limit; this one keeps the child, so it is the one that stops it.
     let input = input.to_owned();
-    let (done, ended) = mpsc::channel();
-    // A thread of its own writes and reads, so that a command which does neither cannot hold
-    // this one past the limit.
+    let writer = child
+        .stdin
+        .take()
+        .map(|mut stdin| std::thread::spawn(move || stdin.write_all(input.as_bytes())));
+    let out = child.stdout.take().map(drain);
+    let err = child.stderr.take().map(drain);
+    let status = waited(&mut child, limit)?;
+    // A command that ended without reading what it was given is not an error of this one.
+    if let Some(Ok(Err(error))) = writer.map(std::thread::JoinHandle::join)
+        && error.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        return Err(error.to_string());
+    }
+    let collect = |pipe: Option<std::thread::JoinHandle<Vec<u8>>>| {
+        pipe.and_then(|reader| reader.join().ok())
+            .unwrap_or_default()
+    };
+    Ok(Output {
+        status,
+        stdout: collect(out),
+        stderr: collect(err),
+    })
+}
+
+/// Everything a pipe holds until it ends.
+fn drain(mut pipe: impl std::io::Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
     std::thread::spawn(move || {
-        let written = match stdin {
-            Some(mut stdin) => stdin.write_all(input.as_bytes()),
-            None => Ok(()),
-        };
-        let result = written.and_then(|()| child.wait_with_output());
-        // The receiver is gone only when the limit passed, and then nobody wants it.
-        let _ = done.send(result);
-    });
-    if let Ok(result) = ended.recv_timeout(limit) {
-        return result.map_err(|e| e.to_string());
-    }
-    if let Some(pid) = pid {
-        // One that ended in this instant is not there to be stopped.
-        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
-    }
-    Err(format!(
-        "it did not answer within {} seconds and was stopped",
-        limit.as_secs()
-    ))
+        let mut bytes = Vec::new();
+        let _ = pipe.read_to_end(&mut bytes);
+        bytes
+    })
 }
 
 /// The name a run's role and database have: made from the run's id, so that no two share one.
@@ -630,7 +637,7 @@ fn initialise(bin: &Path, data: &Path, password_file: &Path) -> Result<(), Strin
 }
 
 /// Wait for a command for no longer than `limit`, and stop it when that has passed.
-fn waited(mut child: Child, limit: Duration) -> Result<ExitStatus, String> {
+fn waited(child: &mut Child, limit: Duration) -> Result<ExitStatus, String> {
     let began = Instant::now();
     loop {
         match child.try_wait() {
@@ -672,7 +679,7 @@ fn done_within(command: &mut Command, failed: &str, limit: Duration) -> Result<(
                 .spawn()
         })
         .map_err(|e| format!("{failed}: {e}"))
-        .and_then(|child| waited(child, limit).map_err(|e| format!("{failed}: {e}")));
+        .and_then(|mut child| waited(&mut child, limit).map_err(|e| format!("{failed}: {e}")));
     let text = std::fs::read_to_string(&said).unwrap_or_default();
     // A file left in the temporary directory is cleared by the system.
     let _ = std::fs::remove_file(&said);
@@ -760,8 +767,32 @@ mod tests {
         )
         .expect_err("it never ends by itself");
 
-        assert!(ended.contains("did not answer within"), "{ended}");
+        assert!(ended.contains("did not end within"), "{ended}");
         assert!(began.elapsed() < Duration::from_secs(30), "{ended}");
+    }
+
+    #[test]
+    fn what_a_command_is_given_comes_back_with_what_it_wrote_and_how_it_ended() {
+        let said = bounded(
+            Command::new("sh").args(["-c", "cat; echo problem >&2; exit 3"]),
+            "hello",
+            Duration::from_secs(30),
+        )
+        .expect("it ended");
+
+        assert_eq!(String::from_utf8_lossy(&said.stdout), "hello");
+        assert_eq!(String::from_utf8_lossy(&said.stderr).trim(), "problem");
+        assert_eq!(said.status.code(), Some(3));
+    }
+
+    #[test]
+    fn a_command_that_never_reads_what_it_is_given_is_not_an_error_of_ours() {
+        let big = "x".repeat(1 << 20);
+
+        let said =
+            bounded(&mut Command::new("true"), &big, Duration::from_secs(30)).expect("it ended");
+
+        assert!(said.status.success());
     }
 
     #[test]
