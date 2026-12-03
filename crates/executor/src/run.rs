@@ -1190,6 +1190,48 @@ fn deliver_if_asked<W: Write>(
             "nothing to bring in: the branch already holds the base branch".to_owned(),
         ));
     }
+    publish(
+        &Publishing {
+            options,
+            workload,
+            workspace,
+            checked: (manifest, since),
+            token,
+            deferred,
+            committed: &committed,
+        },
+        stream,
+    )
+}
+
+/// What a delivery is made of once the change is committed.
+struct Publishing<'a> {
+    options: &'a Options,
+    workload: &'a Workload,
+    workspace: &'a Path,
+    /// The manifest and the commit the change is measured from, which the red-first check is made
+    /// with.
+    checked: (&'a Manifest, &'a str),
+    token: &'a str,
+    deferred: &'a [deliver::Deferred],
+    committed: &'a deliver::Committed,
+}
+
+/// Prove the tests the change added, refuse a change whose description is the one already there,
+/// and push and open the pull request.
+fn publish<W: Write>(
+    delivery: &Publishing<'_>,
+    stream: &mut Stream<'_, W>,
+) -> Result<(Outcome, String), Refused> {
+    let Publishing {
+        options,
+        workload,
+        workspace,
+        checked: (manifest, since),
+        token,
+        deferred,
+        committed,
+    } = *delivery;
     if let Err(reason) = prove(
         (workload, workspace, manifest, since),
         options.heartbeat,
@@ -1205,13 +1247,15 @@ fn deliver_if_asked<W: Write>(
             &options.gh,
             token,
             deferred,
-            &committed,
+            committed,
             tick,
         )
     })?;
     if let Err(reason) = worth_delivering {
         return Ok((Outcome::Failed, reason));
     }
+    // Said before the push and not after it: a run whose executor is lost from here on may have
+    // published, and must not be started again, however the push went.
     stream.emit(Kind::DeliveryBegan(DeliveryBegan {}))?;
     // The push and the pull request's creation reach the network and can take minutes.
     let delivered = beating(options.heartbeat, stream, |tick| {
@@ -1221,7 +1265,7 @@ fn deliver_if_asked<W: Write>(
             &options.gh,
             token,
             deferred,
-            &committed,
+            committed,
             tick,
         )
     })?;
@@ -1985,46 +2029,18 @@ fn read_before_push<W: Write>(
         round += 1;
     }
 
-    if let Err(reason) = prove(
-        (workload, workspace, manifest, since),
-        options.heartbeat,
+    publish(
+        &Publishing {
+            options,
+            workload,
+            workspace,
+            checked: (manifest, since),
+            token,
+            deferred: &deferred,
+            committed: &committed,
+        },
         stream,
-    ) {
-        return Ok((Outcome::Failed, reason));
-    }
-    let worth_delivering = beating(options.heartbeat, stream, |tick| {
-        deliver::refuse_unchanged_description(
-            workload,
-            workspace,
-            &options.gh,
-            token,
-            &deferred,
-            &committed,
-            tick,
-        )
-    })?;
-    if let Err(reason) = worth_delivering {
-        return Ok((Outcome::Failed, reason));
-    }
-
-    // Said before the push and not after it: a run whose executor is lost from here on may have
-    // published, and must not be started again, however the push went.
-    stream.emit(Kind::DeliveryBegan(DeliveryBegan {}))?;
-    let pushed = beating(options.heartbeat, stream, |tick| {
-        deliver::push_and_open(
-            workload,
-            workspace,
-            &options.gh,
-            token,
-            &deferred,
-            &committed,
-            tick,
-        )
-    })?;
-    match pushed {
-        Ok(delivered) => finish_delivery(delivered, stream),
-        Err(reason) => Ok((Outcome::Failed, reason)),
-    }
+    )
 }
 
 /// Ask the agent to resolve what the base changed and reconfirm its change, and check what it
