@@ -19,6 +19,7 @@ defmodule ControlPlane.Application do
     children = [
       ControlPlane.Repo,
       ControlPlane.Backpressure,
+      ControlPlane.GitHubApp.Tokens,
       {Registry, keys: :unique, name: ControlPlane.RunnerRegistry},
       ControlPlane.ClaimWakeups,
       {Oban, oban}

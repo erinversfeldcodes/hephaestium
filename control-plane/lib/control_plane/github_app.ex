@@ -48,8 +48,7 @@ defmodule ControlPlane.GitHubApp do
   @doc "Forget every kept token."
   @spec forget() :: :ok
   def forget do
-    for {{__MODULE__, _, _} = key, _} <- :persistent_term.get(), do: :persistent_term.erase(key)
-    :ok
+    ControlPlane.GitHubApp.Tokens.clear()
   end
 
   @doc "The signed assertion that names the App, valid from `now` (seconds)."
@@ -75,16 +74,15 @@ defmodule ControlPlane.GitHubApp do
   end
 
   defp cached(app, repository) do
-    key = {__MODULE__, app, repository}
     now = System.os_time(:second)
 
-    case :persistent_term.get(key, nil) do
+    case ControlPlane.GitHubApp.Tokens.get(app, repository) do
       %{expires_at: expires} = kept when expires - now > @margin ->
         {:ok, Map.take(kept, [:token, :login])}
 
       _ ->
         with {:ok, fresh} <- mint(app, repository) do
-          :persistent_term.put(key, fresh)
+          ControlPlane.GitHubApp.Tokens.put(app, repository, fresh)
           {:ok, Map.take(fresh, [:token, :login])}
         end
     end
