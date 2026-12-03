@@ -492,8 +492,8 @@ fn end_of(
         Streamed::Exited(0) => End::Done,
         Streamed::Exited(code) => End::Failed(format!("the agent exited with code {code}")),
         Streamed::TimedOut => End::TimedOut(format!(
-            "the agent ran for {timeout:?}, the workload's timeout, and was stopped; the step it was in: {step}; the load average on this machine, over one, five and fifteen minutes, was {}",
-            heph::process::load_average().unwrap_or_else(|| "not readable".to_owned())
+            "the agent ran for {timeout:?}, the workload's timeout, and was stopped; the step it was in: {step}; {}",
+            heph::process::load_average_sentence()
         )),
         Streamed::Stopped => {
             End::Failed(stopped_because.unwrap_or_else(|| "the agent was stopped".to_owned()))

@@ -2413,10 +2413,7 @@ fn run_one_gate(
 /// What to add to a timeout so that a slow machine reads as slow: the load average the worker
 /// saw when it stopped the command.
 fn load_note() -> String {
-    format!(
-        "; the load average on this machine, over one, five and fifteen minutes, was {}",
-        heph::process::load_average().unwrap_or_else(|| "not readable".to_owned())
-    )
+    format!("; {}", heph::process::load_average_sentence())
 }
 
 /// Run every gate the manifest declares in the workspace, in name order, and

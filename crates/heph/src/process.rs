@@ -913,6 +913,16 @@ pub fn stop_processes_under(directory: &Path) -> Vec<Found> {
     stopped
 }
 
+/// What a timeout says of the machine, so a slow one reads as slow: its load average, over one,
+/// five and fifteen minutes, or that it could not be read.
+#[must_use]
+pub fn load_average_sentence() -> String {
+    format!(
+        "the load average on this machine, over one, five and fifteen minutes, was {}",
+        load_average().unwrap_or_else(|| "not readable".to_owned())
+    )
+}
+
 /// The machine's load average over one, five and fifteen minutes, as it prints them, so that a
 /// timeout can say whether the machine was busy.
 #[must_use]

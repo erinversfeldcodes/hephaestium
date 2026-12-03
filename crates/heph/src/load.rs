@@ -197,14 +197,9 @@ fn load_average() -> Option<f64> {
     if let Ok(text) = std::env::var("HEPH_LOADAVG") {
         return text.parse().ok();
     }
-    let output = Command::new("uptime").output().ok()?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    let after = text.split("load average").nth(1)?;
-    after
-        .trim_start_matches(['s', ':', ' '])
-        .split([' ', ','])
-        .find(|word| !word.is_empty())?
-        .replace(',', ".")
+    crate::process::load_average()?
+        .split_whitespace()
+        .next()?
         .parse()
         .ok()
 }
@@ -312,6 +307,18 @@ mod tests {
     use super::*;
 
     const CORES: usize = 8;
+
+    #[test]
+    fn the_machines_own_load_average_is_a_number() {
+        // With no test hook set in this process, it is read from the machine.
+        if std::env::var_os("HEPH_LOADAVG").is_some() {
+            return;
+        }
+
+        let average = load_average().expect("the machine says its load average");
+
+        assert!(average >= 0.0 && average.is_finite(), "{average}");
+    }
 
     #[test]
     fn half_the_cores_for_as_long_as_was_asked_when_the_machine_is_idle() {
