@@ -658,7 +658,11 @@ defmodule ControlPlane.Settle do
     "revision #{index}: #{what}"
   end
 
-  defp finding_name(lens, finding), do: "#{lens} review: #{finding["title"]}"
+  # What stands between a lens and the title of its finding in the name a finding is kept under,
+  # which is also how a finding is told from a check by name alone.
+  @finding_marker " review: "
+
+  defp finding_name(lens, finding), do: "#{lens}#{@finding_marker}#{finding["title"]}"
 
   # Whether the run settled here was itself a revision for exactly these failures, which
   # another revision would only try again. A person who has re-approved the ticket since that
@@ -680,7 +684,7 @@ defmodule ControlPlane.Settle do
   # and every run of digits, which covers times, durations, seeds, process ids and line
   # numbers. A finding is told by its name alone.
   defp signature(name, text) do
-    if String.contains?(name, " review: ") do
+    if String.contains?(name, @finding_marker) do
       {name, nil}
     else
       {name,
