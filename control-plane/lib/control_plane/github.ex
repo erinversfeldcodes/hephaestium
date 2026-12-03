@@ -2,13 +2,13 @@ defmodule ControlPlane.GitHub do
   @moduledoc """
   Reading and changing GitHub by running `gh`. Everything the control plane does there goes
   through here. `gh` acts with the credential it holds, unless the control plane acts as its own
-  App (`ControlPlane.ControlApp`): then each call about a repository is made with the token of
+  App (the control App (`HEPH_APP_ID`)): then each call about a repository is made with the token of
   the App's installation on that repository, handed to `gh` through its environment, and a
   repository the App is not installed on is refused with the reason before `gh` is run. A call
   that names no repository (the signed-in user, a search) is made with `gh`'s own credential.
   """
 
-  alias ControlPlane.{ControlApp, Programs}
+  alias ControlPlane.Programs
 
   @doc "The command that is run: `gh`, or what the configuration says."
   def command, do: Application.get_env(:control_plane, :intake, []) |> Keyword.get(:gh, "gh")
@@ -129,8 +129,10 @@ defmodule ControlPlane.GitHub do
 
       _ ->
         with repository when is_binary(repository) <- repository_of(arguments),
-             true <- ControlApp.enabled?() or is_function(app_settings()[:token], 1) do
-          case ControlApp.token(repository) do
+             true <-
+               ControlPlane.GitHubApp.enabled?(:control_app) or
+                 is_function(app_settings()[:token], 1) do
+          case ControlPlane.GitHubApp.token(:control_app, repository) do
             {:ok, %{token: token}} -> {:ok, [{"GH_TOKEN", token}]}
             {:error, message} -> {:error, message}
             :disabled -> {:ok, []}

@@ -8,7 +8,7 @@ defmodule ControlPlane.GitHub.CodeHost do
 
   @behaviour ControlPlane.CodeHost
 
-  alias ControlPlane.{Change, ChangeReview, Check, GitHub, ReviewApp}
+  alias ControlPlane.{Change, ChangeReview, Check, GitHub}
 
   @impl true
   def capabilities, do: MapSet.new([:approval, :check_rerun, :check_annotations])
@@ -180,7 +180,7 @@ defmodule ControlPlane.GitHub.CodeHost do
   # approval of this commit stands, and an approval of another commit is not this one's.
   @impl true
   def approve(repository, number, commit, body) do
-    case ReviewApp.token(repository) do
+    case ControlPlane.GitHubApp.token(:review_app, repository) do
       :disabled ->
         :disabled
 

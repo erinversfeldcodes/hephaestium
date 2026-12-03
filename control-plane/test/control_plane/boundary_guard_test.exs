@@ -5,8 +5,8 @@ defmodule ControlPlane.BoundaryGuardTest do
   runs `gh`, or builds a `repos/` endpoint, the logic is written in one system's words again
   and a second system would have to be taught to every module.
 
-  The files that may are the GitHub implementation (`github.ex` and `github/`), the review
-  App's authentication that only that implementation uses (`review_app.ex`), and the
+  The files that may are the GitHub implementation (`github.ex` and `github/`), the
+  Apps' authentication that only that implementation uses (`github_app.ex`), and the
   configuration that names GitHub as the default for a repository (`systems.ex`).
   """
 
@@ -17,8 +17,6 @@ defmodule ControlPlane.BoundaryGuardTest do
   @allowed [
     "control_plane/github.ex",
     "control_plane/github_app.ex",
-    "control_plane/review_app.ex",
-    "control_plane/control_app.ex",
     "control_plane/systems.ex"
   ]
 

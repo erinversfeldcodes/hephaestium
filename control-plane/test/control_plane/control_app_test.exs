@@ -9,7 +9,7 @@ defmodule ControlPlane.ControlAppTest do
 
   use ExUnit.Case, async: false
 
-  alias ControlPlane.{ControlApp, StandInAppServer}
+  alias ControlPlane.StandInAppServer
 
   @repo "erinversfeldcodes/gazebolang"
 
@@ -17,11 +17,11 @@ defmodule ControlPlane.ControlAppTest do
     keys = StandInAppServer.keypair("cp-control-app")
 
     previous = Application.get_env(:control_plane, :control_app)
-    ControlApp.forget()
+    ControlPlane.GitHubApp.forget()
 
     on_exit(fn ->
       Application.put_env(:control_plane, :control_app, previous)
-      ControlApp.forget()
+      ControlPlane.GitHubApp.forget()
       File.rm_rf(keys.dir)
     end)
 
@@ -52,17 +52,19 @@ defmodule ControlPlane.ControlAppTest do
 
       configure(app_id: "5862313", key_file: path, api_url: url)
 
-      assert {:ok, %{token: "ghs_one", login: "hephaestium-cp[bot]"}} = ControlApp.token(@repo)
-      assert {:ok, %{token: "ghs_two"}} = ControlApp.token(@other)
+      assert {:ok, %{token: "ghs_one", login: "hephaestium-cp[bot]"}} =
+               ControlPlane.GitHubApp.token(:control_app, @repo)
+
+      assert {:ok, %{token: "ghs_two"}} = ControlPlane.GitHubApp.token(:control_app, @other)
     end
 
     test "is kept until shortly before it ends, and not asked for again", %{path: path} do
       url = StandInAppServer.serve(answers())
       configure(app_id: "5862313", key_file: path, api_url: url)
 
-      assert {:ok, first} = ControlApp.token(@repo)
+      assert {:ok, first} = ControlPlane.GitHubApp.token(:control_app, @repo)
       assert length(StandInAppServer.asked()) == 3
-      assert {:ok, ^first} = ControlApp.token(@repo)
+      assert {:ok, ^first} = ControlPlane.GitHubApp.token(:control_app, @repo)
       assert StandInAppServer.asked() == []
     end
 
@@ -70,9 +72,9 @@ defmodule ControlPlane.ControlAppTest do
       url = StandInAppServer.serve(answers("ghs_short", 30))
       configure(app_id: "5862313", key_file: path, api_url: url)
 
-      assert {:ok, %{token: "ghs_short"}} = ControlApp.token(@repo)
+      assert {:ok, %{token: "ghs_short"}} = ControlPlane.GitHubApp.token(:control_app, @repo)
       assert length(StandInAppServer.asked()) == 3
-      assert {:ok, %{token: "ghs_short"}} = ControlApp.token(@repo)
+      assert {:ok, %{token: "ghs_short"}} = ControlPlane.GitHubApp.token(:control_app, @repo)
       assert length(StandInAppServer.asked()) == 3, "a token with so little left was not reused"
     end
 
@@ -85,15 +87,15 @@ defmodule ControlPlane.ControlAppTest do
 
       configure(app_id: "5862313", key_file: path, api_url: url)
 
-      assert {:error, message} = ControlApp.token(@repo)
+      assert {:error, message} = ControlPlane.GitHubApp.token(:control_app, @repo)
       assert message =~ "not installed on #{@repo}"
     end
 
     test "is not enabled when it is not configured" do
       Application.delete_env(:control_plane, :control_app)
 
-      refute ControlApp.enabled?()
-      assert ControlApp.token(@repo) == :disabled
+      refute ControlPlane.GitHubApp.enabled?(:control_app)
+      assert ControlPlane.GitHubApp.token(:control_app, @repo) == :disabled
     end
 
     test "is not the review App: each has its own settings and its own tokens", %{path: path} do
@@ -108,8 +110,8 @@ defmodule ControlPlane.ControlAppTest do
 
       on_exit(fn -> Application.delete_env(:control_plane, :review_app) end)
 
-      assert {:ok, %{token: "ghs_control"}} = ControlApp.token(@repo)
-      assert {:error, _} = ControlPlane.ReviewApp.token(@repo)
+      assert {:ok, %{token: "ghs_control"}} = ControlPlane.GitHubApp.token(:control_app, @repo)
+      assert {:error, _} = ControlPlane.GitHubApp.token(:review_app, @repo)
     end
   end
 end

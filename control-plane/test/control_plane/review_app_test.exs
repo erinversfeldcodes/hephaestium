@@ -8,7 +8,7 @@ defmodule ControlPlane.ReviewAppTest do
 
   use ExUnit.Case, async: false
 
-  alias ControlPlane.{ReviewApp, StandInAppServer}
+  alias ControlPlane.StandInAppServer
 
   @repo "erinversfeldcodes/gazebolang"
 
@@ -16,11 +16,11 @@ defmodule ControlPlane.ReviewAppTest do
     keys = StandInAppServer.keypair("cp-review-app")
 
     previous = Application.get_env(:control_plane, :review_app)
-    ReviewApp.forget()
+    ControlPlane.GitHubApp.forget()
 
     on_exit(fn ->
       Application.put_env(:control_plane, :review_app, previous)
-      ReviewApp.forget()
+      ControlPlane.GitHubApp.forget()
       File.rm_rf(keys.dir)
     end)
 
@@ -39,7 +39,7 @@ defmodule ControlPlane.ReviewAppTest do
     } do
       configure(app_id: "5862313", key_file: path)
 
-      assert {:ok, jwt} = ReviewApp.assertion(1_700_000_000)
+      assert {:ok, jwt} = ControlPlane.GitHubApp.assertion(:review_app, 1_700_000_000)
       [header, claims, signature] = String.split(jwt, ".")
 
       assert Jason.decode!(Base.url_decode64!(header, padding: false)) ==
@@ -61,7 +61,7 @@ defmodule ControlPlane.ReviewAppTest do
 
     test "a signature over other text is not the key's", %{path: path, public: public} do
       configure(app_id: "5862313", key_file: path)
-      assert {:ok, jwt} = ReviewApp.assertion(1_700_000_000)
+      assert {:ok, jwt} = ControlPlane.GitHubApp.assertion(:review_app, 1_700_000_000)
       [header, _claims, signature] = String.split(jwt, ".")
 
       refute :public_key.verify(
@@ -80,8 +80,8 @@ defmodule ControlPlane.ReviewAppTest do
     } do
       configure(app_id: "5862313", key: pem)
 
-      assert ReviewApp.enabled?()
-      assert {:ok, jwt} = ReviewApp.assertion(1_700_000_000)
+      assert ControlPlane.GitHubApp.enabled?(:review_app)
+      assert {:ok, jwt} = ControlPlane.GitHubApp.assertion(:review_app, 1_700_000_000)
       [header, claims, signature] = String.split(jwt, ".")
 
       assert :public_key.verify(
@@ -95,35 +95,35 @@ defmodule ControlPlane.ReviewAppTest do
     test "a value that is not a key is refused without repeating it" do
       configure(app_id: "5862313", key: "not a key, secret-looking-text")
 
-      assert {:error, message} = ReviewApp.assertion(1_700_000_000)
+      assert {:error, message} = ControlPlane.GitHubApp.assertion(:review_app, 1_700_000_000)
       refute message =~ "secret-looking-text"
     end
 
     test "when both are given the key in the environment is used", %{pem: pem} do
       configure(app_id: "5862313", key: pem, key_file: "/nonexistent/app.pem")
 
-      assert {:ok, _jwt} = ReviewApp.assertion(1_700_000_000)
+      assert {:ok, _jwt} = ControlPlane.GitHubApp.assertion(:review_app, 1_700_000_000)
     end
   end
 
   describe "enabled?" do
     test "needs both the App and its key" do
       configure([])
-      refute ReviewApp.enabled?()
+      refute ControlPlane.GitHubApp.enabled?(:review_app)
       configure(app_id: "5862313")
-      refute ReviewApp.enabled?()
+      refute ControlPlane.GitHubApp.enabled?(:review_app)
       configure(key_file: "/tmp/x.pem")
-      refute ReviewApp.enabled?()
+      refute ControlPlane.GitHubApp.enabled?(:review_app)
       configure(app_id: "", key_file: "/tmp/x.pem")
-      refute ReviewApp.enabled?()
+      refute ControlPlane.GitHubApp.enabled?(:review_app)
       configure(app_id: "5862313", key_file: "/tmp/x.pem")
-      assert ReviewApp.enabled?()
+      assert ControlPlane.GitHubApp.enabled?(:review_app)
     end
 
     test "is not enabled when nothing is configured" do
       Application.delete_env(:control_plane, :review_app)
-      refute ReviewApp.enabled?()
-      assert ReviewApp.token(@repo) == :disabled
+      refute ControlPlane.GitHubApp.enabled?(:review_app)
+      assert ControlPlane.GitHubApp.token(:review_app, @repo) == :disabled
     end
   end
 
@@ -133,7 +133,7 @@ defmodule ControlPlane.ReviewAppTest do
       configure(app_id: "5862313", key_file: path, api_url: url)
 
       assert {:ok, %{token: "ghs_a_token", login: "hephaestium-reviewer[bot]"}} =
-               ReviewApp.token(@repo)
+               ControlPlane.GitHubApp.token(:review_app, @repo)
 
       requests = StandInAppServer.asked()
 
@@ -153,9 +153,9 @@ defmodule ControlPlane.ReviewAppTest do
       url = StandInAppServer.serve(answers())
       configure(app_id: "5862313", key_file: path, api_url: url)
 
-      assert {:ok, first} = ReviewApp.token(@repo)
+      assert {:ok, first} = ControlPlane.GitHubApp.token(:review_app, @repo)
       assert length(StandInAppServer.asked()) == 3
-      assert {:ok, ^first} = ReviewApp.token(@repo)
+      assert {:ok, ^first} = ControlPlane.GitHubApp.token(:review_app, @repo)
       assert StandInAppServer.asked() == []
     end
 
@@ -163,9 +163,9 @@ defmodule ControlPlane.ReviewAppTest do
       url = StandInAppServer.serve(answers("ghs_short", 30))
       configure(app_id: "5862313", key_file: path, api_url: url)
 
-      assert {:ok, %{token: "ghs_short"}} = ReviewApp.token(@repo)
+      assert {:ok, %{token: "ghs_short"}} = ControlPlane.GitHubApp.token(:review_app, @repo)
       assert length(StandInAppServer.asked()) == 3
-      assert {:ok, %{token: "ghs_short"}} = ReviewApp.token(@repo)
+      assert {:ok, %{token: "ghs_short"}} = ControlPlane.GitHubApp.token(:review_app, @repo)
       assert length(StandInAppServer.asked()) == 3
     end
 
@@ -178,7 +178,7 @@ defmodule ControlPlane.ReviewAppTest do
 
       configure(app_id: "5862313", key_file: path, api_url: url)
 
-      assert {:error, message} = ReviewApp.token(@repo)
+      assert {:error, message} = ControlPlane.GitHubApp.token(:review_app, @repo)
       assert message =~ "installation"
       assert message =~ "404"
     end
@@ -194,15 +194,15 @@ defmodule ControlPlane.ReviewAppTest do
 
       configure(app_id: "5862313", key_file: path, api_url: url)
 
-      assert {:error, message} = ReviewApp.token(@repo)
+      assert {:error, message} = ControlPlane.GitHubApp.token(:review_app, @repo)
       assert message =~ "401"
-      assert {:error, _} = ReviewApp.token(@repo)
+      assert {:error, _} = ControlPlane.GitHubApp.token(:review_app, @repo)
     end
 
     test "a key file that is not there is an error that names the file, not a crash" do
       configure(app_id: "5862313", key_file: "/nonexistent/review-app.pem")
 
-      assert {:error, message} = ReviewApp.token(@repo)
+      assert {:error, message} = ControlPlane.GitHubApp.token(:review_app, @repo)
       assert message =~ "/nonexistent/review-app.pem"
     end
 
@@ -210,7 +210,7 @@ defmodule ControlPlane.ReviewAppTest do
       File.write!(path, "this is not a key but is secret-looking text")
       configure(app_id: "5862313", key_file: path)
 
-      assert {:error, message} = ReviewApp.token(@repo)
+      assert {:error, message} = ControlPlane.GitHubApp.token(:review_app, @repo)
       assert message =~ "key"
       refute message =~ "secret-looking"
     end
@@ -221,7 +221,7 @@ defmodule ControlPlane.ReviewAppTest do
       :gen_tcp.close(listener)
       configure(app_id: "5862313", key_file: path, api_url: "http://127.0.0.1:#{port}")
 
-      assert {:error, message} = ReviewApp.token(@repo)
+      assert {:error, message} = ControlPlane.GitHubApp.token(:review_app, @repo)
       assert is_binary(message)
     end
 
@@ -235,7 +235,7 @@ defmodule ControlPlane.ReviewAppTest do
 
       configure(app_id: "5862313", key_file: path, api_url: url)
 
-      assert {:error, message} = ReviewApp.token(@repo)
+      assert {:error, message} = ControlPlane.GitHubApp.token(:review_app, @repo)
       refute message =~ "PRIVATE KEY"
       refute message =~ String.slice(pem, 40, 30)
     end
