@@ -64,6 +64,9 @@ enum Executor {
     Limited(&'static str),
     /// One event, then nothing until it is stopped.
     Hangs,
+    /// As `Hangs`, and says it was told to stop, by a file, when the signal that asks it to
+    /// arrives: what shows it was stopped politely and not killed after the grace.
+    HangsUntilTold,
     /// As `Hangs`, with the process that waits working in its run's directory, where a sweep
     /// for leftovers looks.
     HangsInItsRunDirectory,
@@ -206,6 +209,12 @@ record OUTCOME_COMPLETED 3"#
             Executor::Hangs => {
                 r#"ev 1 '"started":{"executorVersion":"0.0.0"}'
 exec sleep 300"#
+            }
+            Executor::HangsUntilTold => {
+                r#"ev 1 '"started":{"executorVersion":"0.0.0"}'
+trap 'echo told > "$d/told-$id"; exit 0' TERM
+sleep 300 </dev/null >/dev/null 2>&1 &
+wait $!"#
             }
             Executor::HangsInItsRunDirectory => {
                 r#"ev 1 '"started":{"executorVersion":"0.0.0"}'
@@ -611,8 +620,8 @@ fn a_workload_the_control_plane_takes_back_stops_its_executor_at_once_and_the_wo
         }
         ok()
     });
-    // The first workload's executor never ends by itself.
-    let mut worker = rig.start(&server.address, &Executor::Hangs);
+    // The first workload's executor never ends by itself, and says when it was told to.
+    let mut worker = rig.start(&server.address, &Executor::HangsUntilTold);
 
     server.wait_for("the first workload's events", |s| {
         !s.to(&format!("/worker/workloads/{FIRST}/events"))
@@ -631,6 +640,10 @@ fn a_workload_the_control_plane_takes_back_stops_its_executor_at_once_and_the_wo
     assert!(
         gone_within_a_moment(&pid),
         "the executor of a workload that was taken back went on"
+    );
+    assert!(
+        rig.seen().join(format!("told-{FIRST}")).is_file(),
+        "it was killed after the grace and not told to stop, which is what stopping at once is"
     );
     // The worker is not stuck on it: it asks again and runs what it is given.
     server.wait_for("the second workload", |s| {
