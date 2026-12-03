@@ -10,7 +10,7 @@ defmodule ControlPlane.WorkloadDocumentsTest do
   import Ecto.Query
   import ControlPlane.Fixtures
 
-  alias ControlPlane.{Repo, Workload, Workloads}
+  alias ControlPlane.{QueryProbe, Repo, Workload, Workloads}
 
   @repo "erinversfeldcodes/gazebolang"
   @settled ~U[2026-11-20 00:00:00Z]
@@ -65,41 +65,6 @@ defmodule ControlPlane.WorkloadDocumentsTest do
     assert record == %{"completeness" => %{"verdict" => "owed"}}
   end
 
-  # What leaves the database is the columns of each result, so those are what is read, and not
-  # the text of the statement. Each query run while the function runs is kept.
-  defp columns_returned(fun) do
-    test = self()
-    id = {__MODULE__, System.unique_integer()}
-
-    :telemetry.attach(
-      id,
-      [:control_plane, :repo, :query],
-      fn _event, _measurements, meta, _config ->
-        case meta.result do
-          {:ok, %{columns: columns}} when is_list(columns) -> send(test, {:columns, columns})
-          _ -> :ok
-        end
-      end,
-      nil
-    )
-
-    try do
-      fun.()
-    after
-      :telemetry.detach(id)
-    end
-
-    receive_all([])
-  end
-
-  defp receive_all(found) do
-    receive do
-      {:columns, columns} -> receive_all([columns | found])
-    after
-      0 -> Enum.reverse(found)
-    end
-  end
-
   test "no listing returns a document column when none is asked for" do
     kept()
     since = DateTime.add(@settled, -86_400)
@@ -114,7 +79,7 @@ defmodule ControlPlane.WorkloadDocumentsTest do
           fn -> Workloads.settled_with_pull_request([@repo], since, []) end,
           fn -> Workloads.settled_pull_requests(since, []) end
         ] do
-      results = columns_returned(listing)
+      results = QueryProbe.columns_returned(listing)
 
       assert Enum.any?(results, &("id" in &1)), "the workloads were listed: #{inspect(results)}"
 
@@ -130,7 +95,7 @@ defmodule ControlPlane.WorkloadDocumentsTest do
 
     # A pull request that is not behind its base is looked at and left, so each is read in full
     # one by one, and the listing before it holds none.
-    results = columns_returned(fn -> ControlPlane.Settle.stale(@repo) end)
+    results = QueryProbe.columns_returned(fn -> ControlPlane.Settle.stale(@repo) end)
 
     listing = Enum.find(results, &("settled_at" in &1 and "id" in &1))
     assert listing, inspect(results)

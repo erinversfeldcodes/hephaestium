@@ -14,7 +14,16 @@ defmodule ControlPlane.WebhookHandlersTest do
   import Ecto.Query
 
   alias ControlPlane.Jobs.{HandleEvent, SettleWorkload}
-  alias ControlPlane.{Events, StandInCodeHost, StandInGitHub, StandInSystems, StandInTracker}
+
+  alias ControlPlane.{
+    Events,
+    QueryProbe,
+    StandInCodeHost,
+    StandInGitHub,
+    StandInSystems,
+    StandInTracker
+  }
+
   alias ControlPlane.{Ticket, TicketEvent, Workloads}
   alias ControlPlane.Webhooks.{Event, Handle}
   alias ControlPlane.WebhookFixtures, as: W
@@ -194,6 +203,24 @@ defmodule ControlPlane.WebhookHandlersTest do
       Handle.run(event(:ticket_edited, cause: :edited))
 
       assert {:tracker, :ticket, [@repo, 12]} in host_calls()
+    end
+  end
+
+  describe "checks that only changed" do
+    test "move the record of the pull request without reading any run's documents" do
+      awaiting(52)
+
+      results =
+        QueryProbe.columns_returned(fn ->
+          assert Handle.run(event(:checks_changed, number: 52)) == :recorded
+        end)
+
+      assert results != []
+
+      for columns <- results do
+        refute "workload" in columns, inspect(columns)
+        refute "record" in columns, inspect(columns)
+      end
     end
   end
 
