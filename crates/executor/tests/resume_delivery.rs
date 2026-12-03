@@ -34,7 +34,12 @@ struct First {
 
 /// A run whose pull request the host refuses to open, with a change to deliver or without.
 fn first(name: &str, change: bool) -> First {
-    let rig = rig(name, &manifest(&[]));
+    first_with(name, &manifest(&[]), change)
+}
+
+/// As `first`, for a repository whose manifest is this.
+fn first_with(name: &str, manifest_text: &str, change: bool) -> First {
+    let rig = rig(name, manifest_text);
     let agent_ran = rig.scratch.path("agent-ran");
     let gh = stand_in_gh(&rig.scratch, 1);
     let workload = workload(&rig.commit);
@@ -119,6 +124,63 @@ fn a_pushed_branch_with_no_pull_request_gains_one_and_the_agent_is_not_run() {
         1,
         "the agent was run again"
     );
+}
+
+#[test]
+fn the_checks_the_run_would_make_are_made_again_before_it_is_delivered() {
+    let marks = std::env::temp_dir().join(format!("heph-resume-gate-{}", std::process::id()));
+    let _ = std::fs::remove_file(&marks);
+    let manifest_text = format!(
+        "{}\n[gates.mark]\nrun = [\"sh\", \"-c\", \"echo ran >> {}\"]\ntimeout_seconds = 30\n",
+        manifest(&[]),
+        marks.display()
+    );
+    let first = first_with("resume-gates", &manifest_text, true);
+    assert_eq!(
+        times_the_agent_ran(&marks),
+        1,
+        "the gate ran in the first run"
+    );
+    assert_eq!(finished(&first.ran.events()).0, Outcome::Failed);
+
+    let ran = resume(first);
+
+    assert_eq!(
+        finished(&ran.events()).0,
+        Outcome::Completed,
+        "{}",
+        ran.stderr()
+    );
+    assert_eq!(times_the_agent_ran(&marks), 2, "and again before delivery");
+    let _ = std::fs::remove_file(&marks);
+}
+
+#[test]
+fn a_gate_that_fails_on_resume_stops_the_delivery() {
+    let manifest_text = format!(
+        "{}\n[gates.fails]\nrun = [\"sh\", \"-c\", \"test -f never-there\"]\ntimeout_seconds = 30\n",
+        manifest(&[])
+    );
+    // Delivery fails first for the host, not the gate: the gate would fail the first run, so the
+    // first run is made without it and the manifest is changed in the workspace afterwards.
+    let first = first("resume-gate-fails", true);
+    let checkout = checkout(&first);
+    std::fs::write(checkout.join(".athenaeum/manifest.toml"), manifest_text).expect("a manifest");
+    git(&checkout, &["add", "-A"]);
+    git(
+        &checkout,
+        &["commit", "-q", "-m", "chore: a gate that fails"],
+    );
+
+    let ran = resume(first);
+
+    assert_eq!(
+        finished(&ran.events()).0,
+        Outcome::Failed,
+        "{}",
+        ran.stderr()
+    );
+    assert!(ran.record().pull_request.is_none(), "nothing was delivered");
 }
 
 #[test]
