@@ -113,9 +113,9 @@ defmodule ControlPlane.DeviceTokens do
     seconds = div(milliseconds, 1_000)
 
     Repo.insert_all(
-      "slot_idle",
-      [%{device_token_id: Ecto.UUID.dump!(id), day: Date.utc_today(), seconds: seconds}],
-      on_conflict: from(i in "slot_idle", update: [inc: [seconds: ^seconds]]),
+      ControlPlane.SlotIdle,
+      [%{device_token_id: id, day: Date.utc_today(), seconds: seconds}],
+      on_conflict: from(i in ControlPlane.SlotIdle, update: [inc: [seconds: ^seconds]]),
       conflict_target: [:device_token_id, :day]
     )
 

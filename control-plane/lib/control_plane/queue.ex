@@ -143,9 +143,9 @@ defmodule ControlPlane.Queue do
        w.ticket_number, w.id}
 
   defp record(id, login, from, to) do
-    Repo.insert_all("queue_moves", [
+    Repo.insert_all(ControlPlane.QueueMove, [
       %{
-        workload_id: Ecto.UUID.dump!(id),
+        workload_id: id,
         login: login,
         from_position: from,
         to_position: to,

@@ -138,13 +138,10 @@ defmodule ControlPlane.Soak do
 
     moved =
       Repo.all(
-        from m in "queue_moves",
+        from m in ControlPlane.QueueMove,
           where: m.moved_at >= ^from and m.moved_at < ^to,
-          select: %{workload: m.workload_id, login: m.login}
+          select: %{kind: "moved", workload: m.workload_id, by: m.login}
       )
-      |> Enum.map(fn m ->
-        %{kind: "moved", workload: Ecto.UUID.load!(m.workload), by: m.login}
-      end)
 
     cancelled ++ resumed ++ moved
   end

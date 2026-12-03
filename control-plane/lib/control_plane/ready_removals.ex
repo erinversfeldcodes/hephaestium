@@ -14,13 +14,13 @@ defmodule ControlPlane.ReadyRemovals do
 
   alias ControlPlane.Repo
 
-  @table "ready_removals"
+  alias ControlPlane.ReadyRemoval
   @fresh_seconds 600
 
   @doc "Note that the label is about to be taken off."
   @spec expect(String.t(), integer()) :: :ok
   def expect(repository, number) do
-    Repo.insert_all(@table, [%{repository: repository, ticket_number: number}],
+    Repo.insert_all(ReadyRemoval, [%{repository: repository, ticket_number: number}],
       on_conflict: :nothing
     )
 
@@ -54,5 +54,5 @@ defmodule ControlPlane.ReadyRemovals do
   end
 
   defp note(repository, number),
-    do: from(n in @table, where: n.repository == ^repository and n.ticket_number == ^number)
+    do: from(n in ReadyRemoval, where: n.repository == ^repository and n.ticket_number == ^number)
 end

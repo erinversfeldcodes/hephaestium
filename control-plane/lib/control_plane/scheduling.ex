@@ -137,7 +137,7 @@ defmodule ControlPlane.Scheduling do
                 s.ticket_number == parent_as(:w).ticket_number and not is_nil(s.claimed_at)
         ) or
         exists(
-          from b in "ticket_blocks",
+          from b in ControlPlane.TicketBlock,
             where:
               b.repository == parent_as(:w).repository and
                 b.blocker == parent_as(:w).ticket_number and
@@ -242,13 +242,14 @@ defmodule ControlPlane.Scheduling do
   @spec blocks(String.t(), integer(), [integer()]) :: :ok
   def blocks(repository, blocked, blockers) do
     Repo.delete_all(
-      from b in "ticket_blocks", where: b.repository == ^repository and b.blocked == ^blocked
+      from b in ControlPlane.TicketBlock,
+        where: b.repository == ^repository and b.blocked == ^blocked
     )
 
     rows =
       for n <- Enum.uniq(blockers), do: %{repository: repository, blocked: blocked, blocker: n}
 
-    Repo.insert_all("ticket_blocks", rows, on_conflict: :nothing)
+    Repo.insert_all(ControlPlane.TicketBlock, rows, on_conflict: :nothing)
     :ok
   end
 
@@ -256,7 +257,7 @@ defmodule ControlPlane.Scheduling do
   @spec closed(String.t(), integer()) :: :ok
   def closed(repository, number) do
     Repo.delete_all(
-      from b in "ticket_blocks",
+      from b in ControlPlane.TicketBlock,
         where: b.repository == ^repository and (b.blocked == ^number or b.blocker == ^number)
     )
 
@@ -288,7 +289,7 @@ defmodule ControlPlane.Scheduling do
 
   # How many open tickets each ticket of the repository blocks, in one read.
   defp blocked_counts(repository) do
-    from(b in "ticket_blocks",
+    from(b in ControlPlane.TicketBlock,
       where: b.repository == ^repository,
       group_by: b.blocker,
       select: {b.blocker, count()}
@@ -323,7 +324,9 @@ defmodule ControlPlane.Scheduling do
 
   defp unblocked(%{repository: repository, ticket_number: number}) do
     Repo.aggregate(
-      from(b in "ticket_blocks", where: b.repository == ^repository and b.blocker == ^number),
+      from(b in ControlPlane.TicketBlock,
+        where: b.repository == ^repository and b.blocker == ^number
+      ),
       :count,
       :blocked
     )

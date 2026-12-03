@@ -148,7 +148,7 @@ defmodule ControlPlane.Api.Read do
 
     blocked =
       Repo.all(
-        from b in "ticket_blocks",
+        from b in ControlPlane.TicketBlock,
           where: b.repository in ^repositories and b.blocked in ^numbers,
           order_by: [asc: b.blocker],
           select: {{b.repository, b.blocked}, b.blocker}

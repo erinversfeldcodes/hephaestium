@@ -14,9 +14,7 @@ defmodule ControlPlane.Findings do
 
   import Ecto.Query
 
-  alias ControlPlane.{Repo, Workload, Workloads}
-
-  @marks "finding_marks"
+  alias ControlPlane.{FindingMark, Repo, Workload, Workloads}
 
   @doc "A ticket's findings, oldest first, each as the API gives it."
   @spec of_ticket(String.t(), integer()) :: [map()]
@@ -138,13 +136,11 @@ defmodule ControlPlane.Findings do
 
   defp marks(ids) do
     Repo.all(
-      from m in @marks,
-        where: m.workload_id in ^Enum.map(ids, &Ecto.UUID.dump!/1),
+      from m in FindingMark,
+        where: m.workload_id in ^ids,
         select: {m.workload_id, m.finding_key, m.marked_by, m.marked_at}
     )
-    |> Map.new(fn {workload, key, by, at} ->
-      {{Ecto.UUID.load!(workload), key}, %{by: by, at: at}}
-    end)
+    |> Map.new(fn {workload, key, by, at} -> {{workload, key}, %{by: by, at: at}} end)
   end
 
   @doc """
@@ -169,10 +165,10 @@ defmodule ControlPlane.Findings do
 
   defp write(id, key, true, login) do
     Repo.insert_all(
-      @marks,
+      FindingMark,
       [
         %{
-          workload_id: Ecto.UUID.dump!(id),
+          workload_id: id,
           finding_key: key,
           marked_by: login,
           marked_at: DateTime.utc_now()
@@ -185,9 +181,7 @@ defmodule ControlPlane.Findings do
   end
 
   defp write(id, key, false, _login) do
-    Repo.delete_all(
-      from m in @marks, where: m.workload_id == ^Ecto.UUID.dump!(id) and m.finding_key == ^key
-    )
+    Repo.delete_all(from m in FindingMark, where: m.workload_id == ^id and m.finding_key == ^key)
 
     :ok
   end
