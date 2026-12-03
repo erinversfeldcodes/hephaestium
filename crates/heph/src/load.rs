@@ -55,12 +55,12 @@ fn load_and_run(command: &[&str]) -> ExitCode {
     }
 
     let started = Instant::now();
-    let burners = start_burners(loops, seconds);
+    let mut burners = start_burners(loops, seconds);
     let mut child = match Command::new(command[0]).args(&command[1..]).spawn() {
         Ok(child) => child,
         Err(error) => {
             eprintln!("heph: load: could not run {}: {error}", command[0]);
-            stop(&burners);
+            stop(&mut burners);
             return ExitCode::from(127);
         }
     };
@@ -70,20 +70,22 @@ fn load_and_run(command: &[&str]) -> ExitCode {
     let mut stopped = false;
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => break Some(status),
             Ok(None) => {}
             Err(error) => {
+                // A command that could not be waited for did not succeed: it is not reported as
+                // having.
                 eprintln!("heph: load: waiting for the command failed: {error}");
-                break std::process::ExitStatus::default();
+                break None;
             }
         }
         if !stopped && started.elapsed() >= limit {
-            stop(&burners);
+            stop(&mut burners);
             stopped = true;
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    stop(&burners);
+    stop(&mut burners);
     let lasted = if loops == 0 {
         0.0
     } else {
@@ -101,7 +103,11 @@ fn load_and_run(command: &[&str]) -> ExitCode {
             "refused": refused,
         }),
     );
-    ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1))
+    ExitCode::from(
+        status
+            .and_then(|status| status.code())
+            .map_or(1, |code| u8::try_from(code).unwrap_or(1)),
+    )
 }
 
 /// How many loops, for how long, and why none when none: from what the machine is and what the
@@ -234,10 +240,16 @@ fn start_burners(loops: usize, seconds: u64) -> Burners {
     burners
 }
 
-fn stop(burners: &Burners) {
-    if let Some(group) = burners.group {
+/// Ends the burners and reaps them, so none is left a zombie until the helper ends. Said twice, it
+/// does nothing the second time.
+fn stop(burners: &mut Burners) {
+    if let Some(group) = burners.group.take() {
         let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
     }
+    for child in &mut burners.children {
+        let _ = child.wait();
+    }
+    burners.children.clear();
 }
 
 /// One burner: spin until the time is up, or until the helper that started it is gone.
