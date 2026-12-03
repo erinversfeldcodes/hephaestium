@@ -25,6 +25,20 @@ for (const size of sizes) {
       expect(shown.answers.unanswered).toEqual([]);
     });
 
+    test("a move that leaves its control with nothing to do hands focus to another control in the same row", async ({ page }) => {
+      const shown = await prepare(page, origin, themes[0]);
+      await shown.open("/queue", "Queue");
+
+      await row(page, "Another").getByRole("button", { name: "Move up" }).focus();
+      await page.keyboard.press("Enter");
+
+      await expect(page.getByRole("status")).toHaveText("Moved Another.");
+      expect(await order(page)).toEqual(["Another", long, "A run a worker takes first"]);
+      const inRow = await page.evaluate(() => document.activeElement?.closest("li.row.queued")?.querySelector(".title > a")?.textContent ?? null);
+      expect(inRow).toBe("Another");
+      expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("BUTTON");
+    });
+
     test("a refused move is said in the control plane's words, and the list stays as it was", async ({ page }) => {
       const shown = await prepare(page, origin, themes[0]);
       await shown.open("/queue", "Queue");

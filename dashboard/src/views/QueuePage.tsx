@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Client, Move, QueueEntry } from "../api";
 import { ago } from "../format";
 import { Link } from "../Link";
@@ -24,8 +24,26 @@ function dueIn(at: number, now: number): string {
 export function QueuePage({ client }: { readonly client: Client }) {
   const [said, setSaid] = useState<string | null>(null);
   const [queue, reload] = useReloadable(() => client.queue(), [client]);
+  const list = useRef<HTMLOListElement>(null);
+  // The control a person used last. A move can leave it with nothing to do (a run moved to the top
+  // cannot move up), and a disabled control drops focus to the page, so focus is handed to a control
+  // of the same row once the list has been read again.
+  const used = useRef<{ readonly id: string; readonly label: string } | null>(null);
 
-  async function move(entry: QueueEntry, to: Move): Promise<void> {
+  useEffect(() => {
+    const was = used.current;
+    if (was === null || queue.kind !== "loaded") return;
+    used.current = null;
+    const active = document.activeElement;
+    const row = [...(list.current?.children ?? [])].find((li) => (li as HTMLElement).dataset["run"] === was.id);
+    // A person who has moved on to something else keeps their place.
+    if (active !== null && active !== document.body && !row?.contains(active)) return;
+    const controls = [...(row?.querySelectorAll<HTMLButtonElement>(".moves button") ?? [])];
+    (controls.find((b) => b.dataset["move"] === was.label && !b.disabled) ?? controls.find((b) => !b.disabled))?.focus();
+  }, [queue]);
+
+  async function move(entry: QueueEntry, to: Move, label: string): Promise<void> {
+    used.current = { id: entry.id, label };
     const answer = await client.move(entry.id, to);
     setSaid(answer.ok ? `Moved ${name(entry)}.` : `${name(entry)} was not moved: ${answer.error}`);
     reload();
@@ -41,7 +59,7 @@ export function QueuePage({ client }: { readonly client: Client }) {
           return rows.length === 0 ? (
             <p>Nothing is waiting.</p>
           ) : (
-            <ol className="rows">
+            <ol className="rows" ref={list}>
               {rows.map((entry, i) => (
                 <Row key={entry.id} entry={entry} now={now} first={i === 0} last={i === rows.length - 1} move={move} />
               ))}
@@ -64,17 +82,23 @@ function Row({
   readonly now: number;
   readonly first: boolean;
   readonly last: boolean;
-  readonly move: (entry: QueueEntry, to: Move) => Promise<void>;
+  readonly move: (entry: QueueEntry, to: Move, label: string) => Promise<void>;
 }) {
   const why = `why-${entry.id}`;
   const control = (label: string, to: Move, cannot: boolean) => (
-    <button type="button" disabled={cannot} aria-describedby={cannot ? why : undefined} onClick={() => void move(entry, to)}>
+    <button
+      type="button"
+      data-move={label}
+      disabled={cannot}
+      aria-describedby={cannot ? why : undefined}
+      onClick={() => void move(entry, to, label)}
+    >
       {label}
     </button>
   );
 
   return (
-    <li className="row queued">
+    <li className="row queued" data-run={entry.id}>
       <div className="title">
         <Link to={ticketPath(entry.repository, entry.ticket)}>{name(entry)}</Link>
         <span className="where">{`${entry.repository} #${entry.ticket} \u00b7 ${entry.kind}${entry.lens === null ? "" : ` ${entry.lens}`} \u00b7 queued ${ago(Date.parse(entry.createdAt), now)}`}</span>
