@@ -500,17 +500,21 @@ defmodule ControlPlane.Workloads do
             ]
           )
 
-        cond do
-          count == 1 -> {:ok, hd(rows)}
-          get(id) == nil -> :unknown
-          get(id).state == "queued" and free?(id) -> :held
-          get(id).state == "queued" -> :ticket_busy
-          true -> :already_claimed
-        end
+        if count == 1, do: {:ok, hd(rows)}, else: why_not_claimed(id)
       end)
 
     {:ok, outcome} = result
     outcome
+  end
+
+  # Why a workload that was asked for was not taken: it is not there, it is held by what a claim
+  # may not give, another run of its ticket is under way, or it was taken already.
+  defp why_not_claimed(id) do
+    case get(id) do
+      nil -> :unknown
+      %Workload{state: "queued"} -> if free?(id), do: :held, else: :ticket_busy
+      %Workload{} -> :already_claimed
+    end
   end
 
   # How many runs the local runner has under way at once.
