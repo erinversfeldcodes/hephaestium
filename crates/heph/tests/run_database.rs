@@ -399,3 +399,37 @@ fn a_cluster_whose_making_did_not_finish_is_made_again() {
     let _ = server.stop();
     clear(&home);
 }
+
+#[test]
+fn the_postgres_the_tests_start_is_the_major_version_the_flake_pins_and_production_runs() {
+    let flake = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../flake.nix"))
+        .expect("the flake");
+    let pinned: String = flake
+        .split("pkgs.postgresql_")
+        .nth(1)
+        .expect("the flake pins a Postgres")
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+
+    let bin = find_bin(|name| std::env::var(name).ok()).expect("the server binaries");
+    let said = Command::new(bin.join("postgres"))
+        .arg("--version")
+        .output()
+        .expect("postgres runs");
+    let said = String::from_utf8_lossy(&said.stdout).into_owned();
+
+    // The CI jobs and a developer's shell take the programs from the flake; a machine that has
+    // set none of that may find another, and is told so.
+    if std::env::var_os(heph::run_database::BIN_VARIABLE).is_some() {
+        assert!(
+            said.contains(&format!("(PostgreSQL) {pinned}.")),
+            "the flake pins Postgres {pinned}, and the programs the tests start say {said:?}"
+        );
+    } else {
+        eprintln!(
+            "not checked: no {} is set; found {said:?}",
+            heph::run_database::BIN_VARIABLE
+        );
+    }
+}
