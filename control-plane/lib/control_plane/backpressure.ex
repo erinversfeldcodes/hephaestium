@@ -50,20 +50,9 @@ defmodule ControlPlane.Backpressure do
   @spec failed(Exception.t(), integer()) :: :ok
   def failed(error, now \\ now()) do
     if database_trouble?(error) do
-      Agent.get_and_update(__MODULE__, fn
-        # Inside a wait, this is more of the failure that began it.
-        %{until: until} = state when is_integer(until) and now < until ->
-          {nil, state}
+      message = Exception.message(error)
 
-        %{delay: delay} = state ->
-          delay = min(max(delay * 2, @first_seconds), @longest_seconds)
-          # The first failure of a run of them is how the trouble began.
-          began = state[:began] || {now, Exception.message(error)}
-
-          {delay,
-           %{delay: delay, until: now + delay, began: began, waits: (state[:waits] || 0) + 1}}
-      end)
-      |> case do
+      case Agent.get_and_update(__MODULE__, &held(&1, message, now)) do
         nil ->
           :ok
 
@@ -75,6 +64,24 @@ defmodule ControlPlane.Backpressure do
     end
 
     :ok
+  end
+
+  # What a failure does to what is held: nothing when it arrives inside a wait, since it is more of
+  # the failure that began it, and otherwise a wait twice as long as the last, within the bounds.
+  # The first failure of a run of them is how the trouble began.
+  defp held(%{until: until} = state, _message, now) when is_integer(until) and now < until,
+    do: {nil, state}
+
+  defp held(state, message, now) do
+    delay = min(max(state.delay * 2, @first_seconds), @longest_seconds)
+
+    {delay,
+     %{
+       delay: delay,
+       until: now + delay,
+       began: state.began || {now, message},
+       waits: state.waits + 1
+     }}
   end
 
   @doc """
