@@ -44,7 +44,7 @@ fn a_run_that_shows_its_change_under_load_has_the_load_in_its_record_and_in_the_
     assert_eq!(load.refused, "");
     let body = std::fs::read_to_string(ran.scratch.path("seen/gh-body.txt")).expect("a body");
     assert!(body.contains("## Load"), "{body}");
-    assert!(body.contains("4 loops"), "{body}");
+    assert!(body.contains(&format!("{} loops", load.loops)), "{body}");
     assert!(body.contains("exit 0"), "{body}");
 }
 
