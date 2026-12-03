@@ -82,7 +82,13 @@ jobs:
           bin=$(nix build --no-link --print-out-paths '.#postgres^out')/bin
           "$bin/postgres" --version
           echo "HEPH_POSTGRES_BIN=$bin" >> "$GITHUB_ENV"
+      # The one test that shows Docker enforcing a container's limits needs an image with a shell,
+      # and fails, and does not skip, where there is none.
+      - name: The image the container test runs in
+        run: docker pull postgres:17-alpine
       - name: Tested
+        env:
+          HEPH_REQUIRE_DOCKER: "1"
         run: cargo test --locked
       - name: The release installer
         run: scripts/test-install-release.sh
