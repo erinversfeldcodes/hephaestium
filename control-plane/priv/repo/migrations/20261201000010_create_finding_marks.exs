@@ -5,7 +5,10 @@ defmodule ControlPlane.Repo.Migrations.CreateFindingMarks do
   def change do
     create table(:finding_marks, primary_key: false) do
       add :id, :binary_id, primary_key: true
-      add :workload_id, :binary_id, null: false
+
+      add :workload_id, references(:workloads, type: :binary_id, on_delete: :delete_all),
+        null: false
+
       add :finding_key, :string, null: false
       add :marked_by, :string, null: false
       add :marked_at, :utc_datetime_usec, null: false

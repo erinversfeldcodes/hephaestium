@@ -24,7 +24,7 @@ defmodule ControlPlane.Workloads do
       when is_binary(owner) and is_binary(name) do
     with {:ok, id} <- Ecto.UUID.cast(id),
          {:ok, number} <- ticket_number(workload) do
-      %Workload{
+      made = %Workload{
         id: id,
         repository: "#{owner}/#{name}",
         ticket_number: number,
@@ -32,13 +32,17 @@ defmodule ControlPlane.Workloads do
         workload: workload,
         parent_id: options[:parent],
         budget_base: options[:budget_base] || 0,
-        provenance: provenance(options)
+        provenance: provenance(options),
+        inserted_at: DateTime.utc_now()
       }
+
+      # Due from the moment it is made: a run is never queued with no time it is due.
+      %{made | due_at: ControlPlane.Scheduling.due_of(made)}
       |> Ecto.Changeset.change()
       |> Ecto.Changeset.unique_constraint(:id, name: :workloads_pkey)
       |> Repo.insert()
       |> case do
-        {:ok, record} -> {:ok, made_due(record)}
+        {:ok, record} -> {:ok, woken(record)}
         {:error, _changeset} -> {:error, :already_exists}
       end
     else
@@ -48,14 +52,12 @@ defmodule ControlPlane.Workloads do
 
   def create(_, _options), do: {:error, :not_a_workload}
 
-  defp made_due(record) do
-    due = ControlPlane.Scheduling.due_of(record)
-    Repo.update_all(from(w in Workload, where: w.id == ^record.id), set: [due_at: due])
-    # A claim woken inside this transaction would not see the row yet; it looks again soon.
+  # A claim woken inside this transaction would not see the row yet; it looks again soon.
+  defp woken(record) do
     if ControlPlane.Scheduling.pull_request_work?(record.workload),
       do: ControlPlane.ClaimWakeups.notify()
 
-    %{record | due_at: due}
+    record
   end
 
   # What the control plane ran under when it made the workload, kept on it: the commit its image

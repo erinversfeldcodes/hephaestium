@@ -12,7 +12,7 @@ defmodule ControlPlane.Repo.Migrations.RecordClosedTickets do
     # Which of the tickets kept until now are closed is not known here. One with nothing
     # waiting, running or still to be looked at is taken to be, as nothing counted it before.
     execute("""
-    UPDATE workloads w SET ticket_closed_at = now()
+    UPDATE workloads w SET ticket_closed_at = coalesce(w.settled_at, w.updated_at)
     WHERE NOT EXISTS (
       SELECT 1 FROM workloads o
       WHERE o.repository = w.repository AND o.ticket_number = w.ticket_number

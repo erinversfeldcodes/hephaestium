@@ -131,7 +131,7 @@ defmodule ControlPlane.SoakTest do
 
       Repo.query!(
         "INSERT INTO queue_moves (workload_id, login, from_position, to_position, moved_at) VALUES ($1, 'octocat', 3, 1, $2)",
-        [Ecto.UUID.dump!(Ecto.UUID.generate()), @from]
+        [Ecto.UUID.dump!(id), @from]
       )
 
       kinds = report().interventions |> Enum.map(& &1.kind) |> Enum.sort()
