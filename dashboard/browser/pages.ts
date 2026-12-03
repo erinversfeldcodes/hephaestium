@@ -7,6 +7,7 @@ export const pages = [
   { name: "board", path: "/board", ready: "Board" },
   { name: "queue", path: "/queue", ready: "Queue" },
   { name: "ticket", path: "/tickets/erinversfeldcodes/gazebolang/12", ready: "Teach the parser about guards" },
+  { name: "ticket-closed", path: "/tickets/erinversfeldcodes/gazebolang/16", ready: "A ticket whose pull request was closed" },
   { name: "run", path: "/runs/w-2", ready: "Finished" },
   { name: "spend", path: "/spend?repository=erinversfeldcodes%2Fgazebolang", ready: "Spend" },
   { name: "workers", path: "/workers", ready: "Workers" },

@@ -2,15 +2,19 @@ import { createClient } from "./api";
 import { runDetail, days, deviceTokens, gates, reviewEffort, verdicts } from "./fixtures";
 import {
   wireDays,
+  wireFindings,
   wireGates,
+  wireQueue,
   wireQuestions,
   wireReviewEffort,
   wireRun,
+  wireSchedule,
   wireTicket,
   wireTickets,
   wireTokens,
   wireVerdicts,
   world,
+  closedPullRequest,
 } from "../browser/wire";
 
 // The browser tests answer the API from the fixtures through these. A check that the real client
@@ -29,12 +33,22 @@ describe("the browser tests' answers", () => {
 
     expect(await read("/api/tickets?limit=200", wireTickets(world.tickets)).tickets()).toEqual(world.tickets);
     expect(await read("/api/tickets/" + repository + "/12", wireTicket(world.detail)).ticket(repository, 12)).toEqual(world.detail);
-    expect(await read("/api/workloads/w-2", wireRun()).workload("w-2")).toEqual(runDetail);
+    expect(await read("/api/workloads/w-2", wireRun(runDetail)).workload("w-2")).toEqual(runDetail);
+    expect(await read("/api/queue", wireQueue(world.queue)).queue()).toEqual(world.queue);
+    expect(await read(`/api/tickets/${repository}/12/findings`, wireFindings(world.findings)).findings(repository, 12)).toEqual(world.findings);
+    expect(await read("/api/schedule", wireSchedule(world.schedule)).schedule()).toEqual(world.schedule);
     expect(await read("/api/questions", wireQuestions(world.questions)).questions()).toEqual(world.questions);
-    expect(await read("/api/workloads/w-2/gates", wireGates()).gates("w-2")).toEqual(gates);
-    expect(await read(`/api/tickets/${repository}/12/verdicts`, wireVerdicts()).verdicts(repository, 12)).toEqual(verdicts);
-    expect(await read(`/api/tickets/${repository}/12/review-effort`, wireReviewEffort()).reviewEffort(repository, 12)).toEqual(reviewEffort);
-    expect(await read(`/api/spend/days?repository=${encodeURIComponent(repository)}&days=14`, wireDays()).spendDays(repository, 14)).toEqual(days);
+    expect(await read("/api/workloads/w-2/gates", wireGates(gates)).gates("w-2")).toEqual(gates);
+    expect(await read(`/api/tickets/${repository}/12/verdicts`, wireVerdicts(verdicts)).verdicts(repository, 12)).toEqual(verdicts);
+    expect(await read(`/api/tickets/${repository}/12/review-effort`, wireReviewEffort(reviewEffort)).reviewEffort(repository, 12)).toEqual(reviewEffort);
+    expect(await read(`/api/spend/days?repository=${encodeURIComponent(repository)}&days=14`, wireDays(days)).spendDays(repository, 14)).toEqual(days);
     expect(await read("/api/device-tokens", wireTokens(deviceTokens)).deviceTokens()).toEqual(deviceTokens);
+  });
+
+  it("show a finding someone marked wrong, a verdict that waits on a person, and a closed pull request, as the fixtures hold them", () => {
+    expect(world.findings.some((f) => f.wrong !== null)).toBe(true);
+    expect(world.findings.map((f) => f.outcome)).toEqual(expect.arrayContaining(["fixed", "rejected", null]));
+    expect(world.tickets.some((t) => t.needs?.kind === "verdict")).toBe(true);
+    expect(closedPullRequest.state).toBe("closed");
   });
 });
