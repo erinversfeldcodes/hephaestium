@@ -13,8 +13,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::Scratch;
 use common::link::{Answer, Request, Server};
+use common::{Scratch, alive, gone_within_a_moment};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 
@@ -355,24 +355,6 @@ impl Drop for Worker {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
-}
-
-fn alive(pid: &str) -> bool {
-    Command::new("kill")
-        .args(["-0", pid])
-        .stderr(Stdio::null())
-        .status()
-        .expect("kill to run")
-        .success()
-}
-
-/// Gone sooner than the worker's grace before it kills what does not stop when told to.
-fn gone_within_a_moment(pid: &str) -> bool {
-    let until = Instant::now() + Duration::from_secs(60);
-    while alive(pid) && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    !alive(pid)
 }
 
 /// A control plane that gives `id` once, to the first claim, and has none after.

@@ -6,28 +6,11 @@ use std::cell::RefCell;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use common::Scratch;
+use common::{Scratch, gone_within_a_moment};
 use heph::process::{Go, Streamed, stream};
 
 fn words(items: &[&str]) -> Vec<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
-}
-
-fn alive(pid: &str) -> bool {
-    Command::new("kill")
-        .args(["-0", pid])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .expect("kill to run")
-        .success()
-}
-
-fn gone_within_a_moment(pid: &str) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while alive(pid) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    !alive(pid)
 }
 
 const LONG: Duration = Duration::from_secs(30);

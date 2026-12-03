@@ -3,23 +3,13 @@
 
 mod common;
 
-use std::process::Command;
 use std::time::{Duration, Instant};
 
-use common::Scratch;
+use common::{Scratch, alive};
 use heph::process::{Ended, Go, Tail, Tick, execute, execute_with_tail};
 
 fn words(items: &[&str]) -> Vec<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
-}
-
-fn alive(pid: &str) -> bool {
-    Command::new("kill")
-        .args(["-0", pid])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .expect("kill to run")
-        .success()
 }
 
 #[test]

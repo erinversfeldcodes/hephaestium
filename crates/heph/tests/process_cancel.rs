@@ -5,34 +5,16 @@
 
 mod common;
 
-use std::process::Command;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use common::Scratch;
+use common::{Scratch, gone_within_a_moment};
 use heph::process::{Ended, Go, Streamed, cancel, execute, reset_cancellation, stream};
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 fn words(items: &[&str]) -> Vec<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
-}
-
-fn alive(pid: &str) -> bool {
-    Command::new("kill")
-        .args(["-0", pid])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .expect("kill to run")
-        .success()
-}
-
-fn gone_within_a_moment(pid: &str) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while alive(pid) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    !alive(pid)
 }
 
 fn cancel_after(delay: Duration) {
