@@ -168,7 +168,7 @@ fn delivering_workload(
         ),
     );
     let script = agent_script("");
-    let agent = json!(["sh", "-c", script]).to_string();
+    let agent = common::agent_command(script);
     let gh = gh.display().to_string();
     let mut environment: Vec<(&str, &str)> = IDENTITY.to_vec();
     environment.push(("PATH", &path));

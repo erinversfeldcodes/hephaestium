@@ -32,7 +32,7 @@ fn run_agent(
         scratch,
         &value,
         None,
-        &["--agent-command", &json!(["sh", "-c", script]).to_string()],
+        &["--agent-command", &common::agent_command(script)],
         &environment,
     )
 }
@@ -79,7 +79,7 @@ fn a_server_a_person_names_is_no_longer_used() {
         scratch,
         &workload(&commit),
         None,
-        &["--agent-command", &json!(["sh", "-c", script]).to_string()],
+        &["--agent-command", &common::agent_command(script)],
         &[("HEPH_TEST_DATABASE_SERVER", "postgres://me@db.invalid:5432")],
     );
     let seen = std::fs::read_to_string(ran.scratch.path("work/seen")).expect("seen");
@@ -122,7 +122,7 @@ fn mix_npm_and_npx_run_inside_the_agents_environment() {
         None,
         &[
             "--agent-command",
-            &json!(["sh", "-c", script]).to_string(),
+            &common::agent_command(script),
             "--agent-env",
             "PATH",
         ],

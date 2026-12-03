@@ -32,7 +32,7 @@ fn run(
         None,
         &[
             "--agent-command",
-            &json!(["sh", "-c", agent]).to_string(),
+            &common::agent_command(agent),
             "--heartbeat-seconds",
             "1",
         ],

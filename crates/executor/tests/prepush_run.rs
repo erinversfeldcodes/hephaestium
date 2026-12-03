@@ -147,7 +147,7 @@ fn go(setup: Setup, starts: &[String], edit: impl FnOnce(&mut Value), deliver: b
     let gh = stand_in_gh(&rig.scratch, 0);
     let mut arguments = vec![
         "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
+        common::agent_command(script),
         "--gh".to_owned(),
         gh.display().to_string(),
     ];

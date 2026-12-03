@@ -56,7 +56,7 @@ fn rewrites_description(text: &str) -> String {
 fn run_with_gh(rig: Rig, value: &Value, script: &str, gh: &Path) -> common::Ran {
     let arguments = [
         "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
+        common::agent_command(script),
         "--gh".to_owned(),
         gh.display().to_string(),
         "--deliver".to_owned(),

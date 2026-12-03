@@ -21,10 +21,7 @@ use serde_json::{Value, json};
 
 /// The arguments that run `script` as the stub agent.
 fn agent(script: &str) -> Vec<String> {
-    vec![
-        "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
-    ]
+    vec!["--agent-command".to_owned(), common::agent_command(script)]
 }
 
 fn as_args(arguments: &[String]) -> Vec<&str> {

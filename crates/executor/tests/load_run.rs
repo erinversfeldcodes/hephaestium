@@ -85,15 +85,10 @@ fn a_load_refused_because_the_machine_was_busy_is_in_the_record_with_why() {
     assert_eq!(record.outcome, Outcome::Completed as i32);
 }
 
-fn a_workload() -> contracts::v1alpha1::Workload {
-    serde_json::from_value(common::workload("0123456789abcdef0123456789abcdef01234567"))
-        .expect("a workload")
-}
-
 #[test]
 fn the_agent_is_told_to_use_the_helper_and_that_the_other_ways_are_refused() {
     let prompt = ClaudeCode
-        .plan(&a_workload(), Path::new("/work/run-1"))
+        .plan(&common::parsed_workload(|_| {}), Path::new("/work/run-1"))
         .stdin;
 
     assert!(prompt.contains("/work/run-1.load"), "{prompt}");
@@ -114,7 +109,7 @@ fn the_loops_that_never_end_are_refused_by_the_agent_runtime() {
     std::fs::create_dir_all(&directory).expect("a directory");
 
     ClaudeCode
-        .prepare(&a_workload(), &directory.join("run-1"))
+        .prepare(&common::parsed_workload(|_| {}), &directory.join("run-1"))
         .expect("to prepare");
 
     let settings: serde_json::Value = serde_json::from_str(

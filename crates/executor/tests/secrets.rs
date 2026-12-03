@@ -11,7 +11,6 @@ use common::{
     IDENTITY, Rig, Scratch, agent_script, finished, manifest, run_with_env, source, stand_in_gh,
 };
 use contracts::v1alpha1::finished::Outcome;
-use serde_json::json;
 
 const GITHUB: &str = "a-github-token";
 const CLAUDE: &str = "a-claude-token";
@@ -57,7 +56,7 @@ fn run(rig: Rig, script: &str, deliver: bool, environment: &[(&str, &str)]) -> c
     let gh = stand_in_gh(&rig.scratch, 0);
     let mut arguments = vec![
         "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
+        common::agent_command(script),
         "--agent-env".to_owned(),
         "CLAUDE_CODE_OAUTH_TOKEN".to_owned(),
         "--gh".to_owned(),

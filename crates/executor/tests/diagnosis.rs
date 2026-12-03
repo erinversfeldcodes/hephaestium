@@ -21,10 +21,7 @@ fn agent(code: i32, diagnosis: &str) -> Vec<String> {
          printf '%s\\n' '{answer}';; *) printf '%s\\n' '{work}'; printf '%s\\n' '{cost}'; exit {code};; esac",
         work = json!({"agentMessage": {"text": "I was running the whole suite."}}),
     );
-    vec![
-        "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
-    ]
+    vec!["--agent-command".to_owned(), common::agent_command(script)]
 }
 
 fn run(name: &str, edit: impl FnOnce(&mut Value), arguments: &[String]) -> Ran {
@@ -152,10 +149,7 @@ fn a_run_the_usage_limit_stopped_is_not_diagnosed() {
     let script = format!(
         "asked=$(cat); case \"$asked\" in *'You are diagnosing'*) printf '%s' \"$asked\" > ../asked;; *) printf '%s\\n' '{refused}'; exit 1;; esac"
     );
-    let arguments = [
-        "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
-    ];
+    let arguments = ["--agent-command".to_owned(), common::agent_command(script)];
 
     let ran = run("diagnosis-limited", diagnosing, &arguments);
 
@@ -195,10 +189,7 @@ fn a_run_that_timed_out_is_diagnosed() {
     let script = format!(
         "asked=$(cat); case \"$asked\" in *'You are diagnosing'*) printf '%s\\n' '{answer}';; *) sleep 30;; esac"
     );
-    let arguments = [
-        "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
-    ];
+    let arguments = ["--agent-command".to_owned(), common::agent_command(script)];
     let short = |value: &mut Value| {
         diagnosing(value);
         value["limits"]["timeout"] = json!("2s");
@@ -222,10 +213,7 @@ fn a_run_that_timed_out_is_diagnosed() {
 fn a_run_whose_diagnosing_call_fails_ends_as_it_did_with_no_diagnosis() {
     let script =
         "asked=$(cat); case \"$asked\" in *'You are diagnosing'*) exit 7;; *) exit 1;; esac";
-    let arguments = [
-        "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
-    ];
+    let arguments = ["--agent-command".to_owned(), common::agent_command(script)];
 
     let ran = run("diagnosis-broken", diagnosing, &arguments);
 

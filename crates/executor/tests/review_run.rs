@@ -79,7 +79,7 @@ fn review(rig: Rig, value: &Value, script: &str) -> common::Ran {
     let gh = stand_in_gh(&rig.scratch, 0);
     let arguments = [
         "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
+        common::agent_command(script),
         "--gh".to_owned(),
         gh.display().to_string(),
         "--deliver".to_owned(),
@@ -456,7 +456,7 @@ fn gh_serving(rig: &Rig, body: &str, exit: i32) -> std::path::PathBuf {
 fn review_with_gh(rig: Rig, gh: &Path, value: &Value, script: &str) -> common::Ran {
     let arguments = [
         "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
+        common::agent_command(script),
         "--gh".to_owned(),
         gh.display().to_string(),
         "--deliver".to_owned(),

@@ -305,7 +305,7 @@ fn delivery_has_been_announced_by_the_time_the_push_arrives() {
         None,
         &[
             "--agent-command",
-            &json!(["sh", "-c", agent]).to_string(),
+            &common::agent_command(agent),
             "--gh",
             &gh.display().to_string(),
             "--deliver",

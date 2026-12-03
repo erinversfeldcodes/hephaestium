@@ -112,6 +112,23 @@ pub fn source(scratch: &Scratch, manifest_text: &str) -> (PathBuf, String) {
 }
 
 /// The workload the contract's own valid case holds, started from `commit`.
+/// The command that runs a shell script as the agent, as the executor is told it on its command
+/// line.
+pub fn agent_command(script: impl AsRef<str>) -> String {
+    json!(["sh", "-c", script.as_ref()]).to_string()
+}
+
+/// A workload for this base commit, as the executor reads it, after `edit` has changed what the
+/// test needs changed.
+pub fn parsed_workload(edit: impl FnOnce(&mut Value)) -> contracts::v1alpha1::Workload {
+    let mut value = workload(BASE_COMMIT);
+    edit(&mut value);
+    serde_json::from_value(value).expect("a workload")
+}
+
+/// The commit the tests' workloads say they are made at.
+pub const BASE_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
 pub fn workload(commit: &str) -> Value {
     let case = concat!(
         env!("CARGO_MANIFEST_DIR"),

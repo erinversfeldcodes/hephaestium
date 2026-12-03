@@ -11,7 +11,7 @@ use common::{
     workload,
 };
 use contracts::v1alpha1::finished::Outcome;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// What the agent runs while it works: another change lands on the source's main.
 fn main_moves_during_the_run(rig: &Rig, path: &str, text: &str) -> String {
@@ -28,7 +28,7 @@ fn run_first(rig: Rig, value: &Value, script: &str) -> (common::Ran, std::path::
     let gh = stand_in_gh(&rig.scratch, 0);
     let arguments = [
         "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
+        common::agent_command(script),
         "--gh".to_owned(),
         gh.display().to_string(),
         "--deliver".to_owned(),

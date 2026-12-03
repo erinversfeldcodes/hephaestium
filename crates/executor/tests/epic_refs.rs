@@ -15,7 +15,7 @@ fn delivered(rig: Rig, value: &Value, resolution: &str) -> (common::Ran, String)
     let script = agent_script(&format!("printf '{resolution}' > .heph-resolution;"));
     let arguments = [
         "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
+        common::agent_command(script),
         "--gh".to_owned(),
         gh.display().to_string(),
         "--deliver".to_owned(),

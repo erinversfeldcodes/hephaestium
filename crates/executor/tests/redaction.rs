@@ -64,7 +64,7 @@ fn run(rig: Rig, script: &str, environment: &[(&str, &str)]) -> common::Ran {
     let gh = stand_in_gh(&rig.scratch, 0);
     let arguments = [
         "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
+        common::agent_command(script),
         "--agent-env".to_owned(),
         "CLAUDE_CODE_OAUTH_TOKEN".to_owned(),
         "--gh".to_owned(),

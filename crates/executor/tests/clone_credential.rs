@@ -225,10 +225,7 @@ fn the_fetch_of_the_base_branch_gives_the_token_through_the_helper() {
         .arg(scratch.path("record.json"))
         .args(["--source", &url, "--gh"])
         .arg(&gh)
-        .args([
-            "--agent-command",
-            &serde_json::json!(["sh", "-c", agent]).to_string(),
-        ])
+        .args(["--agent-command", &common::agent_command(agent)])
         .arg("--deliver")
         .envs(common::IDENTITY)
         .env("HEPH_GITHUB_TOKEN", TOKEN)

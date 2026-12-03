@@ -33,11 +33,6 @@ fn workspace_with_skills(name: &str) -> (PathBuf, PathBuf) {
     (directory, workspace)
 }
 
-fn a_workload() -> contracts::v1alpha1::Workload {
-    serde_json::from_value(workload("0123456789abcdef0123456789abcdef01234567"))
-        .expect("a workload")
-}
-
 fn names_in(directory: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(directory)
         .map(|entries| {
@@ -56,7 +51,7 @@ fn the_configuration_holds_the_vendored_skills_and_no_other() {
     let (directory, workspace) = workspace_with_skills("holds");
 
     ClaudeCode
-        .prepare(&a_workload(), &workspace)
+        .prepare(&common::parsed_workload(|_| {}), &workspace)
         .expect("to prepare");
 
     let config = directory.join("run-1.claude-config");
@@ -80,7 +75,7 @@ fn a_skill_the_lock_does_not_name_is_not_installed() {
     std::fs::write(extra.join("SKILL.md"), "not pinned").expect("a skill");
 
     ClaudeCode
-        .prepare(&a_workload(), &workspace)
+        .prepare(&common::parsed_workload(|_| {}), &workspace)
         .expect("to prepare");
 
     let installed = names_in(&directory.join("run-1.claude-config/skills"));
@@ -94,7 +89,7 @@ fn no_skill_is_installed_when_there_is_no_lock_to_say_which_are_pinned() {
     std::fs::remove_file(workspace.join(".athenaeum/lock.toml")).expect("a lock to remove");
 
     ClaudeCode
-        .prepare(&a_workload(), &workspace)
+        .prepare(&common::parsed_workload(|_| {}), &workspace)
         .expect("to prepare");
 
     assert_eq!(
@@ -116,7 +111,7 @@ fn a_skills_directory_that_is_a_link_out_of_the_checkout_is_not_followed() {
     std::os::unix::fs::symlink(&elsewhere, workspace.join(".athenaeum/skills")).expect("a link");
 
     ClaudeCode
-        .prepare(&a_workload(), &workspace)
+        .prepare(&common::parsed_workload(|_| {}), &workspace)
         .expect("to prepare");
 
     assert_eq!(
@@ -134,7 +129,7 @@ fn a_workspace_with_no_vendored_skills_leaves_the_configuration_with_none() {
     std::fs::create_dir_all(&directory).expect("a directory");
 
     ClaudeCode
-        .prepare(&a_workload(), &directory.join("run-1"))
+        .prepare(&common::parsed_workload(|_| {}), &directory.join("run-1"))
         .expect("to prepare");
 
     assert_eq!(
@@ -148,7 +143,7 @@ fn a_workspace_with_no_vendored_skills_leaves_the_configuration_with_none() {
 fn each_skill_offered_is_said_with_the_hash_of_its_text() {
     let (directory, workspace) = workspace_with_skills("offered");
     ClaudeCode
-        .prepare(&a_workload(), &workspace)
+        .prepare(&common::parsed_workload(|_| {}), &workspace)
         .expect("to prepare");
 
     let offered = ClaudeCode.offered_skills(&workspace);
@@ -167,7 +162,7 @@ fn each_skill_offered_is_said_with_the_hash_of_its_text() {
 
 #[test]
 fn a_skill_whose_text_is_in_the_prompt_is_given_and_hashed() {
-    let mut judging = a_workload();
+    let mut judging = common::parsed_workload(|_| {});
     judging.completeness = Some(contracts::v1alpha1::Completeness {
         skill_document: "the method".to_owned(),
         ..Default::default()
@@ -179,12 +174,15 @@ fn a_skill_whose_text_is_in_the_prompt_is_given_and_hashed() {
     assert_eq!(given[0].name, "ticket-completeness");
     assert_eq!(given[0].r#use, Use::Given as i32);
     assert_eq!(given[0].sha256, executor::stream::sha256_hex(b"the method"));
-    assert_eq!(executor::agent::given_skills(&a_workload()), Vec::new());
+    assert_eq!(
+        executor::agent::given_skills(&common::parsed_workload(|_| {})),
+        Vec::new()
+    );
 }
 
 #[test]
 fn the_skill_tool_is_one_the_agent_may_use() {
-    let plan = ClaudeCode.plan(&a_workload(), Path::new("/work/run-1"));
+    let plan = ClaudeCode.plan(&common::parsed_workload(|_| {}), Path::new("/work/run-1"));
     let at = plan
         .command
         .iter()
