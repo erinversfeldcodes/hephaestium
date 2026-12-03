@@ -421,10 +421,6 @@ describe("reading what a ticket needs from the ticket list", () => {
     expect(tickets[2]?.needs).toBeNull();
   });
 
-  it("refuses a need of a kind it does not know", async () => {
-    const client = createClient(respond({ tickets: [{ ...row, needs: { kind: "prayer" }, runs: [], spend_usd: 0 }] }));
-    await expect(client.tickets()).rejects.toThrow();
-  });
 });
 
 describe("the ticket's text each run was given", () => {

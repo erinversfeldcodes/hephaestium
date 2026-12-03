@@ -44,6 +44,8 @@ describe("the queue page", () => {
     expect(screen.getAllByRole("link").map((l) => l.textContent)).toEqual(["Ticket 1", "Ticket 2", "Ticket 3"]);
     expect(row("Ticket 2")).toHaveTextContent("o/r #2 \u00b7 review spec \u00b7 queued 10 min ago");
     expect(row("Ticket 2")).toHaveTextContent("pinned");
+    expect(row("Ticket 1")).not.toHaveTextContent("pinned");
+    expect(row("Ticket 3")).not.toHaveTextContent("pinned");
     expect(row("Ticket 3")).toHaveTextContent("held at the limit: open 3/3");
   });
 
@@ -106,15 +108,6 @@ describe("the queue page", () => {
     await userEvent.click(button("Ticket 2", label));
 
     expect(move).toHaveBeenCalledExactlyOnceWith("b", sent);
-  });
-
-  it("marks only the run that is pinned", async () => {
-    render(<QueuePage client={fakeClient({ queue: async () => rows })} />);
-    await screen.findByRole("link", { name: "Ticket 1" });
-
-    expect(row("Ticket 2")).toHaveTextContent("pinned");
-    expect(row("Ticket 1")).not.toHaveTextContent("pinned");
-    expect(row("Ticket 3")).not.toHaveTextContent("pinned");
   });
 
   it("says a run that is alone is the only one, and not that it is first", async () => {
