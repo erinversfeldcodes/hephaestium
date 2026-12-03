@@ -1,5 +1,6 @@
-import type { Needs, TicketSummary } from "./api";
+import type { Needs, Schedule, TicketSummary } from "./api";
 import { ago, unsnake } from "./format";
+import { assertNever } from "./never";
 
 export type GroupId = "needs" | "flight" | "shipped";
 
@@ -52,10 +53,20 @@ export function grouped(
 export function lastEvent(ticket: TicketSummary, now: Date): string {
   const when = ago(changedAt(ticket), now.getTime());
   const needs = ticket.needs;
-  if (needs?.kind === "failure") return `failed ${when} after ${needs.runs} ${needs.runs === 1 ? "run" : "runs"}`;
-  if (needs?.kind === "question") return `asked ${when}`;
-  if (needs?.kind === "cancelled") return `cancelled ${when}`;
-  if (needs?.kind === "verdict") return `judged ${when}`;
+  if (needs !== null) {
+    switch (needs.kind) {
+      case "failure":
+        return `failed ${when} after ${needs.runs} ${needs.runs === 1 ? "run" : "runs"}`;
+      case "question":
+        return `asked ${when}`;
+      case "cancelled":
+        return `cancelled ${when}`;
+      case "verdict":
+        return `judged ${when}`;
+      default:
+        return assertNever(needs);
+    }
+  }
   if (ticket.settledAt !== null) return `closed ${when}`;
   if (ticket.pullRequest?.state === "merged") return `merged, last run ${when}`;
   if (ticket.pullRequest?.state === "closed") return `pull request closed, last run ${when}`;
@@ -65,18 +76,26 @@ export function lastEvent(ticket: TicketSummary, now: Date): string {
 
 /** What a ticket asks of a person, in a sentence. A failure says whether it was all of the ticket's runs. */
 export function needsText(needs: Needs, runs: number): string {
-  if (needs.kind === "question") return `Asks: “${needs.text}”`;
-  if (needs.kind === "cancelled") return "Cancelled: nothing is queued. Run it again, or close it.";
-  if (needs.kind === "verdict") {
-    const why = needs.holding.length === 0 ? "" : ` It stays open: ${needs.holding.join("; ")}.`;
-    return `Judged: ${unsnake(needs.verdict)}. A person decides whether it closes.${why}`;
+  switch (needs.kind) {
+    case "question":
+      return `Asks: \u201c${needs.text}\u201d`;
+    case "cancelled":
+      return "Cancelled: nothing is queued. Run it again, or close it.";
+    case "verdict": {
+      const why = needs.holding.length === 0 ? "" : ` It stays open: ${needs.holding.join("; ")}.`;
+      return `Judged: ${unsnake(needs.verdict)}. A person decides whether it closes.${why}`;
+    }
+    case "failure": {
+      const times = needs.runs >= runs ? `all ${needs.runs} runs` : `the last ${needs.runs} ${needs.runs === 1 ? "run" : "runs"}`;
+      return `Failed: ${needs.step} on ${times}. Fix it, or run it again.`;
+    }
+    default:
+      return assertNever(needs);
   }
-  const times = needs.runs >= runs ? `all ${needs.runs} runs` : `the last ${needs.runs} ${needs.runs === 1 ? "run" : "runs"}`;
-  return `Failed: ${needs.step} on ${times}. Fix it, or run it again.`;
 }
 
 /** The count against the limit, in words. */
-export function openWords(schedule: { open: number; limit: number; inFlight: number; needsYou: number }): string {
+export function openWords(schedule: Schedule): string {
   const needs = schedule.needsYou === 1 ? "needs" : "need";
   return `Open ${schedule.open}/${schedule.limit} (${schedule.inFlight} in flight, ${schedule.needsYou} ${needs} you)`;
 }

@@ -14,6 +14,7 @@ export const summary: TicketSummary = {
   ],
   spendUsd: 1.5,
   needs: null,
+  held: null,
 };
 
 export const detail: TicketDetail = {

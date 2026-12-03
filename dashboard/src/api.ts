@@ -57,7 +57,7 @@ export interface TicketSummary {
   /** What the ticket asks of a person, or null when it asks nothing. */
   readonly needs: Needs | null;
   /** Why its waiting work is not being done, when something holds it. */
-  readonly held?: string | null;
+  readonly held: string | null;
 }
 
 /** What a workload is for, as the control plane names its kinds. */
@@ -602,7 +602,7 @@ function parseTickets(body: unknown): readonly TicketSummary[] {
       }),
       spendUsd: typeof row["spend_usd"] === "number" ? row["spend_usd"] : 0,
       needs: parseNeeds(row["needs"]),
-      ...(row["held"] === undefined ? {} : { held: maybeText(row["held"]) }),
+      held: maybeText(row["held"]),
     };
   });
 }

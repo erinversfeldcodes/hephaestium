@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TicketSummary } from "./api";
-import { grouped, groupOf, lastEvent, needsText, type GroupId } from "./board";
+import { grouped, groupOf, lastEvent, needsText, openWords, type GroupId } from "./board";
 import { summary } from "./fixtures";
 
 const now = new Date("2026-11-24T12:00:00Z");
@@ -86,5 +86,29 @@ describe("a ticket in words", () => {
     expect(lastEvent(ticket({}, "queued", minutesAgo(5)), now)).toBe("approved 5 min ago");
     expect(lastEvent({ ...failed, latest: { ...failed.latest!, at: minutesAgo(120) } }, now)).toBe("failed 2 h ago after 3 runs");
     expect(lastEvent(ticket({ settledAt: minutesAgo(60) }, "completed", minutesAgo(90)), now)).toBe("closed 1 h ago");
+  });
+});
+
+describe("a ticket that was judged and left open", () => {
+  const judged = ticket({ needs: { kind: "verdict", verdict: "owed", holding: [] } }, "completed");
+
+  it("says when it was judged", () => {
+    expect(lastEvent(judged, now)).toBe("judged 10 min ago");
+  });
+
+  it("says the verdict in words, and what holds it open", () => {
+    expect(needsText({ kind: "verdict", verdict: "cannot_judge", holding: ["owed: a day of soak"] }, 1)).toBe(
+      "Judged: cannot judge. A person decides whether it closes. It stays open: owed: a day of soak.",
+    );
+  });
+});
+
+describe("the count against the limit", () => {
+  it.each([
+    [{ open: 0, limit: 2, inFlight: 0, needsYou: 0 }, "Open 0/2 (0 in flight, 0 need you)"],
+    [{ open: 1, limit: 2, inFlight: 0, needsYou: 1 }, "Open 1/2 (0 in flight, 1 needs you)"],
+    [{ open: 3, limit: 3, inFlight: 1, needsYou: 2 }, "Open 3/3 (1 in flight, 2 need you)"],
+  ])("is said for %j", (schedule, words) => {
+    expect(openWords(schedule)).toBe(words);
   });
 });

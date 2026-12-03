@@ -217,6 +217,7 @@ describe("the API client", () => {
         runs: [],
         spendUsd: 0,
         needs: null,
+        held: null,
       });
       expect(tickets[1]).toMatchObject({ title: null, settledAt: null });
       expect(vi.mocked(fetcher).mock.calls[0]?.[0]).toBe("/api/tickets?limit=200");

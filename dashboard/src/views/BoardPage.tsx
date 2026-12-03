@@ -62,7 +62,7 @@ function Row({ ticket, now }: { readonly ticket: TicketSummary; readonly now: Da
         <Link to={ticketPath(ticket.repository, ticket.number)}>{ticket.title ?? `#${ticket.number}`}</Link>
         <span className="where">{`${ticket.repository} #${ticket.number} · ${lastEvent(ticket, now)}`}</span>
         {ticket.needs !== null && <span className="ask">{needsText(ticket.needs, runs)}</span>}
-        {ticket.held != null && <span className="small">{ticket.held}</span>}
+        {ticket.held !== null && <span className="small">{ticket.held}</span>}
       </div>
       <div>
         <ol className="track" aria-label="Steps">
