@@ -1,18 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { tabTo } from "./checks";
 import { origin, prepare, sizes, themes } from "./pages";
-
-// Presses Tab until the control with this accessible name has focus: the keyboard only, in page order.
-async function tabTo(page: Page, name: string): Promise<void> {
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  for (let press = 0; press < 40; press += 1) {
-    await page.keyboard.press("Tab");
-    const label = await page.evaluate(
-      () => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim() ?? "",
-    );
-    if (label === name) return;
-  }
-  throw new Error(`Tab never reached "${name}"`);
-}
 
 const blocks = ["Device token", "Save command", "Command"] as const;
 
