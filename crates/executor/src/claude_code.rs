@@ -65,8 +65,6 @@ const ENVIRONMENT: [&str; 2] = ["PATH", "CLAUDE_CODE_OAUTH_TOKEN"];
 
 pub struct ClaudeCode;
 
-/// The run's own configuration directory, beside the workspace so that nothing
-/// in it is part of the repository.
 /// Put the skills the repository vendors under its lock, which are the pinned release's, into
 /// the agent's own configuration, so that it can load them when they apply. What is copied is
 /// each skill's regular files and nothing else, so no link leads out of the directory; a
@@ -115,12 +113,10 @@ fn copy_files(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The run's own configuration directory, beside the workspace so that nothing in it is part of
+/// the repository.
 fn config_directory(workspace: &Path) -> PathBuf {
-    let name = workspace
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    workspace.with_file_name(format!("{name}.claude-config"))
+    heph::layout::beside(workspace, "claude-config")
 }
 
 /// The most of one failing check's output the agent is given, and of all of them.

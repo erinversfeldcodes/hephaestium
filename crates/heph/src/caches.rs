@@ -252,7 +252,7 @@ fn add_whole(source: &Path, target: &Path, beat: &mut Beat<'_, '_>) -> io::Resul
     added
 }
 
-/// How much of a file is copied between two heartbeats are due to be looked at.
+/// How much of a file is copied between looks at whether a heartbeat is due.
 const CHUNK: usize = 1 << 20;
 
 /// `fs::copy`, but in pieces, so a single file that takes longer than a lease to copy still sends

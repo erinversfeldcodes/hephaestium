@@ -100,11 +100,7 @@ pub struct Proof {
 /// Where the check leaves what it found, beside the workspace, for the description.
 #[must_use]
 pub fn found_path(workspace: &Path) -> PathBuf {
-    let name = workspace
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    workspace.with_file_name(format!("{name}.proofs.json"))
+    heph::layout::beside(workspace, "proofs.json")
 }
 
 /// What the check found, as it was left, or nothing.
@@ -139,7 +135,7 @@ pub fn for_the_record(found: &Found) -> Vec<TestProof> {
 
 /// Whether a file is a test: it is in a directory of tests, or named as one.
 #[must_use]
-pub fn is_test_file(path: &str) -> bool {
+fn is_test_file(path: &str) -> bool {
     let (directories, name) = path.rsplit_once('/').unwrap_or(("", path));
     directories
         .split('/')

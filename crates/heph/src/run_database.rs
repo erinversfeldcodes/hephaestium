@@ -121,13 +121,28 @@ pub fn state_beside(runs: &Path) -> PathBuf {
 }
 
 /// Why a run has no database.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Without {
     /// This machine has no Postgres server, or it could not be used: the run goes on
     /// without one, and is told.
     Unavailable(String),
     /// The role made for it could drop what it did not make: the run is not started.
     Unsafe(String),
+}
+
+impl std::fmt::Display for Without {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unavailable(why) | Self::Unsafe(why) => f.write_str(why),
+        }
+    }
+}
+
+/// What could not be done for a run's database, said by the cluster in words.
+impl From<String> for Without {
+    fn from(why: String) -> Self {
+        Self::Unavailable(why)
+    }
 }
 
 /// A database a run holds, dropped with its role when this is dropped. The cluster runs only
@@ -169,10 +184,7 @@ impl Given {
                         "heph: the database or server of a run that got neither was left behind: {left}"
                     );
                 }
-                match why {
-                    NotGiven::Unsafe(why) => Err(Without::Unsafe(why)),
-                    NotGiven::Failed(why) => Err(Without::Unavailable(why)),
-                }
+                Err(why)
             }
         }
     }
@@ -269,29 +281,6 @@ fn held_runs(runs: &Path) -> Vec<String> {
             layout::parts(name).map(|(_, id)| run_name(id))
         })
         .collect()
-}
-
-/// Why the cluster did not give a run a database.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NotGiven {
-    /// The role made for it could drop what it did not make.
-    Unsafe(String),
-    /// It could not be made, or the cluster could not be asked about it.
-    Failed(String),
-}
-
-impl std::fmt::Display for NotGiven {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unsafe(why) | Self::Failed(why) => f.write_str(why),
-        }
-    }
-}
-
-impl From<String> for NotGiven {
-    fn from(why: String) -> Self {
-        Self::Failed(why)
-    }
 }
 
 /// A run's database, and how it is connected to.
@@ -422,7 +411,7 @@ impl Server {
     ///
     /// Returns why it could not be made, or that the role made could drop what it did not
     /// make, in which case it is not given.
-    pub fn database(&self, run: &str) -> Result<Database, NotGiven> {
+    pub fn database(&self, run: &str) -> Result<Database, Without> {
         let name = run_name(run);
         self.drop_run(&name)?;
         let password = secret()?;
@@ -450,7 +439,7 @@ impl Server {
     /// # Errors
     ///
     /// Returns that the role could, or why the cluster could not say.
-    pub fn refuse_if_able_to_drop_others(&self, name: &str) -> Result<(), NotGiven> {
+    pub fn refuse_if_able_to_drop_others(&self, name: &str) -> Result<(), Without> {
         let able = self.admin(&format!(
             "select r.rolsuper or exists (select 1 from pg_database d join pg_roles o on o.oid = d.datdba \
              where o.rolname <> r.rolname and pg_has_role(r.oid, o.oid, 'member')) \
@@ -459,7 +448,7 @@ impl Server {
         if able == "f" {
             return Ok(());
         }
-        Err(NotGiven::Unsafe(format!(
+        Err(Without::Unsafe(format!(
             "the role {name} could drop a database the run did not make, so the run is not given it"
         )))
     }

@@ -9,6 +9,16 @@ pub fn run_directory(runs: &Path, repository: &str, ticket: &str, id: &str) -> P
     runs.join(repository).join(format!("{ticket}-{id}"))
 }
 
+/// A file kept beside a run's workspace and named for it: `<workspace>.<extension>`.
+#[must_use]
+pub fn beside(workspace: &Path, extension: &str) -> PathBuf {
+    let name = workspace
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    workspace.with_file_name(format!("{name}.{extension}"))
+}
+
 /// The runs directory a run's directory is in.
 #[must_use]
 pub fn runs_above(run: &Path) -> Option<&Path> {
@@ -32,6 +42,14 @@ pub fn parts(name: &str) -> Option<(&str, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_beside_a_workspace_is_named_for_it() {
+        assert_eq!(
+            beside(Path::new("/r/work/abc"), "proofs.json"),
+            Path::new("/r/work/abc.proofs.json")
+        );
+    }
 
     #[test]
     fn a_runs_directory_is_read_back_as_it_was_made() {

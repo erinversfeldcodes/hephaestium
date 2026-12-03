@@ -303,12 +303,12 @@ impl<'a, W: Write> Stream<'a, W> {
         self
     }
 
-    /// Record that the run started from the change an earlier workload left.
     /// Note that this run delivered the workspace of `workload` and ran no agent.
     pub fn resumed(&mut self, workload: &str) {
         workload.clone_into(&mut self.resumed_from);
     }
 
+    /// Record that the run started from the change an earlier workload left.
     pub fn continued(&mut self, attempt: &str) {
         attempt.clone_into(&mut self.continued_attempt);
     }
@@ -524,15 +524,7 @@ impl<'a, W: Write> Stream<'a, W> {
 /// The SHA-256 of these bytes, as lower-case hexadecimal.
 #[must_use]
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    ring::digest::digest(&ring::digest::SHA256, bytes)
-        .as_ref()
-        .iter()
-        .fold(String::new(), |mut hex, byte| {
-            // Writing into a string cannot fail.
-            let _ = write!(hex, "{byte:02x}");
-            hex
-        })
+    heph::random::hex(ring::digest::digest(&ring::digest::SHA256, bytes).as_ref())
 }
 
 /// A hash of what was set up that could change what the agent does: the runtime, the model it
@@ -558,44 +550,21 @@ fn configuration_sha256(workload: &Workload, skills: &[SkillLoaded]) -> String {
 }
 
 /// The SHA-256 of these parts, each ended by a zero byte, as lower-case hexadecimal.
-fn sha256_of<'a>(parts: impl Iterator<Item = &'a String>) -> String {
-    use std::fmt::Write as _;
+fn sha256_of<'a>(parts: impl IntoIterator<Item = &'a String>) -> String {
     let mut context = ring::digest::Context::new(&ring::digest::SHA256);
     for part in parts {
         context.update(part.as_bytes());
         context.update(&[0]);
     }
-    context
-        .finish()
-        .as_ref()
-        .iter()
-        .fold(String::new(), |mut hex, byte| {
-            // Writing into a string cannot fail.
-            let _ = write!(hex, "{byte:02x}");
-            hex
-        })
+    heph::random::hex(context.finish().as_ref())
 }
 
 /// The hash of the ticket text a workload carries. The zero byte keeps a title and a body
 /// from being read as one another's.
 fn ticket_sha256(workload: &Workload) -> String {
-    use std::fmt::Write as _;
-    let Some(ticket) = workload.ticket.as_ref() else {
-        return String::new();
-    };
-    let mut context = ring::digest::Context::new(&ring::digest::SHA256);
-    context.update(ticket.title.as_bytes());
-    context.update(&[0]);
-    context.update(ticket.body.as_bytes());
-    context
-        .finish()
-        .as_ref()
-        .iter()
-        .fold(String::new(), |mut hex, byte| {
-            // Writing into a string cannot fail.
-            let _ = write!(hex, "{byte:02x}");
-            hex
-        })
+    workload.ticket.as_ref().map_or_else(String::new, |ticket| {
+        sha256_of([&ticket.title, &ticket.body])
+    })
 }
 
 /// Why a limited run says it ended: the limit, when it resets, and what the step made of it.

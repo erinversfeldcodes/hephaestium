@@ -42,14 +42,6 @@ pub fn set(spec: Option<Spec>) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = spec;
 }
 
-/// Whether commands are contained.
-#[must_use]
-pub fn active() -> bool {
-    SPEC.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .is_some()
-}
-
 /// The command to run in place of `command` so that it runs in the container, from `directory`,
 /// with the variables named by `environment` (their values are in the environment `docker` is
 /// started with, not in the command). The command itself when nothing is contained.
@@ -175,7 +167,7 @@ fn keep_git_config(directory: &Path) {
 }
 
 /// Put back what a contained command may have changed in the repository's git directory.
-pub fn restore_git() {
+fn restore_git() {
     let kept = GIT_CONFIGS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -209,7 +201,7 @@ pub fn finished() {
 }
 
 /// Remove every container this process started, which a command that was killed may have left.
-pub fn remove_started() {
+fn remove_started() {
     let names: Vec<String> = std::mem::take(
         &mut *STARTED
             .lock()

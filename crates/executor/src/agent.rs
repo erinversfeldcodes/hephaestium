@@ -33,11 +33,7 @@ pub enum End {
 /// of the repository. It is written for every agent, so that no adapter has to tell time.
 #[must_use]
 pub fn clock_path(workspace: &Path) -> PathBuf {
-    let name = workspace
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    workspace.with_file_name(format!("{name}.time-left"))
+    heph::layout::beside(workspace, "time-left")
 }
 
 /// The script that says how long is left, and, once half and then three quarters of the time
@@ -99,16 +95,12 @@ pub fn load_path(workspace: &Path) -> PathBuf {
 
 /// Where each load is noted, one JSON object a line.
 #[must_use]
-pub fn load_ledger_path(workspace: &Path) -> PathBuf {
+fn load_ledger_path(workspace: &Path) -> PathBuf {
     sibling(workspace, "load.jsonl")
 }
 
 fn sibling(workspace: &Path, extension: &str) -> PathBuf {
-    let name = workspace
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    workspace.with_file_name(format!("{name}.{extension}"))
+    heph::layout::beside(workspace, extension)
 }
 
 /// Write the helper script. It runs this very executor as `load`, so it needs nothing else to

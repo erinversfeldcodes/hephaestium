@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use heph::run_database::{Given, NotGiven, Server, drop_strays, find_bin};
+use heph::run_database::{Given, Server, Without, drop_strays, find_bin};
 
 /// Remove a directory a test made, or may have left from an earlier process.
 fn clear(directory: &std::path::Path) {
@@ -336,7 +336,7 @@ fn a_role_that_could_drop_a_database_it_did_not_make_is_refused() {
             .refuse_if_able_to_drop_others(name)
             .expect_err(name);
         assert!(
-            matches!(&refused, NotGiven::Unsafe(why) if why.contains("is not given it")),
+            matches!(&refused, Without::Unsafe(why) if why.contains("is not given it")),
             "{name}: {refused}"
         );
     }
