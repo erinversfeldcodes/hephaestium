@@ -668,7 +668,23 @@ defmodule ControlPlane.ReviewApprovalTest do
 
     # The revision answered the finding and it is raised again, so another would only try the
     # same thing: a person is asked.
-    test "a lens that blocks again is read again once for each revision, not on every pass",
+    test "a lens that is a different finding after the revision is not the same error, and is revised again",
+         %{id: id} do
+      rid = refused_then_described(id)
+      assert {:waiting, _} = result(rid)
+
+      other =
+        finding(true)
+        |> Map.put("title", "A different finding")
+        |> Map.put("evidence", "src/other.rs:3")
+
+      answer(rid, "typescript", said("typescript", "needs_revision", [other]))
+
+      assert {:revising, 2} = result(rid)
+      assert asks_of(rid, "typescript") == 1
+    end
+
+    test "a lens that blocks with the same finding again holds the ticket, and is read once for the revision",
          %{id: id} do
       rid = refused_then_described(id)
       assert {:waiting, _} = result(rid)
