@@ -1,3 +1,5 @@
+import { unsnake } from "./format";
+
 /** What a run's state is called on the page, and what it means. "Done" is never one of them: it is the ticket's word. */
 export interface RunWord {
   readonly word: string;
@@ -26,10 +28,17 @@ const words: Readonly<Record<string, RunWord>> = {
 
 /** A run's state in run words; a state not known here is shown as it is, with no claim about it. */
 export function runWord(state: string): RunWord {
-  return words[state] ?? { word: state.replace(/_/g, " "), meaning: "The control plane's own state for this run.", tone: "idle" };
+  return words[state] ?? { word: unsnake(state), meaning: "The control plane's own state for this run.", tone: "idle" };
 }
 
 /** Whether a run is going on now. */
 export function isActive(state: string): boolean {
   return runWord(state).tone === "running";
+}
+
+const judgingKinds: readonly string[] = ["completeness", "gap"];
+
+/** Whether a workload of this kind judges a ticket, as a completeness check or a gap check does. */
+export function isJudgingKind(kind: string): boolean {
+  return judgingKinds.includes(kind);
 }

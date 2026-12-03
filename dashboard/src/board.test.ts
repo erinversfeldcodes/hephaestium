@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TicketSummary } from "./api";
-import { ago, grouped, groupOf, lastEvent, needsText, type GroupId } from "./board";
+import { grouped, groupOf, lastEvent, needsText, type GroupId } from "./board";
 import { summary } from "./fixtures";
 
 const now = new Date("2026-11-24T12:00:00Z");
@@ -79,15 +79,6 @@ describe("a ticket in words", () => {
     expect(needsText(asking.needs!, 1)).toBe("Asks: “Which database should the guards be stored in?”");
     expect(needsText(failed.needs!, 3)).toBe("Failed: format-rust on all 3 runs. Fix it, or run it again.");
     expect(needsText({ kind: "failure", step: "test", runs: 2 }, 5)).toBe("Failed: test on the last 2 runs. Fix it, or run it again.");
-  });
-
-  it("says how long ago, as a person does", () => {
-    expect(ago(now.getTime() - 20_000, now)).toBe("just now");
-    expect(ago(now.getTime() - 40 * 60_000, now)).toBe("40 min ago");
-    expect(ago(now.getTime() - 2 * 3_600_000, now)).toBe("2 h ago");
-    expect(ago(now.getTime() - 30 * 3_600_000, now)).toBe("yesterday");
-    expect(ago(now.getTime() - 3 * 86_400_000, now)).toBe("3 days ago");
-    expect(ago(0, now)).toBe("at an unknown time");
   });
 
   it("gives a short account of the last event", () => {

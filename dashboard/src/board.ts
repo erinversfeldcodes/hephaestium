@@ -1,4 +1,5 @@
 import type { Needs, TicketSummary } from "./api";
+import { ago, unsnake } from "./format";
 
 export type GroupId = "needs" | "flight" | "shipped";
 
@@ -47,21 +48,9 @@ export function grouped(
     .filter((group) => group.tickets.length > 0);
 }
 
-/** How long ago, as a person says it: "40 min ago", "2 h ago", "yesterday". */
-export function ago(at: number, now: Date): string {
-  if (at === 0) return "at an unknown time";
-  const minutes = Math.max(0, Math.floor((now.getTime() - at) / 60_000));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  const days = Math.floor(hours / 24);
-  return days === 1 ? "yesterday" : `${days} days ago`;
-}
-
 /** A short account of a ticket's last event: "failed 2 h ago after 3 runs". */
 export function lastEvent(ticket: TicketSummary, now: Date): string {
-  const when = ago(changedAt(ticket), now);
+  const when = ago(changedAt(ticket), now.getTime());
   const needs = ticket.needs;
   if (needs?.kind === "failure") return `failed ${when} after ${needs.runs} ${needs.runs === 1 ? "run" : "runs"}`;
   if (needs?.kind === "question") return `asked ${when}`;
@@ -80,7 +69,7 @@ export function needsText(needs: Needs, runs: number): string {
   if (needs.kind === "cancelled") return "Cancelled: nothing is queued. Run it again, or close it.";
   if (needs.kind === "verdict") {
     const why = needs.holding.length === 0 ? "" : ` It stays open: ${needs.holding.join("; ")}.`;
-    return `Judged: ${needs.verdict.replaceAll("_", " ")}. A person decides whether it closes.${why}`;
+    return `Judged: ${unsnake(needs.verdict)}. A person decides whether it closes.${why}`;
   }
   const times = needs.runs >= runs ? `all ${needs.runs} runs` : `the last ${needs.runs} ${needs.runs === 1 ? "run" : "runs"}`;
   return `Failed: ${needs.step} on ${times}. Fix it, or run it again.`;

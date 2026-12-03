@@ -21,14 +21,19 @@ export function when(time: string | null): string {
   return Number.isNaN(date.getTime()) ? time : date.toLocaleString();
 }
 
-/** How long before `now` a time was, in its largest whole unit: "5 h ago", "just now". */
-export function ago(time: string, now: number): string {
-  const ms = now - Date.parse(time);
-  if (Number.isNaN(ms)) return time;
-  const minutes = Math.floor(ms / 60_000);
+/** How long ago, as a person says it: "40 min ago", "2 h ago", "yesterday". `at` is a time in ms, 0 or NaN where none is known. */
+export function ago(at: number, now: number): string {
+  if (at === 0 || Number.isNaN(at)) return "at an unknown time";
+  const minutes = Math.max(0, Math.floor((now - at) / 60_000));
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes} min ago`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 48) return `${hours} h ago`;
-  return `${Math.floor(hours / 24)} d ago`;
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? "yesterday" : `${days} days ago`;
+}
+
+/** A word the control plane writes in snake case, as words: "cannot_judge" becomes "cannot judge". */
+export function unsnake(word: string): string {
+  return word.replaceAll("_", " ");
 }

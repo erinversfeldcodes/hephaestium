@@ -267,7 +267,7 @@ function Header({ detail, now }: { readonly detail: TicketDetail; readonly now: 
         <p className="sub">
           {`${detail.repository} #${detail.number}`}
           {approver !== null && ` · approved by ${approver}`}
-          {first !== undefined && ` · ${approver === null ? "approved " : ""}${ago(first.createdAt, now)}`}
+          {first !== undefined && ` · ${approver === null ? "approved " : ""}${ago(Date.parse(first.createdAt), now)}`}
         </p>
       </div>
       <div className="actions">

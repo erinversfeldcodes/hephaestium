@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Client, Move, QueueEntry } from "../api";
-import { ago } from "../board";
+import { ago } from "../format";
 import { Link } from "../Link";
 import { ticketPath } from "../route";
 import { Shown, useReloadable } from "../useRemote";
@@ -74,7 +74,7 @@ function Row({
     <li className="row queued">
       <div className="title">
         <Link to={ticketPath(entry.repository, entry.ticket)}>{name(entry)}</Link>
-        <span className="where">{`${entry.repository} #${entry.ticket} \u00b7 ${entry.kind}${entry.lens === null ? "" : ` ${entry.lens}`} \u00b7 queued ${ago(Date.parse(entry.createdAt), new Date())}`}</span>
+        <span className="where">{`${entry.repository} #${entry.ticket} \u00b7 ${entry.kind}${entry.lens === null ? "" : ` ${entry.lens}`} \u00b7 queued ${ago(Date.parse(entry.createdAt), Date.now())}`}</span>
       </div>
       <div className="small">
         {entry.waitsFor}

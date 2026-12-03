@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { PullRequest } from "./api";
+import type { JudgingVerdict, PullRequest } from "./api";
 import { stageWords, trackOf, type StepState, type Track, type TrackInput, type TrackWorkload } from "./track";
 
 const pull = (state: PullRequest["state"], checks: PullRequest["checks"] = "none"): PullRequest => ({
@@ -10,7 +10,7 @@ const pull = (state: PullRequest["state"], checks: PullRequest["checks"] = "none
 });
 const run = (state: string, over: Partial<TrackWorkload> = {}): TrackWorkload => ({ kind: "implementation", state, ...over });
 const review = (lens: string, state: string): TrackWorkload => ({ kind: "review", state, lens });
-const judge = (state: string, verdict: string | null = null): TrackWorkload => ({ kind: "completeness", state, verdict });
+const judge = (state: string, verdict: JudgingVerdict | null = null): TrackWorkload => ({ kind: "completeness", state, verdict });
 const states = (track: Track): readonly StepState[] => track.steps.map((s) => s.state);
 
 type Case = { name: string; input: TrackInput; steps: readonly StepState[]; words: string };
