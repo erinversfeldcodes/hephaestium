@@ -71,18 +71,19 @@ defmodule ControlPlane.Soak do
     interventions = interventions(workloads, from, to)
     most = most_at_once(workloads)
 
+    # What stands in the way of passing: each reason that holds, in the order of the checks.
     why =
-      []
-      |> add(window < @day, "the window is #{div(window, 3600)} hours, not a day")
-      |> add(workloads == [], "no run was made in it")
-      |> add(workloads != [] and most < slots, "at most #{most} ran at once, not #{slots}")
-      |> add(
-        workloads != [] and completed * 2 < length(workloads),
-        "only #{completed} of #{length(workloads)} runs ended well"
-      )
-      |> add(collisions != [], "#{length(collisions)} runs collided over what they share")
-      |> add(losses != [], "#{length(losses)} runs were lost or put back")
-      |> add(interventions != [], "a person stepped in #{length(interventions)} times")
+      for {true, reason} <- [
+            {window < @day, "the window is #{div(window, 3600)} hours, not a day"},
+            {workloads == [], "no run was made in it"},
+            {workloads != [] and most < slots, "at most #{most} ran at once, not #{slots}"},
+            {workloads != [] and completed * 2 < length(workloads),
+             "only #{completed} of #{length(workloads)} runs ended well"},
+            {collisions != [], "#{length(collisions)} runs collided over what they share"},
+            {losses != [], "#{length(losses)} runs were lost or put back"},
+            {interventions != [], "a person stepped in #{length(interventions)} times"}
+          ],
+          do: reason
 
     %{
       from: from,
@@ -98,9 +99,6 @@ defmodule ControlPlane.Soak do
       passes: why == []
     }
   end
-
-  defp add(list, true, text), do: list ++ [text]
-  defp add(list, false, _text), do: list
 
   defp matches?(nil, _patterns), do: false
   defp matches?(reason, patterns), do: Enum.any?(patterns, &Regex.match?(&1, reason))
