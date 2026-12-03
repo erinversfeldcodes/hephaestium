@@ -274,11 +274,8 @@ defmodule ControlPlane.Evaluations do
   def recheck(now \\ DateTime.utc_now()) do
     (settings()[:completeness] || [])
     |> Workloads.evaluations([])
-    |> Enum.group_by(&{&1.repository, &1.ticket_number})
-    |> Enum.flat_map(fn {_ticket, evaluations} ->
+    |> Workloads.flat_map_tickets(fn _ticket, latest, evaluations ->
       # Only the newest of a ticket's is read in full.
-      latest = Workloads.newest_in_full(evaluations)
-
       if (latest && (owed?(latest) or failed?(latest))) and length(evaluations) < 1 + rechecks() and
            waited?(latest, now) and not waiting_on_someone?(latest, now),
          do: [after_merge(latest)],

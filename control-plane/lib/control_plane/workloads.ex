@@ -393,6 +393,24 @@ defmodule ControlPlane.Workloads do
   def newest_in_full(workloads),
     do: workloads |> List.last() |> List.wrap() |> in_full() |> List.first()
 
+  @doc """
+  Look at each ticket of some listed workloads once: `fun.({repository, number}, newest, all)` is
+  given the newest of the ticket's workloads read in full (nil when it has gone since it was
+  listed) and every one of them as listed, and gives a list; those lists are joined.
+  """
+  @spec flat_map_tickets([%Workload{}], ({String.t(), integer()},
+                                         %Workload{}
+                                         | nil,
+                                         [%Workload{}] ->
+                                           [term()])) :: [term()]
+  def flat_map_tickets(listed, fun) do
+    listed
+    |> Enum.group_by(&{&1.repository, &1.ticket_number})
+    |> Enum.flat_map(fn {ticket, workloads} ->
+      fun.(ticket, newest_in_full(workloads), workloads)
+    end)
+  end
+
   @doc "Listed workloads, found without their documents, as they are in full."
   @spec in_full([%Workload{}]) :: [%Workload{}]
   def in_full([]), do: []

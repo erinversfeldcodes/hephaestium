@@ -112,10 +112,7 @@ defmodule ControlPlane.Gaps do
   def unquestioned do
     (Application.get_env(:control_plane, :settle)[:completeness] || [])
     |> Workloads.evaluations([])
-    |> Enum.group_by(&{&1.repository, &1.ticket_number})
-    |> Enum.flat_map(fn {{repository, number}, evaluations} ->
-      latest = Workloads.newest_in_full(evaluations)
-
+    |> Workloads.flat_map_tickets(fn {repository, number}, latest, _evaluations ->
       with %Workload{
              state: "completed",
              record: %{"completeness" => verdict},
@@ -149,11 +146,7 @@ defmodule ControlPlane.Gaps do
   end
 
   defp reopened_among(evaluations) do
-    evaluations
-    |> Enum.group_by(&{&1.repository, &1.ticket_number})
-    |> Enum.flat_map(fn {{repository, number}, evaluations} ->
-      latest = Workloads.newest_in_full(evaluations)
-
+    Workloads.flat_map_tickets(evaluations, fn {repository, number}, latest, _evaluations ->
       if (latest && closed_on_evidence?(latest)) and
            not stepped_since?(repository, number, latest),
          do: reopened_since(repository, number, latest),
@@ -223,11 +216,7 @@ defmodule ControlPlane.Gaps do
   end
 
   defp replies_among(steps) do
-    steps
-    |> Enum.group_by(&{&1.repository, &1.ticket_number})
-    |> Enum.flat_map(fn {{repository, number}, steps} ->
-      latest = Workloads.newest_in_full(steps)
-
+    Workloads.flat_map_tickets(steps, fn {repository, number}, latest, _steps ->
       if latest && waiting?(latest), do: answered(repository, number, latest), else: []
     end)
   end
