@@ -16,13 +16,13 @@ defmodule ControlPlane.ClaimWakeups do
     :ok
   end
 
-  @doc "Wait to be told, for at most `milliseconds`."
-  @spec wait(non_neg_integer()) :: :ok
+  @doc "Wait to be told, for at most `milliseconds`: `:woken` when it was, `:timeout` when not."
+  @spec wait(non_neg_integer()) :: :woken | :timeout
   def wait(milliseconds) do
     receive do
-      {__MODULE__, :work} -> :ok
+      {__MODULE__, :work} -> :woken
     after
-      milliseconds -> :ok
+      milliseconds -> :timeout
     end
   end
 
