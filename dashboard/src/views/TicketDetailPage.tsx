@@ -1,5 +1,6 @@
 import { useState } from "react";
-import type { AgentText, Client, Finding, Gate, ReviewEffort, Run, TicketDetail, Verdict } from "../api";
+import type { AgentText, Client, Finding, FindingOutcome, Gate, ReviewEffort, Run, TicketDetail, Verdict } from "../api";
+import { assertNever } from "../never";
 import { ago, amount, amounts, when } from "../format";
 import { isActive, runWord } from "../runwords";
 import { span, timelineOf } from "../timeline";
@@ -439,6 +440,17 @@ function RunsPanel({ detail, now }: { readonly detail: TicketDetail; readonly no
   );
 }
 
+function outcomeWord(outcome: FindingOutcome): string {
+  switch (outcome) {
+    case "fixed":
+      return "Fixed";
+    case "rejected":
+      return "Rejected";
+    default:
+      return assertNever(outcome);
+  }
+}
+
 /** Every finding the lenses made on the ticket, each of which a person may call wrong. */
 function FindingsPanel({
   client,
@@ -478,7 +490,7 @@ function FindingsPanel({
                   <p className="small">
                     {finding.outcome === null
                       ? "Not yet read again."
-                      : `${finding.outcome === "fixed" ? "Fixed" : "Raised again"}, by ${finding.saidBy ?? "a later reading"}.`}
+                      : `${outcomeWord(finding.outcome)}, by ${finding.saidBy ?? "a later reading"}.`}
                     {finding.wrong !== null && ` Marked wrong by ${finding.wrong.by}.`}
                   </p>
                   <button

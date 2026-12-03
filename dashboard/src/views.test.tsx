@@ -427,7 +427,7 @@ describe("the board", () => {
 
   it("shows the count against the limit, why a ticket is held, and a verdict that waits on a person", async () => {
     const held = { ...inFlight, number: 21, title: "Held one", held: "held at the limit: open 3/3" };
-    const judged = { ...inFlight, number: 22, title: "Judged one", needs: { kind: "verdict" as const, verdict: "owed", holding: ["owed: a day of soak"] } };
+    const judged = { ...inFlight, number: 22, title: "Judged one", needs: { kind: "verdict" as const, verdict: "owed" as const, holding: ["owed: a day of soak"] } };
     const client = fakeClient({
       tickets: async () => [held, judged],
       schedule: async () => ({ open: 3, limit: 3, inFlight: 2, needsYou: 1 }),

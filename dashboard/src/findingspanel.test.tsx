@@ -45,6 +45,19 @@ describe("the findings panel on the ticket page", () => {
     expect(second).toHaveTextContent("Not yet read again");
   });
 
+  it("says in its own word what a later reading made of each finding", async () => {
+    page([
+      finding("a", "fixed one", { outcome: "fixed", saidBy: "the next review" }),
+      finding("b", "rejected one", { outcome: "rejected", saidBy: "the next review" }),
+    ]);
+
+    const list = await panel();
+    expect((await list.findByText("fixed one")).closest("li")).toHaveTextContent("Fixed, by the next review.");
+    const rejected = list.getByText("rejected one").closest("li");
+    expect(rejected).toHaveTextContent("Rejected, by the next review.");
+    expect(rejected).not.toHaveTextContent("Raised again");
+  });
+
   it("says when there are none", async () => {
     page([]);
 

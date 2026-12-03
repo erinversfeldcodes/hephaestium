@@ -60,13 +60,29 @@ export interface TicketSummary {
   readonly held?: string | null;
 }
 
+/** What a workload is for, as the control plane names its kinds. */
+const workKinds = ["implementation", "revision", "review", "completeness", "gap"] as const;
+export type WorkKind = (typeof workKinds)[number];
+
+/** What a judging of a ticket said, as the control plane keeps it. */
+const verdictWords = ["met", "owed", "not_met", "cannot_judge"] as const;
+export type JudgingVerdict = (typeof verdictWords)[number];
+
+const findingSources = ["before the push", "review"] as const;
+/** Where a finding was made: before the push, or in a review of the pushed change. */
+export type FindingSource = (typeof findingSources)[number];
+
+const findingOutcomes = ["fixed", "rejected"] as const;
+/** What a later reading said of a finding. */
+export type FindingOutcome = (typeof findingOutcomes)[number];
+
 /** A run not yet given, as the queue lists it. */
 export interface QueueEntry {
   readonly id: string;
   readonly repository: string;
   readonly ticket: number;
   readonly title: string | null;
-  readonly kind: string;
+  readonly kind: WorkKind;
   readonly lens: string | null;
   readonly createdAt: string;
   readonly dueAt: string | null;
@@ -112,14 +128,14 @@ export interface TrackRun {
   /** The gate a failed run stopped at, or null when it stopped at none. */
   readonly failedGate: string | null;
   /** What a judging said, or null for a run that is not one or has not said. */
-  readonly verdict: string | null;
+  readonly verdict: JudgingVerdict | null;
 }
 
 /** What a ticket needs from a person: its question, or the step its runs failed at. */
 export type Needs =
   | { readonly kind: "question"; readonly text: string }
   | { readonly kind: "failure"; readonly step: string; readonly runs: number }
-  | { readonly kind: "verdict"; readonly verdict: string; readonly holding: readonly string[] }
+  | { readonly kind: "verdict"; readonly verdict: JudgingVerdict; readonly holding: readonly string[] }
   | { readonly kind: "cancelled" };
 
 /** A ticket waiting for work to start. `since` is null where the control plane does not hold the time. */
@@ -143,7 +159,7 @@ export interface Run {
   /** The hash of the ticket text the run was given, when its record keeps one. */
   readonly ticketText?: string | null;
   /** What a judging said, when the control plane says it. */
-  readonly verdict?: string | null;
+  readonly verdict?: JudgingVerdict | null;
 }
 
 /** One run, as the run's page shows it. Its `reason` is not here: see the note at the top. */
@@ -191,8 +207,7 @@ export interface Finding {
   readonly workload: string;
   /** Names it among the workload's findings, for a mark. */
   readonly key: string;
-  /** `before the push` or `review`. */
-  readonly source: string;
+  readonly source: FindingSource;
   readonly lens: string;
   readonly round: number;
   readonly title: string;
@@ -200,8 +215,8 @@ export interface Finding {
   readonly location: string | null;
   readonly evidence: string | null;
   readonly revision: string | null;
-  /** `fixed` or `rejected` where a later reading said; null where none has. */
-  readonly outcome: string | null;
+  /** What a later reading said of it; null where none has. */
+  readonly outcome: FindingOutcome | null;
   readonly saidBy: string | null;
   /** A person's word that it was wrong. */
   readonly wrong: { readonly by: string; readonly at: string } | null;
@@ -515,6 +530,17 @@ function maybeText(value: unknown): string | null {
   return value === null || value === undefined ? null : text(value);
 }
 
+function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T {
+  const word = text(value);
+  const found = allowed.find((known) => known === word);
+  if (found === undefined) throw shapeError();
+  return found;
+}
+
+function maybeOneOf<T extends string>(value: unknown, allowed: readonly T[]): T | null {
+  return value === null || value === undefined ? null : oneOf(value, allowed);
+}
+
 function maybeFields(value: unknown): Fields | null {
   return value === null || value === undefined ? null : fields(value);
 }
@@ -571,7 +597,7 @@ function parseTickets(body: unknown): readonly TicketSummary[] {
           lens: maybeText(run["lens"]),
           at: text(run["at"]),
           failedGate: maybeText(run["failed_gate"]),
-          verdict: maybeText(run["verdict"]),
+          verdict: maybeOneOf(run["verdict"], verdictWords),
         };
       }),
       spendUsd: typeof row["spend_usd"] === "number" ? row["spend_usd"] : 0,
@@ -589,7 +615,7 @@ function parseQueue(body: unknown): readonly QueueEntry[] {
       repository: text(row["repository"]),
       ticket: count(row["ticket"]),
       title: maybeText(row["title"]),
-      kind: text(row["kind"]),
+      kind: oneOf(row["kind"], workKinds),
       lens: maybeText(row["lens"]),
       createdAt: text(row["created_at"]),
       dueAt: maybeText(row["due_at"]),
@@ -610,7 +636,7 @@ function parseFindings(body: unknown): readonly Finding[] {
     return {
       workload: text(row["workload"]),
       key: text(row["key"]),
-      source: text(row["source"]),
+      source: oneOf(row["source"], findingSources),
       lens: text(row["lens"]),
       round: count(row["round"]),
       title: text(row["title"]),
@@ -618,7 +644,7 @@ function parseFindings(body: unknown): readonly Finding[] {
       location: maybeText(row["location"]),
       evidence: maybeText(row["evidence"]),
       revision: maybeText(row["revision"]),
-      outcome: maybeText(row["outcome"]),
+      outcome: maybeOneOf(row["outcome"], findingOutcomes),
       saidBy: maybeText(row["said_by"]),
       wrong: parseWrong(row["wrong"]),
     };
@@ -641,9 +667,9 @@ function parseNeeds(raw: unknown): Needs | null {
   if (needs["kind"] === "question") return { kind: "question", text: text(needs["text"]) };
   if (needs["kind"] === "cancelled") return { kind: "cancelled" };
   if (needs["kind"] === "verdict")
-    return { kind: "verdict", verdict: text(needs["verdict"]), holding: list(needs["holding"]).map(text) };
+    return { kind: "verdict", verdict: oneOf(needs["verdict"], verdictWords), holding: list(needs["holding"]).map(text) };
   if (needs["kind"] === "failure") return { kind: "failure", step: text(needs["step"]), runs: count(needs["runs"]) };
-  throw new Error("a need of a kind this dashboard does not know");
+  throw shapeError();
 }
 
 function parseRun(body: unknown): RunDetail {
@@ -680,7 +706,7 @@ function parseTicket(body: unknown): TicketDetail {
         finishedAt: maybeText(run["finished_at"]),
         ...(run["lens"] === undefined ? {} : { lens: maybeText(run["lens"]) }),
         ...(run["ticket_sha256"] === undefined ? {} : { ticketText: maybeText(run["ticket_sha256"]) }),
-        ...(run["verdict"] === undefined ? {} : { verdict: maybeText(run["verdict"]) }),
+        ...(run["verdict"] === undefined ? {} : { verdict: maybeOneOf(run["verdict"], verdictWords) }),
       };
     }),
     spend: {
