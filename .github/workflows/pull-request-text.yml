@@ -1,0 +1,35 @@
+name: Pull request text
+
+# What a pull request's title and description say, which an edit changes without changing any
+# code, so it has a workflow of its own: an edit then starts no run of the code's checks, and
+# cannot cancel the run on the commit a revision pushed seconds before.
+on:
+  pull_request:
+    types: [opened, edited, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pull-request-text-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  text:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Releases are versioned from commit messages, and a squash merge takes the title.
+      - name: Pull request title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: scripts/release.sh lint <<<"$TITLE"
+      # No agent attribution anywhere a change is described.
+      - name: Pull request text carries no agent attribution
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: scripts/release.sh attribution <<<"$TITLE"$'\n'"$BODY"

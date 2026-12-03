@@ -2,23 +2,22 @@ name: CI
 
 on:
   pull_request:
-    types: [opened, edited, reopened, synchronize]
+    types: [opened, reopened, synchronize]
   push:
     branches: [main]
 
 permissions:
   contents: read
 
-# A revision pushes and then edits the pull request's description, a few seconds apart. The edit
-# is a run of its own, so it must not cancel the run on the new code: it has a group of its own,
-# and runs only the job that reads the pull request's text.
+# A revision pushes and then edits the pull request's description. The edit starts no run of this
+# workflow, which would cancel the run on the new code: what it changes is checked by
+# pull-request-text.yml.
 concurrency:
-  group: ci-${{ github.ref }}-${{ github.event.action == 'edited' && 'edited' || 'code' }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   docs:
-    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -28,9 +27,9 @@ jobs:
       - name: Every relative link in the documentation resolves
         run: bash scripts/check-doc-links.sh
 
-  # Releases are versioned from commit messages, so every commit a pull
-  # request could land on main must be a conventional commit: each commit for
-  # a rebase merge, and the pull request title for a squash merge.
+  # Releases are versioned from commit messages, so every commit a pull request could land on main
+  # must be a conventional commit (each commit for a rebase merge; the title, for a squash merge,
+  # is read by pull-request-text.yml).
   commits:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -39,19 +38,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Pull request title
-        if: github.event_name == 'pull_request'
-        env:
-          TITLE: ${{ github.event.pull_request.title }}
-        run: scripts/release.sh lint <<<"$TITLE"
-      # No agent attribution anywhere a change is described: the title, the body and the
-      # whole message of every commit.
-      - name: Pull request text carries no agent attribution
-        if: github.event_name == 'pull_request'
-        env:
-          TITLE: ${{ github.event.pull_request.title }}
-          BODY: ${{ github.event.pull_request.body }}
-        run: scripts/release.sh attribution <<<"$TITLE"$'\n'"$BODY"
+      # No agent attribution anywhere a change is described: the whole message of every commit (the
+      # title and the body are read by pull-request-text.yml).
       - name: Commit messages carry no agent attribution
         if: github.event_name == 'pull_request'
         env:
@@ -73,7 +61,6 @@ jobs:
   # rustup reads rust-toolchain.toml, so CI and a developer's machine install
   # the same compiler from the same file.
   rust:
-    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -114,7 +101,6 @@ jobs:
   # The same script the release workflow runs, with a placeholder version, so
   # the release build is proved on both platforms before a release needs it.
   artifacts:
-    if: github.event.action != 'edited'
     strategy:
       fail-fast: false
       matrix:
@@ -143,7 +129,6 @@ jobs:
   # without --settings: the workflow token cannot read the security settings or
   # the rulesets, so a person with admin access checks those.
   baseline:
-    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -160,7 +145,6 @@ jobs:
   # the cases every reader of them is graded by. The reader here is strict, which
   # buf convert is not: it discards a misspelt field.
   contracts:
-    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -197,7 +181,6 @@ jobs:
   # The control plane keeps the record of every workload in Postgres, so its
   # tests run against a real one.
   control-plane:
-    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -244,7 +227,6 @@ jobs:
   # The dashboard is a single-page app the control plane serves. Its types are checked and its
   # tests run, and it must build, which is what the image then includes.
   dashboard:
-    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -275,7 +257,6 @@ jobs:
   # more, so 15 minutes is a wide margin; past it GitHub cancels the job, which is reported as
   # failed and costs at most 15 runner minutes.
   dashboard-browser:
-    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -324,7 +305,6 @@ jobs:
   # migrate command first, then the server. That the health check says 200 with the database
   # up and 503 with it stopped is checked on the running image, not only in the unit tests.
   control-plane-image:
-    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -410,7 +390,6 @@ jobs:
   # The deploy, cleanup and sweep scripts, against stand-ins for Fly, Neon and GitHub: what they
   # ask for and refuse, not whether the real services answer as the fixtures do.
   deploy-scripts:
-    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -434,7 +413,6 @@ jobs:
     needs: [control-plane, dashboard, control-plane-image, deploy-scripts]
     if: >-
       github.event_name == 'pull_request' &&
-      github.event.action != 'edited' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       !cancelled() && !contains(needs.*.result, 'failure')
     runs-on: ubuntu-latest
@@ -486,13 +464,8 @@ jobs:
       - name: Every other job succeeded
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-          ACTION: ${{ github.event.action }}
         run: |
           for result in $RESULTS; do
-            # An edit skips the jobs that do not read the text it changed, and only an edit does.
-            if [ "$result" = skipped ] && [ "$ACTION" = edited ]; then
-              continue
-            fi
             if [ "$result" != success ]; then
               echo "a required job ended as: $result" >&2
               exit 1

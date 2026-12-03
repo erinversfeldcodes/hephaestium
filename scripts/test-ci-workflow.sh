@@ -1,54 +1,51 @@
 #!/usr/bin/env bash
-# What the CI workflow does with an edit to a pull request's title or description.
+# What the CI workflows do with an edit to a pull request's title or description.
 #
-# A revision pushes and then edits the pull request, a few seconds apart, so two runs start for
-# one commit. The edit has to be checked (the title and the description are linted, and a
-# description may carry agent attribution), but it must neither cancel the run on the new code
-# nor repeat it. So an edit has a concurrency group of its own, runs only the job that reads the
-# text, and the gate accepts the jobs it skipped for that reason and no others.
+# A revision pushes and then edits the pull request, a few seconds apart. The edit has to be
+# checked (the title and the description are linted, and a description may carry agent
+# attribution), but it must neither cancel the run on the new code nor repeat it. So an edit
+# starts no run of ci.yml, and pull-request-text.yml reads the text and nothing else.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
-exec python3 - "${1:-.github/workflows/ci.yml}" <<'PYTHON'
+exec python3 - "${1:-.github/workflows}" <<'PYTHON'
 import sys
 import yaml
 
-workflow = yaml.safe_load(open(sys.argv[1]))
+directory = sys.argv[1]
+ci = yaml.safe_load(open(f"{directory}/ci.yml"))
+text = yaml.safe_load(open(f"{directory}/pull-request-text.yml"))
 failures = []
 
-# The only job that reads the text of the pull request, and the gate that reports on the others.
-reads_the_text = {"commits"}
-gate = "ci"
-# Left out of the rule: the preview names its own, and the gate is told to run always.
-own_rule = {"deploy-preview"}
+# PyYAML reads the key `on` as the boolean True.
+def triggers(workflow):
+    return (workflow.get("on") or workflow.get(True))["pull_request"]["types"]
 
-group = workflow["concurrency"]["group"]
-if "edited" not in group:
-    failures.append(f"an edit shares the concurrency group of the code runs: {group}")
+if "edited" in triggers(ci):
+    failures.append("an edit starts a run of the code's checks")
+if not {"edited", "opened"} <= set(triggers(text)):
+    failures.append("an edit or an opening does not start the check of the text")
+if "edited" in str(ci["concurrency"]["group"]):
+    failures.append("ci.yml names an edit in its concurrency group, which it no longer sees")
 
-for name, job in workflow["jobs"].items():
-    if name in reads_the_text or name == gate or name in own_rule:
-        continue
-    condition = str(job.get("if", ""))
-    if "edited" not in condition:
-        failures.append(f"{name} runs again for an edit, which changes nothing it reads")
+# The text is read by the job that is there to read it, and by no other.
+steps = "\n".join(str(step.get("run", "")) for job in text["jobs"].values() for step in job["steps"])
+for needed in ("release.sh lint", "release.sh attribution"):
+    if needed not in steps:
+        failures.append(f"the check of the text does not run `{needed}`")
+if "pull_request.title" in str(ci["jobs"]["commits"]) or "pull_request.body" in str(ci["jobs"]["commits"]):
+    failures.append("ci.yml still reads the title or the description")
 
-if "edited" in str(workflow["jobs"]["commits"].get("if", "")):
-    failures.append("commits is skipped for an edit, which is what it reads")
-
-script = "\n".join(str(step.get("run", "")) for step in workflow["jobs"][gate]["steps"])
-env = {k: str(v) for step in workflow["jobs"][gate]["steps"] for k, v in step.get("env", {}).items()}
-if "skipped" not in script:
-    failures.append("the gate fails the jobs an edit skips")
-# A skipped job is accepted only where the event is an edit: the line that accepts it names it.
-for line in script.splitlines():
-    if "skipped" in line and "edited" not in line and "ACTION" not in line:
-        failures.append(f"the gate accepts a skipped job whatever the event was: {line.strip()}")
-if not any("event.action" in v for v in env.values()):
-    failures.append("the gate is not told what the event was")
+# No job of ci.yml is skipped for an event, and the gate accepts nothing but success.
+for name, job in ci["jobs"].items():
+    if "edited" in str(job.get("if", "")):
+        failures.append(f"{name} still names an edit")
+gate = "\n".join(str(step.get("run", "")) for step in ci["jobs"]["ci"]["steps"])
+if "skipped" in gate:
+    failures.append("the gate accepts a skipped job")
 
 if failures:
     print("\n".join(failures), file=sys.stderr)
     sys.exit(1)
-print("an edit has its own group, runs only what reads the text, and the gate accepts only that")
+print("an edit starts no run of the code's checks, and its text is read by a workflow of its own")
 PYTHON
