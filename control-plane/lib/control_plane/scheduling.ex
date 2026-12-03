@@ -261,7 +261,8 @@ defmodule ControlPlane.Scheduling do
     for workload <-
           Repo.all(
             from w in Workload,
-              where: w.repository == ^repository and w.state == "queued",
+              where:
+                w.repository == ^repository and w.state == "queued" and is_nil(w.pin_position),
               select: map(w, [:id, :repository, :ticket_number, :workload, :inserted_at])
           ) do
       Repo.update_all(from(w in Workload, where: w.id == ^workload.id),

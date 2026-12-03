@@ -322,11 +322,8 @@ review_app =
 
 if review_app != [], do: config(:control_plane, :review_app, review_app)
 
-# The App the control plane acts as on GitHub, with a token of its installation on the repository
-# each call concerns, in place of a personal token. Set up the same way as the review App: its id
-# and its key, in a file or in a variable. With neither, `gh` acts with the credential it holds.
 # How many slots a soak has shown safe, which a worker's declared slots are held to. With none
-# set, a worker's own number stands. Raise it only after a passing soak report (`/api/soak`).
+# set, a worker is counted at one. Raise it only after a passing soak report (`/api/soak`).
 case System.get_env("HEPH_PROVEN_SLOTS", "") |> String.trim() do
   # Until a soak has passed at more, a worker is counted at one slot. The tests set their own.
   "" ->
@@ -342,6 +339,24 @@ case System.get_env("HEPH_PROVEN_SLOTS", "") |> String.trim() do
     end
 end
 
+# How many tickets may be open at once, as a multiple of the connected slots (see ADR 0046).
+case System.get_env("HEPH_OPEN_LIMIT_MULTIPLIER", "") |> String.trim() do
+  "" ->
+    :ok
+
+  text ->
+    case Float.parse(text) do
+      {multiplier, ""} when multiplier > 0 ->
+        config :control_plane, :schedule, multiplier: multiplier
+
+      _ ->
+        raise "HEPH_OPEN_LIMIT_MULTIPLIER must be a number above zero, not #{inspect(text)}"
+    end
+end
+
+# The App the control plane acts as on GitHub, with a token of its installation on the repository
+# each call concerns, in place of a personal token. Set up the same way as the review App: its id
+# and its key, in a file or in a variable. With neither, `gh` acts with the credential it holds.
 control_app =
   for {name, key} <- [
         {"HEPH_APP_ID", :app_id},

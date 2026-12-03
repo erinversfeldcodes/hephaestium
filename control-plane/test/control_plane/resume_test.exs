@@ -828,9 +828,22 @@ defmodule ControlPlane.ResumeTest do
 
       assert Workloads.pull_request_workload(@repo, 12).id == run.id
 
-      assert ControlPlane.PullRequests.for_tickets([{@repo, 12}])
-             |> Map.values()
-             |> Enum.all?(&(&1.url == url))
+      # The change's own state is kept as the code host reports it; the ticket is pointed at the
+      # restarted run's pull request, 60, and not at the one the old run opened.
+      for {number, state} <- [{60, "open"}, {52, "closed"}] do
+        ControlPlane.Repo.insert!(%ControlPlane.PullRequest{
+          repository: @repo,
+          number: number,
+          url: "https://github.com/#{@repo}/pull/#{number}",
+          state: state,
+          checks: "passing",
+          changed_at: DateTime.utc_now(),
+          refreshed_at: DateTime.utc_now()
+        })
+      end
+
+      assert %{{@repo, 12} => %{url: ^url, state: "open"}} =
+               ControlPlane.PullRequests.for_tickets([{@repo, 12}])
 
       assert closes(gh) == [["state=closed"]]
     end

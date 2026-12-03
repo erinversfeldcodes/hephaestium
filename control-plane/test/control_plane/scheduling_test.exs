@@ -120,6 +120,31 @@ defmodule ControlPlane.SchedulingTest do
       assert waited.(Workloads.get(other)) == 2 * 3600
     end
 
+    test "recalculating again, or after an unrelated change, never moves a due time later" do
+      for state <- ["failed", "timed_out"], do: finish(queue(5), state)
+      id = queue(5)
+      :ok = Scheduling.recalculate(@repo)
+      first = Workloads.get(id).due_at
+
+      :ok = Scheduling.recalculate(@repo)
+      _unrelated = queue(9)
+      :ok = Scheduling.blocks(@repo, 9, [])
+      :ok = Scheduling.recalculate(@repo)
+
+      assert DateTime.compare(Workloads.get(id).due_at, first) in [:lt, :eq]
+    end
+
+    test "a pinned run's due time is not written by a recalculation" do
+      id = queue(5)
+      Repo.update_all(from(w in Workload, where: w.id == ^id), set: [pin_position: 1])
+      before = Workloads.get(id).due_at
+      for state <- ["failed", "timed_out"], do: finish(queue(5), state)
+
+      :ok = Scheduling.recalculate(@repo)
+
+      assert Workloads.get(id).due_at == before
+    end
+
     test "when it was given to be run is kept", %{token: token} do
       token = slots(token, 1)
       id = queue(1)
