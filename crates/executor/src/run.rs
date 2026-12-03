@@ -1166,11 +1166,13 @@ fn deliver_if_asked<W: Write>(
             "nothing to bring in: the branch already holds the base branch".to_owned(),
         ));
     }
-    prove(
+    if let Err(reason) = prove(
         (workload, workspace, manifest, since),
         options.heartbeat,
         stream,
-    );
+    ) {
+        return Ok((Outcome::Failed, reason));
+    }
     // Reading the pull request's description reaches the network, before anything is published.
     let worth_delivering = beating(options.heartbeat, stream, |tick| {
         deliver::refuse_unchanged_description(
@@ -1206,18 +1208,19 @@ fn deliver_if_asked<W: Write>(
 }
 
 /// Run the red-first check on what the run is about to deliver, and keep what it found in the
-/// record and for the description. A check that cannot be made says nothing and stops nothing.
+/// record and for the description. A check that cannot be made says nothing and stops nothing; one
+/// that could not put the workspace back stops the run, since what it holds is not the agent's work.
 fn prove<W: Write>(
     (workload, workspace, manifest, since): (&Workload, &Path, &Manifest, &str),
     heartbeat: Duration,
     stream: &mut Stream<'_, W>,
-) {
+) -> Result<(), String> {
     let Ok(changed) = changed_files(workspace, since) else {
-        return;
+        return Ok(());
     };
     let environment =
         crate::toolenv::environment(workload, workspace, |name| std::env::var(name).ok());
-    let Ok(found) = beating(heartbeat, stream, |tick| {
+    let Ok(checked) = beating(heartbeat, stream, |tick| {
         proof::check(
             manifest,
             workspace,
@@ -1228,12 +1231,14 @@ fn prove<W: Write>(
             tick,
         )
     }) else {
-        return;
+        return Ok(());
     };
+    let found = checked?;
     if let Ok(text) = serde_json::to_string(&found) {
         let _ = std::fs::write(proof::found_path(workspace), text);
     }
     stream.keep_proofs(proof::for_the_record(&found), found.untested);
+    Ok(())
 }
 
 /// How a run ends whose work reached the code host.
@@ -1956,11 +1961,13 @@ fn read_before_push<W: Write>(
         round += 1;
     }
 
-    prove(
+    if let Err(reason) = prove(
         (workload, workspace, manifest, since),
         options.heartbeat,
         stream,
-    );
+    ) {
+        return Ok((Outcome::Failed, reason));
+    }
     let worth_delivering = beating(options.heartbeat, stream, |tick| {
         deliver::refuse_unchanged_description(
             workload,

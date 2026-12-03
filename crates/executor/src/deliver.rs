@@ -1458,18 +1458,22 @@ fn tests_section(found: &crate::proof::Found) -> String {
     }
     let mut text = String::from("## Tests\n\n");
     for proof in &found.proofs {
-        let said = match proof.verdict.as_str() {
-            "proven" => "proven: it fails without the change and passes with it".to_owned(),
-            "passes on the base" => {
+        let said = match proof.verdict {
+            crate::proof::Proved::Proven => {
+                "proven: it fails without the change and passes with it".to_owned()
+            }
+            crate::proof::Proved::PassesOnBase => {
                 "NOT PROVEN: it passes without the change, so it does not show it".to_owned()
             }
-            "fails on the change" => "FAILS with the change".to_owned(),
-            _ => "could not be run, so it is not proven".to_owned(),
+            crate::proof::Proved::FailsOnChange => "FAILS with the change".to_owned(),
+            crate::proof::Proved::CouldNotRun => "could not be run, so it is not proven".to_owned(),
         };
         let _ = writeln!(
             text,
             "- `{}`: {said} (without the change {}, with it {}).",
-            proof.path, proof.base, proof.change
+            proof.path,
+            proof.base.words(),
+            proof.change.words()
         );
     }
     if found.untested {

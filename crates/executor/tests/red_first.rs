@@ -58,7 +58,14 @@ fn a_test_that_fails_without_the_change_and_passes_with_it_proves_it() {
     assert_eq!(proof.verdict, Verdict::Proven as i32);
     assert_eq!(proof.sha256.len(), 64);
     assert!(!record.untested);
-    assert!(body(&ran).contains("proven"), "{}", body(&ran));
+    assert!(
+        body(&ran).contains(
+            "- `web/tests/check.sh`: proven: it fails without the change and passes with it (without the change failed, with it passed)."
+        ),
+        "{}",
+        body(&ran)
+    );
+    assert!(!body(&ran).contains("NOT PROVEN"), "{}", body(&ran));
 }
 
 #[test]
