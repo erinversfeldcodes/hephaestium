@@ -85,6 +85,9 @@ defmodule ControlPlane.GitHub.CodeHost do
   end
 
   @impl true
+  def environment(repository), do: ControlPlane.GitHub.environment_for(repository)
+
+  @impl true
   def close_change(repository, number) do
     case GitHub.write("PATCH", "repos/#{repository}/pulls/#{number}", ["state=closed"]) do
       {:ok, _} -> :ok

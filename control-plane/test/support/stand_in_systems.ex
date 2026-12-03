@@ -99,6 +99,15 @@ defmodule ControlPlane.StandInCodeHost do
   def merge(r, n, c), do: S.ask(:code_host, :merge, [r, n, c])
   @impl true
   def close_change(r, n), do: S.ask(:code_host, :close_change, [r, n])
+
+  @impl true
+  def environment(r) do
+    case S.ask(:code_host, :environment, [r]) do
+      {:error, "no answer for environment"} -> {:ok, []}
+      answer -> answer
+    end
+  end
+
   @impl true
   def update_change(r, n, h), do: S.ask(:code_host, :update_change, [r, n, h])
   @impl true

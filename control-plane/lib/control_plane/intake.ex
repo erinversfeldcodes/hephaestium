@@ -531,9 +531,9 @@ defmodule ControlPlane.Intake do
   # heph prints the workload on its standard output and may warn on its error output
   # while succeeding, so the two are kept apart; the error output is what a failure
   # says.
-  # `heph` reads the ticket and the repository through `gh`, so it acts as the control plane does.
+  # `heph` reads the ticket and the repository from the host, so it acts as the control plane does.
   defp credential(repo) do
-    case ControlPlane.GitHub.environment_for(repo) do
+    case CodeHost.environment(repo) do
       {:ok, environment} -> {:ok, environment}
       {:error, message} -> {:could_not_build, message}
     end
@@ -551,7 +551,9 @@ defmodule ControlPlane.Intake do
                "sh",
                errors,
                heph() | arguments
-             ], env: environment) do
+             ],
+             env: environment
+           ) do
         {output, 0} ->
           check_built(output, number, approval)
 
