@@ -1444,6 +1444,23 @@ defmodule ControlPlane.ApiTest do
       assert tickets_by_number()[1]["held"] == nil
     end
 
+    test "the queue is read with each waiting run's place, kind, due time and what it waits for" do
+      seed_kind(3, %{}, "queued")
+
+      assert %{"waiting" => [row]} = get_as("/api/queue") |> json()
+
+      assert Map.keys(row) |> Enum.sort() ==
+               ~w(created_at due_at id kind lens pinned repository ticket title waits_for)
+
+      assert %{"repository" => @repository, "ticket" => 3, "kind" => "implementation"} = row
+      assert row["pinned"] == false
+      assert is_binary(row["due_at"]) and is_binary(row["waits_for"])
+    end
+
+    test "the queue is not given to one who has not signed in" do
+      assert request(:get, "/api/queue").status == 401
+    end
+
     test "a merged ticket whose verdict is owed needs a person and counts" do
       first = seed_kind(5, %{}, "completed")
       started_at(first)
