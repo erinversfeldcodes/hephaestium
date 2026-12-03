@@ -60,7 +60,7 @@ defmodule ControlPlane.QueueRaceTest do
         end)
       end
 
-    Process.sleep(300)
+    ControlPlane.LockWaiting.until_blocked(2)
     assert Enum.all?(moves, &(Task.yield(&1, 0) == nil)), "a move did not wait for the lock"
     send(holder.pid, :go)
     Task.await(holder, 5_000)

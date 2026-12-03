@@ -66,8 +66,8 @@ defmodule ControlPlane.CancelClaimRaceTest do
         Sandbox.unboxed_run(Repo, fn -> Leases.cancel_queued(@repo, 12, "closed") end)
       end)
 
-    # Long enough for the cancel to have read the workload as queued and reached the row.
-    Process.sleep(300)
+    # The cancel has read the workload as queued and is waiting on the row the claim holds.
+    ControlPlane.LockWaiting.until_blocked(1)
     send(claiming.pid, :go)
     Task.await(claiming, 5_000)
 
