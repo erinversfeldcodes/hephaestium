@@ -291,7 +291,7 @@ defmodule ControlPlane.Evaluations do
       latest = Workloads.newest_in_full(evaluations)
 
       if (latest && (owed?(latest) or failed?(latest))) and length(evaluations) < 1 + rechecks() and
-           waited?(latest, now) and not waiting_on_someone?(latest),
+           waited?(latest, now) and not waiting_on_someone?(latest, now),
          do: [after_merge(latest)],
          else: []
     end)
@@ -299,9 +299,40 @@ defmodule ControlPlane.Evaluations do
 
   # Everything owed needs someone to act, so judging again on the day's schedule would only
   # spend a judgement to find nothing has changed. It waits until a person says something on the
-  # ticket after the verdict, which is how they say it was done. One that cannot be read
-  # leaves the judgement to happen, as before.
-  defp waiting_on_someone?(%Workload{
+  # ticket after the verdict, which is how they say it was done, or until a date an item states as
+  # its condition has come. One that cannot be read leaves the judgement to happen, as before.
+  defp waiting_on_someone?(
+         %Workload{
+           state: "completed",
+           finished_at: %DateTime{} = ended,
+           record: %{"completeness" => %{"owed" => [_ | _] = owed}}
+         } = workload,
+         now
+       ) do
+    not condition_reached?(owed, ended, now) and waiting_on_a_person?(workload)
+  end
+
+  defp waiting_on_someone?(_, _), do: false
+
+  # The first date written as YYYY-MM-DD in an item's condition, when it falls after the verdict
+  # was made and has now come. A condition in other words cannot be read, and a person's comment
+  # is how it is said to have changed.
+  defp condition_reached?(owed, ended, now) do
+    today = DateTime.to_date(now)
+    judged_on = DateTime.to_date(ended)
+
+    Enum.any?(owed, fn item ->
+      with when_text when is_binary(when_text) <- item["when"],
+           [_, text] <- Regex.run(~r/\b(\d{4}-\d{2}-\d{2})\b/, when_text),
+           {:ok, date} <- Date.from_iso8601(text) do
+        Date.compare(date, judged_on) == :gt and Date.compare(date, today) != :gt
+      else
+        _ -> false
+      end
+    end)
+  end
+
+  defp waiting_on_a_person?(%Workload{
          state: "completed",
          finished_at: %DateTime{} = ended,
          repository: repository,
@@ -321,7 +352,7 @@ defmodule ControlPlane.Evaluations do
     end
   end
 
-  defp waiting_on_someone?(_), do: false
+  defp waiting_on_a_person?(_), do: false
 
   defp owed?(%Workload{state: "completed", record: %{"completeness" => %{"verdict" => "owed"}}}),
     do: true
@@ -368,7 +399,10 @@ defmodule ControlPlane.Evaluations do
       "what" => owed["what"],
       "run" => owed["run"],
       "when" => owed["when"],
-      "settledBy" => owed["settled_by"]
+      "settledBy" => owed["settled_by"],
+      "arrival" => owed["arrival"],
+      "actionDo" => get_in(owed, ["action", "do"]),
+      "actionWho" => get_in(owed, ["action", "who"])
     }
   end
 

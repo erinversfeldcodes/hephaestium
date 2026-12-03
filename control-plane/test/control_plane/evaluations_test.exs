@@ -375,7 +375,10 @@ defmodule ControlPlane.EvaluationsTest do
                  "what" => "the cache hit rate after the change",
                  "run" => "gh cache list",
                  "when" => "after ten runs",
-                 "settledBy" => "no lower than before"
+                 "settledBy" => "no lower than before",
+                 "arrival" => nil,
+                 "actionDo" => nil,
+                 "actionWho" => nil
                }
              ]
     end
@@ -402,6 +405,24 @@ defmodule ControlPlane.EvaluationsTest do
       assert length(all_evaluations()) == 1
     end
 
+    test "the next judgement is told what an item needs done and by whom", %{gh: gh} do
+      evaluated(verdict("owed", [@needs_action]))
+      StandInGitHub.heph_prints(gh, Map.put(workload(), "id", Ecto.UUID.generate()))
+
+      comments_on_the_ticket(gh, [{"Deleted the caches.", "2026-11-19T09:00:00Z"}])
+
+      assert [{:started, id}] = Evaluations.recheck(later(48))
+      again = Enum.find(all_evaluations(), &(&1.id == id))
+
+      assert [
+               %{
+                 "arrival" => "needs_action",
+                 "actionDo" => "delete the caches and run CI",
+                 "actionWho" => "a maintainer"
+               }
+             ] = again.workload["completeness"]["openItems"]
+    end
+
     test "it is judged again once a person has said something on the ticket since", %{gh: gh} do
       evaluated(verdict("owed", [@needs_action]))
       StandInGitHub.heph_prints(gh, Map.put(workload(), "id", Ecto.UUID.generate()))
@@ -417,6 +438,25 @@ defmodule ControlPlane.EvaluationsTest do
     test "a comment from before the verdict is not saying it was done", %{gh: gh} do
       evaluated(verdict("owed", [@needs_action]))
       comments_on_the_ticket(gh, [{"Looking at it.", "2026-11-18T06:00:00Z"}])
+
+      assert Evaluations.recheck(later(48)) == []
+    end
+
+    test "it is judged again once a date its condition states has come", %{gh: gh} do
+      due = Map.put(@needs_action, "when", "after the release on 2026-11-19")
+      evaluated(verdict("owed", [due]))
+      StandInGitHub.heph_prints(gh, Map.put(workload(), "id", Ecto.UUID.generate()))
+      comments_on_the_ticket(gh, [{"**Hephaestium:** judged: owed.", "2026-11-18T07:00:10Z"}])
+
+      assert [{:started, _}] = Evaluations.recheck(later(48))
+    end
+
+    test "a date still to come, or one that was already past at the verdict, does not release it",
+         %{gh: gh} do
+      future = Map.put(@needs_action, "when", "after the release on 2026-11-25")
+      past = Map.put(@needs_action, "when", "since 2026-11-01")
+      evaluated(verdict("owed", [future, past]))
+      comments_on_the_ticket(gh, [{"**Hephaestium:** judged: owed.", "2026-11-18T07:00:10Z"}])
 
       assert Evaluations.recheck(later(48)) == []
     end

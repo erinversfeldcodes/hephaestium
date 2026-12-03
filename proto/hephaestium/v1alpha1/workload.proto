@@ -258,6 +258,12 @@ message OwedItem {
   string when = 3;
   // The threshold that decides it.
   string settled_by = 4;
+  // How the evidence comes: `arrives` of itself, or `needs_action` by someone doing something.
+  // Empty for an item judged before the contract had it.
+  string arrival = 5;
+  // For an item that needs an action: what is to be done, and who does it.
+  string action_do = 6;
+  string action_who = 7;
 }
 
 // A review of a pull request at one commit under one lens. The commit is the
