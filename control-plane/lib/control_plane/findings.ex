@@ -27,8 +27,11 @@ defmodule ControlPlane.Findings do
         record: ["prepushFindings", "review"]
       )
 
-    marks = marks(Enum.map(workloads, & &1.id))
+    found(workloads, marks(Enum.map(workloads, & &1.id)))
+  end
 
+  # The findings of one ticket's workloads, each with what a person said of it.
+  defp found(workloads, marks) do
     (before_the_push(workloads) ++ in_review(workloads))
     |> Enum.map(fn finding ->
       Map.put(finding, :wrong, marks[{finding.workload, finding.key}])
@@ -150,15 +153,17 @@ defmodule ControlPlane.Findings do
   """
   @spec mark(Ecto.UUID.t(), String.t(), boolean(), String.t()) :: :ok | {:error, :unknown}
   def mark(workload_id, key, wrong?, login) do
-    with %Workload{} = workload <- Workloads.get(workload_id),
-         true <-
-           Enum.any?(
+    case Workloads.get(workload_id) do
+      %Workload{} = workload ->
+        if Enum.any?(
              of_ticket(workload.repository, workload.ticket_number),
              &(&1.workload == workload.id and &1.key == key)
-           ) do
-      write(workload.id, key, wrong?, login)
-    else
-      _ -> {:error, :unknown}
+           ),
+           do: write(workload.id, key, wrong?, login),
+           else: {:error, :unknown}
+
+      nil ->
+        {:error, :unknown}
     end
   end
 
@@ -195,23 +200,20 @@ defmodule ControlPlane.Findings do
   """
   @spec precision(String.t()) :: %{String.t() => map()}
   def precision(repository) do
-    tickets =
-      Repo.all(
-        from w in Workload,
-          where:
-            w.repository == ^repository and
-              (fragment("?->'prepushFindings' IS NOT NULL", w.record) or
-                 fragment("?->'review' IS NOT NULL", w.workload)),
-          distinct: true,
-          select: w.ticket_number
+    workloads =
+      Workloads.with_findings(repository,
+        workload: ["review"],
+        record: ["prepushFindings", "review"]
       )
 
-    tickets
-    |> Enum.flat_map(&of_ticket(repository, &1))
+    marks = marks(Enum.map(workloads, & &1.id))
+
+    workloads
+    |> Enum.group_by(& &1.ticket_number)
+    |> Enum.flat_map(fn {_ticket, of_the_ticket} -> found(of_the_ticket, marks) end)
     |> Enum.group_by(& &1.lens)
     |> Map.new(fn {lens, findings} -> {lens, counts(findings)} end)
-    |> Enum.reject(fn {_lens, counts} -> counts.raised == 0 end)
-    |> Map.new()
+    |> Map.reject(fn {_lens, counts} -> counts.raised == 0 end)
   end
 
   defp counts(findings) do

@@ -180,6 +180,36 @@ defmodule ControlPlane.FindingsTest do
       assert_in_delta rust.precision, 0.75, 1.0e-9
     end
 
+    test "the findings of many tickets are read in a few queries, not a few for each" do
+      for number <- 21..26 do
+        {:ok, created} =
+          Fixtures.workload() |> put_in(["ticket", "number"], number) |> Workloads.create()
+
+        Repo.update_all(from(w in Workload, where: w.id == ^created.id),
+          set: [state: "completed", record: %{"prepushFindings" => [finding("a"), finding("b")]}]
+        )
+      end
+
+      test_pid = self()
+      handler = {__MODULE__, System.unique_integer()}
+
+      :telemetry.attach(
+        handler,
+        [:control_plane, :repo, :query],
+        fn _event, _measurements, _meta, _config -> send(test_pid, :query) end,
+        nil
+      )
+
+      try do
+        assert %{"rust" => %{raised: 12}} = Findings.precision(@repo)
+      after
+        :telemetry.detach(handler)
+      end
+
+      queries = Stream.repeatedly(fn -> receive do: (:query -> :query), after: (0 -> nil) end)
+      assert Enum.count(Enum.take_while(queries, & &1)) <= 3
+    end
+
     test "a lens that raised nothing has no precision to give" do
       ran_with([])
 

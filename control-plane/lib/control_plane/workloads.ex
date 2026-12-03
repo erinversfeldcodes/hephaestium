@@ -265,6 +265,23 @@ defmodule ControlPlane.Workloads do
     |> Enum.map(fn {_ticket, workloads} -> List.last(workloads) end)
   end
 
+  @doc """
+  The runs of a repository that made findings, before a push or in a review, oldest first, with
+  the parts of their documents asked for.
+  """
+  @spec with_findings(String.t(), :all | keyword()) :: [%Workload{}]
+  def with_findings(repository, parts) do
+    from(w in Workload,
+      where:
+        w.repository == ^repository and
+          (fragment("?->'prepushFindings' IS NOT NULL", w.record) or
+             fragment("?->'review' IS NOT NULL", w.workload)),
+      order_by: [asc: w.inserted_at, asc: w.id]
+    )
+    |> select_parts(parts)
+    |> Repo.all()
+  end
+
   @doc "Every completeness evaluation of these repositories, oldest first."
   @spec evaluations([String.t()], :all | keyword()) :: [%Workload{}]
   def evaluations(repositories, parts \\ :all) do
