@@ -67,6 +67,13 @@ describe("the stylesheet", () => {
     expect(declarations(planted, ".table-scroll")).not.toMatch(/overflow-x:\s*auto/);
   });
 
+  it("hides text from the eye without taking it from assistive technology, and without any box of its own", () => {
+    const hidden = declarations(stylesheet, ".sr-only") ?? "";
+    for (const rule of [/position:\s*absolute/, /width:\s*1px/, /height:\s*1px/, /margin:\s*-1px/, /padding:\s*0/, /border:\s*0/, /overflow:\s*hidden/, /clip-path:\s*inset\(50%\)/, /white-space:\s*nowrap/]) {
+      expect(hidden).toMatch(rule);
+    }
+  });
+
   it("sets row titles in the foreground colour, with the accent on hover", () => {
     expect(declarations(stylesheet, ".title > a")).toMatch(/color:\s*var\(--fg\)/);
     expect(declarations(stylesheet, ".title > a:hover")).toMatch(/color:\s*var\(--accent-text\)/);
