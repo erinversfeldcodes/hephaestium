@@ -12,6 +12,8 @@ defmodule ControlPlane.Queue do
   @doc "The waiting runs, in the order a worker that could take any of them would be given them."
   @spec list() :: [map()]
   def list do
+    context = Scheduling.context()
+
     for workload <- waiting() do
       %{
         id: workload.id,
@@ -23,7 +25,7 @@ defmodule ControlPlane.Queue do
         created_at: workload.inserted_at,
         due_at: workload.due_at,
         pinned: workload.pin_position != nil,
-        waits_for: Scheduling.held(workload) || "a free worker"
+        waits_for: Scheduling.held(workload, context) || "a free worker"
       }
     end
   end

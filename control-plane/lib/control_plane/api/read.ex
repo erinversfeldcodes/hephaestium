@@ -137,8 +137,10 @@ defmodule ControlPlane.Api.Read do
               w.state == "queued" and is_nil(fragment("?->'review'", w.workload))
       )
 
+    context = Scheduling.context()
+
     limited =
-      for w <- queued, reason = Scheduling.held(w), into: %{} do
+      for w <- queued, reason = Scheduling.held(w, context), into: %{} do
         {{w.repository, w.ticket_number}, reason}
       end
 

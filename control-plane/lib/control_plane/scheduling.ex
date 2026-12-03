@@ -191,12 +191,23 @@ defmodule ControlPlane.Scheduling do
   @spec pull_request_work?(map()) :: boolean()
   def pull_request_work?(request), do: WorkloadKind.of(request) in @pull_request_work
 
-  @doc "Why a queued run is not being given although it is its turn, or nil when nothing holds it."
-  @spec held(%Workload{}) :: String.t() | nil
-  def held(%Workload{state: "queued"} = workload) do
+  @doc """
+  What decides whether a run is held, read once: the slots, the open tickets and whether a slot is
+  kept for pull requests. Many runs are asked about against one of these.
+  """
+  @spec context() :: %{slots: non_neg_integer(), open: MapSet.t(), reserved?: boolean()}
+  def context do
     slots = slots()
-    open = open_tickets()
+    %{slots: slots, open: open_tickets(), reserved?: reserved?(slots)}
+  end
 
+  @doc "Why a queued run is not being given although it is its turn, or nil when nothing holds it."
+  @spec held(%Workload{}, map()) :: String.t() | nil
+  def held(workload, context \\ nil)
+
+  def held(%Workload{state: "queued"} = workload, nil), do: held(workload, context())
+
+  def held(%Workload{state: "queued"} = workload, %{slots: slots, open: open} = context) do
     cond do
       not Repo.exists?(
         from(w in Workload,
@@ -217,7 +228,7 @@ defmodule ControlPlane.Scheduling do
           ) ->
         "held at the limit: open #{MapSet.size(open)}/#{limit(slots)}"
 
-      not pull_request_work?(workload.workload) and reserved?(slots) ->
+      not pull_request_work?(workload.workload) and context.reserved? ->
         "the last free slot is kept for work on pull requests"
 
       true ->
@@ -225,7 +236,7 @@ defmodule ControlPlane.Scheduling do
     end
   end
 
-  def held(_), do: nil
+  def held(_, _), do: nil
 
   @doc "Record which tickets block this one, as the tracker now says."
   @spec blocks(String.t(), integer(), [integer()]) :: :ok
@@ -258,30 +269,40 @@ defmodule ControlPlane.Scheduling do
   """
   @spec recalculate(String.t()) :: :ok
   def recalculate(repository) do
+    blocking = blocked_counts(repository)
+
     for workload <-
           Repo.all(
             from w in Workload,
               where:
                 w.repository == ^repository and w.state == "queued" and is_nil(w.pin_position),
-              select: map(w, [:id, :repository, :ticket_number, :workload, :inserted_at])
-          ) do
-      Repo.update_all(from(w in Workload, where: w.id == ^workload.id),
-        set: [due_at: due_of(workload)]
-      )
+              select: map(w, [:id, :repository, :ticket_number, :workload, :inserted_at, :due_at])
+          ),
+        due = due_with(workload, Map.get(blocking, workload.ticket_number, 0)),
+        DateTime.compare(due, workload.due_at) != :eq do
+      Repo.update_all(from(w in Workload, where: w.id == ^workload.id), set: [due_at: due])
     end
 
     :ok
   end
 
+  # How many open tickets each ticket of the repository blocks, in one read.
+  defp blocked_counts(repository) do
+    from(b in "ticket_blocks",
+      where: b.repository == ^repository,
+      group_by: b.blocker,
+      select: {b.blocker, count()}
+    )
+    |> Repo.all()
+    |> Map.new()
+  end
+
   @doc "When a run made now, or already made, is due."
   @spec due_of(map()) :: DateTime.t()
-  def due_of(workload) do
-    due(
-      workload.inserted_at,
-      WorkloadKind.of(workload.workload),
-      failures(workload),
-      unblocked(workload)
-    )
+  def due_of(workload), do: due_with(workload, unblocked(workload))
+
+  defp due_with(workload, unblocked) do
+    due(workload.inserted_at, WorkloadKind.of(workload.workload), failures(workload), unblocked)
   end
 
   # How many of the ticket's latest runs of a change, before this one, failed in a row.
