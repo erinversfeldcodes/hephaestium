@@ -12,10 +12,11 @@ defmodule ControlPlane.Gaps do
   work.
   """
 
+  import ControlPlane.WorkloadState, only: [is_failed: 1]
   alias ControlPlane.{Evaluations, Intake, Runner, Tracker, Workload, Workloads}
 
   @skill "close-the-gap"
-  @active ["queued", "preparing", "running", "gating"]
+  @active ControlPlane.WorkloadState.active()
   @own "**Hephaestium:**"
 
   # However a step was asked for, a ticket takes at most this many in a day: each costs an
@@ -225,7 +226,7 @@ defmodule ControlPlane.Gaps do
 
   defp setting(key), do: Application.get_env(:control_plane, :settle)[key] || []
 
-  defp waiting?(%Workload{state: state}) when state in ["failed", "timed_out"], do: true
+  defp waiting?(%Workload{state: state}) when is_failed(state), do: true
 
   defp waiting?(%Workload{state: "completed", record: %{"gap" => %{"step" => "question"}}}),
     do: true

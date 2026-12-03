@@ -5,6 +5,7 @@ defmodule ControlPlane.Api.Read do
   shown by what a person looks at, and its steps are read from the record on their own.
   """
 
+  import ControlPlane.WorkloadState, only: [is_failed: 1]
   import Ecto.Query
   import ControlPlane.WorkloadKind.Query
 
@@ -244,11 +245,12 @@ defmodule ControlPlane.Api.Read do
       {_, _} when is_map(pull) and pull.state in ["merged", "closed"] ->
         nil
 
-      {_, [%{state: state} = latest | earlier]} when state in ["failed", "timed_out"] ->
+      {_, [%{state: state} = latest | earlier]} when is_failed(state) ->
         same =
           Enum.take_while(
             earlier,
-            &(&1.state in ["failed", "timed_out"] and &1.failed_gate == latest.failed_gate and
+            &(&1.state in ControlPlane.WorkloadState.failed() and
+                &1.failed_gate == latest.failed_gate and
                 &1.kind == latest.kind)
           )
 

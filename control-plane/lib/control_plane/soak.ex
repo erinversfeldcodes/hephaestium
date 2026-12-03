@@ -61,7 +61,7 @@ defmodule ControlPlane.Soak do
 
     window = DateTime.diff(to, from, :second)
 
-    ended_badly = Enum.filter(workloads, &(&1.state in ["failed", "timed_out"]))
+    ended_badly = Enum.filter(workloads, &(&1.state in ControlPlane.WorkloadState.failed()))
     collisions = for w <- ended_badly, matches?(w.reason, @collisions), do: found(w)
     lost = for w <- ended_badly, matches?(w.reason, @losses), do: found(w)
     completed = Enum.count(workloads, &(&1.state == "completed"))

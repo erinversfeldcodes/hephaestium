@@ -14,11 +14,12 @@ defmodule ControlPlane.Evaluations do
   when the ticket was approved.
   """
 
+  import ControlPlane.WorkloadState, only: [is_failed: 1]
   alias ControlPlane.{CodeHost, Intake, Runner, Tracker, Workload, Workloads}
 
   @athenaeum "erinversfeldcodes/athenaeum"
   @skill "ticket-completeness"
-  @active ["queued", "preparing", "running", "gating"]
+  @active ControlPlane.WorkloadState.active()
 
   @type result :: {:started, String.t()} | {:skipped, term()}
 
@@ -347,14 +348,14 @@ defmodule ControlPlane.Evaluations do
 
   # An evaluation that ended without a verdict judged nothing, so the ticket is still
   # unjudged; it is tried again on the same schedule and under the same limits.
-  defp failed?(%Workload{state: state}), do: state in ["failed", "timed_out"]
+  defp failed?(%Workload{state: state}), do: is_failed(state)
 
   # An owed verdict waits for the day its measurement needs. A failed evaluation waits for
   # nothing, so it is tried again soon, under the same limits.
   @failure_wait_seconds 3600
 
   defp waited?(%Workload{state: state, finished_at: %DateTime{} = at}, now)
-       when state in ["failed", "timed_out"],
+       when is_failed(state),
        do: DateTime.diff(now, at, :second) >= @failure_wait_seconds
 
   defp waited?(%Workload{finished_at: %DateTime{} = at}, now),

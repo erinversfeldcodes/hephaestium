@@ -25,7 +25,7 @@ defmodule ControlPlane.Recovery do
 
   alias ControlPlane.{ExecutorLink, Repo, Runner, Tickets, Workload, Workloads}
 
-  @in_flight ["preparing", "running", "gating"]
+  @in_flight ControlPlane.WorkloadState.running()
   @queue "workloads"
   @reason "the control plane stopped while this ran, so the run was lost"
 

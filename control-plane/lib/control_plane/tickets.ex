@@ -10,6 +10,7 @@ defmodule ControlPlane.Tickets do
   ended: it is logged, and what could not be written is returned.
   """
 
+  import ControlPlane.WorkloadState, only: [is_failed: 1]
   require Logger
 
   alias ControlPlane.{
@@ -141,7 +142,7 @@ defmodule ControlPlane.Tickets do
   # Then the work did not fail: the workload is not needed, and the ticket keeps the label the
   # merge gave it and gets no comment.
   defp finish(%Workload{state: state, workload: %{"revision" => _}} = workload)
-       when state in ["failed", "timed_out"] do
+       when is_failed(state) do
     case RevisionNeeded.check(workload) do
       {:not_needed, reason} -> Workloads.not_needed(workload.id, reason)
       :needed -> revised(workload)
@@ -264,7 +265,7 @@ defmodule ControlPlane.Tickets do
   defp post(workload, text),
     do: comment_on(workload, text)
 
-  defp end_ticket(%Workload{state: state} = workload) when state in ["failed", "timed_out"] do
+  defp end_ticket(%Workload{state: state} = workload) when is_failed(state) do
     # Proposing a ticket for a repeated cause never stops this one being told.
     :ok = Diagnoses.raise_repeated(workload)
 
@@ -727,7 +728,7 @@ defmodule ControlPlane.Tickets do
   # is configured the ticket shows only the time by kind and points to the commands there,
   # behind the login.
   defp time_section(%Workload{state: state} = workload, %{"timeSpent" => %{} = spent})
-       when state in ["failed", "timed_out"] do
+       when is_failed(state) do
     kinds =
       for %{"kind" => kind, "ms" => ms} <- spent["byKind"] || [] do
         "#{kind} #{duration(ms)}"

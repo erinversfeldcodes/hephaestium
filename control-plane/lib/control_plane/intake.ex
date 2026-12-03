@@ -140,7 +140,7 @@ defmodule ControlPlane.Intake do
   defp none_under_way(repo, number) do
     if Enum.any?(
          Workloads.for_ticket(repo, number, []),
-         &(&1.state in ["preparing", "running", "gating"])
+         &(&1.state in ControlPlane.WorkloadState.running())
        ),
        do: {:skip, :run_under_way},
        else: :ok

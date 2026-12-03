@@ -24,7 +24,7 @@ defmodule ControlPlane.Scheduling do
   @multiplier 1.5
 
   # The states in which a run is being worked.
-  @running ["preparing", "running", "gating"]
+  @running ControlPlane.WorkloadState.running()
   @pull_request_work ["review", "revision"]
 
   @doc "When a run of a kind queued at `queued_at` is due."
@@ -317,7 +317,7 @@ defmodule ControlPlane.Scheduling do
       select: w.state
     )
     |> Repo.all()
-    |> Enum.take_while(&(&1 in ["failed", "timed_out"]))
+    |> Enum.take_while(&(&1 in ControlPlane.WorkloadState.failed()))
     |> length()
   end
 

@@ -480,7 +480,7 @@ defmodule ControlPlane.Workloads do
   def terminal_states, do: @terminal
 
   # The states in which a workload holds its ticket's branch.
-  @in_flight ["preparing", "running", "gating"]
+  @in_flight ControlPlane.WorkloadState.running()
 
   # The key of the lock that serialises every claim, so that two claims at once cannot each see
   # the ticket free and each take a workload for it.
@@ -680,7 +680,9 @@ defmodule ControlPlane.Workloads do
 
     Repo.update_all(
       from(w in Workload,
-        where: w.id == ^id and (w.state not in ^@terminal or w.state in ["failed", "timed_out"])
+        where:
+          w.id == ^id and
+            (w.state not in ^@terminal or w.state in ^ControlPlane.WorkloadState.failed())
       ),
       set: [
         state: "not_needed",
@@ -1082,7 +1084,7 @@ defmodule ControlPlane.Workloads do
   def under_way(tickets) do
     wanted = MapSet.new(tickets)
     numbers = tickets |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
-    live = ["queued", "preparing", "running", "gating"]
+    live = ControlPlane.WorkloadState.active()
 
     from(w in Workload,
       where: w.ticket_number in ^numbers and w.state in ^live,
