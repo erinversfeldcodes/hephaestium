@@ -134,6 +134,38 @@ fn a_long_copy_keeps_sending_heartbeats_and_stops_when_told_to() {
 }
 
 #[test]
+fn one_large_file_sends_heartbeats_while_it_is_copied() {
+    let (home, shared) = scratch("beats-one-file");
+    let source = home.join(".hex/packages/hexpm/big.tar");
+    std::fs::create_dir_all(source.parent().expect("a parent")).expect("a directory");
+    std::fs::write(&source, vec![7_u8; 6 << 20]).expect("a large file");
+
+    let (sent, ended) = beats(&home, &shared, Go::On);
+
+    ended.expect("published");
+    assert!(sent >= 6, "one for each megabyte of the one file: {sent}");
+}
+
+#[test]
+fn a_stop_in_the_middle_of_one_large_file_leaves_nothing_of_it_published() {
+    let (home, shared) = scratch("beats-stop-mid-file");
+    let source = home.join(".hex/packages/hexpm/big.tar");
+    std::fs::create_dir_all(source.parent().expect("a parent")).expect("a directory");
+    std::fs::write(&source, vec![7_u8; 6 << 20]).expect("a large file");
+
+    let (sent, ended) = beats(&home, &shared, Go::Stop);
+
+    assert!(ended.is_err());
+    assert!(sent <= 2, "it stopped at once: {sent}");
+    assert!(!shared.join(".hex/packages/hexpm/big.tar").exists());
+    assert!(
+        !shared
+            .join(".hex/packages/hexpm/big.tar.publishing")
+            .exists()
+    );
+}
+
+#[test]
 fn a_read_only_file_is_published_and_nothing_is_left_beside_it() {
     use std::os::unix::fs::PermissionsExt as _;
     let (home, shared) = scratch("read-only");

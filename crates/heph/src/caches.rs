@@ -225,9 +225,9 @@ fn copy(from: &Path, to: &Path, whole: bool, beat: &mut Beat<'_, '_>) -> io::Res
         } else if kind.is_file() && !same(&source, &target) {
             beat.send()?;
             if whole {
-                add_whole(&source, &target)?;
+                add_whole(&source, &target, beat)?;
             } else {
-                fs::copy(&source, &target)?;
+                copy_beating(&source, &target, beat)?;
             }
         }
     }
@@ -236,20 +236,42 @@ fn copy(from: &Path, to: &Path, whole: bool, beat: &mut Beat<'_, '_>) -> io::Res
 
 /// Put a file in the shared caches whole: copied beside its place and moved into it, and
 /// nothing left beside it when that fails.
-fn add_whole(source: &Path, target: &Path) -> io::Result<()> {
+fn add_whole(source: &Path, target: &Path, beat: &mut Beat<'_, '_>) -> io::Result<()> {
     let mut aside = target.to_owned().into_os_string();
     aside.push(".publishing");
     let aside = PathBuf::from(aside);
-    let added = fs::copy(source, &aside)
+    let added = copy_beating(source, &aside, beat)
         // When it was added here is what says which to remove first. It is opened to be read,
         // which a file its owner may not write to allows.
-        .and_then(|_| File::open(&aside)?.set_modified(SystemTime::now()))
+        .and_then(|()| File::open(&aside)?.set_modified(SystemTime::now()))
         .and_then(|()| fs::rename(&aside, target));
     if added.is_err() {
         // One that was never made is not there to be removed.
         let _ = fs::remove_file(&aside);
     }
     added
+}
+
+/// How much of a file is copied between two heartbeats are due to be looked at.
+const CHUNK: usize = 1 << 20;
+
+/// `fs::copy`, but in pieces, so a single file that takes longer than a lease to copy still sends
+/// the caller's heartbeat, and stops when the caller says to. The file's permissions come with it.
+fn copy_beating(source: &Path, target: &Path, beat: &mut Beat<'_, '_>) -> io::Result<()> {
+    use std::io::{Read as _, Write as _};
+    let mut from = File::open(source)?;
+    let mut to = File::create(target)?;
+    let mut piece = vec![0_u8; CHUNK];
+    loop {
+        let read = from.read(&mut piece)?;
+        if read == 0 {
+            break;
+        }
+        to.write_all(&piece[..read])?;
+        beat.send()?;
+    }
+    to.set_permissions(from.metadata()?.permissions())?;
+    Ok(())
 }
 
 fn same(source: &Path, target: &Path) -> bool {
