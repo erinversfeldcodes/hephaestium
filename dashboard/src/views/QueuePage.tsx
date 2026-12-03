@@ -82,10 +82,10 @@ function Row({
         {entry.pinned && <b> · pinned</b>}
       </div>
       <div className="moves">
-        {control("Move to top", { to: "top" }, first)}
-        {control("Move up", { up: 1 }, first)}
-        {control("Move down", { down: 1 }, last)}
-        {control("Move to bottom", { to: "bottom" }, last)}
+        {control("Move to top", { kind: "top" }, first)}
+        {control("Move up", { kind: "up", by: 1 }, first)}
+        {control("Move down", { kind: "down", by: 1 }, last)}
+        {control("Move to bottom", { kind: "bottom" }, last)}
         {(first || last) && (
           <span id={why} className="small">
             {first && last ? "It is the only one waiting." : first ? "It is already first." : "It is already last."}

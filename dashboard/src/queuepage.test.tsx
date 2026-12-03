@@ -75,15 +75,15 @@ describe("the queue page", () => {
 
     await userEvent.click(button("Ticket 2", "Move to top"));
 
-    expect(move).toHaveBeenCalledExactlyOnceWith("b", { to: "top" });
+    expect(move).toHaveBeenCalledExactlyOnceWith("b", { kind: "top" });
     expect(await screen.findByRole("status")).toHaveTextContent("Moved Ticket 2.");
     expect(screen.getAllByRole("link").map((l) => l.textContent)).toEqual(["Ticket 2", "Ticket 1", "Ticket 3"]);
   });
 
   it.each([
-    ["Move up", { up: 1 }],
-    ["Move down", { down: 1 }],
-    ["Move to bottom", { to: "bottom" }],
+    ["Move up", { kind: "up", by: 1 }],
+    ["Move down", { kind: "down", by: 1 }],
+    ["Move to bottom", { kind: "bottom" }],
   ] as const)("%s sends exactly that move for the run it is on", async (label, sent) => {
     const move = vi.fn(async () => ({ ok: true as const, value: null }));
     render(<QueuePage client={fakeClient({ queue: async () => rows, move })} />);
@@ -158,12 +158,29 @@ describe("the queue page", () => {
     expect(await client.queue()).toEqual([
       { id: "a", repository: "o/r", ticket: 1, title: null, kind: "gap", lens: null, createdAt: "2026-12-01T00:00:00Z", dueAt: "2026-12-01T00:30:00Z", pinned: true, waitsFor: "a free worker" },
     ]);
-    expect(await client.move("a", { up: 1 })).toEqual({ ok: true, value: null });
+    expect(await client.move("a", { kind: "up", by: 1 })).toEqual({ ok: true, value: null });
 
     const [path, init] = calls.at(-1)!;
     expect(path).toBe("/api/workloads/a/move");
     expect(init?.method).toBe("POST");
     expect(init?.body).toBe(JSON.stringify({ up: 1 }));
     expect((init?.headers as Record<string, string>)["x-csrf-token"]).toBe("t");
+  });
+
+  it.each([
+    [{ kind: "top" }, { to: "top" }],
+    [{ kind: "bottom" }, { to: "bottom" }],
+    [{ kind: "up", by: 2 }, { up: 2 }],
+    [{ kind: "down", by: 3 }, { down: 3 }],
+  ] as const)("writes the move %j to the control plane as %j", async (move, wire) => {
+    const bodies: unknown[] = [];
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== "/api/csrf") bodies.push(init?.body);
+      return new Response(JSON.stringify(String(input) === "/api/csrf" ? { csrfToken: "t" } : { moved: true }), { status: 200 });
+    });
+
+    await createClient(fetcher).move("a", move);
+
+    expect(bodies).toEqual([JSON.stringify(wire)]);
   });
 });

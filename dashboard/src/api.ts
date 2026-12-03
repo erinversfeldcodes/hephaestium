@@ -74,11 +74,25 @@ export interface QueueEntry {
   readonly waitsFor: string;
 }
 
-/** Where a person moves a waiting run. */
+/** Where a person moves a waiting run: to either end, or by some places. */
 export type Move =
-  | { readonly to: "top" | "bottom" }
-  | { readonly up: number }
-  | { readonly down: number };
+  | { readonly kind: "top" }
+  | { readonly kind: "bottom" }
+  | { readonly kind: "up"; readonly by: number }
+  | { readonly kind: "down"; readonly by: number };
+
+/** A move as the control plane takes it. */
+function moveOnTheWire(move: Move): Readonly<Record<string, unknown>> {
+  switch (move.kind) {
+    case "top":
+    case "bottom":
+      return { to: move.kind };
+    case "up":
+      return { up: move.by };
+    case "down":
+      return { down: move.by };
+  }
+}
 
 /** The tickets that count against the limit on open ones, and the limit now. */
 export interface Schedule {
@@ -402,7 +416,7 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
         }),
       ),
     markFinding: (workload, key, wrong) => write("/api/findings/mark", { workload, key, wrong }, () => null),
-    move: (workloadId, to) => write(`/api/workloads/${encodeURIComponent(workloadId)}/move`, to, () => null),
+    move: (workloadId, to) => write(`/api/workloads/${encodeURIComponent(workloadId)}/move`, moveOnTheWire(to), () => null),
     schedule: () =>
       read("/api/schedule", (body) => {
         const row = fields(body);
