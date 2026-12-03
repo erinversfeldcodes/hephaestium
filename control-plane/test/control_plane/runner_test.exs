@@ -134,6 +134,33 @@ defmodule ControlPlane.RunnerTest do
       assert Workloads.get(id).state == "completed"
     end
 
+    test "lost to a restart is put back by recovery itself, goes on from its checkout and finishes",
+         %{dir: dir, id: id} do
+      earlier = ~U[2020-01-01 00:00:00Z]
+      {:ok, _} = Events.append(id, event(id, 1, started(), earlier))
+
+      # It was running when the control plane stopped, with the checkout it had made.
+      Repo.update_all(from(w in ControlPlane.Workload, where: w.id == ^id),
+        set: [state: "running", started_at: earlier, updated_at: earlier]
+      )
+
+      File.mkdir_p!(Path.join([ControlPlane.Runner.run_directory(Workloads.get(id)), "work", id]))
+
+      assert [%{result: :resumed}] = ControlPlane.Recovery.run(DateTime.utc_now())
+      assert %{state: "queued", local_resumes: 1} = Workloads.get(id)
+
+      events = stream(id)
+      record = %{"workloadId" => id, "outcome" => "OUTCOME_COMPLETED"}
+      configure(dir, StandIn.executor(Path.join(dir, "stand-in"), events: events, record: record))
+
+      assert :ok = run(id)
+
+      args = File.read!(Path.join(dir, "stand-in/args.txt")) |> String.split("\n", trim: true)
+      assert "--continue-own" in args
+      assert Workloads.get(id).state == "completed"
+      assert Workloads.get(id).local_resumes == 1
+    end
+
     test "that was never put back is not told to continue anything", %{dir: dir, id: id} do
       configure(dir, StandIn.executor(Path.join(dir, "stand-in"), events: stream(id)))
 
