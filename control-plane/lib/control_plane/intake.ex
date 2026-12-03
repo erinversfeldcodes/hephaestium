@@ -156,16 +156,7 @@ defmodule ControlPlane.Intake do
     with {:ok, workload} <- build(repo, number, approval),
          :ok <- note_blocks(repo, number, workload),
          :ok <- unblocked(workload),
-         {:ok, workload} <-
-           Prepush.add(
-             workload
-             |> Map.put("restart", again)
-             |> Answers.add(repo, number)
-             |> EarlierAttempts.add(repo, number)
-             |> Diagnoses.ask()
-             |> judged_afterwards(repo),
-             repo
-           ),
+         {:ok, workload} <- prepared(Map.put(workload, "restart", again), repo, number),
          :ok <- close_earlier(repo, number, approval.login),
          :ok <- Workloads.end_for_restart(repo, number),
          {:ok, record} <- create(workload),
@@ -174,13 +165,28 @@ defmodule ControlPlane.Intake do
       _ = Tickets.restarted(record, ticket.labels)
       :started
     else
-      {:error, message} when is_binary(message) -> {:skipped, {:could_not_build, message}}
-      {:blocked, numbers} -> {:skipped, {:blocked_by, numbers}}
-      {:github_error, message} -> {:skipped, {:github_error, message}}
-      {:could_not_build, message} -> {:skipped, {:could_not_build, message}}
-      other -> {:skipped, {:unexpected, inspect(other)}}
+      other -> skipped(other)
     end
   end
+
+  # What is added to a workload before it is made, whether the ticket is started or started again.
+  defp prepared(workload, repo, number) do
+    workload
+    |> Answers.add(repo, number)
+    |> EarlierAttempts.add(repo, number)
+    |> Diagnoses.ask()
+    |> judged_afterwards(repo)
+    |> Prepush.add(repo)
+  end
+
+  # Why a ticket was not started, from what stopped it.
+  defp skipped({:error, message}) when is_binary(message),
+    do: {:skipped, {:could_not_build, message}}
+
+  defp skipped({:blocked, numbers}), do: {:skipped, {:blocked_by, numbers}}
+  defp skipped({:github_error, message}), do: {:skipped, {:github_error, message}}
+  defp skipped({:could_not_build, message}), do: {:skipped, {:could_not_build, message}}
+  defp skipped(other), do: {:skipped, {:unexpected, inspect(other)}}
 
   defp close_earlier(repo, number, login) do
     with %{} = workload <- Workloads.pull_request_workload(repo, number),
@@ -307,27 +313,14 @@ defmodule ControlPlane.Intake do
          :ok <- WaitingTickets.put(repo, number, approval.login, approval.at, title(workload)),
          :ok <- note_blocks(repo, number, workload),
          :ok <- unblocked(workload),
-         {:ok, workload} <-
-           Prepush.add(
-             workload
-             |> carrying_restart(repo, number)
-             |> Answers.add(repo, number)
-             |> EarlierAttempts.add(repo, number)
-             |> Diagnoses.ask()
-             |> judged_afterwards(repo),
-             repo
-           ),
+         {:ok, workload} <- prepared(carrying_restart(workload, repo, number), repo, number),
          {:ok, record} <- create(workload),
          :ok <- Workloads.replace_queued(record),
          :ok <- WaitingTickets.clear(repo, number),
          {:ok, _job} <- Runner.enqueue(record.id) do
       :started
     else
-      {:error, message} when is_binary(message) -> {:skipped, {:could_not_build, message}}
-      {:blocked, numbers} -> {:skipped, {:blocked_by, numbers}}
-      {:github_error, message} -> {:skipped, {:github_error, message}}
-      {:could_not_build, message} -> {:skipped, {:could_not_build, message}}
-      other -> {:skipped, {:unexpected, inspect(other)}}
+      other -> skipped(other)
     end
   end
 
