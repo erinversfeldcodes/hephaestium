@@ -6,6 +6,8 @@
 
 mod common;
 
+use std::fmt::Write as _;
+
 use common::{IDENTITY, agent_script, git, manifest, rig, run};
 use contracts::v1alpha1::test_proof::Verdict;
 use serde_json::json;
@@ -109,6 +111,49 @@ fn a_change_that_touches_no_code_with_tests_is_not_flagged() {
 
     let record = ran.record();
     assert!(!record.untested, "{record:?}");
+}
+
+#[test]
+fn a_script_the_agent_added_is_still_executable_after_the_check() {
+    let ran = ran(
+        "red-mode",
+        &format!(
+            "{FIX} {TEST_OF_THE_FIX} printf '#!/bin/sh\\n' > web/run.sh; chmod +x web/run.sh;"
+        ),
+    );
+
+    let tree = git(&ran.scratch.path("source"), &["branch", "--list", "heph/*"]);
+    let branch = tree.trim_start_matches(['*', ' ']).to_owned();
+    let listing = git(
+        &ran.scratch.path("source"),
+        &["ls-tree", &branch, "web/run.sh"],
+    );
+    assert!(
+        listing.starts_with("100755"),
+        "its mode was lost: {listing}"
+    );
+}
+
+#[test]
+fn more_test_files_than_the_bound_are_left_unproven_and_say_so() {
+    let mut many = String::new();
+    for n in 0..25 {
+        let _ = write!(
+            many,
+            "printf 'grep -q fixed web/value.txt' > web/tests/check{n}.sh;"
+        );
+    }
+    let ran = ran("red-many", &format!("{FIX} mkdir -p web/tests; {many}"));
+
+    let record = ran.record();
+    assert_eq!(record.proofs.len(), 25);
+    let unrun = record
+        .proofs
+        .iter()
+        .filter(|p| p.verdict == Verdict::CouldNotRun as i32)
+        .count();
+    assert_eq!(unrun, 5, "the twenty are run and the rest are not");
+    assert!(body(&ran).contains("could not be run"), "{}", body(&ran));
 }
 
 #[test]

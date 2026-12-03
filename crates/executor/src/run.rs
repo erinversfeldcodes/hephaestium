@@ -1166,7 +1166,11 @@ fn deliver_if_asked<W: Write>(
             "nothing to bring in: the branch already holds the base branch".to_owned(),
         ));
     }
-    prove(workload, workspace, manifest, since, stream);
+    prove(
+        (workload, workspace, manifest, since),
+        options.heartbeat,
+        stream,
+    );
     // Reading the pull request's description reaches the network, before anything is published.
     let worth_delivering = beating(options.heartbeat, stream, |tick| {
         deliver::refuse_unchanged_description(
@@ -1204,10 +1208,8 @@ fn deliver_if_asked<W: Write>(
 /// Run the red-first check on what the run is about to deliver, and keep what it found in the
 /// record and for the description. A check that cannot be made says nothing and stops nothing.
 fn prove<W: Write>(
-    workload: &Workload,
-    workspace: &Path,
-    manifest: &Manifest,
-    since: &str,
+    (workload, workspace, manifest, since): (&Workload, &Path, &Manifest, &str),
+    heartbeat: Duration,
     stream: &mut Stream<'_, W>,
 ) {
     let Ok(changed) = changed_files(workspace, since) else {
@@ -1215,7 +1217,19 @@ fn prove<W: Write>(
     };
     let environment =
         crate::toolenv::environment(workload, workspace, |name| std::env::var(name).ok());
-    let found = proof::check(manifest, workspace, since, &changed, &environment, &say);
+    let Ok(found) = beating(heartbeat, stream, |tick| {
+        proof::check(
+            manifest,
+            workspace,
+            since,
+            &changed,
+            &environment,
+            &say,
+            tick,
+        )
+    }) else {
+        return;
+    };
     if let Ok(text) = serde_json::to_string(&found) {
         let _ = std::fs::write(proof::found_path(workspace), text);
     }
@@ -1942,7 +1956,11 @@ fn read_before_push<W: Write>(
         round += 1;
     }
 
-    prove(workload, workspace, manifest, since, stream);
+    prove(
+        (workload, workspace, manifest, since),
+        options.heartbeat,
+        stream,
+    );
     let worth_delivering = beating(options.heartbeat, stream, |tick| {
         deliver::refuse_unchanged_description(
             workload,

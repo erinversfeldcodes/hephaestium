@@ -12,15 +12,23 @@
 //! byte for byte.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use contracts::v1alpha1::{TestProof, test_proof::Verdict};
 use heph::gate::{self, Outcome};
 use heph::manifest::{Component, Manifest};
+use heph::process::Tick;
 use serde::{Deserialize, Serialize};
 
 /// How long one test file may run, on the base and on the change.
 const TEST_TIMEOUT_SECONDS: u64 = 600;
+
+/// How many test files are run, and for how long in all. A change that adds more, or whose tests
+/// take longer, has the rest left unproven and said so, since the check must not take the run's
+/// time or hold the executor silent.
+const MOST_FILES: usize = 20;
+const MOST_SECONDS: u64 = 900;
 
 /// What the check found: each test's proof, and whether code with tests to run was left
 /// without one.
@@ -112,6 +120,7 @@ pub fn check(
     changed: &[String],
     environment: &[(String, String)],
     notify: &dyn Fn(&str),
+    tick: &mut Tick<'_>,
 ) -> Found {
     let (tests, code): (Vec<&String>, Vec<&String>) =
         changed.iter().partition(|file| is_test_file(file));
@@ -127,19 +136,34 @@ pub fn check(
         };
     }
 
-    // With the change out and the tests in, run each test, then put the change back.
+    // With the change out and the tests in, run each test, then put the change back. Past the
+    // bound, a test is not run, and says so.
+    let began = std::time::Instant::now();
+    let within = |at: usize| at < MOST_FILES && began.elapsed().as_secs() < MOST_SECONDS;
     let swapped = Swap::out(workspace, base, &code);
     let on_base: Vec<String> = tests
         .iter()
-        .map(|file| run_one(manifest, workspace, file, environment, notify))
+        .enumerate()
+        .map(|(at, file)| {
+            if within(at) {
+                run_one(manifest, workspace, file, environment, notify, tick)
+            } else {
+                "not run".to_owned()
+            }
+        })
         .collect();
     drop(swapped);
 
     let proofs = tests
         .iter()
+        .enumerate()
         .zip(on_base)
-        .map(|(file, base)| {
-            let change = run_one(manifest, workspace, file, environment, notify);
+        .map(|((at, file), base)| {
+            let change = if base != "not run" && within(at) {
+                run_one(manifest, workspace, file, environment, notify, tick)
+            } else {
+                "not run".to_owned()
+            };
             let verdict = verdict(&base, &change);
             Proof {
                 path: (*file).clone(),
@@ -174,6 +198,7 @@ fn run_one(
     file: &str,
     environment: &[(String, String)],
     notify: &dyn Fn(&str),
+    tick: &mut Tick<'_>,
 ) -> String {
     let Some((_, component)) = tested_by(manifest, file) else {
         return "not run".to_owned();
@@ -200,13 +225,17 @@ fn run_one(
         requires: std::collections::BTreeMap::new(),
         ci_check: None,
     };
-    match gate::run_with_env(
+    // The executor says it is alive while a test runs, which can be long; a silent one is
+    // stopped by whoever is waiting for it, in the middle of the swap.
+    match gate::run_with_tail(
         "red-first",
         &declared,
         words,
         &workspace.join(root),
         environment,
         notify,
+        None,
+        Some(tick.reborrow()),
     ) {
         Ok(result) => match result.outcome {
             Outcome::Passed => "passed",
@@ -221,9 +250,15 @@ fn run_one(
 /// The change, taken out of the workspace and put back when this is dropped: each file the agent
 /// changed that is not a test is replaced by what the base held, or removed where the base held
 /// none, after a copy of it was made to put back.
+/// A file as it was: its text and its mode.
+struct Was {
+    bytes: Vec<u8>,
+    mode: u32,
+}
+
 struct Swap<'a> {
     workspace: &'a Path,
-    kept: Vec<(PathBuf, Option<Vec<u8>>)>,
+    kept: Vec<(PathBuf, Option<Was>)>,
 }
 
 impl<'a> Swap<'a> {
@@ -237,7 +272,12 @@ impl<'a> Swap<'a> {
             // What is there, as a copy; a file that is not there (the agent removed it) is kept as
             // absent, and a link or a directory is left alone.
             let now = match fs::symlink_metadata(&path) {
-                Ok(m) if m.file_type().is_file() => fs::read(&path).ok().map(Some),
+                Ok(m) if m.file_type().is_file() => fs::read(&path).ok().map(|bytes| {
+                    Some(Was {
+                        bytes,
+                        mode: m.permissions().mode(),
+                    })
+                }),
                 Ok(_) => None,
                 Err(_) => Some(None),
             };
@@ -260,11 +300,13 @@ impl Drop for Swap<'_> {
     fn drop(&mut self) {
         for (path, content) in self.kept.drain(..) {
             match content {
-                Some(bytes) => {
+                Some(Was { bytes, mode }) => {
                     if let Some(parent) = path.parent() {
                         let _ = fs::create_dir_all(parent);
                     }
+                    // The mode comes back with the content: a script that was executable is.
                     let _ = fs::write(&path, bytes);
+                    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(mode));
                 }
                 None => {
                     let _ = fs::remove_file(&path);
