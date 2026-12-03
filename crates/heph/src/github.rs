@@ -261,9 +261,23 @@ pub fn repository_of(root: &Path, flag: Option<&str>) -> Result<String, CouldNot
     }
     from_remote(&url).ok_or_else(|| {
         CouldNotRead(format!(
-            "the origin remote '{url}' is not on github.com; name the repository with --repo OWNER/NAME"
+            "the origin remote '{}' is not on github.com; name the repository with --repo OWNER/NAME",
+            without_credentials(&url)
         ))
     })
+}
+
+/// A remote URL as it may be said: without the user and password that some remotes carry in it.
+fn without_credentials(url: &str) -> String {
+    match url.split_once("://") {
+        Some((scheme, rest)) => match rest.split_once('@') {
+            Some((_, host)) if !rest.split('/').next().unwrap_or_default().is_empty() => {
+                format!("{scheme}://{host}")
+            }
+            _ => url.to_owned(),
+        },
+        None => url.to_owned(),
+    }
 }
 
 /// `owner/name` if that is what the text is.

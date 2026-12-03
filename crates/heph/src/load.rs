@@ -142,12 +142,14 @@ fn plan(
     (loops, wanted.min(left), None)
 }
 
+/// How many cores the machine has, or fewer where the environment says so: it can ask for less
+/// load and never for more, so what it says cannot raise the bound.
 fn cores() -> usize {
+    let real = std::thread::available_parallelism().map_or(1, usize::from);
     std::env::var("HEPH_LOAD_CORES")
         .ok()
-        .and_then(|text| text.parse().ok())
-        .or_else(|| std::thread::available_parallelism().ok().map(usize::from))
-        .unwrap_or(1)
+        .and_then(|text| text.parse::<usize>().ok())
+        .map_or(real, |said| said.min(real))
 }
 
 /// The one-minute load average, from the machine, or as a test says it.

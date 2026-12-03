@@ -1335,6 +1335,23 @@ fn a_checkout_whose_origin_is_not_on_github_is_refused_with_what_to_do() {
 }
 
 #[test]
+fn a_remote_that_holds_a_credential_is_never_said_with_it() {
+    let rig = rig("run-credential");
+    let inside = rig.project_with_origin(Some(
+        "https://someone:ghp_SECRETTOKEN@example.org/acme/widgets.git",
+    ));
+
+    let output = rig.run_in(&inside, &["12"]);
+
+    let said = stderr(&output);
+    assert!(said.contains("not on github.com"), "{said}");
+    assert!(
+        !said.contains("SECRETTOKEN") && !said.contains("someone"),
+        "{said}"
+    );
+}
+
+#[test]
 fn a_checkout_with_no_remote_is_refused_with_what_to_do() {
     let rig = rig("run-no-remote");
     let inside = rig.project_with_origin(None);

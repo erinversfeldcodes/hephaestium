@@ -103,13 +103,35 @@ fn the_load_ends_at_its_duration_even_when_the_command_it_wraps_goes_on() {
 
 #[test]
 fn it_never_starts_more_than_half_the_cores() {
-    for (cores, loops) in [("8", 4), ("6", 3), ("3", 1), ("2", 1)] {
+    // What the environment says can only lower the cores, so a machine with fewer than said has
+    // the fewer.
+    let real = std::thread::available_parallelism().map_or(1, usize::from);
+    for (cores, said) in [("8", 8_usize), ("6", 6), ("3", 3), ("2", 2)] {
         let machine = Machine::new(&format!("cores-{cores}"), cores, "0.1");
 
         machine.run("1", "true");
 
-        assert_eq!(machine.records()[0]["loops"], loops, "on {cores} cores");
+        let loops = said.min(real) / 2;
+        assert_eq!(
+            machine.records()[0]["loops"],
+            loops,
+            "on {cores} cores, of {real} real"
+        );
     }
+}
+
+#[test]
+fn the_environment_cannot_ask_for_more_load_than_half_the_real_cores() {
+    let real = std::thread::available_parallelism().map_or(1, usize::from);
+    let machine = Machine::new("cores-raised", "4096", "0.1");
+
+    machine.run("1", "true");
+
+    assert!(
+        machine.records()[0]["loops"].as_u64().expect("loops") <= (real / 2) as u64,
+        "{:?}",
+        machine.records()
+    );
 }
 
 #[test]

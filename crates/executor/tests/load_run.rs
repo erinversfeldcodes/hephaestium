@@ -32,7 +32,13 @@ fn a_run_that_shows_its_change_under_load_has_the_load_in_its_record_and_in_the_
     let [load] = record.loads.as_slice() else {
         panic!("one load was made: {:?}", record.loads);
     };
-    assert_eq!(load.loops, 4, "half of eight cores");
+    // The environment says eight cores, and can say no more than the machine has.
+    let real = std::thread::available_parallelism().map_or(1, usize::from);
+    assert_eq!(
+        load.loops,
+        i32::try_from(8.min(real) / 2).unwrap_or(0),
+        "half the cores"
+    );
     assert!(load.command.contains("exit 0"), "{}", load.command);
     assert!((load.load_before - 0.25).abs() < 1e-9);
     assert_eq!(load.refused, "");
