@@ -7,6 +7,9 @@ defmodule ControlPlane.Repo.Migrations.RecordClosedTickets do
       # that counts as open once any run of it has been given to be run.
       add :ticket_closed_at, :utc_datetime_usec
       add :exempt_from_limit, :boolean, null: false, default: false
+      # How many times a run this control plane started itself was put back after it stopped, so
+      # that it is bounded as a worker's run is.
+      add :local_resumes, :integer, null: false, default: 0
     end
 
     # Which of the tickets kept until now are closed is not known here. One with nothing
@@ -33,6 +36,7 @@ defmodule ControlPlane.Repo.Migrations.RecordClosedTickets do
     alter table(:workloads) do
       remove :ticket_closed_at
       remove :exempt_from_limit
+      remove :local_resumes
     end
   end
 end

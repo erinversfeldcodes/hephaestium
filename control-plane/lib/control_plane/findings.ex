@@ -172,7 +172,6 @@ defmodule ControlPlane.Findings do
       @marks,
       [
         %{
-          id: Ecto.UUID.dump!(Ecto.UUID.generate()),
           workload_id: Ecto.UUID.dump!(id),
           finding_key: key,
           marked_by: login,

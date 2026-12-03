@@ -5,7 +5,9 @@ defmodule ControlPlane.Repo.Migrations.ScheduleWorkloads do
   # tickets block which, and how long each token's slots stood idle.
   def change do
     alter table(:workloads) do
-      add :due_at, :utc_datetime_usec
+      # Every run has a time it is due: a row written with none is due as it is written, and the
+      # control plane writes the time it works out.
+      add :due_at, :utc_datetime_usec, null: false, default: fragment("now()")
       add :pin_position, :bigint
       add :claimed_at, :utc_datetime_usec
     end
@@ -15,15 +17,6 @@ defmodule ControlPlane.Repo.Migrations.ScheduleWorkloads do
 
     execute "UPDATE workloads SET claimed_at = coalesce(started_at, inserted_at) WHERE state NOT IN ('queued', 'cancelled', 'not_needed')",
             ""
-
-    # Every run has a time it is due, so none is left without: a row written with none is due as it
-    # is written, and the control plane writes the time it works out.
-    alter table(:workloads) do
-      modify :due_at, :utc_datetime_usec,
-        null: false,
-        default: fragment("now()"),
-        from: {:utc_datetime_usec, null: true}
-    end
 
     create index(:workloads, [:due_at], where: "state = 'queued'", name: :workloads_queued_by_due)
 
