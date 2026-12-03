@@ -52,10 +52,13 @@ defmodule ControlPlane.Recovery do
       )
 
     for workload <- lost do
-      case why_not_resumed(workload) do
-        nil -> %{workload_id: workload.id, result: resume(workload)}
-        reason -> %{workload_id: workload.id, result: fail(workload, reason)}
-      end
+      result =
+        case resumable(workload) do
+          :ok -> resume(workload)
+          {:error, reason} -> fail(workload, reason)
+        end
+
+      %{workload_id: workload.id, result: result}
     end
   end
 
@@ -63,29 +66,35 @@ defmodule ControlPlane.Recovery do
     Workloads.fail(workload.id, reason)
     result = Tickets.ended(Workloads.get(workload.id))
 
-    if match?({:error, _}, result),
-      do:
+    case result do
+      {:error, _} ->
         Logger.warning(
           "recovered #{workload.id}, but could not tell its ticket: #{inspect(result)}"
         )
 
+      _ ->
+        :ok
+    end
+
     result
   end
 
-  # Why a lost workload cannot be put back, or nil when it can.
-  defp why_not_resumed(workload) do
+  # Whether a lost workload can be put back, or why it cannot.
+  defp resumable(workload) do
     cond do
       not File.dir?(Path.join([Runner.run_directory(workload), "work", workload.id])) ->
-        @reason
+        {:error, @reason}
 
       delivery_began?(workload.id) ->
-        "the control plane stopped after the run began to deliver, so it is not started again: it may have pushed"
+        {:error,
+         "the control plane stopped after the run began to deliver, so it is not started again: it may have pushed"}
 
       workload.local_resumes >= ExecutorLink.config(:max_requeues) ->
-        "the control plane stopped, and the workload has been put back #{workload.local_resumes} times already"
+        {:error,
+         "the control plane stopped, and the workload has been put back #{workload.local_resumes} times already"}
 
       true ->
-        nil
+        :ok
     end
   end
 
@@ -95,18 +104,20 @@ defmodule ControlPlane.Recovery do
         from e in ControlPlane.Event, where: e.workload_id == ^id and e.kind == "deliveryBegan"
       )
 
+  # Put back and queued together: a crash between the two must not leave a queued run that no job
+  # will take.
   defp resume(workload) do
-    Repo.update_all(from(w in Workload, where: w.id == ^workload.id),
-      set: [
-        state: "queued",
-        started_at: nil,
-        reason: nil,
-        local_resumes: workload.local_resumes + 1,
-        updated_at: DateTime.utc_now()
-      ]
-    )
+    {:ok, :resumed} =
+      Repo.transaction(fn ->
+        Repo.update_all(from(w in Workload, where: w.id == ^workload.id),
+          set: [state: "queued", started_at: nil, reason: nil, updated_at: DateTime.utc_now()],
+          inc: [local_resumes: 1]
+        )
 
-    {:ok, _} = Runner.enqueue(workload.id)
+        {:ok, _} = Runner.enqueue(workload.id)
+        :resumed
+      end)
+
     :resumed
   end
 

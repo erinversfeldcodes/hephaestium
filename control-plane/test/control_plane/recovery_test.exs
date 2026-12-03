@@ -142,6 +142,20 @@ defmodule ControlPlane.RecoveryTest do
       assert failed.reason =~ "put back #{limit} times"
     end
 
+    test "is still put back when it has been put back once fewer than the limit" do
+      lost = with_checkout(workload_in("running"))
+      limit = ControlPlane.ExecutorLink.config(:max_requeues)
+
+      Repo.update_all(from(w in ControlPlane.Workload, where: w.id == ^lost.id),
+        set: [local_resumes: limit - 1]
+      )
+
+      assert [%{result: :resumed}] = Recovery.run(boot())
+
+      assert Workloads.get(lost.id).local_resumes == limit
+      assert queued_jobs(lost.id) == 1
+    end
+
     test "is failed when its checkout is gone, as it always was" do
       lost = workload_in("running")
 
