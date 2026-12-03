@@ -11,6 +11,7 @@ defmodule ControlPlane.PullRequests do
   """
 
   import Ecto.Query
+  import ControlPlane.WorkloadKind.Query
 
   require Logger
 
@@ -104,8 +105,7 @@ defmodule ControlPlane.PullRequests do
       from w in Workload,
         where:
           w.state == "completed" and w.updated_at >= ^since and
-            fragment("?->'review' IS NULL", w.workload) and
-            fragment("?->'completeness' IS NULL", w.workload) and
+            change_run?(w.workload) and
             fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
         select: %{repository: w.repository, url: fragment("?->'pullRequest'->>'url'", w.record)}
 

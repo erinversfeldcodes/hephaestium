@@ -6,6 +6,7 @@ defmodule ControlPlane.Api.Read do
   """
 
   import Ecto.Query
+  import ControlPlane.WorkloadKind.Query
 
   alias ControlPlane.{
     Account,
@@ -134,7 +135,7 @@ defmodule ControlPlane.Api.Read do
         from w in Workload,
           where:
             w.repository in ^repositories and w.ticket_number in ^numbers and
-              w.state == "queued" and is_nil(fragment("?->'review'", w.workload))
+              w.state == "queued" and not review?(w.workload)
       )
 
     context = Scheduling.context()

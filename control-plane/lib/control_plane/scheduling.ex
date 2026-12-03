@@ -9,6 +9,7 @@ defmodule ControlPlane.Scheduling do
   """
 
   import Ecto.Query
+  import ControlPlane.WorkloadKind.Query
 
   alias ControlPlane.{DeviceToken, ExecutorLink, Repo, Workload, WorkloadKind, Workloads}
 
@@ -110,8 +111,7 @@ defmodule ControlPlane.Scheduling do
         do:
           dynamic(
             [w: w],
-            not is_nil(fragment("?->'review'", w.workload)) or
-              not is_nil(fragment("?->'revision'", w.workload))
+            on_pull_request?(w.workload)
           ),
         else: dynamic(true)
 
@@ -125,10 +125,10 @@ defmodule ControlPlane.Scheduling do
 
     dynamic(
       [w: w],
-      not is_nil(fragment("?->'review'", w.workload)) or
-        not is_nil(fragment("?->'revision'", w.workload)) or
-        not is_nil(fragment("?->'completeness'", w.workload)) or
-        not is_nil(fragment("?->'gap'", w.workload)) or
+      review?(w.workload) or
+        revision?(w.workload) or
+        completeness?(w.workload) or
+        gap?(w.workload) or
         w.exempt_from_limit or
         exists(
           from s in Workload,
@@ -159,8 +159,8 @@ defmodule ControlPlane.Scheduling do
       Repo.aggregate(
         from(w in Workload,
           where:
-            w.state in ^@running and is_nil(fragment("?->'review'", w.workload)) and
-              is_nil(fragment("?->'revision'", w.workload))
+            w.state in ^@running and not review?(w.workload) and
+              not revision?(w.workload)
         ),
         :count
       )
@@ -311,9 +311,7 @@ defmodule ControlPlane.Scheduling do
       where:
         w.repository == ^repository and w.ticket_number == ^number and w.id != ^id and
           w.inserted_at <= ^before and w.state != "queued" and
-          is_nil(fragment("?->'review'", w.workload)) and
-          is_nil(fragment("?->'completeness'", w.workload)) and
-          is_nil(fragment("?->'gap'", w.workload)),
+          change_run?(w.workload),
       order_by: [desc: w.inserted_at, desc: w.id],
       limit: 20,
       select: w.state

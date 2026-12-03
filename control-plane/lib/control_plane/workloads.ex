@@ -2,6 +2,7 @@ defmodule ControlPlane.Workloads do
   @moduledoc "Creating and reading workloads."
 
   import Ecto.Query
+  import ControlPlane.WorkloadKind.Query
 
   require Logger
 
@@ -120,7 +121,7 @@ defmodule ControlPlane.Workloads do
         where:
           w.repository == ^repository and w.ticket_number == ^number and w.state == "completed" and
             fragment("COALESCE((?->>'restart')::int, 0) = ?", w.workload, ^restart) and
-            fragment("?->'review' IS NULL", w.workload) and
+            not review?(w.workload) and
             fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
         order_by: [
           desc: fragment("COALESCE((?->'revision'->>'attempt')::int, 0)", w.workload),
@@ -253,8 +254,7 @@ defmodule ControlPlane.Workloads do
       from w in Workload,
         where:
           w.repository in ^repositories and not is_nil(w.settled_at) and w.updated_at >= ^since and
-            fragment("?->'review' IS NULL", w.workload) and
-            fragment("?->'completeness' IS NULL", w.workload) and
+            change_run?(w.workload) and
             fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
         order_by: [w.inserted_at, w.id]
 
@@ -275,7 +275,7 @@ defmodule ControlPlane.Workloads do
       where:
         w.repository == ^repository and
           (fragment("?->'prepushFindings' IS NOT NULL", w.record) or
-             fragment("?->'review' IS NOT NULL", w.workload)),
+             review?(w.workload)),
       order_by: [asc: w.inserted_at, asc: w.id]
     )
     |> select_parts(parts)
@@ -289,7 +289,7 @@ defmodule ControlPlane.Workloads do
       from w in Workload,
         where:
           w.repository in ^repositories and
-            fragment("?->'completeness' IS NOT NULL", w.workload),
+            completeness?(w.workload),
         order_by: [w.inserted_at, w.started_at, w.id]
 
     query |> select_parts(parts) |> Repo.all()
@@ -300,7 +300,7 @@ defmodule ControlPlane.Workloads do
   def steps(repositories, parts \\ :all) do
     query =
       from w in Workload,
-        where: w.repository in ^repositories and fragment("?->'gap' IS NOT NULL", w.workload),
+        where: w.repository in ^repositories and gap?(w.workload),
         order_by: [w.inserted_at, w.started_at, w.id]
 
     query |> select_parts(parts) |> Repo.all()
@@ -397,8 +397,7 @@ defmodule ControlPlane.Workloads do
         where:
           w.repository == ^repository and w.state == "completed" and
             (is_nil(w.settled_at) or w.updated_at >= ^since) and
-            fragment("?->'review' IS NULL", w.workload) and
-            fragment("?->'completeness' IS NULL", w.workload) and
+            change_run?(w.workload) and
             fragment("?->'pullRequest'->>'url' = ?", w.record, ^url),
         order_by: [w.inserted_at, w.id]
 
@@ -457,7 +456,7 @@ defmodule ControlPlane.Workloads do
   def branch_free do
     dynamic(
       [w: w],
-      not is_nil(fragment("?->'review'", w.workload)) or
+      review?(w.workload) or
         not exists(
           from(o in ControlPlane.Workload,
             where:
@@ -465,7 +464,7 @@ defmodule ControlPlane.Workloads do
                 o.ticket_number == parent_as(:w).ticket_number and
                 o.id != parent_as(:w).id and
                 o.state in ^@in_flight and
-                is_nil(fragment("?->'review'", o.workload)),
+                not review?(o.workload),
             select: 1
           )
         )
@@ -540,9 +539,7 @@ defmodule ControlPlane.Workloads do
           where:
             w.repository == ^newer.repository and w.ticket_number == ^newer.ticket_number and
               w.id != ^newer.id and w.state == "queued" and
-              is_nil(fragment("?->'review'", w.workload)) and
-              is_nil(fragment("?->'completeness'", w.workload)) and
-              is_nil(fragment("?->'gap'", w.workload))
+              change_run?(w.workload)
         ),
         set: [
           state: "cancelled",
@@ -715,9 +712,7 @@ defmodule ControlPlane.Workloads do
       from w in Workload,
         where:
           w.repository == ^repository and w.ticket_number == ^number and
-            is_nil(fragment("?->'review'", w.workload)) and
-            is_nil(fragment("?->'completeness'", w.workload)) and
-            is_nil(fragment("?->'gap'", w.workload)),
+            change_run?(w.workload),
         order_by: [desc: w.inserted_at, desc: w.id],
         limit: 1
     )
@@ -930,7 +925,7 @@ defmodule ControlPlane.Workloads do
       from w in Workload,
         # A review reads the change and does none of the ticket's work, so it is never the
         # ticket's newest run.
-        where: w.repository in ^repositories and is_nil(fragment("?->'review'", w.workload)),
+        where: w.repository in ^repositories and not review?(w.workload),
         distinct: [w.repository, w.ticket_number],
         order_by: [w.repository, w.ticket_number, desc: w.inserted_at, desc: w.id],
         select: %{
@@ -1018,7 +1013,7 @@ defmodule ControlPlane.Workloads do
       from w in Workload,
         where:
           w.repository in ^repositories and w.ticket_number in ^numbers and
-            is_nil(fragment("?->'review'", w.workload)),
+            not review?(w.workload),
         distinct: [w.repository, w.ticket_number],
         order_by: [w.repository, w.ticket_number, desc: w.inserted_at, desc: w.id],
         select: %{
