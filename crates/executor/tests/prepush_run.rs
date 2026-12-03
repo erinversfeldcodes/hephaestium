@@ -43,6 +43,11 @@ fn cost(amount: f64) -> String {
     )
 }
 
+/// The runtime saying which model answered.
+fn answered_by(model: &str) -> String {
+    format!("echo '{}'", json!({"modelAnswered": {"model": model}}))
+}
+
 /// The implementing agent's first start: it makes the change and writes its message.
 fn implements(content: &str) -> String {
     format!(
@@ -229,6 +234,45 @@ fn a_change_every_lens_approves_is_pushed_once_with_a_step_for_each_agent() {
             (StepKind::Review as i32, "rust", 1, "approved"),
         ]
     );
+}
+
+#[test]
+fn each_step_keeps_the_models_that_answered_in_it_and_not_those_of_the_steps_before() {
+    let went = go(
+        setup("prepush-models"),
+        &[
+            format!("{}; {}", answered_by("claude-a-1"), implements("v1")),
+            format!(
+                "{}; {}",
+                answered_by("claude-b-2"),
+                reads("rust", "approved", None)
+            ),
+        ],
+        |_| {},
+        true,
+    );
+
+    assert_eq!(went.ran.code(), 0, "{}", went.ran.stderr());
+    let record = went.ran.record();
+    let models: Vec<(i32, &[String])> = record
+        .steps
+        .iter()
+        .map(|step| (step.kind, step.models.as_slice()))
+        .collect();
+    assert_eq!(
+        models,
+        [
+            (
+                StepKind::Implementation as i32,
+                ["claude-a-1".to_owned()].as_slice()
+            ),
+            (
+                StepKind::Review as i32,
+                ["claude-b-2".to_owned()].as_slice()
+            ),
+        ]
+    );
+    assert_eq!(record.models_answered, ["claude-a-1", "claude-b-2"]);
 }
 
 #[test]
