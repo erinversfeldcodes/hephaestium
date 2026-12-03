@@ -163,7 +163,8 @@ defmodule ControlPlane.Tickets do
     # The reason is on the ticket before it is closed, so a closure is never without one.
     held = [
       epic: Evaluations.epic?(workload),
-      enabled: Evaluations.closing?(workload.repository)
+      enabled: Evaluations.closing?(workload.repository),
+      link: Dashboard.ticket_link(workload.repository, workload.ticket_number)
     ]
 
     with :ok <- post(workload, CompletenessComment.render(verdict, closing, held)),
@@ -203,17 +204,27 @@ defmodule ControlPlane.Tickets do
            workload
        ) do
     {made, problems} = Gaps.create(kept["tickets"] || [], workload.repository)
-    post(workload, CompletenessComment.proposed(made, problems, kept["tickets"] || []))
+    link = Dashboard.ticket_link(workload.repository, workload.ticket_number)
+    post(workload, CompletenessComment.proposed(made, problems, kept["tickets"] || [], link))
   end
 
   defp stepped(%Workload{state: "completed", record: %{"gap" => %{"text" => text}}} = workload)
-       when is_binary(text),
-       do:
-         post(
-           workload,
-           "**Hephaestium:** a step in working out what is missing.\n\n" <>
-             String.slice(text, 0, @comment_limit)
-         )
+       when is_binary(text) do
+    case Dashboard.ticket_link(workload.repository, workload.ticket_number) do
+      nil ->
+        post(
+          workload,
+          "**Hephaestium:** a step in working out what is missing.\n\n" <>
+            String.slice(text, 0, @comment_limit)
+        )
+
+      link ->
+        post(
+          workload,
+          "**Hephaestium:** took a step in working out what is missing. Read it, signed in, on the dashboard: #{link}"
+        )
+    end
+  end
 
   defp stepped(%Workload{state: "completed"} = workload),
     do:

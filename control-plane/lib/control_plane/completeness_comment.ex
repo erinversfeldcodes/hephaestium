@@ -15,7 +15,39 @@ defmodule ControlPlane.CompletenessComment do
   closing on evidence switched on for the repository) are what only the caller knows.
   """
   @spec render(map(), boolean(), keyword()) :: String.t()
-  def render(verdict, closing \\ false, opts \\ []) do
+  def render(verdict, closing \\ false, opts \\ [])
+
+  # Where the dashboard holds the account, the ticket is told the verdict and how many of each
+  # thing there are, and where to read them: the requirements, what is owed and what could not be
+  # checked were written by an agent from text other people wrote, and stay behind the login.
+  def render(verdict, closing, opts) do
+    case Keyword.get(opts, :link) do
+      link when is_binary(link) -> summary(verdict, closing, link)
+      _ -> in_full(verdict, closing, opts)
+    end
+  end
+
+  defp summary(verdict, closing, link) do
+    requirements = verdict["requirements"] || []
+    settled = Enum.count(requirements, &ControlPlane.Evaluations.settled?/1)
+
+    [
+      headline(verdict),
+      cond do
+        closing -> "The evidence supports closing this ticket."
+        verdict["decides"] == "evidence" -> "This ticket stays open."
+        true -> "A person decides whether to close this ticket."
+      end,
+      "#{settled} of #{length(requirements)} requirements rest on something observed or tested; " <>
+        "#{length(verdict["owed"] || [])} owed; #{length(verdict["could_not_check"] || [])} could not be checked.",
+      "Read them, signed in, on the dashboard: #{link}",
+      closing(closing)
+    ]
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.join("\n\n")
+  end
+
+  defp in_full(verdict, closing, opts) do
     [
       headline(verdict),
       deciding(verdict, closing, opts),
@@ -35,7 +67,28 @@ defmodule ControlPlane.CompletenessComment do
   could not be. None is approved, so the comment says what starts the work.
   """
   @spec proposed([{String.t(), integer()}], [String.t()], [map()]) :: String.t()
-  def proposed(made, problems, tickets) do
+  def proposed(made, problems, tickets, link \\ nil)
+
+  # The tickets are public in their own right; the comment names them by number only.
+  def proposed(made, problems, _tickets, link) when is_binary(link) do
+    numbers = Enum.map_join(made, ", ", fn {_title, number} -> "##{number}" end)
+
+    intro =
+      if made == [],
+        do: "**Hephaestium:** could not make any of the tickets it proposed.",
+        else:
+          "**Hephaestium:** proposed #{length(made)} tickets to close the gap (#{numbers}), each a sub-issue of this ticket. None is approved: add `heph:ready` to each one you want worked."
+
+    [
+      intro,
+      if(problems != [], do: "#{length(problems)} could not be done."),
+      "Read them, signed in, on the dashboard: #{link}"
+    ]
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.join("\n\n")
+  end
+
+  def proposed(made, problems, tickets, nil) do
     waits = Map.new(tickets, &{&1["title"], &1["dependsOn"] || []})
 
     lines =

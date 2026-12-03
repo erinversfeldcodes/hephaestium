@@ -37,6 +37,53 @@ defmodule ControlPlane.CompletenessCommentTest do
     )
   end
 
+  describe "the comment for a verdict, with the dashboard's address" do
+    @link "https://heph.example.test/tickets/o/r/12"
+
+    test "says the verdict and the counts and where to read the rest, and none of the agent's words" do
+      text =
+        CompletenessComment.render(
+          verdict(%{
+            "could_not_check" => ["PRIVATE_NOTE at /srv/keys.pem"],
+            "owed" => [%{"what" => "PRIVATE_OWED", "when" => "later", "arrival" => "scheduled"}],
+            "goal" => %{"status" => "achieved", "why" => "PRIVATE_GOAL"}
+          }),
+          false,
+          link: @link
+        )
+
+      assert text =~ "**met**"
+      assert text =~ "1 of 1 requirements rest on something observed or tested"
+      assert text =~ "1 owed; 1 could not be checked"
+      assert text =~ @link
+      assert text =~ "This ticket stays open."
+
+      for private <- ["PRIVATE_NOTE", "PRIVATE_OWED", "PRIVATE_GOAL", "hydration", "e2e/tests"] do
+        refute text =~ private
+      end
+    end
+
+    test "says when it is closing the ticket" do
+      assert CompletenessComment.render(verdict(), true, link: @link) =~
+               "The evidence supports closing this ticket."
+    end
+
+    test "a proposal names the tickets it made by number only" do
+      text =
+        CompletenessComment.proposed(
+          [{"PRIVATE_TITLE", 31}, {"Another", 32}],
+          ["PRIVATE_PROBLEM"],
+          [],
+          @link
+        )
+
+      assert text =~ "#31, #32"
+      assert text =~ "1 could not be done"
+      assert text =~ @link
+      refute text =~ "PRIVATE"
+    end
+  end
+
   describe "the comment for a verdict" do
     test "says the verdict, the commit it judged, and that it is closing the ticket when it is" do
       text = CompletenessComment.render(verdict(), true)
