@@ -66,7 +66,7 @@ defmodule ControlPlane.Webhooks.Handle do
 
   defp record_pull_request(_event), do: :ok
 
-  defp repositories, do: Application.get_env(:control_plane, :intake, [])[:repositories] || []
+  defp repositories, do: ControlPlane.Intake.repositories()
 
   # An approval is read from the ticket's history by intake, never from the event.
   defp handle(%Event{kind: :ticket_approved} = event),

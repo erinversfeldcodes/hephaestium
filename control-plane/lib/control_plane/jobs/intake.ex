@@ -13,10 +13,7 @@ defmodule ControlPlane.Jobs.Intake do
 
   @impl Oban.Worker
   def perform(_job) do
-    repositories =
-      Application.get_env(:control_plane, :intake, []) |> Keyword.get(:repositories, [])
-
-    for repository <- repositories do
+    for repository <- Intake.repositories() do
       TicketLabels.ensure_once(repository)
 
       case Intake.run(repository) do

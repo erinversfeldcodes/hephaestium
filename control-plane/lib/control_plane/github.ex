@@ -20,18 +20,9 @@ defmodule ControlPlane.GitHub do
   @doc "Read an endpoint that answers with text, not JSON: a job's log."
   @spec text(String.t()) :: {:ok, String.t()} | {:error, String.t()}
   def text(endpoint) do
-    with true <- Programs.allowed?(command()) || {:error, Programs.refusal(command())},
-         {:ok, environment} <- acting_as(["api", endpoint], []) do
-      case System.cmd(command(), ["api", "--allow-escape-sequences", endpoint],
-             stderr_to_stdout: true,
-             env: environment
-           ) do
-        {output, 0} -> {:ok, strip_escapes(output)}
-        {output, _} -> {:error, String.trim(output)}
-      end
+    with {:ok, output} <- api_text(["api", "--allow-escape-sequences", endpoint], endpoint) do
+      {:ok, strip_escapes(output)}
     end
-  rescue
-    error in ErlangError -> {:error, "gh could not be run: #{inspect(error.original)}"}
   end
 
   # An Actions log holds colour and erase codes (`ESC[1m`, `ESC[0K`): CSI sequences, which are
@@ -40,15 +31,14 @@ defmodule ControlPlane.GitHub do
 
   @doc "Read a file's own text from the contents API, not the JSON that wraps it."
   @spec raw(String.t()) :: {:ok, String.t()} | {:error, String.t()}
-  def raw(endpoint) do
+  def raw(endpoint),
+    do: api_text(["api", "-H", "Accept: application/vnd.github.raw+json", endpoint], endpoint)
+
+  # What `gh` prints for an endpoint that answers in text, as the control plane acts.
+  defp api_text(arguments, endpoint) do
     with true <- Programs.allowed?(command()) || {:error, Programs.refusal(command())},
          {:ok, environment} <- acting_as(["api", endpoint], []) do
-      case System.cmd(
-             command(),
-             ["api", "-H", "Accept: application/vnd.github.raw+json", endpoint],
-             stderr_to_stdout: true,
-             env: environment
-           ) do
+      case System.cmd(command(), arguments, stderr_to_stdout: true, env: environment) do
         {output, 0} -> {:ok, output}
         {output, _} -> {:error, String.trim(output)}
       end

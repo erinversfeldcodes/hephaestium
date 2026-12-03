@@ -597,6 +597,10 @@ defmodule ControlPlane.Intake do
     end
   end
 
+  @doc "The repositories the control plane watches; none named means every one it is told of."
+  @spec repositories() :: [String.t()]
+  def repositories, do: Application.get_env(:control_plane, :intake, [])[:repositories] || []
+
   defp heph, do: Application.get_env(:control_plane, :intake, []) |> Keyword.get(:heph, "heph")
 
   # How long a workload may run. An hour: from 2026-11-24 12:00 to 11-25 06:30 UTC completed

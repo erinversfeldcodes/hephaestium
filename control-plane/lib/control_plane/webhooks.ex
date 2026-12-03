@@ -137,7 +137,7 @@ defmodule ControlPlane.Webhooks do
 
   # Only a repository the control plane serves is of interest.
   defp event_wanted?(%Event{repository: repository}),
-    do: repository in (Application.get_env(:control_plane, :intake, [])[:repositories] || [])
+    do: repository in ControlPlane.Intake.repositories()
 
   defp enqueue(source, id, event) do
     job = event |> Event.to_args() |> HandleEvent.new(job_options(event))

@@ -71,7 +71,7 @@ defmodule ControlPlane.Scheduling do
   """
   @spec open_tickets() :: MapSet.t({String.t(), integer()})
   def open_tickets do
-    watched = Application.get_env(:control_plane, :intake, [])[:repositories] || []
+    watched = ControlPlane.Intake.repositories()
     of_those = if watched == [], do: true, else: dynamic([w: w], w.repository in ^watched)
 
     from(w in Workload,

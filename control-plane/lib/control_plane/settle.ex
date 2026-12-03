@@ -167,7 +167,7 @@ defmodule ControlPlane.Settle do
   """
   @spec closed_tickets() :: [%{ticket: {String.t(), integer()}, result: term()}]
   def closed_tickets do
-    repositories = Application.get_env(:control_plane, :intake, [])[:repositories] || []
+    repositories = ControlPlane.Intake.repositories()
     cancel_called_off(repositories)
     ended = Workloads.unsettled_ended(repositories)
     pulls = PullRequests.for_tickets(ended)

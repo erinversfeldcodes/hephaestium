@@ -160,7 +160,7 @@ defmodule ControlPlane.Api.Read do
 
   # The repositories the control plane watches. A ticket of any other repository is not on the
   # board: its repository may be deleted or no longer served, and nothing will ever settle it.
-  defp watched, do: Application.get_env(:control_plane, :intake, [])[:repositories] || []
+  defp watched, do: ControlPlane.Intake.repositories()
 
   # A ticket is one row. One that has workloads and waits again keeps its latest workload,
   # count, runs and spend, and takes the waiting that the approval gives; one that has no
