@@ -453,6 +453,35 @@ function outcomeWord(outcome: FindingOutcome): string {
   }
 }
 
+function FindingItem({
+  finding,
+  mark,
+}: {
+  readonly finding: Finding;
+  readonly mark: (finding: Finding, wrong: boolean) => Promise<void>;
+}) {
+  const action = finding.wrong === null ? "Mark wrong" : "Take back";
+  return (
+    <li>
+      <strong>{finding.title}</strong>
+      <span className="small">{` ${finding.lens}, round ${finding.round}, ${finding.source}${finding.location === null ? "" : `, ${finding.location}`}`}</span>
+      {finding.severity !== null && <span className="small">{` Severity ${finding.severity}.`}</span>}
+      {finding.evidence !== null && <p>{finding.evidence}</p>}
+      {finding.revision !== null && <p className="small">{`Asked to change: ${finding.revision}`}</p>}
+      <p className="small">
+        {finding.outcome === null
+          ? "Not yet read again."
+          : `${outcomeWord(finding.outcome)}, by ${finding.saidBy ?? "a later reading"}.`}
+        {finding.wrong !== null && ` Marked wrong by ${finding.wrong.by}, ${when(finding.wrong.at)}.`}
+      </p>
+      {/* The visible word leads the name, so a person who says it is understood, and the title says which finding. */}
+      <button type="button" aria-label={`${action}: ${finding.title}`} onClick={() => void mark(finding, finding.wrong === null)}>
+        {action}
+      </button>
+    </li>
+  );
+}
+
 /** Every finding the lenses made on the ticket, each of which a person may call wrong. */
 function FindingsPanel({
   client,
@@ -466,7 +495,7 @@ function FindingsPanel({
   const [said, setSaid] = useState<string | null>(null);
   const [found, reload] = useReloadable(() => client.findings(repository, number), [client, repository, number]);
 
-  async function mark(finding: Finding, wrong: boolean) {
+  async function mark(finding: Finding, wrong: boolean): Promise<void> {
     const answer = await client.markFinding(finding.workload, finding.key, wrong);
     setSaid(
       answer.ok ? (wrong ? "Marked wrong." : "Taken back.") : `The mark was not made: ${answer.error}`,
@@ -485,26 +514,7 @@ function FindingsPanel({
           ) : (
             <ul className="findings">
               {all.map((finding) => (
-                <li key={`${finding.workload}-${finding.key}`}>
-                  <strong>{finding.title}</strong>
-                  <span className="small">{` ${finding.lens}, round ${finding.round}, ${finding.source}${finding.location === null ? "" : `, ${finding.location}`}`}</span>
-                  {finding.severity !== null && <span className="small">{` Severity ${finding.severity}.`}</span>}
-                  {finding.evidence !== null && <p>{finding.evidence}</p>}
-                  {finding.revision !== null && <p className="small">{`Asked to change: ${finding.revision}`}</p>}
-                  <p className="small">
-                    {finding.outcome === null
-                      ? "Not yet read again."
-                      : `${outcomeWord(finding.outcome)}, by ${finding.saidBy ?? "a later reading"}.`}
-                    {finding.wrong !== null && ` Marked wrong by ${finding.wrong.by}, ${when(finding.wrong.at)}.`}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void mark(finding, finding.wrong === null)}
-                  >
-                    {finding.wrong === null ? "Mark wrong" : "Take back"}
-                    <span className="sr-only">{`: ${finding.title}`}</span>
-                  </button>
-                </li>
+                <FindingItem key={`${finding.workload}-${finding.key}`} finding={finding} mark={mark} />
               ))}
             </ul>
           )
