@@ -19,7 +19,6 @@ defmodule ControlPlane.PullRequests do
 
   @good ["success", "skipped", "neutral"]
   @stale_after 3600
-  @recent_days 14
 
   @doc """
   How a pull request's checks stand: `none` when there are none, `failing` when any ended as
@@ -99,7 +98,7 @@ defmodule ControlPlane.PullRequests do
   end
 
   defp opened_by_workloads(repository \\ nil) do
-    since = DateTime.add(DateTime.utc_now(), -@recent_days * 86_400, :second)
+    since = Workloads.fortnight_before(DateTime.utc_now())
 
     query =
       from w in Workload,

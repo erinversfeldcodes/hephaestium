@@ -272,8 +272,7 @@ defmodule ControlPlane.Settle do
   end
 
   defp settled_since,
-    do:
-      Workloads.settled_pull_requests(DateTime.add(DateTime.utc_now(), -14 * 86_400, :second), [])
+    do: Workloads.settled_pull_requests(Workloads.fortnight_before(DateTime.utc_now()), [])
 
   defp stale?(workload) do
     with {:ok, number} <- Workloads.pull_request_number(workload),

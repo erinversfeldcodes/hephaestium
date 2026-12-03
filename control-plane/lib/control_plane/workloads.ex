@@ -394,6 +394,13 @@ defmodule ControlPlane.Workloads do
     do: workloads |> List.last() |> List.wrap() |> in_full() |> List.first()
 
   @doc """
+  Two weeks before this time: how far back a settled pull request is still looked at, to see that
+  its base has moved on, that it was judged, or that a webhook names it.
+  """
+  @spec fortnight_before(DateTime.t()) :: DateTime.t()
+  def fortnight_before(time), do: DateTime.add(time, -14 * 86_400, :second)
+
+  @doc """
   Look at each ticket of some listed workloads once: `fun.({repository, number}, newest, all)` is
   given the newest of the ticket's workloads read in full (nil when it has gone since it was
   listed) and every one of them as listed, and gives a list; those lists are joined.
@@ -428,7 +435,7 @@ defmodule ControlPlane.Workloads do
   """
   @spec for_change(String.t(), integer() | String.t(), :all | keyword()) :: [%Workload{}]
   def for_change(repository, number, parts \\ :all) do
-    since = DateTime.add(DateTime.utc_now(), -14 * 86_400, :second)
+    since = fortnight_before(DateTime.utc_now())
     url = "https://github.com/#{repository}/pull/#{number}"
 
     query =

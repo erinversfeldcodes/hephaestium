@@ -149,7 +149,7 @@ defmodule ControlPlane.Evaluations do
       |> MapSet.new(&{&1.repository, &1.ticket_number})
 
     repositories
-    |> Workloads.settled_with_pull_request(DateTime.add(now, -14 * 86_400, :second),
+    |> Workloads.settled_with_pull_request(Workloads.fortnight_before(now),
       record: ["pullRequest"]
     )
     |> Enum.reject(&MapSet.member?(judged, {&1.repository, &1.ticket_number}))
