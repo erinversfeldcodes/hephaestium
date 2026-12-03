@@ -57,6 +57,26 @@ impl From<std::io::Error> for Refused {
     }
 }
 
+/// What a run is made of before it begins: the options as they stand once resolved and given the
+/// run's own change, the workload read, and the workspace it is to work in, which is never one
+/// that is already there unless a delivery is all that is asked.
+fn opened(options: &Options) -> Result<(Options, Workload, PathBuf), Refused> {
+    let options = resolved(options)?;
+    let text = fs::read_to_string(&options.workload)
+        .map_err(|e| Refused(format!("{}: {e}", options.workload.display())))?;
+    let workload = workload::read(&text)
+        .map_err(|e| Refused(format!("{}: {e}", options.workload.display())))?;
+    let options = with_own_change(&options, &workload.id);
+    let workspace = options.work_dir.join(&workload.id);
+    if workspace.exists() && !options.resume_delivery {
+        return Err(Refused(format!(
+            "{} already exists, and a workspace is never reused",
+            workspace.display()
+        )));
+    }
+    Ok((options, workload, workspace))
+}
+
 /// Run the workload `options` names, writing its events to `out`.
 ///
 /// Everything that can be checked before anything happens is checked first, so
@@ -74,22 +94,9 @@ pub fn run(
     secrets: &Secrets,
     out: &mut impl Write,
 ) -> Result<(), Refused> {
-    let options = &resolved(options)?;
-    let text = fs::read_to_string(&options.workload)
-        .map_err(|e| Refused(format!("{}: {e}", options.workload.display())))?;
-    let workload = workload::read(&text)
-        .map_err(|e| Refused(format!("{}: {e}", options.workload.display())))?;
-
-    let options = &with_own_change(options, &workload.id);
+    let (options, workload, workspace) = opened(options)?;
+    let options = &options;
     let adapter = adapter_for(options, &workload)?;
-
-    let workspace = options.work_dir.join(&workload.id);
-    if workspace.exists() && !options.resume_delivery {
-        return Err(Refused(format!(
-            "{} already exists, and a workspace is never reused",
-            workspace.display()
-        )));
-    }
 
     let redactor = secrets.redactor();
     let mut stream = Stream::new(out, &workload.id).redacting(redactor.clone());
@@ -105,7 +112,11 @@ pub fn run(
     // Which agents the run started and what each spent, when it reads its own change.
     let steps = RefCell::new(Vec::<Step>::new());
     let (outcome, reason) = match begin(options, &workload, &workspace, secrets, &mut stream)? {
-        Ok((manifest, since, conflict)) => {
+        Begun::Ready {
+            manifest,
+            since,
+            conflict,
+        } => {
             // What the agent is told, when the base conflicted with the branch, includes the
             // commits that came in and the files in conflict.
             let workload = with_conflict(&workload, conflict.as_ref());
@@ -168,7 +179,7 @@ pub fn run(
                 End::Cancelled => (Outcome::Failed, String::new()),
             }
         }
-        Err(ended) => ended,
+        Begun::Ended(outcome, reason) => (outcome, reason),
     };
 
     let (outcome, reason) = or_cancelled(outcome, reason);
@@ -545,9 +556,18 @@ fn finish_failed(
     write_record(&options.record, &record, redactor)
 }
 
-/// What a run begins with: a workspace made ready for an agent, or, when it was asked only to
-/// deliver, how that delivery ended.
-type Begun = Result<(Manifest, String, Option<Merge>), (Outcome, String)>;
+/// What a run begins with: a workspace made ready for an agent, or how the run ended before there
+/// was one to give it (setup that failed, or a delivery that was all it was asked for).
+enum Begun {
+    Ready {
+        manifest: Box<Manifest>,
+        /// The commit the work is measured from.
+        since: String,
+        /// What the base brought in that conflicts with the branch, when it did.
+        conflict: Option<Merge>,
+    },
+    Ended(Outcome, String),
+}
 
 fn begin<W: Write>(
     options: &Options,
@@ -557,12 +577,20 @@ fn begin<W: Write>(
     stream: &mut Stream<'_, W>,
 ) -> Result<Begun, Refused> {
     if options.resume_delivery {
-        let ended = resume_delivery(options, workload, workspace, secrets, stream)?;
+        let (outcome, reason) = resume_delivery(options, workload, workspace, secrets, stream)?;
         stream.resumed(&workload.id);
-        return Ok(Err(ended));
+        return Ok(Begun::Ended(outcome, reason));
     }
-    Ok(prepare(options, workload, workspace, secrets, stream)
-        .map_err(|reason| (Outcome::Failed, reason)))
+    Ok(
+        match prepare(options, workload, workspace, secrets, stream) {
+            Ok((manifest, since, conflict)) => Begun::Ready {
+                manifest: Box::new(manifest),
+                since,
+                conflict,
+            },
+            Err(reason) => Begun::Ended(Outcome::Failed, reason),
+        },
+    )
 }
 
 /// Deliver what an earlier run left in the workspace: the checks a run makes, the push and
@@ -584,29 +612,11 @@ fn resume_delivery<W: Write>(
         Err(reason) => return failed(reason),
     };
     // Build output is dropped when a run ends without completing, so the setup runs again.
-    let manifest_file = workspace.join(workload::manifest_path(workload));
-    let manifest = match fs::read_to_string(&manifest_file)
-        .map_err(|e| {
-            format!(
-                "the manifest {} could not be read: {e}",
-                manifest_file.display()
-            )
-        })
-        .and_then(|text| {
-            manifest::parse(&text).map_err(|e| format!("the manifest is not valid: {e:?}"))
-        }) {
+    let manifest = match read_manifest(workload, workspace) {
         Ok(manifest) => manifest,
         Err(reason) => return failed(reason),
     };
-    let tools = toolenv::environment(workload, workspace, |name| std::env::var(name).ok());
-    if let Err(e) = fs::create_dir_all(toolenv::home(workspace)) {
-        return failed(format!(
-            "the home for the workspace's tools could not be made: {e}"
-        ));
-    }
-    if let Err(reason) = beating(options.heartbeat, stream, |tick| {
-        bootstrap_with_caches(&manifest, workspace, &tools, tick)
-    })? {
+    if let Err(reason) = set_up_tools(options, workload, workspace, &manifest, stream)? {
         return failed(reason);
     }
     let since = workload
@@ -686,6 +696,36 @@ fn deliverable(workload: &Workload, workspace: &Path) -> Result<Option<String>, 
     }
 }
 
+/// The manifest the workspace holds for the workload, or why it cannot be read.
+fn read_manifest(workload: &Workload, workspace: &Path) -> Result<Manifest, String> {
+    let file = workspace.join(workload::manifest_path(workload));
+    let text = fs::read_to_string(&file)
+        .map_err(|e| format!("the manifest {} could not be read: {e}", file.display()))?;
+    manifest::parse(&text).map_err(|e| format!("the manifest is not valid: {e:?}"))
+}
+
+/// Make the home the workspace's tools keep their packages in, one beside the workspaces so that a
+/// package fetched for one run is not fetched for the next, and run the manifest's bootstrap steps
+/// with them. The inner error is why the steps could not be run; the outer one, that the event of
+/// the heartbeat could not be written.
+fn set_up_tools<W: Write>(
+    options: &Options,
+    workload: &Workload,
+    workspace: &Path,
+    manifest: &Manifest,
+    stream: &mut Stream<'_, W>,
+) -> std::io::Result<Result<(), String>> {
+    let tools = toolenv::environment(workload, workspace, |name| std::env::var(name).ok());
+    if let Err(e) = fs::create_dir_all(toolenv::home(workspace)) {
+        return Ok(Err(format!(
+            "the home for the workspace's tools could not be made: {e}"
+        )));
+    }
+    beating(options.heartbeat, stream, |tick| {
+        bootstrap_with_caches(manifest, workspace, &tools, tick)
+    })
+}
+
 /// Make the workspace and run the manifest's bootstrap steps in it.
 ///
 /// Returns why the workload cannot go on, as the reason it ends failed.
@@ -748,25 +788,9 @@ fn prepare<W: Write>(
         }))
         .map_err(|e| format!("the event could not be written: {e}"))?;
 
-    let manifest_file = workspace.join(workload::manifest_path(workload));
-    let text = fs::read_to_string(&manifest_file).map_err(|e| {
-        format!(
-            "the manifest {} could not be read: {e}",
-            manifest_file.display()
-        )
-    })?;
-    let manifest =
-        manifest::parse(&text).map_err(|e| format!("the manifest is not valid: {e:?}"))?;
-
-    // Every tool a step or the agent runs keeps its packages in one home beside the workspaces, so
-    // a package fetched for one run is not fetched for the next.
-    let tools = toolenv::environment(workload, workspace, |name| std::env::var(name).ok());
-    fs::create_dir_all(toolenv::home(workspace))
-        .map_err(|e| format!("the home for the workspace's tools could not be made: {e}"))?;
-    beating(options.heartbeat, stream, |tick| {
-        bootstrap_with_caches(&manifest, workspace, &tools, tick)
-    })
-    .map_err(|e| format!("the event could not be written: {e}"))??;
+    let manifest = read_manifest(workload, workspace)?;
+    set_up_tools(options, workload, workspace, &manifest, stream)
+        .map_err(|e| format!("the event could not be written: {e}"))??;
     Ok((manifest, commit, conflict))
 }
 
