@@ -145,6 +145,12 @@ defmodule ControlPlane.Api.Router do
     },
     %{
       method: "GET",
+      path: ~w(api outcomes),
+      access: :session,
+      handler: {Endpoints, :outcomes}
+    },
+    %{
+      method: "GET",
       path: ~w(api export),
       access: :session,
       handler: {Endpoints, :export}

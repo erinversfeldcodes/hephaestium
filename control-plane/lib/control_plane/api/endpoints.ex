@@ -284,6 +284,30 @@ defmodule ControlPlane.Api.Endpoints do
     end
   end
 
+  # `GET /api/outcomes?group=skill&days=28&change_size=small`: how work fared, grouped by skill,
+  # lens, release or model, with each group's sample size and what is not known.
+  def outcomes(conn, _params, _settings, _login) do
+    conn = fetch_query_params(conn)
+
+    with {:ok, group} <- one_of(conn.query_params["group"], ControlPlane.Outcomes.groups()),
+         {:ok, days} <- int(conn, "days", 28, 1..ControlPlane.Outcomes.max_days()),
+         filters = [
+           change_size: conn.query_params["change_size"],
+           ticket_size: conn.query_params["ticket_size"]
+         ],
+         %{} = report <- ControlPlane.Outcomes.report(group, days, filters) do
+      json(conn, 200, report)
+    else
+      _ ->
+        bad(
+          conn,
+          "group is one of #{Enum.join(ControlPlane.Outcomes.groups(), ", ")}; days is a whole number from 1 to #{ControlPlane.Outcomes.max_days()}; change_size and ticket_size are bands the report names"
+        )
+    end
+  end
+
+  defp one_of(value, allowed), do: if(value in allowed, do: {:ok, value}, else: :error)
+
   # `GET /api/export?table=runs&format=csv&days=1`: one table of the record, joinable with the
   # others, as CSV or JSON. What the agent wrote is in it only when `include=agent_text` asks,
   # and a page that stopped at the row cap says where to go on, in the body and in a header.
