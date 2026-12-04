@@ -38,6 +38,9 @@ pub struct Request<'a> {
     pub approver: Option<&'a str>,
     /// When it was approved, when that is not now.
     pub approved_at: Option<Timestamp>,
+    /// The branch the change is to be based on and delivered to, when it is not the repository's
+    /// default (an epic's integration branch). It must exist: this only reads.
+    pub base_branch: Option<&'a str>,
 }
 
 /// A workload, and what the person who asked for it should be told.
@@ -86,7 +89,12 @@ struct Facts {
 }
 
 /// Read the default branch and its tip, the issue, and the signed-in user.
-fn read(repository: &str, number: i64, approver: Option<&str>) -> Result<Facts, CouldNotBuild> {
+fn read(
+    repository: &str,
+    number: i64,
+    approver: Option<&str>,
+    base_branch: Option<&str>,
+) -> Result<Facts, CouldNotBuild> {
     let base = format!("repos/{repository}");
 
     let repo = found(
@@ -95,10 +103,11 @@ fn read(repository: &str, number: i64, approver: Option<&str>) -> Result<Facts, 
             "{repository}: GitHub says there is no such repository, or it is not visible to gh"
         ),
     )?;
-    let branch = text(&repo, "default_branch");
-    if branch.is_empty() {
+    let default_branch = text(&repo, "default_branch");
+    if default_branch.is_empty() {
         return Err(CouldNotBuild(format!("{repository} has no default branch")));
     }
+    let branch = base_branch.map_or(default_branch, str::to_owned);
 
     let tip_response = found(
         &format!("{base}/commits/{branch}"),
@@ -215,7 +224,12 @@ pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, C
         issue,
         blocked_by,
         approver,
-    } = read(repository, request.ticket, request.approver)?;
+    } = read(
+        repository,
+        request.ticket,
+        request.approver,
+        request.base_branch,
+    )?;
 
     let mut warnings = Vec::new();
     if let Some(head) = local_head

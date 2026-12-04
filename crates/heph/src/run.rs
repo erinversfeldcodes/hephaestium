@@ -177,6 +177,7 @@ pub fn run(options: &Options) -> Result<Ended, String> {
             // Running it is the approval, by whoever is signed in, now.
             approver: None,
             approved_at: None,
+            base_branch: None,
         },
         options.local_head.as_deref(),
     )

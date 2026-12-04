@@ -134,7 +134,7 @@ Commands:
 
   workload TICKET [--repo OWNER/NAME] [--root PATH] [--model NAME]
                    [--timeout-seconds N] [--budget-usd X]
-                   [--approver LOGIN] [--approved-at TIME]
+                   [--approver LOGIN] [--approved-at TIME] [--base-branch NAME]
                          Build the workload for a ticket and print it as JSON,
                          which is what `executor run` takes. The repository is
                          --repo, or the origin of the checkout at --root
@@ -143,7 +143,10 @@ Commands:
                          a checkout at another commit is warned about. The
                          ticket must be an open issue. You are the approver:
                          the signed-in GitHub user, now, unless --approver
-                         names a login and --approved-at an RFC 3339 time. Defaults: Claude Code
+                         names a login and --approved-at an RFC 3339 time.
+                         --base-branch starts the run from the tip of that
+                         branch, which must exist, and delivers to it (an
+                         epic's integration branch). Defaults: Claude Code
                          on the Anthropic subscription, model sonnet, 1800
                          seconds, 5 dollars. Nothing is run or changed. Exits 0,
                          2 on a usage error, and 3 if no workload could be
@@ -946,6 +949,7 @@ struct WorkloadRequest {
     /// Only `workload` takes these two.
     approver: Option<String>,
     approved_at: Option<pbjson_types::Timestamp>,
+    base_branch: Option<String>,
 }
 
 impl WorkloadRequest {
@@ -959,6 +963,7 @@ impl WorkloadRequest {
         let mut keep_hours = None;
         let mut approver = None;
         let mut approved_at = None;
+        let mut base_branch = None;
         let mut root = ".".to_owned();
         let mut model = workload::DEFAULT_MODEL.to_owned();
         let mut timeout_seconds = workload::DEFAULT_TIMEOUT_SECONDS;
@@ -974,6 +979,7 @@ impl WorkloadRequest {
                 "--keep-hours" if for_run => keep_hours = Some(remaining.next()?.parse().ok()?),
                 "--approver" if !for_run => approver = Some(login(remaining.next()?)?),
                 "--approved-at" if !for_run => approved_at = Some(timestamp(remaining.next()?)?),
+                "--base-branch" if !for_run => base_branch = Some(branch(remaining.next()?)?),
                 "--model" => (*remaining.next()?).clone_into(&mut model),
                 "--timeout-seconds" => {
                     timeout_seconds = remaining.next()?.parse().ok().filter(|n| *n > 0)?;
@@ -1011,8 +1017,24 @@ impl WorkloadRequest {
             keep_hours,
             approver,
             approved_at,
+            base_branch,
         })
     }
+}
+
+/// A branch name as a request may give it: what git accepts in the common case, with nothing
+/// that could be read as an option or climb out of a path.
+fn branch(text: &str) -> Option<String> {
+    let plain = !text.is_empty()
+        && text.len() <= 200
+        && !text.starts_with(['-', '/', '.'])
+        && !text.ends_with(['/', '.'])
+        && !text.contains("..")
+        && !text.contains("//")
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'));
+    plain.then(|| text.to_owned())
 }
 
 /// A GitHub login: letters, digits and single hyphens, not starting or ending with one.
@@ -1055,6 +1077,7 @@ fn run_workload(request: &WorkloadRequest) -> ExitCode {
             budget_usd: request.budget_usd,
             approver: request.approver.as_deref(),
             approved_at: request.approved_at,
+            base_branch: request.base_branch.as_deref(),
         },
         local_head.as_deref(),
     );

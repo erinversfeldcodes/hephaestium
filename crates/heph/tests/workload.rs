@@ -90,6 +90,48 @@ fn git(directory: &Path, args: &[&str]) -> String {
         .to_owned()
 }
 
+const EPIC_TIP: &str = "89abcdef0123456789abcdef0123456789abcdef";
+
+#[test]
+fn a_ticket_can_be_based_on_a_branch_that_is_not_the_default() {
+    let scratch = Scratch::new("wl-base");
+    let gh = github("wl-base-gh");
+    gh.respond(
+        "repos/acme/widgets/commits/epic/7",
+        &json!({ "sha": EPIC_TIP }),
+    );
+
+    let output = run(
+        &scratch.0,
+        &gh,
+        &["12", "--repo", REPO, "--base-branch", "epic/7"],
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let repository = workload_of(&output).repository.expect("a repository");
+    assert_eq!(repository.base_branch, "epic/7");
+    assert_eq!(
+        repository.base_commit, EPIC_TIP,
+        "the tip of that branch, not of the default"
+    );
+}
+
+#[test]
+fn a_branch_that_is_not_there_is_a_reason_and_not_the_default_branch() {
+    let scratch = Scratch::new("wl-base-missing");
+    let gh = github("wl-base-missing-gh");
+
+    let output = run(
+        &scratch.0,
+        &gh,
+        &["12", "--repo", REPO, "--base-branch", "epic/9"],
+    );
+
+    assert_ne!(output.status.code(), Some(0));
+    assert!(stderr(&output).contains("epic/9"), "{}", stderr(&output));
+    assert!(stdout(&output).is_empty(), "no workload was printed");
+}
+
 #[test]
 fn a_ticket_becomes_a_workload_the_contract_accepts() {
     let scratch = Scratch::new("wl-ok");
