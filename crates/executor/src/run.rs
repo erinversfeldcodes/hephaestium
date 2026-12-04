@@ -99,7 +99,9 @@ pub fn run(
     let adapter = adapter_for(options, &workload)?;
 
     let redactor = secrets.redactor();
-    let mut stream = Stream::new(out, &workload.id).redacting(redactor.clone());
+    let mut stream = Stream::new(out, &workload.id)
+        .redacting(redactor.clone())
+        .reaching(workload.reach.as_ref());
     stream.emit(Kind::Started(Started {
         executor_version: executor_version.to_owned(),
     }))?;

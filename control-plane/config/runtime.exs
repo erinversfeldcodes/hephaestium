@@ -371,6 +371,23 @@ settle =
       repositories -> [automerge: repositories]
     end
 
+# What a run's agent may reach beyond its workspace, each off until a person lists the repository
+# (ADR 0047): subagents, a search of the web, and the hosts a page may be fetched from.
+list = fn name ->
+  System.get_env(name, "")
+  |> String.split(",")
+  |> Enum.map(&String.trim/1)
+  |> Enum.reject(&(&1 == ""))
+end
+
+reach = [
+  subagents: list.("HEPH_SUBAGENTS"),
+  search: list.("HEPH_SEARCH"),
+  fetch_domains: list.("HEPH_FETCH_DOMAINS")
+]
+
+if Enum.any?(reach, fn {_, value} -> value != [] end), do: config(:control_plane, :reach, reach)
+
 # How many rounds a run reads its own change under the lenses it needs before it pushes. Zero
 # reads nothing; not set, it is two.
 prepush_rounds =

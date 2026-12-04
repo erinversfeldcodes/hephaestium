@@ -56,6 +56,9 @@ jobs:
       HEPH_AUTOMERGE: ${{ vars.HEPH_AUTOMERGE }}
       HEPH_OPEN_LIMIT_MULTIPLIER: ${{ vars.HEPH_OPEN_LIMIT_MULTIPLIER }}
       HEPH_PROVEN_SLOTS: ${{ vars.HEPH_PROVEN_SLOTS }}
+      HEPH_SUBAGENTS: ${{ vars.HEPH_SUBAGENTS }}
+      HEPH_SEARCH: ${{ vars.HEPH_SEARCH }}
+      HEPH_FETCH_DOMAINS: ${{ vars.HEPH_FETCH_DOMAINS }}
     steps:
       # The commit CI passed on, not whatever main has become since.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

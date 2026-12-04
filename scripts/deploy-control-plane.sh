@@ -38,6 +38,9 @@
 #                     HEPH_AUTOMERGE      repositories whose approved, green pull requests merge
 #                     HEPH_OPEN_LIMIT_MULTIPLIER  open tickets as a multiple of the slots (1.5)
 #                     HEPH_PROVEN_SLOTS   the most slots a worker is counted at, after a passing soak (1)
+#                     HEPH_SUBAGENTS      repositories whose runs may start subagents (none)
+#                     HEPH_SEARCH         repositories whose runs may search the web (none)
+#                     HEPH_FETCH_DOMAINS  hosts a run may fetch a page from, where it may search (none)
 #                   HEPH_REVIEWS, HEPH_COMPLETENESS, HEPH_CLOSURES and HEPH_AUTOMERGE are lists
 #                   of repositories and may name only repositories in HEPH_REPOSITORIES;
 #                   HEPH_REVIEW_APP_KEY is a secret and is never printed;
@@ -122,7 +125,7 @@ case $mode in
     fi
     # A setting that names repositories may name only ones the control plane takes in: any other
     # would be a repository that is reviewed or merged but whose tickets never arrive.
-    for list in HEPH_REVIEWS HEPH_COMPLETENESS HEPH_CLOSURES HEPH_AUTOMERGE; do
+    for list in HEPH_REVIEWS HEPH_COMPLETENESS HEPH_CLOSURES HEPH_AUTOMERGE HEPH_SUBAGENTS HEPH_SEARCH; do
       [[ -n ${!list:-} ]] || continue
       outside=()
       IFS=, read -ra named <<<"${!list}"
@@ -216,7 +219,8 @@ if [[ $mode == production ]]; then
     secrets+=("HEPH_REVIEW_APP_ID=${HEPH_REVIEW_APP_ID}" "HEPH_REVIEW_APP_KEY=${HEPH_REVIEW_APP_KEY}")
   fi
   for name in HEPH_ATHENAEUM_REF HEPH_REVISIONS HEPH_WORKLOAD_TIMEOUT HEPH_DIAGNOSE HEPH_HARNESS_REPOSITORY HEPH_RERUNS HEPH_REVIEWS HEPH_COMPLETENESS \
-    HEPH_CLOSURES HEPH_AUTOMERGE HEPH_OPEN_LIMIT_MULTIPLIER HEPH_PROVEN_SLOTS; do
+    HEPH_CLOSURES HEPH_AUTOMERGE HEPH_OPEN_LIMIT_MULTIPLIER HEPH_PROVEN_SLOTS HEPH_SUBAGENTS HEPH_SEARCH \
+    HEPH_FETCH_DOMAINS; do
     [[ -z ${!name:-} ]] || secrets+=("${name}=${!name}")
   done
 fi

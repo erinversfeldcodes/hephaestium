@@ -72,6 +72,20 @@ message Workload {
   // carries the number, so that a new start never pushes to an earlier one's, and no earlier
   // attempt's change is carried into it. Zero for a ticket never started again.
   int32 restart = 19;
+  // What a person has switched on for this repository beyond the tools every run has. Absent: all
+  // of it is off.
+  Reach reach = 20;
+}
+
+// What a run's agent may reach beyond its workspace, each only where a person switched it on for
+// the repository (ADR 0047).
+message Reach {
+  // The agent may start subagents, inside the run's time and budget.
+  bool subagents = 1;
+  // The agent may search the web for documentation.
+  bool search = 2;
+  // The hosts a page may be fetched from. Empty means no page is fetched, whatever `search` says.
+  repeated string fetch_domains = 3;
 }
 
 // How an earlier attempt at the ticket ended, and why.

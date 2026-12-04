@@ -290,6 +290,7 @@ pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, C
         // who started it.
         diagnose: false,
         restart: 0,
+        reach: None,
         known_causes: Vec::new(),
     };
     Ok(Built { workload, warnings })

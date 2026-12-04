@@ -116,6 +116,20 @@ message RunRecord {
   repeated TestProof proofs = 33;
   // The change touches code that has tests to run, and the run added or changed none.
   bool untested = 34;
+
+  // How many subagents the run started. Zero for a run that was not allowed any.
+  int32 subagents_started = 35;
+  // What the run looked up outside its workspace, in the order it did: each search and each page,
+  // each cut to 300 characters. Empty for a run that was allowed neither.
+  repeated Reached reached = 36;
+}
+
+// One thing a run looked up outside its workspace.
+message Reached {
+  // `search` or `fetch`.
+  string kind = 1;
+  // The query, or the address of the page.
+  string target = 2;
 }
 
 // What stopped a run, as one short call of the runtime read it. A finding, not a fact.

@@ -107,6 +107,7 @@ approves.
    | --- | --- |
    | `HEPH_REVIEW_APP_ID` | the review App's id; needs `HEPH_REVIEW_APP_KEY` too |
    | `HEPH_ATHENAEUM_REF` | the Athenaeum release lenses and skills are read from |
+   | `HEPH_SUBAGENTS`, `HEPH_SEARCH`, `HEPH_FETCH_DOMAINS` | what a run's agent may reach beyond its workspace, each off until a person lists the repositories (ADR 0047): subagents, a search of the web, and the hosts a page may be fetched from |
    | `HEPH_OPEN_LIMIT_MULTIPLIER`, `HEPH_PROVEN_SLOTS` | optional variables: open tickets as a multiple of the slots (1.5), and the most slots a worker is counted at (1) until a soak has passed at more |
    | `HEPH_REVISIONS` | how many revisions a pull request gets |
    | `HEPH_RERUNS` | how many times a cancelled check is re-run |

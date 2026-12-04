@@ -12,9 +12,10 @@ use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::finished::Outcome;
 use contracts::v1alpha1::{
     CostTotal, Event, Finished, GateFinished, GateRun, PullRequestOpened, PushedBranch, RunRecord,
-    SkillLoaded, TokenBreakdown, Workload,
+    SkillLoaded, TokenBreakdown, ToolCall, Workload,
 };
 use contracts::v1alpha1::{Diagnosis, FindingAccount, PrepushFinding, TestProof, prepush_finding};
+use contracts::v1alpha1::{Reach, Reached};
 use pbjson_types::Timestamp;
 
 /// The name a kind has in the contract.
@@ -116,7 +117,14 @@ pub struct Stream<'a, W: Write> {
     diagnosis: Option<Diagnosis>,
     /// The usage limit that refused a request of this run, if one did.
     limit: Option<Limit>,
+    /// What the run was allowed to reach beyond its workspace, and what it did.
+    reach: Reach,
+    subagents_started: i32,
+    reached: Vec<Reached>,
 }
+
+/// The most of a query or an address that is kept.
+const REACHED_CHARS: usize = 300;
 
 impl<'a, W: Write> Stream<'a, W> {
     pub fn new(out: &'a mut W, workload_id: &str) -> Self {
@@ -141,6 +149,9 @@ impl<'a, W: Write> Stream<'a, W> {
             resumed_from: String::new(),
             timing: Timing::default(),
             limit: None,
+            reach: Reach::default(),
+            subagents_started: 0,
+            reached: Vec::new(),
             pushed_branch: None,
             finding_accounts: Vec::new(),
             prepush_findings: Vec::new(),
@@ -248,6 +259,38 @@ impl<'a, W: Write> Stream<'a, W> {
         }
     }
 
+    /// Note a call of a tool that reaches beyond the workspace, where the run was allowed to make
+    /// it: a subagent started, a search made, a page fetched. A call of one it was not allowed was
+    /// refused and reached nothing, so it is not noted.
+    fn note_reach(&mut self, call: &ToolCall) {
+        let input = call
+            .input
+            .as_ref()
+            .and_then(|input| serde_json::to_value(input).ok())
+            .unwrap_or_default();
+        let mut reached = |kind: &str, field: &str| {
+            let said = input[field].as_str().unwrap_or_default();
+            let kept: String = self
+                .redactor
+                .text(said)
+                .chars()
+                .take(REACHED_CHARS)
+                .collect();
+            self.reached.push(Reached {
+                kind: kind.to_owned(),
+                target: kept,
+            });
+        };
+        match call.name.as_str() {
+            "Task" if self.reach.subagents => self.subagents_started += 1,
+            "WebSearch" if self.reach.search => reached("search", "query"),
+            "WebFetch" if self.reach.search && !self.reach.fetch_domains.is_empty() => {
+                reached("fetch", "url");
+            }
+            _ => {}
+        }
+    }
+
     /// Keep what the red-first check found, for the record.
     pub fn keep_proofs(&mut self, proofs: Vec<TestProof>, untested: bool) {
         self.proofs = proofs;
@@ -297,6 +340,12 @@ impl<'a, W: Write> Stream<'a, W> {
 
     /// Take the value of every secret `redactor` holds out of each event before it is written,
     /// so that nothing the agent or a gate prints can carry one into the stream.
+    #[must_use]
+    pub fn reaching(mut self, reach: Option<&Reach>) -> Self {
+        self.reach = reach.cloned().unwrap_or_default();
+        self
+    }
+
     #[must_use]
     pub fn redacting(mut self, redactor: Redactor) -> Self {
         self.redactor = redactor;
@@ -352,6 +401,9 @@ impl<'a, W: Write> Stream<'a, W> {
     ///
     /// Returns the error if the event could not be written.
     pub fn emit(&mut self, kind: Kind) -> std::io::Result<()> {
+        if let Kind::ToolCall(call) = &kind {
+            self.note_reach(call);
+        }
         match &kind {
             Kind::ModelAnswered(answered) if answered.model == self.answering => return Ok(()),
             Kind::ModelAnswered(answered) => {
@@ -515,6 +567,8 @@ impl<'a, W: Write> Stream<'a, W> {
             loads: Vec::new(),
             proofs: self.proofs,
             untested: self.untested,
+            subagents_started: self.subagents_started,
+            reached: self.reached,
             diagnosis: self.diagnosis,
             ticket_sha256: ticket_sha256(workload),
         })
