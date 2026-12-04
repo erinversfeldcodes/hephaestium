@@ -24,6 +24,12 @@ for (const theme of themes) {
         // The row that is not met is told from the others by more than its colour: a cross, the words, and its detail.
         await expect(unmet.getByRole("img", { name: "not met" })).toHaveText("✕");
 
+        // What is owed is under the rows: when, the command, what settles it, and who does what.
+        const owed = panel.getByRole("list", { name: "What is owed" });
+        await expect(owed).toContainText("A day of soak with no errors");
+        await expect(owed).toContainText("Start the soak on the staging deploy, by the maintainer");
+        await expect(owed).toContainText("Arrives of itself");
+
         await checkKeyboard(page);
 
         const folded = panel.getByText("Earlier verdicts (1)");

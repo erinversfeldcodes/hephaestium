@@ -99,6 +99,7 @@ describe("the client's reads of the three panels", () => {
       workload: "w",
       at: null,
       trigger: { kind: "unknown" },
+      owed: [],
       changes: null,
       verdict: {
         verdict: "met",

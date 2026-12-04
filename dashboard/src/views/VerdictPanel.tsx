@@ -1,4 +1,4 @@
-import type { Requirement, RequirementChange, Verdict } from "../api";
+import type { OwedItem, Requirement, RequirementChange, Verdict } from "../api";
 import { ago, unsnake, when } from "../format";
 import { counts, currentTag, deltaWords, earlierTag, evidenceWords, isMet, sinceThen, statusWords, triggerWords } from "../verdict";
 
@@ -33,6 +33,7 @@ export function VerdictPanel({ verdicts, now }: { readonly verdicts: readonly Ve
               />
             ))}
           </div>
+          <Owed items={latest.owed} />
           {earlier.length > 0 && (
             <details className="earlier">
               <summary>{`Earlier verdicts (${earlier.length})`}</summary>
@@ -135,6 +136,54 @@ function Open({ requirement, evidence }: { readonly requirement: Requirement; re
   );
 }
 
+/** What the verdict says is owed, under the requirements it explains: when each can be run, by what command, what settles it, and who does what when it needs a person. */
+function Owed({ items }: { readonly items: readonly OwedItem[] }) {
+  if (items.length === 0) return null;
+  return (
+    <ul className="owed" aria-label="What is owed">
+      {items.map((item, index) => (
+        <li key={index}>
+          <b>{item.what}</b>
+          <dl>
+            {item.when !== null && (
+              <>
+                <dt>When</dt>
+                <dd>{item.when}</dd>
+              </>
+            )}
+            {item.run !== null && (
+              <>
+                <dt>Run</dt>
+                <dd>
+                  <code>{item.run}</code>
+                </dd>
+              </>
+            )}
+            {item.settledBy !== null && (
+              <>
+                <dt>Settled by</dt>
+                <dd>{item.settledBy}</dd>
+              </>
+            )}
+            {item.arrival === "needs_action" && (
+              <>
+                <dt>Needs action</dt>
+                <dd>{[item.actionDo, item.actionWho === null ? null : `by ${item.actionWho}`].filter((part) => part !== null).join(", ") || "not said what"}</dd>
+              </>
+            )}
+            {item.arrival === "arrives" && (
+              <>
+                <dt>Arrival</dt>
+                <dd>Arrives of itself</dd>
+              </>
+            )}
+          </dl>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function Past({ verdict, latest }: { readonly verdict: Verdict; readonly latest: Verdict }) {
   const changes = new Map<string, RequirementChange>(sinceThen(verdict, latest).map((c) => [c.text, c.change]));
   const why = triggerWords(verdict.trigger);
@@ -154,6 +203,7 @@ function Past({ verdict, latest }: { readonly verdict: Verdict; readonly latest:
           <Row key={index} requirement={requirement} tag={earlierTag(requirement.text === null ? undefined : changes.get(requirement.text))} />
         ))}
       </div>
+      <Owed items={verdict.owed} />
     </details>
   );
 }

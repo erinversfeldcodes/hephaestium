@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import type { Requirement, Verdict } from "./api";
+import type { OwedItem, Requirement, Verdict } from "./api";
 import { VerdictPanel } from "./views/VerdictPanel";
 
 const now = Date.parse("2026-11-22T10:40:00Z");
@@ -21,6 +21,7 @@ const first: Verdict = {
   at: "2026-11-21T10:00:00Z",
   verdict: "owed",
   trigger: { kind: "merged", pullRequest: "58" },
+  owed: [],
   changes: null,
   requirements: [
     requirement("A guard can be declared", "met"),
@@ -34,6 +35,7 @@ const second: Verdict = {
   at: "2026-11-22T10:00:00Z",
   verdict: "owed",
   trigger: { kind: "scheduled" },
+  owed: [],
   changes: [
     { text: "A guard can be declared", change: "unchanged_met" },
     { text: "A missing guard is reported with its line", change: "unchanged_unmet" },
@@ -114,6 +116,71 @@ describe("the verdict, calmly", () => {
     expect(within(owed!).getByText("Next").nextElementSibling).toHaveTextContent("Run the soak test once the deploy is a day old.");
     expect(within(cannot!).getByText("Waits on").nextElementSibling).toHaveTextContent("time");
     expect(cannot).toHaveTextContent("cannot judge");
+  });
+
+  describe("what is owed", () => {
+    const soak: OwedItem = {
+      what: "A day of soak with no errors",
+      run: "make soak",
+      when: "the deploy is a day old",
+      settledBy: "no error in the logs for a day",
+      arrival: "needs_action",
+      actionDo: "Start the soak on the staging deploy",
+      actionWho: "the maintainer",
+    };
+    const measure: OwedItem = { what: "The goal's latency measurement", run: "make measure", when: "after the next release", settledBy: "under 200ms at p95", arrival: "arrives", actionDo: null, actionWho: null };
+    const owing = (owed: readonly OwedItem[]): Verdict => ({
+      ...second,
+      changes: null,
+      owed,
+      requirements: [requirement("A day of soak", "owed", { settledBy: "a person" }), requirement("The goal is a measurement", "cannot_judge", { settledBy: "time" })],
+    });
+
+    it("lists each item under the requirements: what it is, when it can be run, the command, what settles it", () => {
+      show([owing([soak, measure])]);
+      const list = screen.getByRole("list", { name: "What is owed" });
+      const [first, other] = within(list).getAllByRole("listitem");
+
+      expect(first).toHaveTextContent("A day of soak with no errors");
+      expect(within(first!).getByText("When").nextElementSibling).toHaveTextContent("the deploy is a day old");
+      expect(within(first!).getByText("Run").nextElementSibling).toHaveTextContent("make soak");
+      expect(within(first!).getByText("Settled by").nextElementSibling).toHaveTextContent("no error in the logs for a day");
+      expect(other).toHaveTextContent("The goal's latency measurement");
+      // It is below the rows it explains.
+      const rows = document.querySelector("#verdict > .rows")!;
+      expect(rows.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("says who does what for an item that needs an action, and that the others arrive of themselves", () => {
+      show([owing([soak, measure])]);
+      const [first, other] = within(screen.getByRole("list", { name: "What is owed" })).getAllByRole("listitem");
+
+      expect(within(first!).getByText("Needs action").nextElementSibling).toHaveTextContent("Start the soak on the staging deploy, by the maintainer");
+      expect(other).toHaveTextContent("Arrives of itself");
+      expect(within(other!).queryByText("Needs action")).toBeNull();
+    });
+
+    it("has no list when nothing is owed", () => {
+      show([owing([])]);
+      expect(screen.queryByRole("list", { name: "What is owed" })).toBeNull();
+    });
+
+    it("says an item judged before it was recorded how it arrives is as it was written, without claiming either", () => {
+      show([owing([{ ...measure, arrival: null }])]);
+      const [item] = within(screen.getByRole("list", { name: "What is owed" })).getAllByRole("listitem");
+      expect(item).not.toHaveTextContent("Arrives of itself");
+      expect(item).not.toHaveTextContent("Needs action");
+      expect(item).toHaveTextContent("under 200ms at p95");
+    });
+
+    it("is shown for an earlier verdict too, in its own folded place", async () => {
+      const user = userEvent.setup();
+      show([{ ...owing([soak]), workload: "w-0" }, owing([measure])]);
+      await user.click(screen.getByText("Earlier verdicts (1)"));
+      await user.click(document.querySelector("details.past > summary")!);
+      const past = document.querySelector("details.past") as HTMLElement;
+      expect(within(past).getByRole("list", { name: "What is owed" })).toHaveTextContent("A day of soak with no errors");
+    });
   });
 
   it("folds earlier verdicts under one line, and each opens to its date, its trigger, its count and its rows", async () => {

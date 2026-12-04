@@ -326,6 +326,22 @@ export interface Requirement {
   readonly settledBy: string | null;
 }
 
+/** One thing a verdict says cannot be settled yet, as the agent wrote it. */
+export interface OwedItem {
+  readonly what: string;
+  /** The command that produces the evidence. */
+  readonly run: string | null;
+  /** The condition under which it can be run. */
+  readonly when: string | null;
+  /** The threshold that decides it. */
+  readonly settledBy: string | null;
+  /** How the evidence comes: `arrives` of itself, or `needs_action` by someone doing something; null for an item judged before that was recorded. */
+  readonly arrival: string | null;
+  /** For an item that needs an action: what is to be done, and who does it. */
+  readonly actionDo: string | null;
+  readonly actionWho: string | null;
+}
+
 /** One completeness verdict of a ticket, as given. The requirements are the agent's words. */
 export interface Verdict {
   readonly workload: string;
@@ -335,6 +351,8 @@ export interface Verdict {
   /** What changed in each requirement since the verdict before, or null for the first. */
   readonly changes: readonly { readonly text: string; readonly change: RequirementChange }[] | null;
   readonly requirements: readonly Requirement[];
+  /** What the verdict says is owed: empty for a verdict that owes nothing, or was kept without the list. */
+  readonly owed: readonly OwedItem[];
 }
 
 /** Where a finding is: a file, and the line when the lens gave one. */
@@ -1033,6 +1051,7 @@ function parseVerdicts(body: unknown): readonly Verdict[] {
               const change = fields(raw);
               return { text: text(change["text"]), change: oneOf(change["change"], requirementChanges) };
             }),
+      owed: parseOwed(verdict["owed"]),
       requirements: requirements.map((item) => {
         const requirement = fields(item);
         const evidence =
@@ -1056,6 +1075,30 @@ function parseVerdicts(body: unknown): readonly Verdict[] {
         };
       }),
     };
+  });
+}
+
+/** What a verdict says is owed. An item with no words for what is owed is left out, and one lacking another field has it as null. */
+function parseOwed(value: unknown): readonly OwedItem[] {
+  if (!Array.isArray(value)) return [];
+  return (value as unknown[]).flatMap((raw): OwedItem[] => {
+    if (typeof raw !== "object" || raw === null) return [];
+    const item = raw as Fields;
+    const word = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+    const what = word(item["what"]);
+    if (what === null) return [];
+    const action = typeof item["action"] === "object" && item["action"] !== null ? (item["action"] as Fields) : {};
+    return [
+      {
+        what,
+        run: word(item["run"]),
+        when: word(item["when"]),
+        settledBy: word(item["settled_by"]),
+        arrival: word(item["arrival"]),
+        actionDo: word(action["do"]),
+        actionWho: word(action["who"]),
+      },
+    ];
   });
 }
 

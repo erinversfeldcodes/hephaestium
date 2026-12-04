@@ -15,6 +15,7 @@ import {
   wireVerdicts,
   world,
   closedPullRequest,
+  judgedVerdicts,
 } from "../browser/wire";
 
 // The browser tests answer the API from the fixtures through these. A check that the real client
@@ -40,6 +41,8 @@ describe("the browser tests' answers", () => {
     expect(await read("/api/questions", wireQuestions(world.questions)).questions()).toEqual(world.questions);
     expect(await read("/api/workloads/w-2/gates", wireGates(gates)).gates("w-2")).toEqual(gates);
     expect(await read(`/api/tickets/${repository}/12/verdicts`, wireVerdicts(verdicts)).verdicts(repository, 12)).toEqual(verdicts);
+    expect(await read(`/api/tickets/${repository}/19/verdicts`, wireVerdicts(judgedVerdicts)).verdicts(repository, 19)).toEqual(judgedVerdicts);
+    expect(judgedVerdicts.at(-1)!.owed.length).toBeGreaterThan(0);
     expect(await read(`/api/tickets/${repository}/12/review-effort`, wireReviewEffort(reviewEffort)).reviewEffort(repository, 12)).toEqual(reviewEffort);
     expect(await read(`/api/spend/days?repository=${encodeURIComponent(repository)}&days=14`, wireDays(days)).spendDays(repository, 14)).toEqual(days);
     expect(await read("/api/device-tokens", wireTokens(deviceTokens)).deviceTokens()).toEqual(deviceTokens);

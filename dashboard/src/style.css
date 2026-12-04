@@ -1259,6 +1259,36 @@ ol.tl .body p a,
   overflow-wrap: anywhere;
 }
 
+.owed {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+  font-size: 0.8125rem;
+}
+
+.owed li {
+  border-left: 2px solid var(--warning);
+  padding-left: 0.75rem;
+}
+
+.owed dl {
+  margin: 0.25rem 0 0;
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  gap: 0.2rem 0.75rem;
+}
+
+.owed dt {
+  color: var(--muted);
+}
+
+.owed dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 details.earlier {
   margin-top: 0.6rem;
   border-top: 1px solid var(--line);

@@ -16,6 +16,7 @@ const verdict = (requirements: Requirement[], over: Partial<Verdict> = {}): Verd
   at: "2026-11-22T10:00:00Z",
   verdict: "owed",
   trigger: { kind: "scheduled" },
+  owed: [],
   changes: null,
   requirements,
   ...over,

@@ -463,6 +463,7 @@ export const judgedVerdicts: Verdict[] = [
     at: "2026-11-21T10:00:00Z",
     verdict: "owed",
     trigger: { kind: "merged", pullRequest: "58" },
+    owed: [],
     changes: null,
     requirements: [
       requirement("A guard can be declared on a function", "met"),
@@ -476,6 +477,18 @@ export const judgedVerdicts: Verdict[] = [
     at: "2026-11-22T10:00:00Z",
     verdict: "owed",
     trigger: { kind: "scheduled" },
+    owed: [
+      {
+        what: "A day of soak with no errors",
+        run: "make soak",
+        when: "the deploy is a day old",
+        settledBy: "no error in the logs for a day",
+        arrival: "needs_action",
+        actionDo: "Start the soak on the staging deploy",
+        actionWho: "the maintainer",
+      },
+      { what: "The line number shown in the error", run: "make measure", when: "after the next release", settledBy: "the line is in every error", arrival: "arrives", actionDo: null, actionWho: null },
+    ],
     changes: [
       { text: "A guard can be declared on a function", change: "unchanged_met" },
       { text: "A missing guard is reported with the line it is on", change: "unchanged_unmet" },
@@ -574,6 +587,14 @@ export function wireVerdicts(verdicts: readonly Verdict[]) {
       changes: v.changes,
       verdict: {
         verdict: v.verdict,
+        owed: v.owed.map((o) => ({
+          what: o.what,
+          run: o.run,
+          when: o.when,
+          settled_by: o.settledBy,
+          arrival: o.arrival,
+          ...(o.actionDo === null && o.actionWho === null ? {} : { action: { do: o.actionDo, who: o.actionWho } }),
+        })),
         requirements: v.requirements.map((r) => ({
           status: r.status,
           text: r.text,

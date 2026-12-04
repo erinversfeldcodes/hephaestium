@@ -840,6 +840,37 @@ describe("what prompted each verdict, and what changed since the one before", ()
   });
 });
 
+describe("what a verdict says is owed", () => {
+  const wire = (owed: unknown) => ({
+    workload: "w",
+    at: "2026-12-01T00:00:00Z",
+    trigger: { kind: "scheduled" },
+    changes: null,
+    verdict: { verdict: "owed", requirements: [], ...(owed === undefined ? {} : { owed }) },
+  });
+  const read = async (owed: unknown) => (await createClient(respond(200, { verdicts: [wire(owed)] })).verdicts("o/r", 1))[0]!.owed;
+
+  it("reads each item as the agent wrote it: what, the command, when, what settles it, how it arrives and who does what", async () => {
+    expect(
+      await read([
+        { what: "a day of soak", run: "make soak", when: "the deploy is a day old", settled_by: "no errors in a day", arrival: "needs_action", action: { do: "start the soak", who: "the maintainer" } },
+        { what: "the measurement", run: "make measure", when: "after the next release", settled_by: "under 200ms", arrival: "arrives" },
+      ]),
+    ).toEqual([
+      { what: "a day of soak", run: "make soak", when: "the deploy is a day old", settledBy: "no errors in a day", arrival: "needs_action", actionDo: "start the soak", actionWho: "the maintainer" },
+      { what: "the measurement", run: "make measure", when: "after the next release", settledBy: "under 200ms", arrival: "arrives", actionDo: null, actionWho: null },
+    ]);
+  });
+
+  it("has none for a verdict that lists none, and leaves out what an item lacks, as one judged before arrival was recorded does", async () => {
+    expect(await read(undefined)).toEqual([]);
+    expect(await read([{ what: "old", run: "x", when: "y", settled_by: "z", arrival: "" }])).toEqual([
+      { what: "old", run: "x", when: "y", settledBy: "z", arrival: null, actionDo: null, actionWho: null },
+    ]);
+    expect(await read([{ run: "no words for it" }])).toEqual([]);
+  });
+});
+
 describe("what ran a run", () => {
   const run = {
     id: "a",

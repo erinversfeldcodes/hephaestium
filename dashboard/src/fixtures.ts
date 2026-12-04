@@ -166,6 +166,7 @@ export const verdicts: Verdict[] = [
     at: "2026-11-21T10:00:00Z",
     verdict: "not_met",
     trigger: { kind: "merged", pullRequest: "58" },
+    owed: [],
     changes: null,
     requirements: [
       {
@@ -191,6 +192,7 @@ export const verdicts: Verdict[] = [
     at: "2026-11-22T10:00:00Z",
     verdict: "met",
     trigger: { kind: "scheduled" },
+    owed: [],
     changes: [
       { text: "Guards parse", change: "newly_met" },
       { text: "Existing parsers are unchanged", change: "unchanged_met" },
