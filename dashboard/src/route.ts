@@ -6,6 +6,7 @@ export type Route =
   | { readonly page: "spend"; readonly repository: string | null }
   | { readonly page: "workers" }
   | { readonly page: "health"; readonly days: number | null }
+  | { readonly page: "fleet"; readonly slots: number | null }
   | { readonly page: "not-found" };
 
 /** The page an address names. */
@@ -28,6 +29,13 @@ export function parseRoute(pathname: string, search: string): Route {
   if (segments[0] === "queue" && segments.length === 1) return { page: "queue" };
 
   if (segments[0] === "workers" && segments.length === 1) return { page: "workers" };
+
+  if (segments[0] === "fleet" && segments.length === 1) {
+    const asked = new URLSearchParams(search).get("slots");
+    const slots = asked !== null && /^[0-9]+$/.test(asked) ? Number(asked) : null;
+    // A number of slots the control plane would refuse is none: the page shows the connected ones.
+    return { page: "fleet", slots: slots !== null && slots >= 1 && slots <= 64 ? slots : null };
+  }
 
   if (segments[0] === "health" && segments.length === 1) {
     const asked = new URLSearchParams(search).get("days");
@@ -53,6 +61,10 @@ export function ticketPath(repository: string, number: number): string {
 
 export function spendPath(repository: string | null): string {
   return repository === null ? "/spend" : `/spend?repository=${encodeURIComponent(repository)}`;
+}
+
+export function fleetPath(slots: number | null): string {
+  return slots === null ? "/fleet" : `/fleet?slots=${slots}`;
 }
 
 export function runPath(id: string): string {

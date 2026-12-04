@@ -6,6 +6,11 @@
 import type {
   DeviceToken,
   Finding,
+  FleetCut,
+  FleetError,
+  FleetFacts,
+  FleetPrediction,
+  FleetReport,
   Gate,
   PullRequest,
   QueueEntry,
@@ -36,6 +41,8 @@ import type {
 import {
   deviceTokens,
   detail,
+  fleet,
+  fleetThin,
   noSpend,
   question,
   slo,
@@ -654,6 +661,90 @@ export function wireSlo(report: SloReport) {
       ...(i.causes === null ? { causes: undefined } : {}),
     })),
   };
+}
+
+const fleetPredictionNames: Names<FleetPrediction> = {
+  slots: "slots",
+  limit: "limit",
+  arrivalsPerDay: "arrivals_per_day",
+  admittedPerDay: "admitted_per_day",
+  capacityPerDay: "capacity_per_day",
+  runsPerDay: "runs_per_day",
+  busySlots: "busy_slots",
+  runSeconds: "run_seconds",
+  utilisation: "utilisation",
+  stable: "stable",
+  backlogGrowthPerDay: "backlog_growth_per_day",
+  meanWaitSeconds: "mean_wait_seconds",
+  costPerDay: "cost_per_day",
+  ticketsPerDay: "tickets_per_day",
+  costPerTicket: "cost_per_ticket",
+  extrapolated: "extrapolated",
+};
+
+// The sharing of the machine is one object on the wire and two fields in the client.
+const fleetFactNames: Names<Omit<FleetFacts, "slowdownMeasured" | "slowdownWhy">> = {
+  runs: "runs",
+  arrivalsPerDay: "arrivals_per_day",
+  baseSeconds: "base_seconds",
+  meanSeconds: "mean_seconds",
+  slowdown: "slowdown",
+  failureShare: "failure_share",
+  wastedShare: "wasted_share",
+  usdPerRun: "usd_per_run",
+  runsPerTicket: "runs_per_ticket",
+  cycleDays: "cycle_days",
+  deliveredTickets: "delivered_tickets",
+  busySlots: "busy_slots",
+};
+
+const fleetErrorNames: Names<FleetError> = { predicted: "predicted", actual: "actual", error: "error" };
+
+const fleetCutNames: Names<Omit<FleetCut, "runsPerDay" | "costPerDay" | "ticketsPerDay" | "meanWaitSeconds">> = {
+  cut: "cut",
+  ends: "ends",
+  slots: "slots",
+  refused: "refused",
+};
+
+export function wireFleet(report: FleetReport) {
+  const p = report.prediction;
+  const m = report.model;
+  const c = report.constraints;
+  return {
+    to: report.to,
+    slots: report.slots,
+    limit: report.limit,
+    window_days: report.windowDays,
+    horizon_days: report.horizonDays,
+    min_runs: report.minRuns,
+    observed: { days: report.observed.days, runs: report.observed.runs, arrivals: report.observed.arrivals, delivered_tickets: report.observed.deliveredTickets },
+    prediction: p && onTheWire(p, fleetPredictionNames),
+    refused: report.refused,
+    model: m && { ...onTheWire(m, fleetFactNames), slowdown_basis: { measured: m.slowdownMeasured, most: 1, why: m.slowdownWhy } },
+    constraints: c && { all: c.all, binds: c.binds, next: c.next, budget_binds: c.budgetBinds },
+    backtest: {
+      cuts: report.backtest.cuts.map((cut) => ({
+        ...onTheWire(cut, fleetCutNames),
+        errors:
+          cut.runsPerDay === null || cut.costPerDay === null || cut.ticketsPerDay === null || cut.meanWaitSeconds === null
+            ? null
+            : {
+                runs_per_day: onTheWire(cut.runsPerDay, fleetErrorNames),
+                cost_per_day: onTheWire(cut.costPerDay, fleetErrorNames),
+                tickets_per_day: onTheWire(cut.ticketsPerDay, fleetErrorNames),
+                mean_wait_seconds: onTheWire(cut.meanWaitSeconds, fleetErrorNames),
+              },
+      })),
+      mean_abs_error: report.backtest.meanAbsError,
+      measured: report.backtest.measured,
+    },
+  };
+}
+
+/** The answer the browser tests are given for a number of slots: a prediction for any, and none where the page asks for 5, which is too many slots for the few runs recorded. */
+export function fleetFor(slots: number): FleetReport {
+  return slots === 5 ? { ...fleetThin, slots } : { ...fleet, slots, limit: Math.ceil(1.5 * slots), prediction: fleet.prediction && { ...fleet.prediction, slots, limit: Math.ceil(1.5 * slots) } };
 }
 
 /** The service levels the browser tests show. */

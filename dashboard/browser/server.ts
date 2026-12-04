@@ -35,6 +35,8 @@ import {
   wireRun,
   wireSchedule,
   wireSlo,
+  wireFleet,
+  fleetFor,
   wireTicket,
   wireTickets,
   wireTokens,
@@ -130,6 +132,7 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
       return route.fulfill(json({ marked: true }));
     }
     if (head === "slo") return route.fulfill(json(wireSlo({ ...sloWorld, windowDays: Number(url.searchParams.get("days") ?? sloWorld.windowDays) })));
+    if (head === "fleet") return route.fulfill(json(wireFleet(fleetFor(Number(url.searchParams.get("slots") ?? "2")))));
     if (head === "schedule") return route.fulfill(json(wireSchedule(world.schedule)));
     if (head === "csrf") return route.fulfill(json({ csrfToken: "csrf-token" }));
     if (head === "tickets" && parts.length === 1) return route.fulfill(json(wireTickets(world.tickets)));

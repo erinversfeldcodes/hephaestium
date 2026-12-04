@@ -41,7 +41,9 @@ defmodule ControlPlane.Scheduling do
   @spec limit(non_neg_integer()) :: non_neg_integer()
   def limit(slots), do: ceil(multiplier() * slots)
 
-  defp multiplier,
+  @doc "The multiple of the connected slots that tickets may be open to."
+  @spec multiplier() :: number()
+  def multiplier,
     do: (Application.get_env(:control_plane, :schedule) || [])[:multiplier] || @multiplier
 
   @doc """

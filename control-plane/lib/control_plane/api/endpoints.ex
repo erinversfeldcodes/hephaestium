@@ -81,6 +81,25 @@ defmodule ControlPlane.Api.Endpoints do
     end
   end
 
+  # `GET /api/fleet?slots=4`: what that many slots would do, predicted from the records and checked
+  # against what happened. Without `slots` it is the slots connected now, and at least one.
+  def fleet(conn, _params, _settings, _login) do
+    with {:ok, slots} <- int(conn, "slots", max(ControlPlane.Scheduling.slots(), 1), 1..64) do
+      json(
+        conn,
+        200,
+        ControlPlane.FleetModel.report(
+          DateTime.utc_now(),
+          slots,
+          ControlPlane.Scheduling.multiplier(),
+          ControlPlane.Slo.objectives().spend_usd
+        )
+      )
+    else
+      _ -> bad(conn, "slots is a whole number from 1 to 64")
+    end
+  end
+
   def findings(conn, params, _settings, _login) do
     case ticket_params(params) do
       {:ok, repository, number} ->

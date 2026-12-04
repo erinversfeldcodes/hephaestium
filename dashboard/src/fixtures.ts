@@ -1,4 +1,4 @@
-import type { Client, DeviceToken, Gate, ReviewEffort, Verdict, Question, RunDetail, ReplyResult, Provenance, RunSpend, SpendDay, SloReport, SpendOverview, TicketDetail, TicketSummary } from "./api";
+import type { Client, DeviceToken, Gate, ReviewEffort, Verdict, Question, RunDetail, ReplyResult, Provenance, RunSpend, SpendDay, FleetReport, SloReport, SpendOverview, TicketDetail, TicketSummary } from "./api";
 
 /** What a run kept before it was recorded what ran it carries. */
 export const unknownProvenance: Provenance = { controlPlane: { known: false }, executor: { known: false } };
@@ -384,6 +384,105 @@ export const slo: SloReport = {
   ],
 };
 
+const cutErrors = {
+  runsPerDay: { predicted: 8.2, actual: 8, error: 0.025 },
+  costPerDay: { predicted: 12.3, actual: 12, error: 0.025 },
+  ticketsPerDay: { predicted: null, actual: 0.7, error: null },
+  meanWaitSeconds: { predicted: 90, actual: 0, error: null },
+} as const;
+
+/** What the fleet model says for 2 slots: a prediction with its back-test, one earlier moment too thin to predict. */
+export const fleet: FleetReport = {
+  to: "2026-12-05T12:00:00Z",
+  slots: 2,
+  limit: 3,
+  windowDays: 14,
+  horizonDays: 7,
+  minRuns: 20,
+  observed: { days: 14, runs: 112, arrivals: 120, deliveredTickets: 6 },
+  prediction: {
+    slots: 2,
+    limit: 3,
+    arrivalsPerDay: 8.6,
+    admittedPerDay: 8.6,
+    capacityPerDay: 46.2,
+    runsPerDay: 8.6,
+    busySlots: 0.4,
+    runSeconds: 3600,
+    utilisation: 0.18,
+    stable: true,
+    backlogGrowthPerDay: 0,
+    meanWaitSeconds: 95,
+    costPerDay: 12.9,
+    ticketsPerDay: 0.6,
+    costPerTicket: 21.5,
+    extrapolated: false,
+  },
+  refused: null,
+  model: {
+    runs: 112,
+    arrivalsPerDay: 8.6,
+    baseSeconds: 3500,
+    meanSeconds: 3600,
+    slowdown: 0.1,
+    slowdownMeasured: true,
+    slowdownWhy: "runs took 10.0% longer for each other run beside them, from runs shared with up to 3.0 at once",
+    failureShare: 0.2,
+    wastedShare: 0.25,
+    usdPerRun: 1.5,
+    runsPerTicket: 14,
+    cycleDays: 2.5,
+    deliveredTickets: 6,
+    busySlots: 0.4,
+  },
+  constraints: {
+    all: [
+      { name: "slots", ceiling: 46.2, figure: "2 slots at 3850 seconds a run (3500 alone, stretched for sharing) finish at most 46.2 runs a day" },
+      { name: "open-ticket limit", ceiling: 25.2, figure: "3 open tickets, each open 2.5 days on average, at 14.0 runs a ticket let through at most 16.8 runs a day" },
+      { name: "demand", ceiling: 8.6, figure: "runs were queued at 8.6 a day, so more slots cannot finish more than that unless more work is approved" },
+      { name: "failure rate", ceiling: null, figure: "20.0% of runs failed or timed out, and 25.0% of worker time went on them; with none the slots would finish 61.6 runs a day, not 46.2" },
+      { name: "budget", ceiling: null, figure: "a ticket costs $21.00 against an objective of $10.00: the budget binds before the slots do" },
+    ],
+    binds: "demand",
+    next: "open-ticket limit",
+    budgetBinds: true,
+  },
+  backtest: {
+    cuts: [
+      {
+        cut: "2026-11-28T12:00:00Z",
+        ends: "2026-12-05T12:00:00Z",
+        slots: 2,
+        refused: null,
+        ...cutErrors,
+      },
+      {
+        cut: "2026-11-21T12:00:00Z",
+        ends: "2026-11-28T12:00:00Z",
+        slots: 1,
+        refused: { reason: "9 runs ended in the 14 days read, and at least 20 are needed to predict anything", sample: 9, needed: 20 },
+        runsPerDay: null,
+        costPerDay: null,
+        ticketsPerDay: null,
+        meanWaitSeconds: null,
+      },
+    ],
+    meanAbsError: 0.025,
+    measured: 2,
+  },
+};
+
+/** The answer where too few runs were recorded: no prediction, and how few. */
+export const fleetThin: FleetReport = {
+  ...fleet,
+  observed: { days: 14, runs: 7, arrivals: 8, deliveredTickets: 0 },
+  prediction: null,
+  model: null,
+  constraints: null,
+  refused: { reason: "7 runs ended in the 14 days read, and at least 20 are needed to predict anything", sample: 7, needed: 20 },
+  backtest: { cuts: [], meanAbsError: null, measured: 0 },
+};
+
 /** A client whose answers are these fixtures, unless a test says otherwise. */
 export function fakeClient(overrides: Partial<Client> = {}): Client {
   return {
@@ -396,6 +495,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     cancel: async () => ({ ok: true as const, value: { state: "cancelled" as const } }),
     schedule: async () => ({ open: 0, limit: 2, inFlight: 0, needsYou: 0 }),
     slo: async () => slo,
+    fleet: async () => fleet,
     ticket: async () => detail,
     spendDays: async () => days,
     spendOverview: async () => overview,

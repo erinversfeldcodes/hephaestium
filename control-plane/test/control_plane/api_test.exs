@@ -1720,6 +1720,26 @@ defmodule ControlPlane.ApiTest do
       assert get_as("/api/slo?days=soon").status == 400
     end
 
+    test "the fleet model is read behind the login, for the slots asked, and with nothing recorded predicts nothing and says how few" do
+      assert request(:get, "/api/fleet").status == 401
+
+      body = get_as("/api/fleet?slots=3") |> json()
+
+      assert body["slots"] == 3
+      assert body["limit"] == 5
+      assert body["prediction"] == nil
+      assert %{"sample" => 0, "needed" => 20, "reason" => reason} = body["refused"]
+      assert reason =~ "at least 20"
+      assert body["observed"]["runs"] == 0
+      assert [%{"refused" => %{}}, %{"refused" => %{}}] = body["backtest"]["cuts"]
+      assert body["backtest"]["mean_abs_error"] == nil
+
+      assert (get_as("/api/fleet") |> json())["slots"] >= 1
+      assert get_as("/api/fleet?slots=0").status == 400
+      assert get_as("/api/fleet?slots=65").status == 400
+      assert get_as("/api/fleet?slots=many").status == 400
+    end
+
     test "a merged ticket whose verdict is owed needs a person and counts" do
       first = seed_kind(5, %{}, "completed")
       started_at(first)

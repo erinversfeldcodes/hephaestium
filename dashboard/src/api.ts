@@ -573,6 +573,105 @@ export interface SloReport {
   readonly indicators: readonly SloIndicator[];
 }
 
+/** What the model says `slots` slots would do, as of now. A figure it has no records for is null. */
+export interface FleetPrediction {
+  readonly slots: number;
+  readonly limit: number;
+  readonly arrivalsPerDay: number;
+  readonly admittedPerDay: number;
+  readonly capacityPerDay: number;
+  readonly runsPerDay: number;
+  readonly busySlots: number;
+  readonly runSeconds: number;
+  readonly utilisation: number;
+  readonly stable: boolean;
+  readonly backlogGrowthPerDay: number;
+  readonly meanWaitSeconds: number | null;
+  readonly costPerDay: number | null;
+  readonly ticketsPerDay: number | null;
+  readonly costPerTicket: number | null;
+  /** More slots than the records show runs sharing the machine, so what sharing costs is carried past what was seen. */
+  readonly extrapolated: boolean;
+}
+
+/** One thing that may stop more being done, with the figure behind it. A ceiling is runs a day; null for what is not a ceiling or is not known. */
+export interface FleetConstraint {
+  readonly name: string;
+  readonly ceiling: number | null;
+  readonly figure: string;
+}
+
+export interface FleetConstraints {
+  readonly all: readonly FleetConstraint[];
+  readonly binds: string | null;
+  readonly next: string | null;
+  readonly budgetBinds: boolean;
+}
+
+/** What the model took from the records. */
+export interface FleetFacts {
+  readonly runs: number;
+  readonly arrivalsPerDay: number;
+  readonly baseSeconds: number;
+  readonly meanSeconds: number;
+  readonly slowdown: number;
+  readonly slowdownMeasured: boolean;
+  readonly slowdownWhy: string;
+  readonly failureShare: number;
+  readonly wastedShare: number;
+  readonly usdPerRun: number | null;
+  readonly runsPerTicket: number | null;
+  readonly cycleDays: number | null;
+  readonly deliveredTickets: number;
+  readonly busySlots: number;
+}
+
+/** Why nothing is predicted: how many records there were, and how many it needs. */
+export interface FleetRefusal {
+  readonly reason: string;
+  readonly sample: number;
+  readonly needed: number;
+}
+
+/** What was predicted of a figure, what happened, and the error as a share of what happened; null where either is not known. */
+export interface FleetError {
+  readonly predicted: number | null;
+  readonly actual: number | null;
+  readonly error: number | null;
+}
+
+export interface FleetCut {
+  readonly cut: string;
+  readonly ends: string;
+  readonly slots: number;
+  readonly refused: FleetRefusal | null;
+  readonly runsPerDay: FleetError | null;
+  readonly costPerDay: FleetError | null;
+  readonly ticketsPerDay: FleetError | null;
+  readonly meanWaitSeconds: FleetError | null;
+}
+
+export interface FleetBacktest {
+  readonly cuts: readonly FleetCut[];
+  readonly meanAbsError: number | null;
+  readonly measured: number;
+}
+
+export interface FleetReport {
+  readonly to: string;
+  readonly slots: number;
+  readonly limit: number;
+  readonly windowDays: number;
+  readonly horizonDays: number;
+  readonly minRuns: number;
+  readonly observed: { readonly days: number; readonly runs: number; readonly arrivals: number; readonly deliveredTickets: number };
+  readonly prediction: FleetPrediction | null;
+  readonly refused: FleetRefusal | null;
+  readonly model: FleetFacts | null;
+  readonly constraints: FleetConstraints | null;
+  readonly backtest: FleetBacktest;
+}
+
 export interface Client {
   /** Who is signed in, or null when nobody is. Any other failure raises. */
   session(): Promise<Session | null>;
@@ -581,6 +680,8 @@ export interface Client {
   schedule(): Promise<Schedule>;
   /** The service levels over this many days ending now, or over the control plane's own window when null. */
   slo(days: number | null): Promise<SloReport>;
+  /** What this many slots would do, predicted from the records and checked against what happened; the connected slots when null. */
+  fleet(slots: number | null): Promise<FleetReport>;
   queue(): Promise<readonly QueueEntry[]>;
   /** Move a waiting run. A refusal is an answer, not an error. */
   move(workloadId: string, to: Move): Promise<Written<null>>;
@@ -652,6 +753,7 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
     move: (workloadId, to) => write(`/api/workloads/${encodeURIComponent(workloadId)}/move`, moveOnTheWire(to), () => null),
     schedule: () => read("/api/schedule", parseSchedule),
     slo: (days) => read(days === null ? "/api/slo" : `/api/slo?days=${days}`, parseSlo),
+    fleet: (slots) => read(slots === null ? "/api/fleet" : `/api/fleet?slots=${slots}`, parseFleet),
 
     async workload(id) {
       const response = await get(`/api/workloads/${encodeURIComponent(id)}`);
@@ -910,6 +1012,105 @@ function parseFindings(body: unknown): readonly Finding[] {
       wrong: parseWrong(row["wrong"]),
     };
   });
+}
+
+function maybeNumber(value: unknown): number | null {
+  return value === null || value === undefined ? null : count(value);
+}
+
+function parseRefusal(value: unknown): FleetRefusal | null {
+  const row = maybeFields(value);
+  return row && { reason: text(row["reason"]), sample: count(row["sample"]), needed: count(row["needed"]) };
+}
+
+function parseFleetError(value: unknown): FleetError {
+  const row = fields(value);
+  return { predicted: maybeNumber(row["predicted"]), actual: maybeNumber(row["actual"]), error: maybeNumber(row["error"]) };
+}
+
+function parseFleet(body: unknown): FleetReport {
+  const report = fields(body);
+  const observed = fields(report["observed"]);
+  const prediction = maybeFields(report["prediction"]);
+  const model = maybeFields(report["model"]);
+  const constraints = maybeFields(report["constraints"]);
+  const backtest = fields(report["backtest"]);
+  return {
+    to: text(report["to"]),
+    slots: count(report["slots"]),
+    limit: count(report["limit"]),
+    windowDays: count(report["window_days"]),
+    horizonDays: count(report["horizon_days"]),
+    minRuns: count(report["min_runs"]),
+    observed: {
+      days: count(observed["days"]),
+      runs: count(observed["runs"]),
+      arrivals: count(observed["arrivals"]),
+      deliveredTickets: count(observed["delivered_tickets"]),
+    },
+    prediction: prediction && {
+      slots: count(prediction["slots"]),
+      limit: count(prediction["limit"]),
+      arrivalsPerDay: count(prediction["arrivals_per_day"]),
+      admittedPerDay: count(prediction["admitted_per_day"]),
+      capacityPerDay: count(prediction["capacity_per_day"]),
+      runsPerDay: count(prediction["runs_per_day"]),
+      busySlots: count(prediction["busy_slots"]),
+      runSeconds: count(prediction["run_seconds"]),
+      utilisation: count(prediction["utilisation"]),
+      stable: prediction["stable"] === true,
+      backlogGrowthPerDay: count(prediction["backlog_growth_per_day"]),
+      meanWaitSeconds: maybeNumber(prediction["mean_wait_seconds"]),
+      costPerDay: maybeNumber(prediction["cost_per_day"]),
+      ticketsPerDay: maybeNumber(prediction["tickets_per_day"]),
+      costPerTicket: maybeNumber(prediction["cost_per_ticket"]),
+      extrapolated: prediction["extrapolated"] === true,
+    },
+    refused: parseRefusal(report["refused"]),
+    model: model && {
+      runs: count(model["runs"]),
+      arrivalsPerDay: count(model["arrivals_per_day"]),
+      baseSeconds: count(model["base_seconds"]),
+      meanSeconds: count(model["mean_seconds"]),
+      slowdown: count(model["slowdown"]),
+      slowdownMeasured: fields(model["slowdown_basis"])["measured"] === true,
+      slowdownWhy: text(fields(model["slowdown_basis"])["why"]),
+      failureShare: count(model["failure_share"]),
+      wastedShare: count(model["wasted_share"]),
+      usdPerRun: maybeNumber(model["usd_per_run"]),
+      runsPerTicket: maybeNumber(model["runs_per_ticket"]),
+      cycleDays: maybeNumber(model["cycle_days"]),
+      deliveredTickets: count(model["delivered_tickets"]),
+      busySlots: count(model["busy_slots"]),
+    },
+    constraints: constraints && {
+      all: list(constraints["all"]).map((raw) => {
+        const row = fields(raw);
+        return { name: text(row["name"]), ceiling: maybeNumber(row["ceiling"]), figure: text(row["figure"]) };
+      }),
+      binds: maybeText(constraints["binds"]),
+      next: maybeText(constraints["next"]),
+      budgetBinds: constraints["budget_binds"] === true,
+    },
+    backtest: {
+      cuts: list(backtest["cuts"]).map((raw) => {
+        const cut = fields(raw);
+        const errors = maybeFields(cut["errors"]);
+        return {
+          cut: text(cut["cut"]),
+          ends: text(cut["ends"]),
+          slots: count(cut["slots"]),
+          refused: parseRefusal(cut["refused"]),
+          runsPerDay: errors && parseFleetError(errors["runs_per_day"]),
+          costPerDay: errors && parseFleetError(errors["cost_per_day"]),
+          ticketsPerDay: errors && parseFleetError(errors["tickets_per_day"]),
+          meanWaitSeconds: errors && parseFleetError(errors["mean_wait_seconds"]),
+        };
+      }),
+      meanAbsError: maybeNumber(backtest["mean_abs_error"]),
+      measured: count(backtest["measured"]),
+    },
+  };
 }
 
 const sloStatuses = ["ok", "burnt", "unknown"] as const;

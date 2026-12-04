@@ -1863,3 +1863,52 @@ table.ran td.diff {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
+
+.slots-ask {
+  margin-top: 0.5rem;
+}
+
+.slots-ask input {
+  margin-left: 0.5rem;
+  width: 5rem;
+}
+
+.figures {
+  margin: 0.5rem 0 0;
+  display: grid;
+  grid-template-columns: 11rem minmax(0, 1fr);
+  gap: 0.2rem 0.75rem;
+  font-size: 0.8125rem;
+}
+
+.figures dt {
+  color: var(--muted);
+}
+
+.figures dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.constraints {
+  margin: 0.25rem 0 0;
+  padding-left: 1.25rem;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.constraints li[data-binds="true"] {
+  border-left: 2px solid var(--accent);
+  padding-left: 0.5rem;
+  margin-left: -0.75rem;
+}
+
+.refused {
+  font-weight: 600;
+}
+
+@media (max-width: 30rem) {
+  .figures {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
