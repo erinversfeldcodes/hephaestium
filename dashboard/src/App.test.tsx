@@ -46,7 +46,7 @@ describe("the dashboard", () => {
 
     await user.click(await screen.findByRole("link", { name: "Teach the parser about guards" }));
 
-    expect(await screen.findByRole("region", { name: "Spend" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Where the spend went" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/tickets/erinversfeldcodes/gazebolang/12");
 
     window.history.back();
@@ -122,7 +122,7 @@ describe("the dashboard", () => {
     render(<App client={createClient(fetcher)} />);
 
     await user.click(await screen.findByRole("link", { name: "T" }));
-    await screen.findByRole("region", { name: "Spend" });
+    await screen.findByRole("region", { name: "Where the spend went" });
     await user.click(screen.getByRole("link", { name: "Spend" }));
     await user.click(await screen.findByRole("link", { name: "o/r" }));
     await screen.findByRole("row", { name: /2026-11-20/ });

@@ -28,12 +28,12 @@ describe("every table is inside a scrolling container", () => {
     expectScrolling(container, 1);
   });
 
-  it("on the ticket page: its runs", async () => {
+  it("on the ticket page: its runs and the spend behind its bars", async () => {
     const { container } = render(
       <TicketDetailPage client={fakeClient()} repository="erinversfeldcodes/gazebolang" number={12} />,
     );
     await screen.findByRole("table", { name: "Runs in a table" });
-    expectScrolling(container, 1);
+    expectScrolling(container, 3);
   });
 
   it("on a run's page: its gates", async () => {

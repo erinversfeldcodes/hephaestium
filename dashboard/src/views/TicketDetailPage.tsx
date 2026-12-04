@@ -1,9 +1,12 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Client, Finding, TicketSummary, FindingOutcome, Gate, ReviewEffort, TicketDetail, Verdict } from "../api";
 import { assertNever } from "../never";
-import { ago, amount, amounts, when } from "../format";
-import { historyOf } from "../history";
+import { ago, amount, when } from "../format";
+import { historyOf, stepKeys } from "../history";
 import { isActive, runWord } from "../runwords";
+import { compactTokens, ranked, share, spendLines, totalOf } from "../spend";
+import { RankedBars } from "../RankedBars";
+import { SpendPanel } from "./SpendPanel";
 import { span, timelineOf } from "../timeline";
 import { trackOf, stageWords } from "../track";
 import { ticketState } from "../ticketstate";
@@ -20,7 +23,7 @@ function reviewRounds(effort: ReviewEffort): number {
   return effort.localRounds + (effort.reviews > 0 ? effort.revisions + 1 : 0);
 }
 
-function Tile({ name, value, note }: { readonly name: string; readonly value: string; readonly note: string }) {
+function Tile({ name, value, note }: { readonly name: string; readonly value: ReactNode; readonly note: string }) {
   return (
     <div className="tile">
       <div className="k">{name}</div>
@@ -54,7 +57,7 @@ function Figures({
     <div className="tiles" aria-label="Figures">
       <Tile
         name="Spend"
-        value={usd === undefined ? "none" : amount("usd", usd)}
+        value={usd === undefined ? "none" : <a href="#spend-panel">{amount("usd", usd)}</a>}
         note={tokens.length === 0 ? "no tokens counted" : tokens.map(([unit, value]) => amount(unit, value)).join(" and ")}
       />
       <Tile
@@ -188,11 +191,51 @@ function GatesPanel({ gates }: { readonly gates: ReadonlyMap<string, readonly Ga
 
 function RunsPanel({ detail, now, stepOf }: { readonly detail: TicketDetail; readonly now: number; readonly stepOf: (runId: string) => string | null }) {
   const { lanes, axis } = timelineOf(detail.workloads, now, detail.pullRequest?.state === "merged");
+  const [view, setView] = useState<"time" | "tokens">("time");
+  const lines = ranked(spendLines(detail.workloads), "tokens");
+  const total = totalOf(lines);
   return (
     <section className="panel" aria-labelledby="runs-heading">
-      <h3 id="runs-heading">Runs</h3>
+      <div className="rh">
+        <h3 id="runs-heading">Runs</h3>
+        <div className="tg" role="group" aria-label="Show runs by">
+          <button type="button" aria-pressed={view === "time"} onClick={() => setView("time")}>
+            Time
+          </button>
+          <button type="button" aria-pressed={view === "tokens"} onClick={() => setView("tokens")}>
+            Tokens
+          </button>
+        </div>
+      </div>
       <p className="small">A run is one attempt by an agent. The ticket's stage is above.</p>
-      <div className="lanes" role="list">
+      {view === "tokens" && (
+        <>
+          {lines.length === 0 ? (
+            <p>No run has used any tokens yet.</p>
+          ) : (
+            <>
+              <RankedBars
+                label="Runs by tokens"
+                bars={lines.map((line) => ({
+                  key: line.id,
+                  label: stepOf(line.id) === null ? line.label : <a href={`#${stepOf(line.id)}`}>{line.label}</a>,
+                  width: share(line.tokens, lines[0]?.tokens ?? 0),
+                  value: (
+                    <>
+                      <b>{compactTokens(line.tokens)}</b> tokens <span>{`· ${amount("usd", line.usd)}`}</span>
+                      {line.running && <span>{" · running, so far"}</span>}
+                    </>
+                  ),
+                }))}
+              />
+              <p className="foot small">
+                {`Total ${compactTokens(total.tokens)} tokens · ${amount("usd", total.usd)}. The dollars are what the ledger recorded for each run.`}
+              </p>
+            </>
+          )}
+        </>
+      )}
+      <div className="lanes" role="list" hidden={view !== "time"}>
         {lanes.map((lane) => (
           <div className="lane" role="listitem" key={lane.id} data-lane={lane.id}>
             <span className="lbl">
@@ -216,7 +259,7 @@ function RunsPanel({ detail, now, stepOf }: { readonly detail: TicketDetail; rea
           </div>
         ))}
       </div>
-      <div className="axis" aria-hidden="true">
+      <div className="axis" aria-hidden="true" hidden={view !== "time"}>
         <div />
         <div className="ticks">
           {axis.ticks.map((tick) => (
@@ -414,7 +457,9 @@ function Body({
           now,
         })
       : null;
-  const stepOf = (runId: string) => history?.steps.find((step) => step.runIds.includes(runId))?.key ?? null;
+  const keys = stepKeys(detail.workloads);
+  // A bar links to its step only once the steps are shown, which waits for the gates.
+  const stepOf = (runId: string) => (history === null ? null : (keys.get(runId) ?? null));
 
   return (
     <>
@@ -439,18 +484,7 @@ function Body({
 
       <FindingsPanel client={client} repository={detail.repository} number={detail.number} />
 
-      <section className="panel" aria-labelledby="spend-heading">
-        <h3 id="spend-heading">Spend</h3>
-        <p className="figure">{amounts(detail.spend.totals)}</p>
-        <dl className="spend">
-          {Object.entries(detail.spend.byKind).map(([kind, totals]) => (
-            <div key={kind}>
-              <dt>{kind}</dt>
-              <dd className="figure">{Object.entries(totals).map(([unit, value]) => amount(unit, value)).join(" and ")}</dd>
-            </div>
-          ))}
-        </dl>
-      </section>
+      <SpendPanel detail={detail} stepOf={stepOf} />
     </>
   );
 }

@@ -158,6 +158,22 @@ export function nextOf(track: Track): string | null {
 }
 
 /**
+ * The address of the step each run is in: a run's own, or for the reviews that follow one another,
+ * the first of them. It needs no gate to be read, so a bar can link to its step before the gates are.
+ */
+export function stepKeys(runs: readonly Run[]): ReadonlyMap<string, string> {
+  const keys = new Map<string, string>();
+  let firstOfRound: string | null = null;
+  for (const run of runs.filter((r) => !isJudgingKind(r.kind))) {
+    if (run.kind !== "review") firstOfRound = null;
+    else firstOfRound ??= run.id;
+    keys.set(run.id, `step-${run.kind === "review" ? firstOfRound : run.id}`);
+  }
+  for (const run of runs.filter((r) => isJudgingKind(r.kind))) keys.set(run.id, `step-${run.id}`);
+  return keys;
+}
+
+/**
  * A ticket's steps in the order they happened: each run as a step, a gate that failed after the
  * run it failed in, the reviews between two runs as one round, then CI, the merge, and the
  * judging and questions that follow it. A value the control plane does not hold is left out of a
@@ -168,6 +184,7 @@ export function historyOf(input: HistoryInput): History {
   const before = runs.filter((run) => !isJudgingKind(run.kind));
   const after = runs.filter((run) => isJudgingKind(run.kind));
   const steps: HistoryStep[] = [];
+  const keys = stepKeys(runs);
 
   let revisions = 0;
   let rounds = 0;
@@ -206,7 +223,7 @@ export function historyOf(input: HistoryInput): History {
       const cost = group.reduce((sum, r) => sum + r.spend.usd, 0);
       if (cost > 0) facts.push(amount("usd", cost));
       steps.push({
-        key: `step-${group[0]!.id}`,
+        key: keys.get(group[0]!.id) ?? `step-${group[0]!.id}`,
         runIds: group.map((r) => r.id),
         title: `Review, round ${rounds}`,
         why: null,

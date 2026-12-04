@@ -49,11 +49,24 @@ function tickLabel(ms: number): string {
   return minutes % 60 === 0 ? `${minutes / 60} h` : `${Math.floor(minutes / 60)} h ${minutes % 60} m`;
 }
 
-function laneLabel(run: Run, lens: string | null | undefined): string {
+function laneLabel(run: Run, lens: string | null | undefined, revision: number): string {
   if (run.kind === "implementation") return "Implementation";
   if (run.kind === "review") return lens ? `Review · ${lens}` : "Review";
+  if (run.kind === "revision") return `Revision ${revision}`;
+  if (run.kind === "gap") return "Question";
   if (isJudgingKind(run.kind)) return "Judging";
   return run.kind.charAt(0).toUpperCase() + run.kind.slice(1);
+}
+
+/** What each run is called wherever it is listed: "Implementation", "Review · spec", "Revision 2", "Judging". The runs are given oldest first. */
+export function labelsOf(runs: readonly Run[]): ReadonlyMap<string, string> {
+  let revisions = 0;
+  return new Map(
+    runs.map((run) => {
+      if (run.kind === "revision") revisions += 1;
+      return [run.id, laneLabel(run, run.lens, revisions)] as const;
+    }),
+  );
 }
 
 interface Placed {
@@ -84,6 +97,7 @@ export function timelineOf(
     .filter((p) => !Number.isNaN(p.start))
     .sort((a, b) => a.start - b.start);
   if (placed.length === 0) return { lanes: [], axis: { ticks: [] } };
+  const labels = labelsOf(runs);
 
   // The compressed position of each run, the waits that are cut out, and the breaks' widths.
   const t0 = placed[0]!.start;
@@ -121,7 +135,7 @@ export function timelineOf(
     const width = Math.max(((p.end - p.start) / max) * 100, MIN_WIDTH);
     return {
       id: p.run.id,
-      label: laneLabel(p.run, p.lens),
+      label: labels.get(p.run.id) ?? laneLabel(p.run, p.lens, 0),
       state: runWord(p.run.state),
       left,
       width: Math.min(width, 100 - left),

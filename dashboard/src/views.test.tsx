@@ -67,10 +67,9 @@ describe("a ticket", () => {
     expect(within(runs[0]!).getByText("octocat")).toBeInTheDocument();
     expect(within(runs[1]!).getByText("running")).toBeInTheDocument();
 
-    const spend = screen.getByRole("region", { name: "Spend" });
-    expect(within(spend).getByText("$1.50 and 12,345 tokens")).toBeInTheDocument();
-    expect(within(spend).getByText("implementation")).toBeInTheDocument();
-    expect(within(spend).getByText("$1.25")).toBeInTheDocument();
+    const spend = screen.getByRole("region", { name: "Where the spend went" });
+    expect(spend).toHaveTextContent("$1.50 and 12,345 tokens over 2 steps");
+    expect(within(within(spend).getByRole("list", { name: "Dollars by step" })).getAllByRole("listitem")[0]).toHaveTextContent("Implementation$1.25 10k");
   });
 
   it("says when there is no such ticket", async () => {
@@ -200,7 +199,7 @@ describe("a ticket", () => {
     await userEvent.click(within(run).getByRole("button", { name: "Read what the agent said" }));
 
     expect(await within(run).findByRole("alert")).toHaveTextContent("could not be read");
-    expect(screen.getByRole("region", { name: "Spend" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Where the spend went" })).toBeInTheDocument();
   });
 
 });
