@@ -23,6 +23,47 @@ defmodule ControlPlane.Dashboard do
     end
   end
 
+  @doc """
+  What stopped a run, as one of a few fixed phrases: the executor's own reason can carry what an
+  agent wrote and paths on the machine, so where the dashboard holds the words, a ticket or a
+  pull request says only which kind of thing happened.
+  """
+  @spec reason_class(%Workload{}) :: String.t()
+  def reason_class(%Workload{state: state, reason: reason}) do
+    said = String.downcase(reason || "")
+
+    cond do
+      said =~ "gate" -> "a gate failed"
+      said =~ "budget" -> "the budget was spent"
+      said =~ "usage limit" -> "the usage limit was reached"
+      said =~ "push" and said =~ "refused" -> "the push was refused"
+      said =~ "pull request" and said =~ "open" -> "the pull request could not be opened"
+      state == "timed_out" or said =~ "timed out" -> "the run timed out"
+      state == "cancelled" or said =~ "cancel" -> "the run was cancelled"
+      state == "failed" -> "the run failed"
+      true -> "the run ended"
+    end
+  end
+
+  @doc """
+  What a run's ended-as is said as, where it is posted: the executor's own words when there is no
+  dashboard to hold them, and a fixed phrase when there is.
+  """
+  @spec said_reason(%Workload{}) :: String.t()
+  def said_reason(%Workload{reason: reason, state: state} = workload) do
+    cond do
+      url() -> reason_class(workload)
+      reason in [nil, ""] -> state
+      true -> reason
+    end
+  end
+
+  @doc "The address of a ticket on the dashboard, or nil when there is none."
+  @spec ticket_link(String.t(), integer()) :: String.t() | nil
+  def ticket_link(repository, number) do
+    if base = url(), do: "#{base}/tickets/#{repository}/#{number}"
+  end
+
   @doc "The address of a run on its ticket's page, or nil when the dashboard's address is not configured."
   @spec run_link(%Workload{}) :: String.t() | nil
   def run_link(%Workload{} = workload) do

@@ -8,7 +8,7 @@ version.workspace = true
 
 # Nothing yet. Reporting a version needs only the standard library.
 [dependencies]
-athenaeum = { git = "https://github.com/erinversfeldcodes/athenaeum", tag = "v0.28.0", version = "0.0.0" }
+athenaeum = { git = "https://github.com/erinversfeldcodes/athenaeum", tag = "v0.30.0", version = "0.0.0" }
 contracts = { path = "../contracts" }
 globset = "0.4.21"
 jsonschema = { version = "0.61.2", default-features = false }
@@ -21,6 +21,15 @@ toml = "1.2.1"
 toml_edit = "0.25.19"
 yaml-rust2 = "0.13.0"
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
+
+# `test-hooks` lets a test say what the machine's load is. It is on only when the tests are built,
+# so a binary that is shipped cannot be told, by an agent that sets a variable, that the machine is
+# idle.
+[features]
+test-hooks = []
+
+[dev-dependencies]
+heph = { path = ".", features = ["test-hooks"] }
 
 [lints]
 workspace = true

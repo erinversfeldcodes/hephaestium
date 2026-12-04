@@ -78,8 +78,7 @@ defmodule ControlPlane.SettleTest do
   defp removed(gh),
     do: for({"DELETE", @issue <> "/labels/" <> label, _} <- StandInGitHub.writes(gh), do: label)
 
-  defp comments(gh),
-    do: for({"POST", @issue <> "/comments", [body]} <- StandInGitHub.writes(gh), do: body)
+  defp comments(gh), do: StandInGitHub.comment_bodies(gh, @issue <> "/comments")
 
   defp result(id), do: Enum.find(Settle.run(), &(&1.workload_id == id)).result
 
@@ -356,6 +355,50 @@ defmodule ControlPlane.SettleTest do
       )
 
     assert Enum.count(results, &match?({:ok, _}, &1)) == 1
+  end
+
+  # A run that found the base already fixes the ticket ends blocked with a draft that changes
+  # nothing. A person decides; it is never merged, whatever is turned on.
+  test "the draft of an already fixed ticket is not settled or merged", %{gh: gh, id: id} do
+    previous = Application.get_env(:control_plane, :settle)
+    on_exit(fn -> Application.put_env(:control_plane, :settle, previous) end)
+    Application.put_env(:control_plane, :settle, automerge: [@repo])
+
+    {:ok, run} = Workloads.create(Map.put(workload(), "id", Ecto.UUID.generate()))
+    {:ok, _} = Events.append(run.id, event(run.id, 1, started()))
+
+    {:ok, _} =
+      Events.append(run.id, event(run.id, 2, %{"deliveryBegan" => %{}}))
+
+    {:ok, _} =
+      Events.append(
+        run.id,
+        event(run.id, 3, %{
+          "pullRequestOpened" => %{
+            "url" => @pr_url,
+            "number" => "52",
+            "headBranch" => "heph/12-x-already-fixed"
+          }
+        })
+      )
+
+    {:ok, _} =
+      Events.append(run.id, event(run.id, 4, finished("OUTCOME_BLOCKED", "a person is asked")))
+
+    Workloads.keep_record(run.id, %{
+      "outcome" => "OUTCOME_BLOCKED",
+      "question" => "Should a person close the ticket?",
+      "pullRequest" => %{"url" => @pr_url}
+    })
+
+    assert Workloads.get(run.id).state == "blocked"
+    Workloads.settle(id)
+
+    assert Enum.find(Settle.run(), &(&1.workload_id == run.id)) == nil
+
+    refute Enum.any?(StandInGitHub.writes(gh), fn {_, endpoint, _} ->
+             String.ends_with?(endpoint, "/merge")
+           end)
   end
 
   test "a merged pull request is done", %{gh: gh, id: id} do
@@ -807,6 +850,40 @@ defmodule ControlPlane.SettleTest do
 
       assert Enum.find(Settle.run(), &(&1.workload_id == first.id)).result == {:revising, 2}
       assert %{"revision" => %{"attempt" => 2}} = revision_of(first.id).workload
+    end
+
+    # A revision made for a check settles again. `error` is what the log then says.
+    defp revised_for_ci_then(gh, id, error) do
+      StandInGitHub.respond_text(gh, @logs, "FAILED: reset spec at reset.rs:40 in 12ms\n")
+      assert result(id) == {:revising, 1}
+      revision = revision_of(id)
+
+      Workloads.keep_record(revision.id, %{
+        "outcome" => "OUTCOME_COMPLETED",
+        "pullRequest" => %{"url" => @pr_url}
+      })
+
+      complete(revision.id)
+      StandInGitHub.respond_text(gh, @logs, error)
+      {revision, Enum.find(Settle.run(), &(&1.workload_id == revision.id)).result}
+    end
+
+    # Numbers and times differ from run to run of one and the same failure.
+    test "the same error again after a revision for it holds the ticket and says so",
+         %{gh: gh, id: id} do
+      {revision, result} =
+        revised_for_ci_then(gh, id, "FAILED: reset spec at reset.rs:44 in 9ms\n")
+
+      assert {:failed, ["ci"], note} = result
+      assert note =~ "the same error again"
+      assert revision_of(revision.id) == nil
+      assert Enum.any?(comments(gh), &(&1 =~ "the same error again"))
+    end
+
+    test "the same check failing with another error is revised again", %{gh: gh, id: id} do
+      {_, result} = revised_for_ci_then(gh, id, "FAILED: login spec cannot find the button\n")
+
+      assert result == {:revising, 2}
     end
 
     test "by default nothing is revised", %{id: id} do

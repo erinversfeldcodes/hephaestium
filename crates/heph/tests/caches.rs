@@ -85,3 +85,118 @@ fn under_the_limit_nothing_is_removed_and_npms_logs_are_never_shared() {
     assert!(old.exists());
     assert!(!shared.join(".npm/_logs").exists());
 }
+
+/// Publish and then fill, counting the heartbeats each sent. A tick of no length is always
+/// due, so every chance to send one is counted.
+fn beats(home: &Path, shared: &Path, go: Go) -> (usize, Result<(), String>) {
+    let mut count = 0;
+    let mut call = || {
+        count += 1;
+        go
+    };
+    let mut tick = Tick {
+        every: Duration::ZERO,
+        call: &mut call,
+    };
+    let ended = caches::publish(home, shared, 10_000_000, Duration::from_secs(5), &mut tick);
+    (count, ended)
+}
+
+#[test]
+fn a_long_copy_keeps_sending_heartbeats_and_stops_when_told_to() {
+    let (home, shared) = scratch("beats");
+    for n in 0..5 {
+        file(&home, &format!(".hex/packages/hexpm/{n}.tar"), 10, 0);
+    }
+    let (sent, ended) = beats(&home, &shared, Go::On);
+    ended.expect("published");
+    assert!(sent >= 5, "one chance for each file: {sent}");
+
+    let (other, _) = scratch("beats-filled");
+    let mut counted = 0;
+    {
+        let mut counting = || {
+            counted += 1;
+            Go::On
+        };
+        let mut tick = Tick {
+            every: Duration::ZERO,
+            call: &mut counting,
+        };
+        caches::fill(&shared, &other, Duration::from_secs(5), &mut tick).expect("filled");
+    }
+    assert!(counted >= 5, "{counted}");
+
+    let (again, _) = scratch("beats-stopped");
+    let (sent, ended) = beats(&home, &again.with_extension("shared"), Go::Stop);
+    assert_eq!(sent, 1, "it stops at the first");
+    assert!(ended.expect_err("stopped").contains("stopped"));
+}
+
+#[test]
+fn one_large_file_sends_heartbeats_while_it_is_copied() {
+    let (home, shared) = scratch("beats-one-file");
+    let source = home.join(".hex/packages/hexpm/big.tar");
+    std::fs::create_dir_all(source.parent().expect("a parent")).expect("a directory");
+    std::fs::write(&source, vec![7_u8; 6 << 20]).expect("a large file");
+
+    let (sent, ended) = beats(&home, &shared, Go::On);
+
+    ended.expect("published");
+    assert!(sent >= 6, "one for each megabyte of the one file: {sent}");
+}
+
+#[test]
+fn a_stop_in_the_middle_of_one_large_file_leaves_nothing_of_it_published() {
+    let (home, shared) = scratch("beats-stop-mid-file");
+    let source = home.join(".hex/packages/hexpm/big.tar");
+    std::fs::create_dir_all(source.parent().expect("a parent")).expect("a directory");
+    std::fs::write(&source, vec![7_u8; 6 << 20]).expect("a large file");
+
+    let (sent, ended) = beats(&home, &shared, Go::Stop);
+
+    assert!(ended.is_err());
+    assert!(sent <= 2, "it stopped at once: {sent}");
+    assert!(!shared.join(".hex/packages/hexpm/big.tar").exists());
+    assert!(
+        !shared
+            .join(".hex/packages/hexpm/big.tar.publishing")
+            .exists()
+    );
+}
+
+#[test]
+fn a_read_only_file_is_published_and_nothing_is_left_beside_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (home, shared) = scratch("read-only");
+    let source = file(&home, ".hex/packages/hexpm/sealed.tar", 10, 5);
+    std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o444)).expect("chmod");
+
+    publish(&home, &shared, 10_000);
+
+    let published = shared.join(".hex/packages/hexpm");
+    let names: Vec<String> = std::fs::read_dir(&published)
+        .expect("a directory")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(names, ["sealed.tar"]);
+}
+
+#[test]
+fn a_file_whose_content_changed_is_published_again() {
+    let (home, shared) = scratch("changed");
+    let source = file(&home, ".hex/packages/hexpm/same-name.tar", 10, 5);
+    publish(&home, &shared, 10_000);
+    std::fs::write(&source, vec![9_u8; 20_000]).expect("changed");
+
+    publish(&home, &shared, 10_000);
+
+    let published = std::fs::read(shared.join(".hex/packages/hexpm/same-name.tar")).expect("read");
+    assert_eq!(published, vec![9_u8; 20_000]);
+}

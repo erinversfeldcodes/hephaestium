@@ -16,7 +16,14 @@ defmodule ControlPlane.TicketLabelsTest do
 
   @repo "erinversfeldcodes/gazebolang"
   @labels "repos/#{@repo}/labels"
-  @all ["heph:ready", "heph:running", "heph:done", "heph:failed", "heph:blocked"]
+  @all [
+    "heph:ready",
+    "heph:restart",
+    "heph:running",
+    "heph:done",
+    "heph:failed",
+    "heph:blocked"
+  ]
 
   setup do
     dir = Path.join(System.tmp_dir!(), "cp-labels-#{System.unique_integer([:positive])}")
@@ -42,11 +49,13 @@ defmodule ControlPlane.TicketLabelsTest do
       File.rm_rf(dir)
     end)
 
-    StandInGitHub.respond(
-      gh,
-      "repos/#{@repo}/issues?labels=heph:ready&state=open&per_page=100",
-      []
-    )
+    for label <- ["heph:ready", "heph:restart"] do
+      StandInGitHub.respond(
+        gh,
+        "repos/#{@repo}/issues?labels=#{label}&state=open&per_page=100",
+        []
+      )
+    end
 
     %{gh: gh}
   end
@@ -59,7 +68,7 @@ defmodule ControlPlane.TicketLabelsTest do
         do: {name, rest}
   end
 
-  test "a repository with none of the labels gets all five, with the colour and description the others use",
+  test "a repository with none of the labels gets all six, with the colour and description the others use",
        %{gh: gh} do
     exist(gh, ["bug", "enhancement"])
 
@@ -67,6 +76,7 @@ defmodule ControlPlane.TicketLabelsTest do
 
     assert created(gh) == [
              {"heph:ready", ["color=a1b4a9", "description=Approved for an agent run"]},
+             {"heph:restart", ["color=a1b4a9", "description=Start again from the current base"]},
              {"heph:running", ["color=ededed", "description="]},
              {"heph:done", ["color=ededed", "description="]},
              {"heph:failed", ["color=ededed", "description="]},
@@ -80,11 +90,13 @@ defmodule ControlPlane.TicketLabelsTest do
 
     assert :ok = perform_job(Intake, %{})
 
-    assert Enum.map(created(gh), &elem(&1, 0)) == ["heph:ready", "heph:done", "heph:blocked"]
-    assert length(StandInGitHub.writes(gh)) == 3
+    assert Enum.map(created(gh), &elem(&1, 0)) ==
+             ["heph:ready", "heph:restart", "heph:done", "heph:blocked"]
+
+    assert length(StandInGitHub.writes(gh)) == 4
   end
 
-  test "a repository with all five labels gets no write at all", %{gh: gh} do
+  test "a repository with all six labels gets no write at all", %{gh: gh} do
     exist(gh, @all)
 
     assert :ok = perform_job(Intake, %{})
@@ -154,8 +166,12 @@ defmodule ControlPlane.TicketLabelsTest do
     test "the labels are asked of the repository's own tracker, under its own name", %{gh: gh} do
       assert :ok = perform_job(Intake, %{})
 
-      assert [{:tracker, :ensure_labels, ["TRACK", labels]}, {:tracker, :approved_tickets, _}] =
-               StandInSystems.calls()
+      # The approved tickets, and then those asked to start again.
+      assert [
+               {:tracker, :ensure_labels, ["TRACK", labels]},
+               {:tracker, :approved_tickets, ["TRACK", "heph:ready"]},
+               {:tracker, :approved_tickets, ["TRACK", "heph:restart"]}
+             ] = StandInSystems.calls()
 
       assert Enum.map(labels, & &1.name) == @all
       assert StandInGitHub.gh_calls(gh) == []

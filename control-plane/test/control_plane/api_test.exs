@@ -351,10 +351,12 @@ defmodule ControlPlane.ApiTest do
     # on; it is named in the writes below and has its own tests.
     @reply ["api", "tickets", ":owner", ":name", ":number", "reply"]
     @cancel ["api", "workloads", ":id", "cancel"]
+    @move ["api", "workloads", ":id", "move"]
+    @mark ["api", "findings", "mark"]
 
     test "is refused with 405 on every route and on a route that does not exist" do
       paths =
-        for route <- Router.routes(), route.path not in [@reply, @cancel] do
+        for route <- Router.routes(), route.path not in [@reply, @cancel, @move, @mark] do
           route.path
           |> Enum.map(&if(String.starts_with?(&1, ":"), do: "1", else: &1))
           |> then(&("/" <> Enum.join(&1, "/")))
@@ -374,13 +376,13 @@ defmodule ControlPlane.ApiTest do
   end
 
   describe "with the executor link off" do
-    test "the reply to a question and the cancel of a workload are the only writes the API has" do
+    test "the reply, the cancel, the move and the mark of a finding are the only writes the API has" do
       assert Router.write_routes()
              |> Enum.reject(& &1[:link])
              |> Enum.reject(& &1[:webhooks])
              |> Enum.map(& &1.path)
              |> Enum.sort() ==
-               [["api", "tickets", ":owner", ":name", ":number", "reply"], @cancel]
+               [["api", "tickets", ":owner", ":name", ":number", "reply"], @cancel, @move, @mark]
                |> Enum.sort()
 
       assert request(:put, "/api/tickets/o/r/1/reply", cookie: cookie_for("octocat")).status ==
@@ -395,6 +397,8 @@ defmodule ControlPlane.ApiTest do
     @allowed_writes [
       {"POST", ["api", "device-tokens"]},
       {"POST", ["api", "workloads", ":id", "cancel"]},
+      {"POST", ["api", "workloads", ":id", "move"]},
+      {"POST", ["api", "findings", "mark"]},
       {"POST", ["api", "tickets", ":owner", ":name", ":number", "reply"]},
       {"POST", ["api", "device-tokens", ":id", "revoke"]},
       {"POST", ["worker", "claim"]},
@@ -659,6 +663,82 @@ defmodule ControlPlane.ApiTest do
 
       assert Workloads.get(id).settled_at != nil
       assert tickets_by_number()[63_003]["needs"] == nil
+    end
+
+    test "the pass records the close of a settled ticket whose delivery was lost" do
+      id = seed_kind(63_004, %{}, "failed")
+      Workloads.settle(id)
+
+      Repo.update_all(Ecto.Query.where(ControlPlane.Workload, id: ^id),
+        set: [claimed_at: DateTime.utc_now()]
+      )
+
+      StandInSystems.answer(:tracker, :ticket, {:ok, %Ticket{key: 63_004, state: :closed}})
+      assert MapSet.member?(ControlPlane.Scheduling.open_tickets(), {@repository, 63_004})
+
+      ControlPlane.Settle.closed_tickets()
+
+      refute MapSet.member?(ControlPlane.Scheduling.open_tickets(), {@repository, 63_004})
+    end
+
+    test "a judged ticket says what holds it open, as its comment does" do
+      id = seed_kind(75, %{"completeness" => %{}}, "completed")
+
+      Workloads.keep_record(id, %{
+        "completeness" => %{
+          "verdict" => "met",
+          "decides" => "evidence",
+          "epic" => false,
+          "requirements" => [
+            %{
+              "text" => "x",
+              "settled_by" => "evidence",
+              "status" => "met",
+              "evidence" => %{"kind" => "test", "where" => "a"}
+            }
+          ],
+          "owed" => [],
+          "could_not_check" => ["the deploy log was not readable"]
+        }
+      })
+
+      assert %{"kind" => "verdict", "holding" => holding} = tickets_by_number()[75]["needs"]
+      assert "not checked: the deploy log was not readable" in holding
+    end
+
+    test "a merged ticket still open keeps its verdict in front of a person" do
+      id = seed_kind(74, %{"completeness" => %{}}, "completed")
+      StandInSystems.answer(:tracker, :ticket, {:ok, %Ticket{key: 74, state: :open}})
+
+      Workloads.keep_record(id, %{
+        "completeness" => %{"verdict" => "owed"},
+        "pullRequest" => %{}
+      })
+
+      earlier = seed_kind(74, %{}, "completed")
+
+      Repo.update_all(Ecto.Query.where(ControlPlane.Workload, id: ^earlier),
+        set: [
+          inserted_at: ~U[2026-01-01 00:00:00.000000Z],
+          settled_at: DateTime.utc_now(),
+          record: %{"pullRequest" => %{"url" => "https://github.com/#{@repository}/pull/11"}}
+        ]
+      )
+
+      Repo.insert!(%ControlPlane.PullRequest{
+        repository: @repository,
+        number: 11,
+        url: "https://github.com/#{@repository}/pull/11",
+        state: "merged",
+        checks: "none",
+        changed_at: DateTime.utc_now(),
+        refreshed_at: DateTime.utc_now()
+      })
+
+      ControlPlane.Settle.closed_tickets()
+
+      assert Workloads.get(id).settled_at == nil
+      assert %{"kind" => "verdict"} = tickets_by_number()[74]["needs"]
     end
 
     test "a ticket whose pull request merged needs nothing for an earlier failure" do
@@ -1333,6 +1413,71 @@ defmodule ControlPlane.ApiTest do
 
       assert [%{"workload" => ^asked, "ticket" => 20, "question" => "Which database?"}] =
                body["questions"]
+    end
+  end
+
+  describe "what is open and what is held" do
+    setup do
+      previous = Application.get_env(:control_plane, :schedule)
+      Application.put_env(:control_plane, :schedule, multiplier: 1.5)
+      on_exit(fn -> Application.put_env(:control_plane, :schedule, previous) end)
+      {:ok, %{record: token}} = ControlPlane.DeviceTokens.issue("octocat", "laptop")
+      ControlPlane.DeviceTokens.seen(token)
+      :ok
+    end
+
+    defp started_at(id),
+      do:
+        ControlPlane.Repo.update_all(from(w in ControlPlane.Workload, where: w.id == ^id),
+          set: [claimed_at: DateTime.utc_now()]
+        )
+
+    test "the count against the limit, its two parts, and why a ticket is held" do
+      started_at(seed_kind(1, %{}, "running"))
+      started_at(seed_kind(2, %{}, "failed"))
+      seed_kind(3, %{}, "queued")
+
+      assert get_as("/api/schedule") |> json() ==
+               %{"open" => 2, "limit" => 2, "in_flight" => 1, "needs_you" => 1}
+
+      assert tickets_by_number()[3]["held"] == "held at the limit: open 2/2"
+      assert tickets_by_number()[1]["held"] == nil
+    end
+
+    test "the queue is read with each waiting run's place, kind, due time and what it waits for" do
+      seed_kind(3, %{}, "queued")
+
+      assert %{"waiting" => [row]} = get_as("/api/queue") |> json()
+
+      assert Map.keys(row) |> Enum.sort() ==
+               ~w(created_at due_at id kind lens pinned repository ticket title waits_for)
+
+      assert %{"repository" => @repository, "ticket" => 3, "kind" => "implementation"} = row
+      assert row["pinned"] == false
+      assert is_binary(row["due_at"]) and is_binary(row["waits_for"])
+    end
+
+    test "the queue is not given to one who has not signed in" do
+      assert request(:get, "/api/queue").status == 401
+    end
+
+    test "a merged ticket whose verdict is owed needs a person and counts" do
+      first = seed_kind(5, %{}, "completed")
+      started_at(first)
+
+      Workloads.keep_record(first, %{
+        "pullRequest" => %{"url" => "https://github.com/#{@repository}/pull/9"}
+      })
+
+      Workloads.settle(first)
+      judged = seed_kind(5, %{"completeness" => %{}}, "completed")
+      Workloads.keep_record(judged, %{"completeness" => %{"verdict" => "owed"}})
+
+      assert %{"kind" => "verdict", "verdict" => "owed", "holding" => _} =
+               tickets_by_number()[5]["needs"]
+
+      assert %{"open" => 1, "needs_you" => 1, "in_flight" => 0} =
+               get_as("/api/schedule") |> json()
     end
   end
 

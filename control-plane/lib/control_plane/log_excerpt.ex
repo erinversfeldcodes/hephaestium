@@ -9,6 +9,8 @@ defmodule ControlPlane.LogExcerpt do
   its tail.
   """
 
+  alias ControlPlane.Cut
+
   @context_before 1
   @context_after 3
   @failing ~r/(^|\s)\d+\) |\*\* \(|\bFAIL(ED|URES?)?\b|\bfail(ed|ure|ures)\b|\berror\b|\bpanicked\b|exit code [1-9]|##\[error\]/i
@@ -152,10 +154,10 @@ defmodule ControlPlane.LogExcerpt do
   defp head(text, bytes) when byte_size(text) <= bytes, do: text
 
   defp head(text, bytes) do
-    chunk = binary_part(text, 0, bytes)
+    chunk = Cut.first(text, bytes)
 
     case chunk |> String.split("\n") |> Enum.drop(-1) do
-      [] -> String.replace(chunk, ~r/[^[:print:]\n]\z/u, "")
+      [] -> chunk
       whole -> Enum.join(whole, "\n")
     end
   end
@@ -165,7 +167,7 @@ defmodule ControlPlane.LogExcerpt do
   defp tail(text, bytes) when byte_size(text) <= bytes, do: String.trim(text)
 
   defp tail(text, bytes) do
-    chunk = binary_part(text, byte_size(text) - bytes, bytes)
+    chunk = Cut.last(text, bytes)
 
     case :binary.split(chunk, "\n") do
       [_partial, rest] -> String.trim(rest)

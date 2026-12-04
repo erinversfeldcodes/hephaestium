@@ -22,6 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 
+use crate::layout;
 use crate::link::{Claim, Client, Failure, Token};
 use crate::run;
 use crate::run_database::{self, Given, Without};
@@ -234,7 +235,9 @@ pub const KEEP_RUNS_VARIABLE: &str = "HEPH_WORKER_KEEP_RUNS_HOURS";
 pub const FORMER_KEEP_RUNS_VARIABLE: &str = "HEPH_WORKER_KEEP_RUNS";
 
 /// How often the worker looks for workspaces to clear. A workspace is kept an hour by
-/// default, so looking six times as often removes one within ten minutes of its time.
+/// default, so looking six times as often removes one within ten minutes of its time. A look
+/// that finds nothing only walks the run directories; one that finds something asks the control
+/// plane once.
 const CLEAR_EVERY: Duration = Duration::from_mins(10);
 
 /// How long finished runs keep their workspaces: the flag's number of hours, else the
@@ -658,8 +661,14 @@ fn executor_for(
     offered: Vec<(String, PathBuf)>,
     database: Option<&Given>,
     log: std::fs::File,
+    own: Option<workspaces::Continuation>,
 ) -> std::process::Command {
-    let continued = earlier_change_of(directory, id);
+    // A ticket started again begins from the base, carrying no earlier attempt's change.
+    let continued = own.or_else(|| {
+        (!started_again(directory))
+            .then(|| earlier_change_of(directory, id))
+            .flatten()
+    });
     let mut command = run::executor_command(
         executor,
         &directory.join("workload.json"),
@@ -680,6 +689,32 @@ fn executor_for(
     command
 }
 
+/// Do something slow before the executor starts, such as waiting for the cluster another run
+/// holds or making it for the first time, and renew the lease while it takes, so that the
+/// control plane does not take the workload back for a worker that is only waiting. What is
+/// answered to a renewal is not acted on here: the run is looked at again once it has started.
+fn keeping_the_lease<T: Send>(
+    client: &Client,
+    claim: &Claim,
+    work: impl FnOnce() -> T + Send,
+) -> T {
+    // The sender is dropped when the work ends, however it ends (a panic included), which is what
+    // ends the heartbeat: it waits a quarter of the lease for that, and sends one when it does not
+    // come.
+    let (finished, ended) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let every = claim.heartbeat_every().max(Duration::from_millis(10));
+            while ended.recv_timeout(every) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                let _ = client.heartbeat(&claim.id);
+            }
+        });
+        let result = work();
+        drop(finished);
+        result
+    })
+}
+
 /// The database a workload is run against, dropped when what is returned is. A run that only
 /// reads is given none. A machine with no Postgres server runs without one, and the agent is
 /// told it has none.
@@ -688,16 +723,14 @@ fn executor_for(
 ///
 /// Returns why the run is not to be started: the role made for it could drop what it did not.
 fn database_for(claim: &Claim, directory: &Path) -> Result<Option<Given>, String> {
-    let reads_only = ["review", "completeness", "gap"]
+    let reads_only = contracts::READ_ONLY_KINDS
         .iter()
         .any(|key| !claim.workload[*key].is_null());
     if reads_only {
         return Ok(None);
     }
     // A run's directory is `<runs>/<repository>/<ticket>-<id>`.
-    let runs = directory
-        .parent()
-        .and_then(Path::parent)
+    let runs = layout::runs_above(directory)
         .ok_or("the run's directory has no runs directory above it")?;
     match Given::to(&claim.id, runs, run::environment) {
         Ok(database) => Ok(Some(database)),
@@ -753,7 +786,7 @@ fn make_run_directory(claim: &Claim, options: &Options) -> Result<PathBuf, Strin
     let ticket = safe(workload["ticket"]["number"].as_str().unwrap_or("0")).unwrap_or("0");
 
     let runs = run::runs_dir(options.runs_dir.as_deref())?;
-    let directory = runs.join(repository).join(format!("{ticket}-{id}"));
+    let directory = layout::run_directory(&runs, &repository, ticket, id);
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -793,12 +826,8 @@ fn serve_in(
     directory: &Path,
 ) -> Result<(), String> {
     let offered = run::secret_files()?;
-    let work = directory.join("work");
     let record = directory.join("record.json");
-    // A workload that was put back is run again from the start: what a lost run left is of no
-    // use, and its record must not be taken for this run's.
-    let _ = std::fs::remove_file(&record);
-    let _ = std::fs::remove_dir_all(&work);
+    let own = workspaces::clear_for_a_new_start(directory, &claim.id, &|line| println!("{line}"));
     let log = std::fs::File::create(directory.join("executor.log"))
         .map_err(|e| format!("could not make the executor's log: {e}"))?;
 
@@ -807,7 +836,7 @@ fn serve_in(
         options.executor.as_deref(),
         this_program.as_deref().and_then(Path::parent),
     );
-    let database = database_for(claim, directory)?;
+    let database = keeping_the_lease(client, claim, || database_for(claim, directory))?;
     let mut command = executor_for(
         &executor,
         directory,
@@ -815,6 +844,7 @@ fn serve_in(
         offered,
         database.as_ref(),
         log,
+        own,
     );
     let mut child = command.spawn().map_err(|error| {
         format!(
@@ -912,6 +942,12 @@ fn clean_up_after(id: &str, value: &Value, directory: &Path) {
         say_removed(workspaces::delete_completed(directory));
     }
     discard_build_output_of_an_unfinished_run(&outcome, directory);
+}
+
+/// Whether the workload in this directory is of a ticket a person had started again.
+fn started_again(directory: &Path) -> bool {
+    layout::stored_workload(directory)
+        .is_some_and(|workload| workload["restart"].as_i64().is_some_and(|again| again > 0))
 }
 
 /// The change an earlier attempt left on this worker, said on the console when it is used or
@@ -1026,7 +1062,7 @@ impl Sending<'_> {
         stop: &dyn Fn() -> bool,
     ) -> Followed {
         let (client, claim) = (self.client, self.claim);
-        let heartbeat_every = claim.lease / 4;
+        let heartbeat_every = claim.heartbeat_every();
         let mut batch: Vec<String> = Vec::new();
         let mut told_to_stop = false;
         let mut gone: Option<(String, Instant)> = None;

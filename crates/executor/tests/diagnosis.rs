@@ -21,10 +21,7 @@ fn agent(code: i32, diagnosis: &str) -> Vec<String> {
          printf '%s\\n' '{answer}';; *) printf '%s\\n' '{work}'; printf '%s\\n' '{cost}'; exit {code};; esac",
         work = json!({"agentMessage": {"text": "I was running the whole suite."}}),
     );
-    vec![
-        "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
-    ]
+    vec!["--agent-command".to_owned(), common::agent_command(script)]
 }
 
 fn run(name: &str, edit: impl FnOnce(&mut Value), arguments: &[String]) -> Ran {
@@ -143,4 +140,85 @@ fn an_answer_that_is_not_the_asked_for_form_is_kept_as_words_with_no_cause() {
     assert_eq!(found.cause, "");
     assert_eq!(found.said, "I think the machine was busy.");
     assert!(!found.harness);
+}
+
+// A run the usage limit refused says nothing of the work, and there is nothing to ask with.
+#[test]
+fn a_run_the_usage_limit_stopped_is_not_diagnosed() {
+    let refused = json!({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected"}});
+    let script = format!(
+        "asked=$(cat); case \"$asked\" in *'You are diagnosing'*) printf '%s' \"$asked\" > ../asked;; *) printf '%s\\n' '{refused}'; exit 1;; esac"
+    );
+    let arguments = ["--agent-command".to_owned(), common::agent_command(script)];
+
+    let ran = run("diagnosis-limited", diagnosing, &arguments);
+
+    assert_eq!(
+        finished(&ran.events()).0,
+        Outcome::Limited,
+        "{}",
+        ran.stderr()
+    );
+    assert!(ran.record().diagnosis.is_none());
+    assert!(!ran.scratch.path("work/asked").exists());
+}
+
+// A review that fails is asked again by what asked for it.
+#[test]
+fn a_run_that_only_reads_is_not_diagnosed() {
+    let review = |value: &mut Value| {
+        diagnosing(value);
+        value["review"] = json!({"pullRequestNumber": "52", "pullRequestUrl": "https://github.com/o/r/pull/52", "lens": "spec", "lensDocument": "Read it."});
+    };
+
+    let ran = run("diagnosis-review", review, &agent(1, SAID));
+
+    assert_eq!(
+        finished(&ran.events()).0,
+        Outcome::Failed,
+        "{}",
+        ran.stderr()
+    );
+    assert!(ran.record().diagnosis.is_none());
+    assert!(!ran.scratch.path("work/asked").exists());
+}
+
+#[test]
+fn a_run_that_timed_out_is_diagnosed() {
+    let answer = json!({"agentMessage": {"text": SAID}});
+    let script = format!(
+        "asked=$(cat); case \"$asked\" in *'You are diagnosing'*) printf '%s\\n' '{answer}';; *) sleep 30;; esac"
+    );
+    let arguments = ["--agent-command".to_owned(), common::agent_command(script)];
+    let short = |value: &mut Value| {
+        diagnosing(value);
+        value["limits"]["timeout"] = json!("2s");
+    };
+
+    let ran = run("diagnosis-timed-out", short, &arguments);
+
+    assert_eq!(
+        finished(&ran.events()).0,
+        Outcome::TimedOut,
+        "{}",
+        ran.stderr()
+    );
+    assert_eq!(
+        ran.record().diagnosis.expect("a diagnosis").cause,
+        "tests-too-slow"
+    );
+}
+
+#[test]
+fn a_run_whose_diagnosing_call_fails_ends_as_it_did_with_no_diagnosis() {
+    let script =
+        "asked=$(cat); case \"$asked\" in *'You are diagnosing'*) exit 7;; *) exit 1;; esac";
+    let arguments = ["--agent-command".to_owned(), common::agent_command(script)];
+
+    let ran = run("diagnosis-broken", diagnosing, &arguments);
+
+    let (outcome, reason) = finished(&ran.events());
+    assert_eq!(outcome, Outcome::Failed, "{}", ran.stderr());
+    assert!(reason.contains("exited with code 1"), "{reason}");
+    assert!(ran.record().diagnosis.is_none());
 }

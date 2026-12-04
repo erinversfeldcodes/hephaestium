@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use heph::run_database::{Given, Server, drop_strays, find_bin};
+use heph::run_database::{Given, Server, Without, drop_strays, find_bin};
 
 /// Remove a directory a test made, or may have left from an earlier process.
 fn clear(directory: &std::path::Path) {
@@ -335,7 +335,10 @@ fn a_role_that_could_drop_a_database_it_did_not_make_is_refused() {
             .server
             .refuse_if_able_to_drop_others(name)
             .expect_err(name);
-        assert!(refused.contains("is not given it"), "{name}: {refused}");
+        assert!(
+            matches!(&refused, Without::Unsafe(why) if why.contains("is not given it")),
+            "{name}: {refused}"
+        );
     }
 }
 
@@ -365,4 +368,68 @@ fn two_runs_directories_beside_each_other_do_not_share_a_server() {
     drop(other);
     drop(live);
     clear(&home);
+}
+
+#[test]
+fn a_cluster_whose_making_did_not_finish_is_made_again() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = std::env::temp_dir().join(format!("heph-db-half-{}", std::process::id()));
+    clear(&home);
+    let (state, broken) = (home.join("runs-postgres"), home.join("bin"));
+    std::fs::create_dir_all(&broken).expect("a directory");
+    let real = find_bin(|name| std::env::var(name).ok()).expect("the server binaries");
+    // An `initdb` killed part of the way: it has written the file that names the version.
+    let initdb = broken.join("initdb");
+    std::fs::write(
+        &initdb,
+        "#!/bin/sh\nfor a in \"$@\"; do last=\"$a\"; done\nmkdir -p \"$last\" && echo 18 > \"$last/PG_VERSION\"\nexit 137\n",
+    )
+    .expect("a script");
+    std::fs::set_permissions(&initdb, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    for name in ["pg_ctl", "postgres", "psql"] {
+        std::os::unix::fs::symlink(real.join(name), broken.join(name)).expect("a link");
+    }
+    Server::start(&broken, &state).expect_err("it was not made");
+
+    let server = Server::start(&real, &state).expect("made again");
+
+    server
+        .database("cccccccc-1111-4222-8333-444455556666")
+        .expect("a database");
+    let _ = server.stop();
+    clear(&home);
+}
+
+#[test]
+fn the_postgres_the_tests_start_is_the_major_version_the_flake_pins_and_production_runs() {
+    let flake = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../flake.nix"))
+        .expect("the flake");
+    let pinned: String = flake
+        .split("pkgs.postgresql_")
+        .nth(1)
+        .expect("the flake pins a Postgres")
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+
+    let bin = find_bin(|name| std::env::var(name).ok()).expect("the server binaries");
+    let said = Command::new(bin.join("postgres"))
+        .arg("--version")
+        .output()
+        .expect("postgres runs");
+    let said = String::from_utf8_lossy(&said.stdout).into_owned();
+
+    // The CI jobs and a developer's shell take the programs from the flake; a machine that has
+    // set none of that may find another, and is told so.
+    if std::env::var_os(heph::run_database::BIN_VARIABLE).is_some() {
+        assert!(
+            said.contains(&format!("(PostgreSQL) {pinned}.")),
+            "the flake pins Postgres {pinned}, and the programs the tests start say {said:?}"
+        );
+    } else {
+        eprintln!(
+            "not checked: no {} is set; found {said:?}",
+            heph::run_database::BIN_VARIABLE
+        );
+    }
 }

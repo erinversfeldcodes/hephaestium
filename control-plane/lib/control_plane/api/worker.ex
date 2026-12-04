@@ -46,7 +46,9 @@ defmodule ControlPlane.Api.Worker do
     DeviceTokens.seen(token)
     {conn, slots} = slots(conn)
     DeviceTokens.slots(token, slots)
-    deadline = System.monotonic_time(:millisecond) + ExecutorLink.config(:claim_wait_ms)
+    began = System.monotonic_time(:millisecond)
+    deadline = began + ExecutorLink.config(:claim_wait_ms)
+    ControlPlane.ClaimWakeups.register()
     wait(conn, token, settings.poll_ms, deadline)
   end
 
@@ -78,11 +80,14 @@ defmodule ControlPlane.Api.Worker do
             })
 
           :none ->
-            if System.monotonic_time(:millisecond) + poll_ms >= deadline do
+            left = deadline - System.monotonic_time(:millisecond)
+
+            if left <= 0 do
               DeviceTokens.seen(token)
+              :ok = DeviceTokens.idled(token, ExecutorLink.config(:claim_wait_ms))
               send_resp(conn, 204, "")
             else
-              Process.sleep(poll_ms)
+              ControlPlane.ClaimWakeups.wait(min(poll_ms, left))
               wait(conn, token, poll_ms, deadline)
             end
         end

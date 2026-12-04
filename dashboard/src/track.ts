@@ -1,4 +1,6 @@
-import type { PullRequest } from "./api";
+import type { JudgingVerdict, PullRequest } from "./api";
+import { unsnake } from "./format";
+import { isJudgingKind } from "./runwords";
 
 export type StepId = "run" | "gates" | "review" | "ci" | "merged" | "judged";
 export type StepState = "done" | "now" | "bad" | "todo";
@@ -22,6 +24,8 @@ export interface TrackWorkload {
   readonly lens?: string | null;
   /** The gate a failed run stopped at, when it stopped at one. */
   readonly failedGate?: string | null;
+  /** What a judging said: met, owed, not met or cannot judge. */
+  readonly verdict?: JudgingVerdict | null;
 }
 
 export interface TrackInput {
@@ -51,10 +55,9 @@ export function stageWords(track: Track): string {
 }
 
 const failedStates = ["failed", "timed_out", "cancelled"];
-const judgingKinds = ["completeness", "gap"];
 
 const isReview = (w: TrackWorkload) => w.kind === "review";
-const isJudging = (w: TrackWorkload) => judgingKinds.includes(w.kind);
+const isJudging = (w: TrackWorkload) => isJudgingKind(w.kind);
 const isRun = (w: TrackWorkload) => !isReview(w) && !isJudging(w);
 
 /**
@@ -81,13 +84,19 @@ export function trackOf({ workloads, pullRequest, settled }: TrackInput): Track 
     detail: null,
   });
 
-  if (settled && pullRequest?.state !== "closed") return finished("Closed");
+  const judging = workloads.filter(isJudging).at(-1);
+  const verdict = judging?.state === "completed" ? (judging.verdict ?? null) : null;
+
+  if (settled && pullRequest?.state !== "closed") return finished(verdict === null ? "Closed" : `Closed, judged ${unsnake(verdict)}`);
   if (pullRequest?.state === "closed") return at("merged", "bad", "Closed without merging");
 
   if (pullRequest?.state === "merged") {
-    const judging = workloads.filter(isJudging).at(-1);
     if (judging !== undefined && failedStates.includes(judging.state)) return at("judged", "bad", "Judging failed");
     if (judging === undefined || judging.state === "queued") return at("judged", "now", "Waiting to be judged");
+    // A judging that has ended is not still being judged: it says what it found.
+    if (verdict === "owed") return at("judged", "now", "Owed to you");
+    if (verdict === "cannot_judge") return at("judged", "now", "Could not be judged");
+    if (verdict !== null) return at("judged", "now", `Judged: ${unsnake(verdict)}`);
     return at("judged", "now", "Being judged");
   }
 

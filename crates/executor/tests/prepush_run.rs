@@ -15,6 +15,7 @@ use common::{
     stand_in_gh, workload,
 };
 use contracts::v1alpha1::finished::Outcome;
+use contracts::v1alpha1::prepush_finding::Outcome as PrepushOutcome;
 use contracts::v1alpha1::step::Kind as StepKind;
 use serde_json::{Value, json};
 
@@ -40,6 +41,11 @@ fn cost(amount: f64) -> String {
         "echo '{}'",
         json!({"cost": {"unit": "COST_UNIT_USD", "amount": amount, "source": "SOURCE_REPORTED_BY_RUNTIME"}})
     )
+}
+
+/// The runtime saying which model answered.
+fn answered_by(model: &str) -> String {
+    format!("echo '{}'", json!({"modelAnswered": {"model": model}}))
 }
 
 /// The implementing agent's first start: it makes the change and writes its message.
@@ -141,7 +147,7 @@ fn go(setup: Setup, starts: &[String], edit: impl FnOnce(&mut Value), deliver: b
     let gh = stand_in_gh(&rig.scratch, 0);
     let mut arguments = vec![
         "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
+        common::agent_command(script),
         "--gh".to_owned(),
         gh.display().to_string(),
     ];
@@ -231,6 +237,45 @@ fn a_change_every_lens_approves_is_pushed_once_with_a_step_for_each_agent() {
 }
 
 #[test]
+fn each_step_keeps_the_models_that_answered_in_it_and_not_those_of_the_steps_before() {
+    let went = go(
+        setup("prepush-models"),
+        &[
+            format!("{}; {}", answered_by("claude-a-1"), implements("v1")),
+            format!(
+                "{}; {}",
+                answered_by("claude-b-2"),
+                reads("rust", "approved", None)
+            ),
+        ],
+        |_| {},
+        true,
+    );
+
+    assert_eq!(went.ran.code(), 0, "{}", went.ran.stderr());
+    let record = went.ran.record();
+    let models: Vec<(i32, &[String])> = record
+        .steps
+        .iter()
+        .map(|step| (step.kind, step.models.as_slice()))
+        .collect();
+    assert_eq!(
+        models,
+        [
+            (
+                StepKind::Implementation as i32,
+                ["claude-a-1".to_owned()].as_slice()
+            ),
+            (
+                StepKind::Review as i32,
+                ["claude-b-2".to_owned()].as_slice()
+            ),
+        ]
+    );
+    assert_eq!(record.models_answered, ["claude-a-1", "claude-b-2"]);
+}
+
+#[test]
 fn what_blocks_is_fixed_and_read_again_and_what_is_pushed_is_the_fixed_commit_alone() {
     let went = go(
         setup("prepush-revised"),
@@ -283,6 +328,75 @@ fn what_blocks_is_fixed_and_read_again_and_what_is_pushed_is_the_fixed_commit_al
             (StepKind::Review as i32, 2),
         ]
     );
+}
+
+#[test]
+fn each_finding_a_lens_made_before_the_push_is_kept_and_marked_fixed_when_the_next_reading_stops_raising_it()
+ {
+    let went = go(
+        setup("prepush-kept-fixed"),
+        &[
+            implements("v1"),
+            reads("rust", "needs_revision", Some("an unchecked unwrap")),
+            fixes("v2"),
+            reads("rust", "approved", None),
+        ],
+        |_| {},
+        true,
+    );
+
+    let findings = went.ran.record().prepush_findings;
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    let kept = &findings[0];
+    assert_eq!((kept.lens.as_str(), kept.round), ("rust", 1));
+    assert_eq!(kept.title, "an unchecked unwrap");
+    assert_eq!(kept.severity, "P1");
+    assert!(
+        kept.evidence.contains("web/changed.txt:1"),
+        "its text is kept"
+    );
+    assert_eq!(kept.revision, "Change it.");
+    assert_eq!(kept.outcome, PrepushOutcome::Fixed as i32);
+    assert_eq!(kept.said_by, "the next reading");
+}
+
+#[test]
+fn a_finding_the_next_reading_raises_again_is_marked_rejected_and_one_never_read_again_is_not_marked()
+ {
+    let went = go(
+        setup("prepush-kept-rejected"),
+        &[
+            implements("v1"),
+            reads("rust", "needs_revision", Some("an unchecked unwrap")),
+            fixes("v2"),
+            reads("rust", "needs_revision", Some("an unchecked unwrap")),
+        ],
+        |_| {},
+        true,
+    );
+
+    let findings = went.ran.record().prepush_findings;
+    let outcomes: Vec<(i32, i32)> = findings.iter().map(|f| (f.round, f.outcome)).collect();
+    assert_eq!(
+        outcomes,
+        [
+            (1, PrepushOutcome::Rejected as i32),
+            (2, PrepushOutcome::Unspecified as i32)
+        ],
+        "the second was the last reading, so nothing says what became of it"
+    );
+}
+
+#[test]
+fn a_run_whose_readers_found_nothing_keeps_no_finding() {
+    let went = go(
+        setup("prepush-kept-none"),
+        &[implements("v1"), reads("rust", "approved", None)],
+        |_| {},
+        true,
+    );
+
+    assert_eq!(went.ran.record().prepush_findings, Vec::new());
 }
 
 #[test]

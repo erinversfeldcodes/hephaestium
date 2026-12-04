@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TicketSummary } from "./api";
-import { ago, grouped, groupOf, lastEvent, needsText, type GroupId } from "./board";
+import { grouped, groupOf, lastEvent, needsText, openWords, type GroupId } from "./board";
 import { summary } from "./fixtures";
 
 const now = new Date("2026-11-24T12:00:00Z");
@@ -81,19 +81,34 @@ describe("a ticket in words", () => {
     expect(needsText({ kind: "failure", step: "test", runs: 2 }, 5)).toBe("Failed: test on the last 2 runs. Fix it, or run it again.");
   });
 
-  it("says how long ago, as a person does", () => {
-    expect(ago(now.getTime() - 20_000, now)).toBe("just now");
-    expect(ago(now.getTime() - 40 * 60_000, now)).toBe("40 min ago");
-    expect(ago(now.getTime() - 2 * 3_600_000, now)).toBe("2 h ago");
-    expect(ago(now.getTime() - 30 * 3_600_000, now)).toBe("yesterday");
-    expect(ago(now.getTime() - 3 * 86_400_000, now)).toBe("3 days ago");
-    expect(ago(0, now)).toBe("at an unknown time");
-  });
-
   it("gives a short account of the last event", () => {
     expect(lastEvent(ticket({}, "running", minutesAgo(12)), now)).toBe("started 12 min ago");
     expect(lastEvent(ticket({}, "queued", minutesAgo(5)), now)).toBe("approved 5 min ago");
     expect(lastEvent({ ...failed, latest: { ...failed.latest!, at: minutesAgo(120) } }, now)).toBe("failed 2 h ago after 3 runs");
     expect(lastEvent(ticket({ settledAt: minutesAgo(60) }, "completed", minutesAgo(90)), now)).toBe("closed 1 h ago");
+  });
+});
+
+describe("a ticket that was judged and left open", () => {
+  const judged = ticket({ needs: { kind: "verdict", verdict: "owed", holding: [] } }, "completed");
+
+  it("says when it was judged", () => {
+    expect(lastEvent(judged, now)).toBe("judged 10 min ago");
+  });
+
+  it("says the verdict in words, and what holds it open", () => {
+    expect(needsText({ kind: "verdict", verdict: "cannot_judge", holding: ["owed: a day of soak"] }, 1)).toBe(
+      "Judged: cannot judge. A person decides whether it closes. It stays open: owed: a day of soak.",
+    );
+  });
+});
+
+describe("the count against the limit", () => {
+  it.each([
+    [{ open: 0, limit: 2, inFlight: 0, needsYou: 0 }, "Open 0/2 (0 in flight, 0 need you)"],
+    [{ open: 1, limit: 2, inFlight: 0, needsYou: 1 }, "Open 1/2 (0 in flight, 1 needs you)"],
+    [{ open: 3, limit: 3, inFlight: 1, needsYou: 2 }, "Open 3/3 (1 in flight, 2 need you)"],
+  ])("is said for %j", (schedule, words) => {
+    expect(openWords(schedule)).toBe(words);
   });
 });

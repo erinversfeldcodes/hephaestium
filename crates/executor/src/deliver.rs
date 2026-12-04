@@ -163,6 +163,21 @@ pub fn branch_for(number: i64, title: &str) -> String {
     }
 }
 
+/// The branch this workload's work goes on: a revision's is the pull request's own, and any
+/// other is named for its ticket, with the number of the start when it has been started again.
+#[must_use]
+pub fn branch_of(workload: &Workload) -> String {
+    if let Some(revision) = workload.revision.as_ref() {
+        return revision.branch.clone();
+    }
+    let ticket = workload.ticket.clone().unwrap_or_default();
+    let named = branch_for(ticket.number, &ticket.title);
+    match workload.restart {
+        0 => named,
+        again => format!("{named}-restart-{again}"),
+    }
+}
+
 /// The environment git and gh get: what they need to find programs and the
 /// maintainer's git identity, and the token. Nothing else of this process's.
 fn environment(token: &str) -> Vec<(String, String)> {
@@ -478,7 +493,6 @@ pub fn settle_message(workload: &Workload, workspace: &Path) -> Result<(), Strin
 ///
 /// If the workload has no ticket. Reading a workload refuses one without it.
 pub fn commit_locally(workload: &Workload, workspace: &Path) -> Result<Committed, String> {
-    let ticket = workload.ticket.clone().unwrap_or_default();
     if let Some(kind) = base_only(workload, workspace)? {
         let branch = workload
             .revision
@@ -544,10 +558,7 @@ pub fn commit_locally(workload: &Workload, workspace: &Path) -> Result<Committed
 
     // A revision goes on the pull request's own branch; any other workload on a
     // new one named for its ticket.
-    let branch = workload.revision.as_ref().map_or_else(
-        || branch_for(ticket.number, &ticket.title),
-        |revision| revision.branch.clone(),
-    );
+    let branch = branch_of(workload);
     if description_only {
         return Ok(Committed {
             branch,
@@ -765,12 +776,16 @@ pub fn refuse_unchanged_description(
     };
     let message = read_message(workspace)?;
     let resolution = read_resolution(workspace);
+    let loads = crate::agent::loads_of(workspace);
+    let proofs = crate::proof::read(workspace);
     let written = written_description(workspace);
     let description = Description {
         message: &message,
         written: written.as_deref(),
         deferred,
         resolution: &resolution,
+        loads: &loads,
+        proofs: &proofs,
     };
     let number = workload.ticket.as_ref().map_or(0, |ticket| ticket.number);
     let new = body(workload, &description, number);
@@ -894,12 +909,16 @@ pub fn push_and_open(
     let message = read_message(workspace)?;
 
     let resolution = read_resolution(workspace);
+    let loads = crate::agent::loads_of(workspace);
+    let proofs = crate::proof::read(workspace);
     let written = written_description(workspace);
     let description = Description {
         message: &message,
         written: written.as_deref(),
         deferred,
         resolution: &resolution,
+        loads: &loads,
+        proofs: &proofs,
     };
 
     // A revision's pull request exists, and the push above put the work on it. The push
@@ -1255,6 +1274,104 @@ fn open_pull_request(
         )
     })?;
 
+    opened_from(&lines, branch)
+}
+
+/// For a ticket the base already fixes: a draft pull request that changes nothing, saying what
+/// landed the fix and what the run looked at, for a person to read and close. Its branch is its
+/// own, so that a later run of the ticket never meets it.
+///
+/// # Errors
+///
+/// Returns why it could not be pushed or opened.
+///
+/// # Panics
+///
+/// If the workload has no repository; reading a workload refuses one without.
+pub fn open_resolved_draft(
+    workload: &Workload,
+    workspace: &Path,
+    gh: &str,
+    token: &str,
+    commit: &str,
+    checked: &str,
+    tick: &mut Tick<'_>,
+) -> Result<PullRequestOpened, String> {
+    let repository = workload.repository.as_ref().expect("checked when read");
+    let name = format!("{}/{}", repository.owner, repository.name);
+    let ticket = workload.ticket.clone().unwrap_or_default();
+    let branch = format!("{}-already-fixed", branch_of(workload));
+    let title = format!(
+        "chore: #{} is already fixed on the base branch",
+        ticket.number
+    );
+    run(
+        &["git", "switch", "-c", &branch],
+        workspace,
+        "",
+        "git switch",
+    )?;
+    run(
+        &["git", "commit", "-q", "--allow-empty", "-m", &title],
+        workspace,
+        "",
+        "git commit",
+    )?;
+    push_branch(workspace, gh, token, &branch, false, tick)?;
+    // The pull request that landed the commit, when the host knows of one. Not knowing leaves
+    // the commit, which is enough to find it.
+    let endpoint = format!("repos/{name}/commits/{commit}/pulls");
+    let landed = run_ticking(
+        &[gh, "api", &endpoint, "--jq", ".[0].html_url // empty"],
+        workspace,
+        token,
+        "could not ask which pull request landed the commit",
+        tick,
+    )
+    .ok()
+    .and_then(|lines| lines.into_iter().find(|line| line.starts_with("http")))
+    .map_or_else(String::new, |url| format!(", from {url}"));
+    let body = format!(
+        "The base branch already holds what this ticket asks for, by commit {commit}{landed}. This pull request changes nothing: it is a draft for a person to read and close.\n\n## What the run checked\n\n{checked}\n\nRefs #{}\n",
+        ticket.number
+    );
+    let body_file = workspace.join(".git").join("heph-already-fixed.md");
+    std::fs::write(&body_file, body)
+        .map_err(|e| format!("could not write {}: {e}", body_file.display()))?;
+    let lines = retrying("opening the draft pull request", |before| {
+        if before > 0
+            && let Some(url) = existing_pull_request(workspace, gh, token, &name, &branch, tick)?
+        {
+            return Ok(vec![url]);
+        }
+        run_ticking(
+            &[
+                gh,
+                "pr",
+                "create",
+                "--draft",
+                "--repo",
+                &name,
+                "--head",
+                &branch,
+                "--base",
+                &repository.base_branch,
+                "--title",
+                &title,
+                "--body-file",
+                &body_file.display().to_string(),
+            ],
+            workspace,
+            token,
+            "could not open the draft pull request",
+            tick,
+        )
+    })?;
+    opened_from(&lines, &branch)
+}
+
+/// The pull request `gh` says it opened.
+fn opened_from(lines: &[String], branch: &str) -> Result<PullRequestOpened, String> {
     let url = lines
         .iter()
         .rev()
@@ -1327,6 +1444,45 @@ struct Description<'a> {
     written: Option<&'a str>,
     deferred: &'a [Deferred],
     resolution: &'a Resolution,
+    /// The artificial loads the run made, as they were noted.
+    loads: &'a [contracts::v1alpha1::Load],
+    /// What the red-first check found of the tests the run added.
+    proofs: &'a crate::proof::Found,
+}
+
+/// What was found of the tests the change added: each with what running it without and with the
+/// change said, and what is flagged. Nothing when there is nothing to say.
+fn tests_section(found: &crate::proof::Found) -> String {
+    if found.proofs.is_empty() && !found.untested {
+        return String::new();
+    }
+    let mut text = String::from("## Tests\n\n");
+    for proof in &found.proofs {
+        let said = match proof.verdict {
+            crate::proof::Proved::Proven => {
+                "proven: it fails without the change and passes with it".to_owned()
+            }
+            crate::proof::Proved::PassesOnBase => {
+                "NOT PROVEN: it passes without the change, so it does not show it".to_owned()
+            }
+            crate::proof::Proved::FailsOnChange => "FAILS with the change".to_owned(),
+            crate::proof::Proved::CouldNotRun => "could not be run, so it is not proven".to_owned(),
+        };
+        let _ = writeln!(
+            text,
+            "- `{}`: {said} (without the change {}, with it {}).",
+            proof.path,
+            proof.base.words(),
+            proof.change.words()
+        );
+    }
+    if found.untested {
+        text.push_str(
+            "- NOT PROVEN: the change touches code that has tests to run, and adds or changes no test.\n",
+        );
+    }
+    text.push('\n');
+    text
 }
 
 /// A gate the workspace could not run and left to a check on the pull request.
@@ -1350,6 +1506,8 @@ fn body(workload: &Workload, description: &Description<'_>, number: i64) -> Stri
         written,
         deferred,
         resolution,
+        loads,
+        proofs,
     } = description;
     // The description the agent wrote is the pull request's account; without one, the
     // commit message's body is.
@@ -1375,6 +1533,26 @@ fn body(workload: &Workload, description: &Description<'_>, number: i64) -> Stri
                 "- `{}`: {}. The repository says the check `{}` runs the same work.",
                 left.gate, left.reason, left.ci_check
             );
+        }
+        text.push('\n');
+    }
+    text.push_str(&tests_section(proofs));
+    if !loads.is_empty() {
+        text.push_str("## Load\n\n");
+        for load in *loads {
+            if load.refused.is_empty() {
+                let _ = writeln!(
+                    text,
+                    "- `{}`: {} loops for {:.0} seconds, load average {:.2} before and {:.2} after.",
+                    load.command, load.loops, load.seconds, load.load_before, load.load_after
+                );
+            } else {
+                let _ = writeln!(
+                    text,
+                    "- `{}`: no load was made, because {} (load average {:.2}).",
+                    load.command, load.refused, load.load_before
+                );
+            }
         }
         text.push('\n');
     }

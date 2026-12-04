@@ -10,6 +10,7 @@ defmodule ControlPlane.Tickets do
   ended: it is logged, and what could not be written is returned.
   """
 
+  import ControlPlane.WorkloadState, only: [is_failed: 1]
   require Logger
 
   alias ControlPlane.{
@@ -22,6 +23,7 @@ defmodule ControlPlane.Tickets do
     Events,
     Gaps,
     PullRequestComments,
+    ReadyRemovals,
     Reviews,
     RevisionNeeded,
     Spend,
@@ -140,7 +142,7 @@ defmodule ControlPlane.Tickets do
   # Then the work did not fail: the workload is not needed, and the ticket keeps the label the
   # merge gave it and gets no comment.
   defp finish(%Workload{state: state, workload: %{"revision" => _}} = workload)
-       when state in ["failed", "timed_out"] do
+       when is_failed(state) do
     case RevisionNeeded.check(workload) do
       {:not_needed, reason} -> Workloads.not_needed(workload.id, reason)
       :needed -> revised(workload)
@@ -160,7 +162,13 @@ defmodule ControlPlane.Tickets do
         Evaluations.closes?(verdict)
 
     # The reason is on the ticket before it is closed, so a closure is never without one.
-    with :ok <- post(workload, CompletenessComment.render(verdict, closing)),
+    held = [
+      epic: Evaluations.epic?(workload),
+      enabled: Evaluations.closing?(workload.repository),
+      link: Dashboard.ticket_link(workload.repository, workload.ticket_number)
+    ]
+
+    with :ok <- post(workload, CompletenessComment.render(verdict, closing, held)),
          :ok <- if(closing, do: close(workload), else: :ok) do
       # What the verdict found missing is asked about, when the goal is not met.
       Gaps.after_verdict(workload, verdict)
@@ -197,17 +205,27 @@ defmodule ControlPlane.Tickets do
            workload
        ) do
     {made, problems} = Gaps.create(kept["tickets"] || [], workload.repository)
-    post(workload, CompletenessComment.proposed(made, problems, kept["tickets"] || []))
+    link = Dashboard.ticket_link(workload.repository, workload.ticket_number)
+    post(workload, CompletenessComment.proposed(made, problems, kept["tickets"] || [], link))
   end
 
   defp stepped(%Workload{state: "completed", record: %{"gap" => %{"text" => text}}} = workload)
-       when is_binary(text),
-       do:
-         post(
-           workload,
-           "**Hephaestium:** a step in working out what is missing.\n\n" <>
-             String.slice(text, 0, @comment_limit)
-         )
+       when is_binary(text) do
+    case Dashboard.ticket_link(workload.repository, workload.ticket_number) do
+      nil ->
+        post(
+          workload,
+          "**Hephaestium:** a step in working out what is missing.\n\n" <>
+            String.slice(text, 0, @comment_limit)
+        )
+
+      link ->
+        post(
+          workload,
+          "**Hephaestium:** took a step in working out what is missing. Read it, signed in, on the dashboard: #{link}"
+        )
+    end
+  end
 
   defp stepped(%Workload{state: "completed"} = workload),
     do:
@@ -229,7 +247,7 @@ defmodule ControlPlane.Tickets do
   end
 
   defp announce_step_failed(%Workload{} = workload) do
-    why = if workload.reason in [nil, ""], do: workload.state, else: workload.reason
+    why = Dashboard.said_reason(workload)
 
     post(
       workload,
@@ -238,7 +256,7 @@ defmodule ControlPlane.Tickets do
   end
 
   defp announce_failed(%Workload{} = workload) do
-    why = if workload.reason in [nil, ""], do: workload.state, else: workload.reason
+    why = Dashboard.said_reason(workload)
     second_attempt = workload.workload["completeness"]["refused"] not in [nil, ""]
 
     post(workload, CompletenessComment.failure(why, second_attempt))
@@ -247,7 +265,7 @@ defmodule ControlPlane.Tickets do
   defp post(workload, text),
     do: comment_on(workload, text)
 
-  defp end_ticket(%Workload{state: state} = workload) when state in ["failed", "timed_out"] do
+  defp end_ticket(%Workload{state: state} = workload) when is_failed(state) do
     # Proposing a ticket for a repeated cause never stops this one being told.
     :ok = Diagnoses.raise_repeated(workload)
 
@@ -357,15 +375,26 @@ defmodule ControlPlane.Tickets do
   @spec resumed(%Workload{}, [String.t()], String.t(), String.t() | nil) ::
           :ok | {:error, String.t()}
   def resumed(%Workload{} = workload, labels, login, url) do
+    back_in_flight(
+      workload,
+      labels,
+      "**Hephaestium:** resumed by #{login}. The pull request #{url || get_in(workload.record || %{}, ["pullRequest", "url"])} will be looked at again, and revised if its checks or its reviews call for it."
+    )
+  end
+
+  @doc "The ticket is started again: it waits for its new run, and the request is spent."
+  @spec restarted(%Workload{}, [String.t()]) :: :ok | {:error, String.t()}
+  def restarted(%Workload{} = workload, labels) do
+    removes = ["heph:restart" | @resume_removes]
+    first_error(for label <- removes, label in labels, do: remove_label(workload, label))
+  end
+
+  # A re-approved ticket is being worked on again: it says so by its labels, and in a comment.
+  defp back_in_flight(workload, labels, said) do
     first_error(
       [add_label(workload, @running)] ++
         for(label <- @resume_removes, label in labels, do: remove_label(workload, label)) ++
-        [
-          comment_on(
-            workload,
-            "**Hephaestium:** resumed by #{login}. The pull request #{url || get_in(workload.record || %{}, ["pullRequest", "url"])} will be looked at again, and revised if its checks or its reviews call for it."
-          )
-        ]
+        [comment_on(workload, said)]
     )
   end
 
@@ -375,15 +404,10 @@ defmodule ControlPlane.Tickets do
   """
   @spec not_opened(%Workload{}, [String.t()], String.t()) :: :ok | {:error, String.t()}
   def not_opened(%Workload{} = workload, labels, why) do
-    first_error(
-      [add_label(workload, @running)] ++
-        for(label <- @resume_removes, label in labels, do: remove_label(workload, label)) ++
-        [
-          comment_on(
-            workload,
-            "**Hephaestium:** the branch is pushed and its pull request could not be opened: #{why}. No agent runs; each settle pass tries again."
-          )
-        ]
+    back_in_flight(
+      workload,
+      labels,
+      "**Hephaestium:** the branch is pushed and its pull request could not be opened: #{why}. No agent runs; each settle pass tries again."
     )
   end
 
@@ -597,6 +621,18 @@ defmodule ControlPlane.Tickets do
   defp add_label(workload, label),
     do: ok(Tracker.add_label(workload.repository, workload.ticket_number, label))
 
+  # Noted before the call, since its delivery may be heard before the call returns.
+  defp remove_label(workload, @ready) do
+    %{repository: repository, ticket_number: number} = workload
+    :ok = ReadyRemovals.expect(repository, number)
+
+    with {:error, _} = error <- ok(Tracker.remove_label(repository, number, @ready)) do
+      # It was not taken off, so the next removal heard is a person's.
+      :ok = ReadyRemovals.forget(repository, number)
+      error
+    end
+  end
+
   defp remove_label(workload, label),
     do: ok(Tracker.remove_label(workload.repository, workload.ticket_number, label))
 
@@ -692,7 +728,7 @@ defmodule ControlPlane.Tickets do
   # is configured the ticket shows only the time by kind and points to the commands there,
   # behind the login.
   defp time_section(%Workload{state: state} = workload, %{"timeSpent" => %{} = spent})
-       when state in ["failed", "timed_out"] do
+       when is_failed(state) do
     kinds =
       for %{"kind" => kind, "ms" => ms} <- spent["byKind"] || [] do
         "#{kind} #{duration(ms)}"
@@ -765,27 +801,12 @@ defmodule ControlPlane.Tickets do
     end
   end
 
-  # The executor names the step a timed-out run was in, and that step carries a command; with a
-  # dashboard the commands stay behind its login, so the step is cut from the public reason. The
-  # executor appends the load-average sentence after the step, so the cut runs to the last such
-  # sentence (which holds no semicolon): a command that repeats the sentence cannot end it early.
-  # With no closing sentence the cut runs to the end.
-
-  defp reason(%{reason: reason}, link) when reason not in [nil, ""] do
-    reason = if link, do: cut_step(reason), else: reason
-
-    "Why: #{reason}"
+  defp reason(%{reason: reason} = workload, link) when reason not in [nil, ""] do
+    # With the dashboard, only which kind of thing it was: the words are read there.
+    if link, do: "Why: #{Dashboard.reason_class(workload)}", else: "Why: #{reason}"
   end
 
   defp reason(_, _), do: nil
-
-  defp cut_step(reason) do
-    String.replace(
-      reason,
-      ~r/; the step it was in: .*?(?:(?=; the load average on this machine, over one, five and fifteen minutes, was [^;]*\z)|\z)/s,
-      ""
-    )
-  end
 
   defp question("blocked", workload, record) do
     case record["question"] do

@@ -83,6 +83,8 @@ case "$method $url" in
   "DELETE "*) body='{}' ;;
   *"connection_uri"*"pooled=true"*) body='{"uri":"postgresql://u:SECRETPW@ep-a-pooler.eu.neon.tech/neondb?sslmode=require"}' ;;
   *"connection_uri"*"pooled=false"*) body='{"uri":"postgresql://u:SECRETPW@ep-a.eu.neon.tech/neondb?sslmode=require"}' ;;
+  # A project, asked after the branch and connection calls, whose paths are longer.
+  "GET https://console.neon.tech/api/v2/projects/"*) body="{\"project\":{\"pg_version\":${NEON_PG_VERSION:-18}}}" ;;
   "GET https://"*"/api/session") status=${SESSION_STATUS:-401} ;;
   "GET https://"*"/") status=${ROOT_STATUS:-200} ;;
 esac
@@ -169,6 +171,22 @@ run deploy-control-plane.sh production
 [[ $status -ne 0 ]] && grep -q "does not exist" "$scratch/out" && ! grep -q "apps create" "$CALLS"
 expect "production does not create its own app" $?
 
+# ---- deploy: the database's Postgres is the one the code is built and tested with ----------
+pinned=$(sed -n 's/.*pkgs\.postgresql_\([0-9]*\);.*/\1/p' "$here/../flake.nix")
+[[ $pinned =~ ^[0-9]+$ ]]
+expect "the flake names one major version of Postgres" $?
+for mode in "preview --branch feat/x" "production"; do
+  reset
+  (
+    export NEON_PG_VERSION=$((pinned - 1))
+    # shellcheck disable=SC2086
+    run deploy-control-plane.sh $mode
+    [[ $status -ne 0 ]] && grep -q "runs Postgres $((pinned - 1)), and flake.nix pins $pinned" "$scratch/out" &&
+      ! grep -q "^fly \(apps create\|secrets\|deploy\)\|curl \(POST\|DELETE\)" "$CALLS"
+  )
+  expect "${mode%% *} refuses a database of another Postgres major, before anything is changed" $?
+done
+
 # ---- deploy: a preview ---------------------------------------------------------------------
 reset
 run deploy-control-plane.sh preview --branch feat/x
@@ -246,15 +264,42 @@ expect "production reads the default branch of the production project and makes 
 grep -q "^fly deploy --config control-plane/fly.toml --app hephaestium-control-plane --ha=false --yes --env HEPH_API_BASE_URL=https://hephaestium-control-plane.fly.dev" "$CALLS"
 expect "production deploys the one file" $?
 
+# The control plane acts as its own App: with the App's id and key, no personal token is needed
+# and none is set; with neither, the token is still required.
+reset
+echo hephaestium-control-plane >>"$FIXTURES/apps-existing"
+CONTROL_PLANE_GH_TOKEN="" HEPH_APP_ID=77 HEPH_APP_KEY="-----BEGIN KEY-----
+PLANTEDAPPKEYBODY
+-----END KEY-----" run deploy-control-plane.sh production
+grep -q '^deployed ' "$scratch/out"
+expect "production deploys as the App with no personal token" $?
+secrets_line=$(tr '\n' ' ' <"$CALLS")
+[[ $secrets_line == *" HEPH_APP_ID=77 "* || $secrets_line == *" HEPH_APP_ID=77" ]] && [[ $secrets_line == *" HEPH_APP_KEY="* ]]
+expect "production passes the App's id and key" $?
+[[ $secrets_line != *" GH_TOKEN="* ]]
+expect "production sets no personal token when it acts as the App" $?
+! grep -q "PLANTEDAPPKEYBODY" "$scratch/out"
+expect "the App's key is never printed" $?
+
+reset
+CONTROL_PLANE_GH_TOKEN="" run deploy-control-plane.sh production
+[[ $status -ne 0 ]] && grep -q "CONTROL_PLANE_GH_TOKEN" "$scratch/out"
+expect "production with neither the App nor a token is refused, naming the token" $?
+
+reset
+HEPH_APP_ID=77 HEPH_APP_KEY="" run deploy-control-plane.sh production
+[[ $status -ne 0 ]] && grep -q "HEPH_APP_KEY" "$scratch/out"
+expect "the App's id without its key is refused" $?
+
 # The settings that are passed only when set.
-settings="HEPH_ATHENAEUM_REF=v1 HEPH_REVISIONS=3 HEPH_RERUNS=1 HEPH_REVIEWS=a/b HEPH_COMPLETENESS=a/b HEPH_CLOSURES=a/b HEPH_AUTOMERGE=c/d"
+settings="HEPH_ATHENAEUM_REF=v1 HEPH_REVISIONS=3 HEPH_RERUNS=1 HEPH_REVIEWS=a/b HEPH_COMPLETENESS=a/b HEPH_CLOSURES=a/b HEPH_AUTOMERGE=c/d HEPH_OPEN_LIMIT_MULTIPLIER=2 HEPH_PROVEN_SLOTS=2"
 reset
 echo hephaestium-control-plane >>"$FIXTURES/apps-existing"
 (
   export HEPH_REPOSITORIES="a/b, c/d" HEPH_REVIEW_APP_ID=42 HEPH_ATHENAEUM_REF=v1 HEPH_REVISIONS=3 HEPH_RERUNS=1
   # Each setting is exported inside its own subshell so it cannot leak into the next case.
   # shellcheck disable=SC2030
-  export HEPH_REVIEWS=a/b HEPH_COMPLETENESS=a/b HEPH_CLOSURES=a/b HEPH_AUTOMERGE=c/d
+  export HEPH_REVIEWS=a/b HEPH_COMPLETENESS=a/b HEPH_CLOSURES=a/b HEPH_AUTOMERGE=c/d HEPH_OPEN_LIMIT_MULTIPLIER=2 HEPH_PROVEN_SLOTS=2
   export HEPH_REVIEW_APP_KEY="-----BEGIN KEY-----
 PLANTEDKEYBODY
 -----END KEY-----"
@@ -279,7 +324,7 @@ echo hephaestium-control-plane >>"$FIXTURES/apps-existing"
 run deploy-control-plane.sh production
 secrets_line=$(grep "secrets set" "$CALLS")
 for name in HEPH_ATHENAEUM_REF HEPH_REVISIONS HEPH_RERUNS HEPH_REVIEWS HEPH_COMPLETENESS HEPH_CLOSURES \
-  HEPH_AUTOMERGE HEPH_REVIEW_APP_ID HEPH_REVIEW_APP_KEY; do
+  HEPH_AUTOMERGE HEPH_OPEN_LIMIT_MULTIPLIER HEPH_PROVEN_SLOTS HEPH_REVIEW_APP_ID HEPH_REVIEW_APP_KEY; do
   [[ $secrets_line != *"${name}="* ]]
   expect "production leaves ${name} out when not set" $?
 done

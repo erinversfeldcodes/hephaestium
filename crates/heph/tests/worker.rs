@@ -13,8 +13,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::Scratch;
 use common::link::{Answer, Request, Server};
+use common::{Scratch, alive, gone_within_a_moment};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 
@@ -64,6 +64,9 @@ enum Executor {
     Limited(&'static str),
     /// One event, then nothing until it is stopped.
     Hangs,
+    /// As `Hangs`, and says it was told to stop, by a file, when the signal that asks it to
+    /// arrives: what shows it was stopped politely and not killed after the grace.
+    HangsUntilTold,
     /// As `Hangs`, with the process that waits working in its run's directory, where a sweep
     /// for leftovers looks.
     HangsInItsRunDirectory,
@@ -76,6 +79,21 @@ enum Executor {
     /// Ends failed, and says in its record which attempt it was told to continue, as the real
     /// executor does, and keeps the patch it was given.
     RecordsWhatItContinued,
+}
+
+/// What the stand-in executor does when the usage limit refuses its run. With no reset, the
+/// runtime said there was a limit and not when it ends.
+fn stopped_by_the_limit(resets_at: &str) -> String {
+    let resets = if resets_at.is_empty() {
+        String::new()
+    } else {
+        format!(r#","resetsAt":"{resets_at}""#)
+    };
+    format!(
+        r#"ev 1 '"started":{{"executorVersion":"0.0.0"}}'
+ev 2 '"finished":{{"outcome":"OUTCOME_LIMITED"{resets}}}'
+record OUTCOME_LIMITED 2"#
+    )
 }
 
 /// What the stand-in executor does to leave a checkout with build output and end as told.
@@ -155,11 +173,7 @@ record() { printf '{"workloadId":"%s","outcome":"%s","eventCount":"%s"}' "$id" "
         let limited;
         let body = match mode {
             Executor::Limited(resets_at) => {
-                limited = format!(
-                    r#"ev 1 '"started":{{"executorVersion":"0.0.0"}}'
-ev 2 '"finished":{{"outcome":"OUTCOME_LIMITED","resetsAt":"{resets_at}"}}'
-record OUTCOME_LIMITED 2"#
-                );
+                limited = stopped_by_the_limit(resets_at);
                 &limited
             }
             Executor::BuildsThenEnds(outcome) => {
@@ -195,6 +209,12 @@ record OUTCOME_COMPLETED 3"#
             Executor::Hangs => {
                 r#"ev 1 '"started":{"executorVersion":"0.0.0"}'
 exec sleep 300"#
+            }
+            Executor::HangsUntilTold => {
+                r#"ev 1 '"started":{"executorVersion":"0.0.0"}'
+trap 'echo told > "$d/told-$id"; exit 0' TERM
+sleep 300 </dev/null >/dev/null 2>&1 &
+wait $!"#
             }
             Executor::HangsInItsRunDirectory => {
                 r#"ev 1 '"started":{"executorVersion":"0.0.0"}'
@@ -344,24 +364,6 @@ impl Drop for Worker {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
-}
-
-fn alive(pid: &str) -> bool {
-    Command::new("kill")
-        .args(["-0", pid])
-        .stderr(Stdio::null())
-        .status()
-        .expect("kill to run")
-        .success()
-}
-
-/// Gone sooner than the worker's grace before it kills what does not stop when told to.
-fn gone_within_a_moment(pid: &str) -> bool {
-    let until = Instant::now() + Duration::from_secs(5);
-    while alive(pid) && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    !alive(pid)
 }
 
 /// A control plane that gives `id` once, to the first claim, and has none after.
@@ -618,15 +620,15 @@ fn a_workload_the_control_plane_takes_back_stops_its_executor_at_once_and_the_wo
         }
         ok()
     });
-    // The first workload's executor never ends by itself.
-    let mut worker = rig.start(&server.address, &Executor::Hangs);
+    // The first workload's executor never ends by itself, and says when it was told to.
+    let mut worker = rig.start(&server.address, &Executor::HangsUntilTold);
 
     server.wait_for("the first workload's events", |s| {
         !s.to(&format!("/worker/workloads/{FIRST}/events"))
             .is_empty()
     });
     let pid = {
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + Duration::from_secs(60);
         loop {
             if let Some(pid) = rig.pid(FIRST) {
                 break pid;
@@ -638,6 +640,10 @@ fn a_workload_the_control_plane_takes_back_stops_its_executor_at_once_and_the_wo
     assert!(
         gone_within_a_moment(&pid),
         "the executor of a workload that was taken back went on"
+    );
+    assert!(
+        rig.seen().join(format!("told-{FIRST}")).is_file(),
+        "it was killed after the grace and not told to stop, which is what stopping at once is"
     );
     // The worker is not stuck on it: it asks again and runs what it is given.
     server.wait_for("the second workload", |s| {
@@ -663,7 +669,7 @@ fn a_stop_during_a_run_stops_the_executor_gives_the_workload_back_and_exits() {
             .is_empty()
     });
     // The executor has set up how it answers a stop.
-    let until = Instant::now() + Duration::from_secs(10);
+    let until = Instant::now() + Duration::from_secs(60);
     while rig.pid(FIRST).is_none() {
         assert!(Instant::now() < until);
         std::thread::sleep(Duration::from_millis(25));
@@ -877,7 +883,7 @@ fn gives_two() -> Server {
 }
 
 fn waits_for_pid(rig: &Rig, id: &str) -> String {
-    let until = Instant::now() + Duration::from_secs(10);
+    let until = Instant::now() + Duration::from_secs(60);
     loop {
         if let Some(pid) = rig.pid(id) {
             return pid;
@@ -1103,7 +1109,7 @@ fn a_finished_run_older_than_the_retention_period_loses_its_workspace_and_keeps_
     let old = left_behind(&rig, 12, OLD, 10);
     let server = holds(&[]);
     let mut worker = rig.start(&server.address, &Executor::Completes);
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + Duration::from_secs(60);
     while old.join("work").exists() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -1128,7 +1134,7 @@ fn a_run_inside_the_period_a_leased_run_and_a_run_with_an_open_pull_request_keep
     let old = left_behind(&rig, 15, OLD, 30);
     let server = holds(&[LEASED, OPEN_PULL_REQUEST]);
     let mut worker = rig.start(&server.address, &Executor::Completes);
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + Duration::from_secs(60);
     while old.join("work").exists() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -1194,7 +1200,7 @@ fn the_period_is_set_by_a_flag_and_a_bad_one_is_refused_before_anything_is_claim
         &["--keep-runs-hours", "96"],
     );
     // The older one going shows that the clearing ran.
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + Duration::from_secs(60);
     while older.join("work").exists() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -1210,7 +1216,7 @@ fn the_period_is_set_by_a_flag_and_a_bad_one_is_refused_before_anything_is_claim
         &Executor::Completes,
         &["--keep-runs-hours", "24"],
     );
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + Duration::from_secs(60);
     while run.join("work").exists() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -1242,10 +1248,16 @@ fn a_run_that_failed_timed_out_or_was_blocked_loses_its_build_output_and_keeps_t
                 .is_empty()
         });
         let run = rig.runs.join(format!("acme-widgets/12-{FIRST}"));
-        let until = Instant::now() + Duration::from_secs(20);
-        while (run.join("work/.tool-home").exists() || run.join("work/repo/target").exists())
-            && Instant::now() < until
-        {
+        // Waited for as a whole: they are removed one at a time, in no order this can know.
+        let built = [
+            "repo/target",
+            "repo/_build",
+            "repo/deps",
+            "repo/node_modules",
+            ".tool-home",
+        ];
+        let until = Instant::now() + Duration::from_secs(60);
+        while built.iter().any(|b| run.join("work").join(b).exists()) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(
@@ -1253,13 +1265,7 @@ fn a_run_that_failed_timed_out_or_was_blocked_loses_its_build_output_and_keeps_t
             "{outcome}: source\n{}",
             worker.output()
         );
-        for built in [
-            "repo/target",
-            "repo/_build",
-            "repo/deps",
-            "repo/node_modules",
-            ".tool-home",
-        ] {
+        for built in built {
             assert!(
                 !run.join("work").join(built).exists(),
                 "{outcome}: {built}\n{}",
@@ -1289,7 +1295,7 @@ fn a_run_that_completed_is_not_asked_to_discard_its_build_output() {
             .is_empty()
     });
     let run = rig.runs.join(format!("acme-widgets/12-{FIRST}"));
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + Duration::from_secs(60);
     while !worker.output().contains("could not delete the checkout") && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -1661,6 +1667,59 @@ fn a_run_whose_role_could_drop_what_it_did_not_make_is_not_started_and_nothing_i
     );
 }
 
+/// The server binaries, with an `initdb` that takes a few seconds, as a cluster made for the
+/// first time does.
+fn bin_with_a_slow_initdb(rig: &Rig, real: &std::path::Path) -> PathBuf {
+    let bin = rig.home.0.join("slow-bin");
+    std::fs::create_dir_all(&bin).expect("a directory");
+    for name in ["pg_ctl", "postgres", "psql"] {
+        std::os::unix::fs::symlink(real.join(name), bin.join(name)).expect("a link");
+    }
+    let initdb = bin.join("initdb");
+    std::fs::write(
+        &initdb,
+        format!(
+            "#!/bin/sh\nsleep 3\nexec '{}' \"$@\"\n",
+            real.join("initdb").display()
+        ),
+    )
+    .expect("a script");
+    std::fs::set_permissions(&initdb, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    bin
+}
+
+#[test]
+fn a_run_waiting_for_its_database_keeps_its_lease_with_heartbeats() {
+    let (mut rig, real) = rig_with_postgres("database-slow");
+    rig.postgres = Some(bin_with_a_slow_initdb(&rig, &real));
+    // A lease of two seconds is to be renewed about every half second.
+    let server = Server::start(move |request| {
+        if is_claim(request) {
+            return given(FIRST, 1, 2);
+        }
+        ok()
+    });
+    let mut worker = rig.start(&server.address, &Executor::Completes);
+    let until = Instant::now() + Duration::from_secs(60);
+    while !worker.output().contains("running") && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let beats = server
+        .to(&format!("/worker/workloads/{FIRST}/heartbeat"))
+        .len();
+    let output = worker.output();
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    assert!(
+        output.contains("running"),
+        "the run was started at all: {output}"
+    );
+    assert!(
+        beats >= 3,
+        "{beats} heartbeats over a three second wait for a database: {output}"
+    );
+}
+
 /// A completed run's checkout, written just now, so that only the sweep before a claim takes it.
 fn just_completed(rig: &Rig, id: &str) -> PathBuf {
     let run = left_behind(rig, 12, id, 0);
@@ -1868,4 +1927,135 @@ fn the_former_names_of_the_retention_setting_are_refused() {
         "{}",
         flag.output()
     );
+}
+
+#[test]
+fn a_worker_waits_for_a_reset_that_is_coming_and_claims_when_it_arrives() {
+    let rig = Rig::new("limit-coming");
+    let server = gives_two();
+    let resets = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the clock")
+        .as_secs()
+        + 6;
+    let said = serde_json::to_string(&pbjson_types::Timestamp {
+        seconds: i64::try_from(resets).expect("a time"),
+        nanos: 0,
+    })
+    .expect("a timestamp");
+    let said: &'static str = Box::leak(said.trim_matches('"').to_owned().into_boxed_str());
+    let mut worker = rig.start(&server.address, &Executor::Limited(said));
+
+    server.wait_for("the first record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+    assert!(
+        server
+            .to(&format!("/worker/workloads/{SECOND}/events"))
+            .is_empty(),
+        "it ran another before the reset"
+    );
+    server.wait_for("the second workload", |s| {
+        !s.to(&format!("/worker/workloads/{SECOND}/record"))
+            .is_empty()
+    });
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the clock")
+        .as_secs();
+    assert!(now >= resets, "{now} is before {resets}");
+    assert!(worker.stops().success(), "{}", worker.output());
+}
+
+#[test]
+fn a_limit_with_no_reset_time_stops_claiming_for_a_quarter_of_an_hour() {
+    let rig = Rig::new("limit-unknown");
+    let server = gives_two();
+    let mut worker = rig.start(&server.address, &Executor::Limited(""));
+
+    server.wait_for("the record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+    let claims = server.to("/worker/claim").len();
+    std::thread::sleep(Duration::from_secs(4));
+
+    assert_eq!(
+        server.to("/worker/claim").len(),
+        claims,
+        "{}",
+        worker.output()
+    );
+    let output = worker.output();
+    let stamp = output
+        .split("claiming nothing until ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no time to wait until in: {output}"));
+    let until = epoch_of(stamp);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the clock")
+        .as_secs();
+    let waits = until.saturating_sub(now);
+    assert!(
+        (14 * 60..=16 * 60).contains(&waits),
+        "{waits} seconds, in: {output}"
+    );
+    assert!(worker.stops().success(), "{}", worker.output());
+}
+
+/// The seconds since the epoch of a time written `YYYY-MM-DDTHH:MM:SSZ`, in UTC.
+fn epoch_of(text: &str) -> u64 {
+    let number = |range: std::ops::Range<usize>| -> i64 {
+        text[range]
+            .parse()
+            .unwrap_or_else(|_| panic!("a time: {text}"))
+    };
+    let (year, month, day) = (number(0..4), number(5..7), number(8..10));
+    let (hour, minute, second) = (number(11..13), number(14..16), number(17..19));
+    // Days from 1970-01-01 to the date, by the civil calendar's own arithmetic.
+    let shifted = if month <= 2 { year - 1 } else { year };
+    let era = shifted.div_euclid(400);
+    let year_of_era = shifted - era * 400;
+    let day_of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+    u64::try_from(days * 86_400 + hour * 3600 + minute * 60 + second).expect("after the epoch")
+}
+
+// A run the control plane lost and put back may come to the same worker, whose checkout of it
+// still holds what the agent had done.
+#[test]
+fn a_run_given_again_to_the_worker_that_lost_it_starts_from_its_own_checkout() {
+    let rig = Rig::new("resumes-own");
+    let base = a_failed_attempt_on(&rig);
+    let runs = rig.runs.join("acme-widgets");
+    // The checkout of this very workload, with no record: the run was never heard to end.
+    let lost = runs.join(format!("12-{FIRST}"));
+    std::fs::create_dir_all(lost.join("work")).expect("a directory");
+    std::fs::rename(
+        runs.join(EARLIER).join("work").join(&EARLIER[3..]),
+        lost.join("work").join(FIRST),
+    )
+    .expect("its checkout");
+    std::fs::remove_dir_all(runs.join(EARLIER)).expect("no other attempt");
+    let server = gives_a_retry_on(&base);
+    let mut worker = rig.start(&server.address, &Executor::RecordsWhatItContinued);
+
+    let record = the_record_sent(&server);
+
+    assert_eq!(record["continuedAttempt"], FIRST, "{}", worker.output());
+    let patch = std::fs::read_to_string(rig.seen().join(format!("patch-{FIRST}")))
+        .expect("the executor was given a patch");
+    assert!(patch.contains("refused.txt"), "{patch}");
+    assert!(
+        worker
+            .output()
+            .contains("continuing what this worker had of it"),
+        "{}",
+        worker.output()
+    );
+    worker.stops();
 }

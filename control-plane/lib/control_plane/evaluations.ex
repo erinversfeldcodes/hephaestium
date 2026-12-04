@@ -14,11 +14,12 @@ defmodule ControlPlane.Evaluations do
   when the ticket was approved.
   """
 
+  import ControlPlane.WorkloadState, only: [is_failed: 1]
   alias ControlPlane.{CodeHost, Intake, Runner, Tracker, Workload, Workloads}
 
   @athenaeum "erinversfeldcodes/athenaeum"
   @skill "ticket-completeness"
-  @active ["queued", "preparing", "running", "gating"]
+  @active ControlPlane.WorkloadState.active()
 
   @type result :: {:started, String.t()} | {:skipped, term()}
 
@@ -47,14 +48,16 @@ defmodule ControlPlane.Evaluations do
 
   def closes?(_), do: false
 
-  defp settled?(%{
-         "status" => "met",
-         "settled_by" => "evidence",
-         "evidence" => %{"kind" => kind}
-       }),
-       do: kind in ["observed", "test"]
+  @doc "Whether a requirement is met on evidence that was observed or tested."
+  @spec settled?(map()) :: boolean()
+  def settled?(%{
+        "status" => "met",
+        "settled_by" => "evidence",
+        "evidence" => %{"kind" => kind}
+      }),
+      do: kind in ["observed", "test"]
 
-  defp settled?(_), do: false
+  def settled?(_), do: false
 
   @doc """
   Whether the tracker records sub-issues under the ticket a workload is for. That makes it an
@@ -143,11 +146,13 @@ defmodule ControlPlane.Evaluations do
 
     judged =
       repositories
-      |> Workloads.evaluations()
+      |> Workloads.evaluations([])
       |> MapSet.new(&{&1.repository, &1.ticket_number})
 
     repositories
-    |> Workloads.settled_with_pull_request(DateTime.add(now, -14 * 86_400, :second))
+    |> Workloads.settled_with_pull_request(Workloads.fortnight_before(now),
+      record: ["pullRequest"]
+    )
     |> Enum.reject(&MapSet.member?(judged, {&1.repository, &1.ticket_number}))
     |> Enum.flat_map(&look_for_merge/1)
   end
@@ -160,7 +165,7 @@ defmodule ControlPlane.Evaluations do
   def merged_workload(%Workload{} = workload) do
     judged? =
       [workload.repository]
-      |> Workloads.evaluations()
+      |> Workloads.evaluations([])
       |> Enum.any?(&(&1.ticket_number == workload.ticket_number))
 
     if enabled?(workload.repository) and not judged?, do: look_for_merge(workload), else: []
@@ -180,9 +185,14 @@ defmodule ControlPlane.Evaluations do
   defp look_for_merge(workload) do
     with {:ok, number} <- Workloads.pull_request_number(workload) do
       case CodeHost.change(workload.repository, number) do
-        {:ok, %{merged: true}} -> [after_merge(workload)]
-        {:ok, _} -> []
-        {:error, message} -> [{:skipped, {:github_error, message}}]
+        {:ok, %{merged: true}} ->
+          workload |> List.wrap() |> Workloads.in_full() |> Enum.map(&after_merge/1)
+
+        {:ok, _} ->
+          []
+
+        {:error, message} ->
+          [{:skipped, {:github_error, message}}]
       end
     else
       _ -> []
@@ -230,19 +240,8 @@ defmodule ControlPlane.Evaluations do
     end
   end
 
-  defp child_approval(repository, children) do
-    children
-    |> Enum.flat_map(&Workloads.for_ticket(repository, &1.key))
-    |> Enum.filter(&match?(%{"approval" => %{"approvedBy" => _}}, &1.workload))
-    |> List.last()
-    |> case do
-      nil ->
-        {:skip, :no_approval}
-
-      %Workload{workload: %{"approval" => approval}} ->
-        {:ok, %{login: approval["approvedBy"], text: approval["approvedAt"]}}
-    end
-  end
+  defp child_approval(repository, children),
+    do: Workloads.latest_approval(repository, Enum.map(children, & &1.key))
 
   # What closed last decides whether an earlier judgement still stands.
   defp not_judged_since_last_closed(repository, number, children) do
@@ -254,7 +253,7 @@ defmodule ControlPlane.Evaluations do
 
     judged =
       repository
-      |> Workloads.for_ticket(number)
+      |> Workloads.for_ticket(number, present: ["completeness"])
       |> Enum.filter(&evaluation?/1)
       |> Enum.map(& &1.inserted_at)
 
@@ -275,17 +274,72 @@ defmodule ControlPlane.Evaluations do
   @spec recheck(DateTime.t()) :: [result()]
   def recheck(now \\ DateTime.utc_now()) do
     (settings()[:completeness] || [])
-    |> Workloads.evaluations()
-    |> Enum.group_by(&{&1.repository, &1.ticket_number})
-    |> Enum.flat_map(fn {_ticket, evaluations} ->
-      latest = List.last(evaluations)
-
-      if (owed?(latest) or failed?(latest)) and length(evaluations) < 1 + rechecks() and
-           waited?(latest, now),
+    |> Workloads.evaluations([])
+    |> Workloads.flat_map_tickets(fn _ticket, latest, evaluations ->
+      # Only the newest of a ticket's is read in full.
+      if (latest && (owed?(latest) or failed?(latest))) and length(evaluations) < 1 + rechecks() and
+           waited?(latest, now) and not waiting_on_someone?(latest, now),
          do: [after_merge(latest)],
          else: []
     end)
   end
+
+  # Everything owed needs someone to act, so judging again on the day's schedule would only
+  # spend a judgement to find nothing has changed. It waits until a person says something on the
+  # ticket after the verdict, which is how they say it was done, or until a date an item states as
+  # its condition has come. One that cannot be read leaves the judgement to happen, as before.
+  defp waiting_on_someone?(
+         %Workload{
+           state: "completed",
+           finished_at: %DateTime{} = ended,
+           record: %{"completeness" => %{"owed" => [_ | _] = owed}}
+         } = workload,
+         now
+       ) do
+    not condition_reached?(owed, ended, now) and waiting_on_a_person?(workload)
+  end
+
+  defp waiting_on_someone?(_, _), do: false
+
+  # The first date written as YYYY-MM-DD in an item's condition, when it falls after the verdict
+  # was made and has now come. A condition in other words cannot be read, and a person's comment
+  # is how it is said to have changed.
+  defp condition_reached?(owed, ended, now) do
+    today = DateTime.to_date(now)
+    judged_on = DateTime.to_date(ended)
+
+    Enum.any?(owed, fn item ->
+      with when_text when is_binary(when_text) <- item["when"],
+           [_, text] <- Regex.run(~r/\b(\d{4}-\d{2}-\d{2})\b/, when_text),
+           {:ok, date} <- Date.from_iso8601(text) do
+        Date.compare(date, judged_on) == :gt and Date.compare(date, today) != :gt
+      else
+        _ -> false
+      end
+    end)
+  end
+
+  defp waiting_on_a_person?(%Workload{
+         state: "completed",
+         finished_at: %DateTime{} = ended,
+         repository: repository,
+         ticket_number: number,
+         record: %{"completeness" => %{"owed" => [_ | _] = owed}}
+       }) do
+    if Enum.all?(owed, &(&1["arrival"] == "needs_action")) do
+      case Tracker.comments(repository, number) do
+        {:ok, comments} ->
+          not Enum.any?(comments, &ControlPlane.Gaps.person_replied_after?(&1, ended))
+
+        {:error, _} ->
+          false
+      end
+    else
+      false
+    end
+  end
+
+  defp waiting_on_a_person?(_), do: false
 
   defp owed?(%Workload{state: "completed", record: %{"completeness" => %{"verdict" => "owed"}}}),
     do: true
@@ -294,14 +348,14 @@ defmodule ControlPlane.Evaluations do
 
   # An evaluation that ended without a verdict judged nothing, so the ticket is still
   # unjudged; it is tried again on the same schedule and under the same limits.
-  defp failed?(%Workload{state: state}), do: state in ["failed", "timed_out"]
+  defp failed?(%Workload{state: state}), do: is_failed(state)
 
   # An owed verdict waits for the day its measurement needs. A failed evaluation waits for
   # nothing, so it is tried again soon, under the same limits.
   @failure_wait_seconds 3600
 
   defp waited?(%Workload{state: state, finished_at: %DateTime{} = at}, now)
-       when state in ["failed", "timed_out"],
+       when is_failed(state),
        do: DateTime.diff(now, at, :second) >= @failure_wait_seconds
 
   defp waited?(%Workload{finished_at: %DateTime{} = at}, now),
@@ -312,7 +366,7 @@ defmodule ControlPlane.Evaluations do
   # What the latest evaluation of the ticket said is owed, as the next one is told it.
   defp open_items(repository, number) do
     repository
-    |> Workloads.for_ticket(number)
+    |> Workloads.for_ticket(number, present: ["completeness"], record: ["completeness"])
     |> Enum.filter(&evaluation?/1)
     |> List.last()
     |> items()
@@ -332,7 +386,10 @@ defmodule ControlPlane.Evaluations do
       "what" => owed["what"],
       "run" => owed["run"],
       "when" => owed["when"],
-      "settledBy" => owed["settled_by"]
+      "settledBy" => owed["settled_by"],
+      "arrival" => owed["arrival"],
+      "actionDo" => get_in(owed, ["action", "do"]),
+      "actionWho" => get_in(owed, ["action", "who"])
     }
   end
 
@@ -353,7 +410,7 @@ defmodule ControlPlane.Evaluations do
   defp not_evaluating(repository, number) do
     evaluating? =
       repository
-      |> Workloads.for_ticket(number)
+      |> Workloads.for_ticket(number, present: ["completeness"])
       |> Enum.any?(&(evaluation?(&1) and &1.state in @active))
 
     if evaluating?, do: {:skip, :already_evaluating}, else: :ok
@@ -371,7 +428,7 @@ defmodule ControlPlane.Evaluations do
 
     count =
       repository
-      |> Workloads.for_ticket(number)
+      |> Workloads.for_ticket(number, present: ["completeness"], workload: ["approval"])
       |> Enum.count(
         &(evaluation?(&1) and approved?(&1, approved_at) and
             DateTime.compare(&1.inserted_at, since) != :lt)

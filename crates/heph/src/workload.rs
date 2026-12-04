@@ -289,6 +289,7 @@ pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, C
         // The control plane asks for a diagnosis; a run started by hand is read by the person
         // who started it.
         diagnose: false,
+        restart: 0,
         known_causes: Vec::new(),
     };
     Ok(Built { workload, warnings })
@@ -296,18 +297,11 @@ pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, C
 
 /// A random version 4 UUID, from the system's source of randomness.
 fn uuid4() -> Result<String, CouldNotBuild> {
-    use std::fmt::Write as _;
-    use std::io::Read as _;
-    let mut bytes = [0_u8; 16];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut file| file.read_exact(&mut bytes))
+    let mut bytes = crate::random::bytes::<16>()
         .map_err(|e| CouldNotBuild(format!("could not get random bytes for an id: {e}")))?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex = bytes.iter().fold(String::new(), |mut hex, b| {
-        let _ = write!(hex, "{b:02x}");
-        hex
-    });
+    let hex = crate::random::hex(&bytes);
     Ok(format!(
         "{}-{}-{}-{}-{}",
         &hex[0..8],

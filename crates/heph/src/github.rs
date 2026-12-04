@@ -231,6 +231,20 @@ pub fn repository_of(root: &Path, flag: Option<&str>) -> Result<String, CouldNot
         return valid(flag)
             .ok_or_else(|| CouldNotRead(format!("--repo '{flag}' is not OWNER/NAME")));
     }
+    // Said apart from a checkout with no remote, because what to do differs: this is not run
+    // from a project at all.
+    let inside = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["rev-parse", "--git-dir"])
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !inside {
+        return Err(CouldNotRead(format!(
+            "{} is not inside a git repository; run this from a project's checkout, or name the repository with --repo OWNER/NAME",
+            root.display()
+        )));
+    }
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
@@ -247,9 +261,23 @@ pub fn repository_of(root: &Path, flag: Option<&str>) -> Result<String, CouldNot
     }
     from_remote(&url).ok_or_else(|| {
         CouldNotRead(format!(
-            "the origin remote '{url}' is not on github.com; name the repository with --repo OWNER/NAME"
+            "the origin remote '{}' is not on github.com; name the repository with --repo OWNER/NAME",
+            without_credentials(&url)
         ))
     })
+}
+
+/// A remote URL as it may be said: without the user and password that some remotes carry in it.
+fn without_credentials(url: &str) -> String {
+    match url.split_once("://") {
+        Some((scheme, rest)) => match rest.split_once('@') {
+            Some((_, host)) if !rest.split('/').next().unwrap_or_default().is_empty() => {
+                format!("{scheme}://{host}")
+            }
+            _ => url.to_owned(),
+        },
+        None => url.to_owned(),
+    }
 }
 
 /// `owner/name` if that is what the text is.
@@ -298,6 +326,14 @@ mod tests {
             "https://github.com/owner",
             "https://github.com/owner/name/extra",
             "git@gitlab.com:owner/name.git",
+            // Hosts that only look like it.
+            "https://notgithub.com/owner/name",
+            "https://github.com.evil.example/owner/name",
+            "https://example.org/github.com/owner/name",
+            "git@github.com.evil.example:owner/name.git",
+            "ssh://git@github.com.evil.example/owner/name.git",
+            "https://user:pass@github.com/owner/name",
+            "http://github.com/owner/name",
             "",
         ] {
             assert_eq!(from_remote(url), None, "{url}");

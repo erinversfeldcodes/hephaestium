@@ -12,7 +12,6 @@ use common::{
     workload,
 };
 use contracts::v1alpha1::finished::Outcome;
-use serde_json::json;
 
 const TOKEN: &str = "a-github-token";
 
@@ -71,7 +70,7 @@ fn run(name: &str, refuse: Refuse, deliver: bool, with_token: bool) -> (Ran, Str
     let gh = stand_in_gh(&rig.scratch, 0);
     let mut arguments = vec![
         "--agent-command".to_owned(),
-        json!(["sh", "-c", agent]).to_string(),
+        common::agent_command(agent),
         "--gh".to_owned(),
         gh.display().to_string(),
     ];

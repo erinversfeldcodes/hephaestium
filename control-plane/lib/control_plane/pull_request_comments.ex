@@ -102,21 +102,36 @@ defmodule ControlPlane.PullRequestComments do
     findings = for %{} = finding <- List.wrap(verdict["findings"]), do: finding
     blocking = Enum.count(findings, &(&1["blocking"] == true))
 
-    [
-      heading(review, verdict["commit"] || commit(w), "**#{said(verdict["verdict"])}**"),
-      summary(findings, blocking),
-      Enum.map(findings, &finding_block/1),
-      notes_block(verdict["notes"])
-    ]
+    heading = heading(review, verdict["commit"] || commit(w), "**#{said(verdict["verdict"])}**")
+
+    case Dashboard.run_link(w) do
+      # The findings and the notes are the lens's words about the code, and the pull request is
+      # public: how many there are, and where to read them signed in.
+      link when is_binary(link) ->
+        [heading, summary(findings, blocking), "Read them, signed in, on the dashboard: #{link}"]
+
+      nil ->
+        [
+          heading,
+          summary(findings, blocking),
+          Enum.map(findings, &finding_block/1),
+          notes_block(verdict["notes"])
+        ]
+    end
     |> List.flatten()
     |> Enum.reject(&is_nil/1)
     |> Enum.join("\n\n")
   end
 
   defp review_body(%Workload{state: "completed"} = w, review) do
+    link = Dashboard.run_link(w)
+
     [
       heading(review, commit(w), "**left no verdict** that names this commit and this lens"),
-      Account.last_lines(w),
+      if(link,
+        do: "Read what it said, signed in, on the dashboard: #{link}",
+        else: Account.last_lines(w)
+      ),
       "That is no approval."
     ]
     |> Enum.reject(&is_nil/1)
@@ -124,10 +139,21 @@ defmodule ControlPlane.PullRequestComments do
   end
 
   defp review_body(%Workload{state: state, reason: reason} = w, review) do
+    link = Dashboard.run_link(w)
+
     [
       heading(review, commit(w), "**could not review** (#{state})"),
-      if(reason in [nil, ""], do: nil, else: Account.block(reason)),
-      Account.last_lines(w),
+      cond do
+        link ->
+          "Why: #{Dashboard.reason_class(w)}. Read more, signed in, on the dashboard: #{link}"
+
+        reason in [nil, ""] ->
+          nil
+
+        true ->
+          Account.block(reason)
+      end,
+      if(link, do: nil, else: Account.last_lines(w)),
       "That is no approval."
     ]
     |> Enum.reject(&is_nil/1)

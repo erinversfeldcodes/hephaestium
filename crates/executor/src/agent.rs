@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use contracts::v1alpha1::event::Kind;
-use contracts::v1alpha1::{Cost, Heartbeat, LaunchPlan, Workload};
+use contracts::v1alpha1::skill_loaded;
+use contracts::v1alpha1::{Cost, Heartbeat, LaunchPlan, Load, SkillLoaded, Workload};
 use heph::process::{Go, Streamed, Tick, stream_with_input};
 
 use crate::adapter::Adapter;
@@ -32,11 +33,7 @@ pub enum End {
 /// of the repository. It is written for every agent, so that no adapter has to tell time.
 #[must_use]
 pub fn clock_path(workspace: &Path) -> PathBuf {
-    let name = workspace
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    workspace.with_file_name(format!("{name}.time-left"))
+    heph::layout::beside(workspace, "time-left")
 }
 
 /// The script that says how long is left, and, once half and then three quarters of the time
@@ -87,6 +84,53 @@ fn write_clock(workspace: &Path, timeout: Duration) -> std::io::Result<()> {
         clock_path(workspace),
         clock_script(started, started + timeout.as_secs()),
     )
+}
+
+/// The script an agent runs a command under artificial load with, beside the workspace: the
+/// bounded helper, with the ledger it notes each load in.
+#[must_use]
+pub fn load_path(workspace: &Path) -> PathBuf {
+    sibling(workspace, "load")
+}
+
+/// Where each load is noted, one JSON object a line.
+#[must_use]
+fn load_ledger_path(workspace: &Path) -> PathBuf {
+    sibling(workspace, "load.jsonl")
+}
+
+fn sibling(workspace: &Path, extension: &str) -> PathBuf {
+    heph::layout::beside(workspace, extension)
+}
+
+/// Write the helper script. It runs this very executor as `load`, so it needs nothing else to
+/// be installed, and it notes in the run's own ledger.
+fn write_load_helper(workspace: &Path) -> std::io::Result<()> {
+    let program = std::env::current_exe()?;
+    let script = format!(
+        "#!/bin/sh\nHEPH_LOAD_LEDGER='{ledger}' exec '{program}' load -- \"$@\"\n",
+        ledger = load_ledger_path(workspace).display(),
+        program = program.display()
+    );
+    let path = load_path(workspace);
+    std::fs::write(&path, script)?;
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+}
+
+/// The loads the run made, as the helper noted them.
+#[must_use]
+pub fn loads_of(workspace: &Path) -> Vec<Load> {
+    heph::load::notes(&load_ledger_path(workspace))
+        .into_iter()
+        .map(|note| Load {
+            command: note.command,
+            loops: i32::try_from(note.loops).unwrap_or(i32::MAX),
+            seconds: note.seconds,
+            load_before: note.load_before.unwrap_or(0.0),
+            load_after: note.load_after.unwrap_or(0.0),
+            refused: note.refused.unwrap_or_default(),
+        })
+        .collect()
 }
 
 /// The environment the agent has: the secrets its adapter names, and for an evaluation
@@ -160,6 +204,9 @@ pub fn run<W: Write>(
     ended
 }
 
+/// What a call outside the run's stream came to: what it said, what it spent and what answered.
+pub type Answered = (String, Vec<Cost>, Vec<String>);
+
 /// Make one call of the runtime for its answer alone: what it says and what it cost, with
 /// nothing written to any stream. `tick` is called while it is waited for.
 ///
@@ -172,7 +219,7 @@ pub fn answer(
     plan: &LaunchPlan,
     secrets: &Secrets,
     tick: &mut Tick<'_>,
-) -> Result<(String, Vec<Cost>), String> {
+) -> Result<Answered, String> {
     let timeout = workload
         .limits
         .as_ref()
@@ -188,32 +235,125 @@ pub fn answer(
     ));
     let mut said = String::new();
     let mut costs = Vec::new();
-    let ended = stream_with_input(
-        &plan.command,
-        Path::new(&plan.working_directory),
-        &environment,
-        &plan.stdin,
-        timeout,
-        tick.every,
-        |line| {
-            for kind in adapter.translate(line).unwrap_or_default() {
-                match kind {
-                    Kind::AgentMessage(message) => said = message.text,
-                    Kind::Cost(cost) => costs.push(cost),
-                    _ => {}
+    let mut models: Vec<String> = Vec::new();
+    let ended = heph::container::contained(|| {
+        stream_with_input(
+            &contained(plan, &environment),
+            Path::new(&plan.working_directory),
+            &environment,
+            &plan.stdin,
+            timeout,
+            tick.every,
+            |line| {
+                for kind in adapter.translate(line).unwrap_or_default() {
+                    match kind {
+                        Kind::AgentMessage(message) => said = message.text,
+                        Kind::Cost(cost) => costs.push(cost),
+                        Kind::ModelAnswered(answered) if !models.contains(&answered.model) => {
+                            models.push(answered.model);
+                        }
+                        _ => {}
+                    }
                 }
-            }
-            Go::On
-        },
-        || (tick.call)(),
-        say,
-    )
+                Go::On
+            },
+            || (tick.call)(),
+            say,
+        )
+    })
     .map_err(|error| error.to_string())?;
     match ended {
-        Streamed::Exited(0) => Ok((said, costs)),
+        Streamed::Exited(0) => Ok((said, costs, models)),
         Streamed::Exited(code) => Err(format!("the call exited with code {code}")),
         Streamed::TimedOut => Err("the call timed out".to_owned()),
         _ => Err("the call did not end by itself".to_owned()),
+    }
+}
+
+fn over_budget(spent: f64, budget: f64) -> String {
+    format!("the agent spent {spent} against a budget of {budget}, and was stopped")
+}
+
+/// Say what the agent is left able to load, before it starts, so that a run records what it had
+/// and not only what it used.
+fn say_offered_skills<W: Write>(
+    adapter: &dyn Adapter,
+    workload: &Workload,
+    workspace: &Path,
+    stream: &mut Stream<'_, W>,
+) -> std::io::Result<()> {
+    for skill in adapter
+        .offered_skills(workspace)
+        .into_iter()
+        .chain(given_skills(workload))
+    {
+        stream.emit(Kind::SkillLoaded(skill))?;
+    }
+    Ok(())
+}
+
+/// The skills whose text the workload puts in the agent's prompt, each with the hash of that
+/// text: what a judgement and a step of the questioning follow.
+#[must_use]
+pub fn given_skills(workload: &Workload) -> Vec<SkillLoaded> {
+    let given = [
+        (
+            "ticket-completeness",
+            workload.completeness.as_ref().map(|c| &c.skill_document),
+        ),
+        (
+            "close-the-gap",
+            workload.gap.as_ref().map(|g| &g.skill_document),
+        ),
+    ];
+    given
+        .into_iter()
+        .filter_map(|(name, text)| Some((name, text?)))
+        .map(|(name, text)| SkillLoaded {
+            name: name.to_owned(),
+            path: format!(".athenaeum/skills/{name}/SKILL.md"),
+            sha256: crate::stream::sha256_hex(text.as_bytes()),
+            r#use: skill_loaded::Use::Given as i32,
+        })
+        .collect()
+}
+
+/// The command that starts the agent, in the run's container when it has one.
+fn contained(plan: &LaunchPlan, environment: &[(String, String)]) -> Vec<String> {
+    heph::container::wrap(
+        &plan.command,
+        Path::new(&plan.working_directory),
+        environment,
+    )
+}
+
+/// The skill a call of the `Skill` tool loads, as an event with its hash, when it is one of those
+/// offered.
+fn loaded_skill(adapter: &dyn Adapter, workspace: &Path, kind: &Kind) -> Option<Kind> {
+    let name = skill_asked_for(kind)?;
+    adapter.skill_named(workspace, &name).map(Kind::SkillLoaded)
+}
+
+/// The name of the skill a call of the `Skill` tool asks for.
+fn skill_asked_for(kind: &Kind) -> Option<String> {
+    let Kind::ToolCall(call) = kind else {
+        return None;
+    };
+    if call.name != "Skill" {
+        return None;
+    }
+    let input = serde_json::to_value(call.input.as_ref()?).ok()?;
+    input["skill"].as_str().map(str::to_owned)
+}
+
+/// Stops what the agent left running in the workspace outside its process group, and says each.
+fn stop_what_the_agent_left(workspace: &Path, say: impl Fn(&str)) {
+    for process in heph::process::stop_processes_under(workspace) {
+        say(&format!(
+            "stopped process {} the agent left running in {}",
+            process.pid,
+            process.directory.display()
+        ));
     }
 }
 
@@ -235,11 +375,13 @@ fn run_untimed<W: Write>(
     if let Err(error) = adapter
         .prepare(workload, workspace)
         .and_then(|()| write_clock(workspace, timeout))
+        .and_then(|()| write_load_helper(workspace))
     {
         return Ok(End::Failed(format!(
             "the agent could not be prepared: {error}"
         )));
     }
+    say_offered_skills(adapter, workload, workspace, stream_out)?;
     let plan = adapter.plan(workload, workspace);
     let mut environment = environment_for(&plan.env_names, workload, secrets);
     // What `mix`, `npm` and `npx` need to run a workspace's tests: a home and a database.
@@ -248,7 +390,6 @@ fn run_untimed<W: Write>(
     }));
 
     let budget = limits.budget.as_ref().expect("checked when read");
-
     let out = RefCell::new(stream_out);
     let line_number = Cell::new(0_usize);
     let stopped_because: RefCell<Option<String>> = RefCell::new(None);
@@ -264,62 +405,59 @@ fn run_untimed<W: Write>(
         }
     };
 
-    let ended = stream_with_input(
-        &plan.command,
-        Path::new(&plan.working_directory),
-        &environment,
-        &plan.stdin,
-        timeout,
-        heartbeat,
-        |line| {
-            line_number.set(line_number.get() + 1);
-            if let Some(limit) = adapter.limit(line) {
-                out.borrow_mut().limited(limit);
-            }
-            let kinds = match adapter.translate(line) {
-                Ok(kinds) => kinds,
-                Err(error) => {
-                    *stopped_because.borrow_mut() = Some(format!(
-                        "the agent's output line {} {error}",
-                        line_number.get()
-                    ));
+    let ended = heph::container::contained(|| {
+        stream_with_input(
+            &contained(&plan, &environment),
+            Path::new(&plan.working_directory),
+            &environment,
+            &plan.stdin,
+            timeout,
+            heartbeat,
+            |line| {
+                line_number.set(line_number.get() + 1);
+                if let Some(limit) = adapter.limit(line) {
+                    out.borrow_mut().limited(limit);
+                }
+                let kinds = match adapter.translate(line) {
+                    Ok(kinds) => kinds,
+                    Err(error) => {
+                        *stopped_because.borrow_mut() = Some(format!(
+                            "the agent's output line {} {error}",
+                            line_number.get()
+                        ));
+                        return Go::Stop;
+                    }
+                };
+                // The agent asking for a skill is the skill being loaded: it follows, with its hash.
+                let kinds = kinds.into_iter().flat_map(|kind| {
+                    let loaded = loaded_skill(adapter, workspace, &kind);
+                    std::iter::once(kind).chain(loaded)
+                });
+                for kind in kinds {
+                    if let Kind::Cost(cost) = &kind
+                        && cost.unit == budget.unit
+                    {
+                        spent.set(spent.get() + cost.amount);
+                    }
+                    if emit(kind) == Go::Stop {
+                        return Go::Stop;
+                    }
+                }
+                if spent.get() > budget.amount {
+                    *stopped_because.borrow_mut() = Some(over_budget(spent.get(), budget.amount));
                     return Go::Stop;
                 }
-            };
-            for kind in kinds {
-                if let Kind::Cost(cost) = &kind
-                    && cost.unit == budget.unit
-                {
-                    spent.set(spent.get() + cost.amount);
-                }
-                if emit(kind) == Go::Stop {
-                    return Go::Stop;
-                }
-            }
-            if spent.get() > budget.amount {
-                *stopped_because.borrow_mut() = Some(format!(
-                    "the agent spent {} against a budget of {}, and was stopped",
-                    spent.get(),
-                    budget.amount
-                ));
-                return Go::Stop;
-            }
-            Go::On
-        },
-        || emit(Kind::Heartbeat(Heartbeat {})),
-        say,
-    )
+                Go::On
+            },
+            || emit(Kind::Heartbeat(Heartbeat {})),
+            say,
+        )
+    })
     .map_err(|error| Refused(format!("waiting for the agent failed: {error}")))?;
 
     // Whatever the agent left running outside its process group goes too, however it ended,
     // before anything reads the workspace or the next step starts.
-    for process in heph::process::stop_processes_under(workspace) {
-        say(&format!(
-            "stopped process {} the agent left running in {}",
-            process.pid,
-            process.directory.display()
-        ));
-    }
+    stop_what_the_agent_left(workspace, say);
 
     if let Some(error) = write_failed.into_inner() {
         return Err(error.into());
@@ -346,8 +484,8 @@ fn end_of(
         Streamed::Exited(0) => End::Done,
         Streamed::Exited(code) => End::Failed(format!("the agent exited with code {code}")),
         Streamed::TimedOut => End::TimedOut(format!(
-            "the agent ran for {timeout:?}, the workload's timeout, and was stopped; the step it was in: {step}; the load average on this machine, over one, five and fifteen minutes, was {}",
-            heph::process::load_average().unwrap_or_else(|| "not readable".to_owned())
+            "the agent ran for {timeout:?}, the workload's timeout, and was stopped; the step it was in: {step}; {}",
+            heph::process::load_average_sentence()
         )),
         Streamed::Stopped => {
             End::Failed(stopped_because.unwrap_or_else(|| "the agent was stopped".to_owned()))

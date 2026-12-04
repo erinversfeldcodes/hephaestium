@@ -11,6 +11,7 @@ defmodule ControlPlane.DoubleLabels do
   right do not hide the ones behind them.
   """
 
+  import ControlPlane.WorkloadState, only: [is_failed: 1, is_running: 1]
   import Ecto.Query
 
   require Logger
@@ -98,10 +99,10 @@ defmodule ControlPlane.DoubleLabels do
 
     case newest do
       nil -> :unknown
-      %{state: state} when state in ["failed", "timed_out"] -> "heph:failed"
+      %{state: state} when is_failed(state) -> "heph:failed"
       %{state: "blocked"} -> "heph:blocked"
       %{state: "cancelled"} -> nil
-      %{state: state} when state in ["preparing", "running", "gating"] -> "heph:running"
+      %{state: state} when is_running(state) -> "heph:running"
       %{state: "completed", settled_at: nil} -> "heph:running"
       %{state: "completed"} = workload -> settled_state(workload)
       _ -> :unknown

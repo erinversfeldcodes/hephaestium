@@ -146,7 +146,7 @@ fn a_verdict_written_after_changing_directory_is_still_delivered() {
     let gh = stand_in_gh(&rig.scratch, 0);
     let arguments = [
         "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
+        common::agent_command(script),
         "--gh".to_owned(),
         gh.display().to_string(),
         "--deliver".to_owned(),
@@ -184,7 +184,7 @@ fn a_verdict_left_in_a_subdirectory_is_not_read_and_the_failure_says_where_it_wa
     let gh = stand_in_gh(&rig.scratch, 0);
     let arguments = [
         "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
+        common::agent_command(script),
         "--gh".to_owned(),
         gh.display().to_string(),
         "--deliver".to_owned(),

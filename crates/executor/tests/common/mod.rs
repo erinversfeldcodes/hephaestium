@@ -27,6 +27,15 @@ impl Scratch {
         Self(directory)
     }
 
+    /// A directory of one test's own under `base`, for a test whose files must be where a
+    /// container's host can share them, which the system's temporary directory may not be.
+    pub fn under(base: &Path, name: &str) -> Self {
+        let directory = base.join(format!("executor-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("a scratch directory");
+        Self(directory)
+    }
+
     pub fn path(&self, relative: &str) -> PathBuf {
         self.0.join(relative)
     }
@@ -103,6 +112,23 @@ pub fn source(scratch: &Scratch, manifest_text: &str) -> (PathBuf, String) {
 }
 
 /// The workload the contract's own valid case holds, started from `commit`.
+/// The command that runs a shell script as the agent, as the executor is told it on its command
+/// line.
+pub fn agent_command(script: impl AsRef<str>) -> String {
+    json!(["sh", "-c", script.as_ref()]).to_string()
+}
+
+/// A workload for this base commit, as the executor reads it, after `edit` has changed what the
+/// test needs changed.
+pub fn parsed_workload(edit: impl FnOnce(&mut Value)) -> contracts::v1alpha1::Workload {
+    let mut value = workload(BASE_COMMIT);
+    edit(&mut value);
+    serde_json::from_value(value).expect("a workload")
+}
+
+/// The commit the tests' workloads say they are made at.
+pub const BASE_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
 pub fn workload(commit: &str) -> Value {
     let case = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -183,7 +209,7 @@ pub fn run_with_env(
     environment: &[(&str, &str)],
 ) -> Ran {
     let mut command = command_for(&scratch, workload, transcript, extra, environment);
-    let output = command.output().expect("the executor to run");
+    let output = output_within_ceiling(&mut command);
     Ran { output, scratch }
 }
 
@@ -245,6 +271,7 @@ pub fn kinds(events: &[Event]) -> Vec<&'static str> {
             Kind::StepStarted(_) => "step_started",
             Kind::StepFinished(_) => "step_finished",
             Kind::DeliveryBegan(_) => "delivery_began",
+            Kind::ModelAnswered(_) => "model_answered",
             Kind::Finished(_) => "finished",
         })
         .collect()
@@ -312,7 +339,10 @@ pub struct Rig {
 }
 
 pub fn rig(name: &str, manifest_text: &str) -> Rig {
-    let scratch = Scratch::new(name);
+    rig_in_scratch(Scratch::new(name), manifest_text)
+}
+
+pub fn rig_in_scratch(scratch: Scratch, manifest_text: &str) -> Rig {
     let (source_dir, commit) = source(&scratch, manifest_text);
     Rig {
         scratch,
@@ -343,6 +373,37 @@ pub fn run(
     (ran, rig.source, rig.commit)
 }
 
+/// As [`run`], with more arguments for the executor, and the run only: the answer.
+pub fn run_extra(
+    rig: Rig,
+    script: &str,
+    deliver: bool,
+    extra: &[&str],
+    env: &[(&str, &str)],
+) -> Ran {
+    let gh = stand_in_gh(&rig.scratch, 0);
+    let mut arguments = vec![
+        "--agent-command".to_owned(),
+        json!(["sh", "-c", script]).to_string(),
+        "--gh".to_owned(),
+        gh.display().to_string(),
+    ];
+    if deliver {
+        arguments.push("--deliver".to_owned());
+    }
+    arguments.extend(extra.iter().map(|word| (*word).to_owned()));
+    let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let mut environment: Vec<(&str, &str)> = IDENTITY.to_vec();
+    environment.extend_from_slice(env);
+    run_with_env(
+        rig.scratch,
+        &workload(&rig.commit),
+        None,
+        &refs,
+        &environment,
+    )
+}
+
 pub fn has_branch(source: &Path) -> bool {
     std::process::Command::new("git")
         .current_dir(source)
@@ -360,4 +421,54 @@ pub fn has_branch(source: &Path) -> bool {
 
 pub fn gh_was_called(ran: &Ran) -> bool {
     ran.scratch.path("seen/gh-args.txt").exists()
+}
+
+/// How long a run of the executor may take before a test gives up on it. A run that was to be
+/// stopped (an agent past its time, a gate past its timeout) ends on its own long before this,
+/// and one that was not stopped goes on for much longer than any machine's slowness would
+/// explain, because what the tests start to be stopped sleeps for an hour. So a test does not
+/// time the stop: it asks that the run end, and this is how long it waits for that.
+pub const CEILING: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Run the command to its end and give what it wrote, or stop it and say so when it has not
+/// ended within [`CEILING`].
+pub fn output_within_ceiling(command: &mut Command) -> Output {
+    use std::io::Read as _;
+    use std::process::Stdio;
+
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the executor to run");
+    // What it writes is read while it runs, so that a full pipe never holds it.
+    let mut out = child.stdout.take().expect("a pipe");
+    let mut err = child.stderr.take().expect("a pipe");
+    let out = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = out.read_to_end(&mut bytes);
+        bytes
+    });
+    let err = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = err.read_to_end(&mut bytes);
+        bytes
+    });
+    let deadline = std::time::Instant::now() + CEILING;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("to wait") {
+            break status;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "it was not stopped: the run had not ended in {} seconds",
+            CEILING.as_secs()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    Output {
+        status,
+        stdout: out.join().expect("output"),
+        stderr: err.join().expect("output"),
+    }
 }

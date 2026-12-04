@@ -61,3 +61,43 @@ fn a_change_that_does_not_apply_leaves_the_clone_at_the_base_and_says_so() {
     assert_eq!(ran.record().continued_attempt, "");
     assert!(ran.stderr().contains("does not apply"), "{}", ran.stderr());
 }
+
+fn run_in_place_of_a_lost_run(name: &str, change: Option<(&str, &str)>) -> common::Ran {
+    let scratch = Scratch::new(name);
+    let (source_dir, commit) = source(&scratch, &manifest(&[]));
+    let asked = workload(&commit);
+    let id = asked["id"].as_str().expect("an id").to_owned();
+    // What an earlier run of this very workload left: its checkout, and no record.
+    let checkout = scratch.path("work").join(&id);
+    std::fs::create_dir_all(scratch.path("work")).expect("a directory");
+    common::git(
+        scratch.path("work").as_path(),
+        &["clone", "-q", &source_dir.display().to_string(), &id],
+    );
+    if let Some((file, text)) = change {
+        std::fs::write(checkout.join(file), text).expect("a change");
+    }
+    std::fs::write(scratch.path("record.json"), "{}").expect("an old record");
+    run_with(scratch, &asked, Some(&transcript()), &["--continue-own"])
+}
+
+#[test]
+fn a_run_told_to_continue_its_own_goes_on_from_what_its_checkout_held() {
+    let ran = run_in_place_of_a_lost_run("own-continues", Some(("kept.txt", "kept\n")));
+
+    assert_eq!(ran.code(), 0, "{}", ran.stderr());
+    assert!(workspace(&ran).join("kept.txt").is_file());
+    let record = ran.record();
+    assert_eq!(
+        record.continued_attempt,
+        record.workload.expect("a workload").id
+    );
+}
+
+#[test]
+fn a_run_told_to_continue_its_own_with_nothing_left_starts_from_the_base() {
+    let ran = run_in_place_of_a_lost_run("own-nothing", None);
+
+    assert_eq!(ran.code(), 0, "{}", ran.stderr());
+    assert_eq!(ran.record().continued_attempt, "");
+}

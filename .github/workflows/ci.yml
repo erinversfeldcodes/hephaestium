@@ -2,13 +2,16 @@ name: CI
 
 on:
   pull_request:
-    types: [opened, edited, reopened, synchronize]
+    types: [opened, reopened, synchronize]
   push:
     branches: [main]
 
 permissions:
   contents: read
 
+# A revision pushes and then edits the pull request's description. The edit starts no run of this
+# workflow, which would cancel the run on the new code: what it changes is checked by
+# pull-request-text.yml.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -24,9 +27,9 @@ jobs:
       - name: Every relative link in the documentation resolves
         run: bash scripts/check-doc-links.sh
 
-  # Releases are versioned from commit messages, so every commit a pull
-  # request could land on main must be a conventional commit: each commit for
-  # a rebase merge, and the pull request title for a squash merge.
+  # Releases are versioned from commit messages, so every commit a pull request could land on main
+  # must be a conventional commit (each commit for a rebase merge; the title, for a squash merge,
+  # is read by pull-request-text.yml).
   commits:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -35,19 +38,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Pull request title
-        if: github.event_name == 'pull_request'
-        env:
-          TITLE: ${{ github.event.pull_request.title }}
-        run: scripts/release.sh lint <<<"$TITLE"
-      # No agent attribution anywhere a change is described: the title, the body and the
-      # whole message of every commit.
-      - name: Pull request text carries no agent attribution
-        if: github.event_name == 'pull_request'
-        env:
-          TITLE: ${{ github.event.pull_request.title }}
-          BODY: ${{ github.event.pull_request.body }}
-        run: scripts/release.sh attribution <<<"$TITLE"$'\n'"$BODY"
+      # No agent attribution anywhere a change is described: the whole message of every commit (the
+      # title and the body are read by pull-request-text.yml).
       - name: Commit messages carry no agent attribution
         if: github.event_name == 'pull_request'
         env:
@@ -81,15 +73,22 @@ jobs:
         run: cargo fmt --all --check
       - name: Linted, warnings denied
         run: cargo clippy --all-targets --locked -- -D warnings
-      # The tests of the runs' databases start clusters of their own and need the server's
-      # programs, which the runner has but not on its path. They fail, and never skip,
-      # without them; this says so first if the runner stops having them.
+      # Nix, for the Postgres the flake pins: the one place its major version is written.
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      # The tests of the runs' databases start clusters of their own from these programs. They
+      # fail, and never skip, without them.
       - name: Postgres programs for the tests of the runs' databases
         run: |
-          bin=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)
+          bin=$(nix build --no-link --print-out-paths '.#postgres^out')/bin
           "$bin/postgres" --version
           echo "HEPH_POSTGRES_BIN=$bin" >> "$GITHUB_ENV"
+      # The one test that shows Docker enforcing a container's limits needs an image with a shell,
+      # and fails, and does not skip, where there is none.
+      - name: The image the container test runs in
+        run: docker pull postgres:17-alpine
       - name: Tested
+        env:
+          HEPH_REQUIRE_DOCKER: "1"
         run: cargo test --locked
       - name: The release installer
         run: scripts/test-install-release.sh
@@ -193,18 +192,6 @@ jobs:
     defaults:
       run:
         working-directory: control-plane
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     env:
       DATABASE_URL: ecto://postgres:postgres@localhost/hephaestium_test
     steps:
@@ -212,6 +199,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Nix, for the Postgres the flake pins: the one place its major version is written.
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      - name: Postgres, for the tests and the migrations
+        working-directory: .
+        run: scripts/ci-postgres.sh start "$RUNNER_TEMP/postgres"
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           otp-version: "28"
@@ -267,9 +259,9 @@ jobs:
   # this can show those. It is reported but is not yet in the `ci` gate: a browser test that
   # flakes would block every merge, so it joins the gate's `needs` once it has passed ten runs in
   # a row. A test that fails once is retried once, and the retry is reported as a warning.
-  # Measured locally: build under 1s, the whole suite 66s wall (128 tests, slowest 9.7s). On a runner
-  # the install of Chromium and its libraries adds a few minutes, so 15 minutes is a wide margin;
-  # past it GitHub cancels the job, which is reported as failed and costs at most 15 runner minutes.
+  # The whole suite runs in a few minutes and the install of Chromium and its libraries adds a few
+  # more, so 15 minutes is a wide margin; past it GitHub cancels the job, which is reported as
+  # failed and costs at most 15 runner minutes.
   dashboard-browser:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -321,18 +313,6 @@ jobs:
   control-plane-image:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     env:
       PGPASSWORD: postgres
       DATABASE_URL: ecto://postgres:postgres@localhost/hephaestium_image
@@ -340,6 +320,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Nix, for the Postgres the flake pins: the one place its major version is written.
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      - name: Postgres, for the migrations and the health check
+        run: scripts/ci-postgres.sh start "$RUNNER_TEMP/postgres"
       - name: Build the image
         run: docker build --file control-plane/Dockerfile --build-arg HEPHAESTIUM_COMMIT="$GITHUB_SHA" --tag control-plane:ci .
       - name: The image carries a heph that runs and builds a workload
@@ -399,7 +383,7 @@ jobs:
           docker rm --force control-plane-api
       - name: The health check says 503 once the database is stopped
         run: |
-          docker stop "$(docker ps --quiet --filter ancestor=postgres:16)"
+          scripts/ci-postgres.sh stop "$RUNNER_TEMP/postgres"
           for attempt in $(seq 1 15); do
             code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/health || true)
             [ "$code" = 503 ] && exit 0
@@ -421,9 +405,11 @@ jobs:
       - name: Linted
         run: |
           shellcheck -x -P SCRIPTDIR scripts/deploy-control-plane.sh scripts/cleanup-preview.sh \
-            scripts/sweep-preview-orphans.sh scripts/test-deploy-scripts.sh scripts/lib/*.sh
+            scripts/sweep-preview-orphans.sh scripts/test-deploy-scripts.sh scripts/container-network.sh scripts/lib/*.sh
       - name: Tested
         run: scripts/test-deploy-scripts.sh
+      - name: An edit to a pull request neither cancels nor repeats the run on its code
+        run: scripts/test-ci-workflow.sh
 
   # A pull request from this repository, once the checks that matter have passed, gets a Fly app
   # of its own on a branch of the staging Neon project, both deleted when it closes (see
@@ -433,7 +419,6 @@ jobs:
     needs: [control-plane, dashboard, control-plane-image, deploy-scripts]
     if: >-
       github.event_name == 'pull_request' &&
-      github.event.action != 'edited' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       !cancelled() && !contains(needs.*.result, 'failure')
     runs-on: ubuntu-latest

@@ -217,6 +217,7 @@ describe("the API client", () => {
         runs: [],
         spendUsd: 0,
         needs: null,
+        held: null,
       });
       expect(tickets[1]).toMatchObject({ title: null, settledAt: null });
       expect(vi.mocked(fetcher).mock.calls[0]?.[0]).toBe("/api/tickets?limit=200");
@@ -420,10 +421,6 @@ describe("reading what a ticket needs from the ticket list", () => {
     expect(tickets[2]?.needs).toBeNull();
   });
 
-  it("refuses a need of a kind it does not know", async () => {
-    const client = createClient(respond({ tickets: [{ ...row, needs: { kind: "prayer" }, runs: [], spend_usd: 0 }] }));
-    await expect(client.tickets()).rejects.toThrow();
-  });
 });
 
 describe("the ticket's text each run was given", () => {
@@ -444,5 +441,188 @@ describe("the ticket's text each run was given", () => {
     const ticket = await createClient(respond(200, body)).ticket("o/r", 12);
 
     expect(ticket?.workloads.map((w) => w.ticketText)).toEqual(["abc123", undefined]);
+  });
+});
+
+describe("what is open", () => {
+  it("is read from its own route", async () => {
+    const fetcher = respond(200, { open: 3, limit: 5, in_flight: 2, needs_you: 1 });
+
+    expect(await createClient(fetcher).schedule()).toEqual({ open: 3, limit: 5, inFlight: 2, needsYou: 1 });
+    expect(vi.mocked(fetcher).mock.calls[0]?.[0]).toBe("/api/schedule");
+  });
+});
+
+describe("the closed sets of words the API speaks", () => {
+  const ticketRow = {
+    repository: "o/r",
+    number: 3,
+    title: null,
+    workloads: 1,
+    settled_at: null,
+    latest: null,
+    runs: [],
+    spend_usd: 0,
+    needs: null,
+  };
+  const tickets = (over: Record<string, unknown>) => createClient(respond(200, { tickets: [{ ...ticketRow, ...over }] })).tickets();
+  const finding = {
+    workload: "w1",
+    key: "k1",
+    source: "review",
+    lens: "rust",
+    round: 1,
+    title: "an unwrap",
+    severity: "P1",
+    location: null,
+    evidence: null,
+    revision: null,
+    outcome: null,
+    said_by: null,
+    wrong: null,
+  };
+  const findings = (over: Record<string, unknown>) => createClient(respond(200, { findings: [{ ...finding, ...over }] })).findings("o/r", 3);
+
+  it.each(["met", "owed", "not_met", "cannot_judge"])("reads the verdict %s of a judged ticket and of a run", async (verdict) => {
+    const [row] = await tickets({
+      needs: { kind: "verdict", verdict, holding: [] },
+      runs: [{ kind: "completeness", state: "completed", lens: null, at: "2026-11-20T10:00:00Z", failed_gate: null, verdict }],
+    });
+
+    expect(row?.needs).toEqual({ kind: "verdict", verdict, holding: [] });
+    expect(row?.runs[0]?.verdict).toBe(verdict);
+  });
+
+  it("raises on a verdict it does not know, in a need or on a run", async () => {
+    await expect(tickets({ needs: { kind: "verdict", verdict: "maybe", holding: [] } })).rejects.toBeInstanceOf(ApiError);
+    const run = { kind: "completeness", state: "completed", lens: null, at: "2026-11-20T10:00:00Z", failed_gate: null, verdict: "maybe" };
+    await expect(tickets({ runs: [run] })).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it("raises on a need of a kind it does not know", async () => {
+    await expect(tickets({ needs: { kind: "rain" } })).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it.each(["fixed", "rejected"])("reads the outcome %s of a finding", async (outcome) => {
+    expect((await findings({ outcome }))[0]?.outcome).toBe(outcome);
+  });
+
+  it("raises on an outcome or a source of a finding it does not know", async () => {
+    await expect(findings({ outcome: "ignored" })).rejects.toBeInstanceOf(ApiError);
+    await expect(findings({ source: "a dream" })).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it("raises on a kind of a waiting run it does not know", async () => {
+    const waiting = { id: "a", repository: "o/r", ticket: 1, title: null, kind: "dance", lens: null, created_at: "x", due_at: null, pinned: false, waits_for: "x" };
+
+    await expect(createClient(respond(200, { waiting: [waiting] })).queue()).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+describe("what holds a ticket", () => {
+  const row = {
+    repository: "o/r",
+    number: 3,
+    title: null,
+    workloads: 0,
+    settled_at: null,
+    latest: null,
+    runs: [],
+    spend_usd: 0,
+    needs: null,
+  };
+  const read = (over: Record<string, unknown>) => createClient(respond(200, { tickets: [{ ...row, ...over }] })).tickets();
+
+  it("is the reason the API gives, or null when it gives none or leaves it out", async () => {
+    expect((await read({ held: "held at the limit: open 3/3" }))[0]?.held).toBe("held at the limit: open 3/3");
+    expect((await read({ held: null }))[0]?.held).toBeNull();
+    expect((await read({}))[0]?.held).toBeNull();
+  });
+
+  it("raises on a reason that is not text", async () => {
+    await expect(read({ held: 3 })).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+describe("a ticket's findings", () => {
+  const body = {
+    findings: [
+      {
+        workload: "w1",
+        key: "k1",
+        source: "before the push",
+        lens: "rust",
+        round: 1,
+        title: "an unwrap",
+        severity: "P1",
+        location: "src/a.rs:4",
+        evidence: "it shows",
+        revision: "return the error",
+        outcome: "fixed",
+        said_by: "the next review",
+        wrong: null,
+      },
+      {
+        workload: "w2",
+        key: "k2",
+        source: "review",
+        lens: "spec",
+        round: 2,
+        title: "a gap",
+        severity: null,
+        location: null,
+        evidence: null,
+        revision: null,
+        outcome: "rejected",
+        said_by: "the next review",
+        wrong: { by: "octocat", at: "2026-12-01T10:00:00Z" },
+      },
+    ],
+  };
+
+  it("are read in camel case, with who called one wrong and when, and each outcome", async () => {
+    const fetcher = respond(200, body);
+
+    const found = await createClient(fetcher).findings("o/r", 3);
+
+    expect(found).toEqual([
+      {
+        workload: "w1",
+        key: "k1",
+        source: "before the push",
+        lens: "rust",
+        round: 1,
+        title: "an unwrap",
+        severity: "P1",
+        location: "src/a.rs:4",
+        evidence: "it shows",
+        revision: "return the error",
+        outcome: "fixed",
+        saidBy: "the next review",
+        wrong: null,
+      },
+      {
+        workload: "w2",
+        key: "k2",
+        source: "review",
+        lens: "spec",
+        round: 2,
+        title: "a gap",
+        severity: null,
+        location: null,
+        evidence: null,
+        revision: null,
+        outcome: "rejected",
+        saidBy: "the next review",
+        wrong: { by: "octocat", at: "2026-12-01T10:00:00Z" },
+      },
+    ]);
+    expect(vi.mocked(fetcher).mock.calls[0]?.[0]).toBe("/api/tickets/o/r/3/findings");
+  });
+
+  it("raises on a mark that lacks who made it", async () => {
+    const bad = { findings: [{ ...body.findings[1], wrong: { at: "2026-12-01T10:00:00Z" } }] };
+
+    await expect(createClient(respond(200, bad)).findings("o/r", 3)).rejects.toBeInstanceOf(ApiError);
   });
 });

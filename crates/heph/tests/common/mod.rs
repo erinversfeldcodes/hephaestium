@@ -158,3 +158,23 @@ updates:
     schedule:
       interval: weekly
 ";
+
+/// Whether a process is alive, by the signal that asks and does nothing.
+pub fn alive(pid: &str) -> bool {
+    Command::new("kill")
+        .args(["-0", pid])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .expect("kill to run")
+        .success()
+}
+
+/// Whether a process is gone sooner than the worker's grace before it kills what does not stop
+/// when told to. The wait is long, so that a slow machine is not taken for a process that stays.
+pub fn gone_within_a_moment(pid: &str) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while alive(pid) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    !alive(pid)
+}

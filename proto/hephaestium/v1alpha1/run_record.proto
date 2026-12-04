@@ -96,6 +96,26 @@ message RunRecord {
   // The SHA-256, in hex, of the ticket's title, a zero byte and its body, as this run was
   // given them: two runs with different hashes worked from different texts.
   string ticket_sha256 = 28;
+
+  // The id of the workload whose workspace this delivery was made from, when the run was a
+  // delivery of work already done and no agent ran. Empty for any other run.
+  string resumed_from = 29;
+  // The models that answered the run, in the order each first did, as the runtime named them.
+  // Empty where the runtime named none. The model asked for is in `workload`.
+  repeated string models_answered = 30;
+
+  // Each blocking finding a lens made on the run's own change before it was pushed, and what
+  // became of it as far as the next reading says.
+  repeated PrepushFinding prepush_findings = 31;
+
+  // Each artificial load the run made while it showed its change under load, as the helper noted
+  // it.
+  repeated Load loads = 32;
+
+  // The tests the run added or changed, each run against the base without the change and on it.
+  repeated TestProof proofs = 33;
+  // The change touches code that has tests to run, and the run added or changed none.
+  bool untested = 34;
 }
 
 // What stopped a run, as one short call of the runtime read it. A finding, not a fact.
@@ -107,6 +127,70 @@ message Diagnosis {
   string said = 2;
   // Whether the cause is in the system that runs the work and not in the ticket or its code.
   bool harness = 3;
+}
+
+// One test the run added or changed, and what running it without and with the change said.
+message TestProof {
+  enum Verdict {
+    VERDICT_UNSPECIFIED = 0;
+    // It failed on the base and passes on the change.
+    VERDICT_PROVEN = 1;
+    // It passed on the base, so it does not show the change.
+    VERDICT_PASSES_ON_BASE = 2;
+    // It fails on the change.
+    VERDICT_FAILS_ON_CHANGE = 3;
+    // It could not be run: its component names no command for it, or the command could not start.
+    VERDICT_COULD_NOT_RUN = 4;
+  }
+
+  // The test file, relative to the repository.
+  string path = 1;
+  // The SHA-256 of its text as the run left it.
+  string sha256 = 2;
+  // `passed`, `failed`, `timed out` or `not run`.
+  string base = 3;
+  string change = 4;
+  Verdict verdict = 5;
+}
+
+// One artificial CPU load made under `heph load`, which holds it to fixed bounds.
+message Load {
+  // The command the load was made for.
+  string command = 1;
+  // How many loops burned; none where the load was refused.
+  int32 loops = 2;
+  double seconds = 3;
+  // The one-minute load average before and after, as the machine said it.
+  double load_before = 4;
+  double load_after = 5;
+  // Why none was made, or empty.
+  string refused = 6;
+}
+
+// One blocking finding a lens made when the run read its own change before pushing.
+message PrepushFinding {
+  enum Outcome {
+    OUTCOME_UNSPECIFIED = 0;
+    // The next reading by the same lens did not raise it again.
+    OUTCOME_FIXED = 1;
+    // The agent was sent to fix it, and the next reading raised it again.
+    OUTCOME_REJECTED = 2;
+  }
+
+  string lens = 1;
+  // The round of reading that made it, from 1.
+  int32 round = 2;
+  string title = 3;
+  string severity = 4;
+  // `path:line`, empty where the finding is not one place.
+  string location = 5;
+  string evidence = 6;
+  // What the reader said to change.
+  string revision = 7;
+  // Unspecified until a later reading says; the last reading of a lens says nothing of its own.
+  Outcome outcome = 8;
+  // Who said so: `the next reading`. Empty while unspecified.
+  string said_by = 9;
 }
 
 // What a revision says of one blocking finding: what it changed and what shows it, or why it
@@ -226,6 +310,8 @@ message Step {
   string verdict = 4;
   // What this step spent, in each unit and from each source.
   repeated CostTotal costs = 5;
+  // The models that answered during this step, in the order each first did.
+  repeated string models = 6;
 }
 
 // An amount spent in one unit, from one source. Dollars, tokens and credits are

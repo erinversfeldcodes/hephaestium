@@ -60,9 +60,18 @@ pub fn prompt(workload: &Workload, completeness: &Completeness, workspace: &Path
             "An earlier evaluation left these items owed. Judge them first: say whether each can be settled now, and if it can, settle it.\n\n",
         );
         for item in &completeness.open_items {
+            let needs = if item.arrival == "needs_action" {
+                format!(
+                    "; needs {who} to: {action}",
+                    who = item.action_who,
+                    action = item.action_do,
+                )
+            } else {
+                String::new()
+            };
             let _ = writeln!(
                 text,
-                "- {what} (run: {run}; when: {when}; settled by: {settled})",
+                "- {what} (run: {run}; when: {when}; settled by: {settled}{needs})",
                 what = item.what,
                 run = item.run,
                 when = item.when,
@@ -153,4 +162,58 @@ pub fn verdict(workspace: &Path, commit: &str, ticket: i64) -> Result<Value, Str
         ));
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use contracts::v1alpha1::{OwedItem, Ticket};
+
+    fn told(items: Vec<OwedItem>) -> String {
+        let workload = Workload {
+            ticket: Some(Ticket {
+                number: 12,
+                ..Ticket::default()
+            }),
+            ..Workload::default()
+        };
+        let completeness = Completeness {
+            skill_document: "judge".to_owned(),
+            open_items: items,
+            ..Completeness::default()
+        };
+        prompt(&workload, &completeness, Path::new("/w"))
+    }
+
+    fn item(arrival: &str) -> OwedItem {
+        OwedItem {
+            what: "the hit rate".to_owned(),
+            run: "gh cache list".to_owned(),
+            when: "after ten runs".to_owned(),
+            settled_by: "no lower".to_owned(),
+            arrival: arrival.to_owned(),
+            action_do: "delete the caches".to_owned(),
+            action_who: "a maintainer".to_owned(),
+        }
+    }
+
+    #[test]
+    fn an_item_that_needs_an_action_is_told_with_the_action_and_who_does_it() {
+        let text = told(vec![item("needs_action")]);
+
+        assert!(
+            text.contains("needs a maintainer to: delete the caches"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn an_item_that_arrives_by_itself_is_told_as_it_always_was() {
+        let text = told(vec![item("arrives"), item("")]);
+
+        assert!(text.contains(
+            "- the hit rate (run: gh cache list; when: after ten runs; settled by: no lower)"
+        ));
+        assert!(!text.contains("needs a maintainer"), "{text}");
+    }
 }

@@ -15,8 +15,10 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use contracts::v1alpha1::event::Kind;
+use contracts::v1alpha1::skill_loaded;
 use contracts::v1alpha1::{
-    AgentMessage, Cost, CostUnit, LaunchPlan, TokenBreakdown, ToolCall, ToolResult, Workload, cost,
+    AgentMessage, Cost, CostUnit, LaunchPlan, ModelAnswered, SkillLoaded, TokenBreakdown, ToolCall,
+    ToolResult, Workload, cost,
 };
 use serde_json::{Value, json};
 
@@ -24,13 +26,24 @@ use crate::adapter::{Adapter, Limit};
 
 /// The tools the agent may use. Anything else is denied, never prompted for, so
 /// a run cannot wait on a person.
-const ALLOWED_TOOLS: &str = "Read Edit Write Glob Grep Bash";
+const ALLOWED_TOOLS: &str = "Read Edit Write Glob Grep Bash Skill";
 
 /// The commands that stop a process by a name or a pattern, which the agent may not run. Runs
 /// share a machine, so a pattern that names a run's own tests names every other run's, and
 /// stopping them ends runs that did nothing wrong. A process the agent started it stops by the
 /// id it was given.
-const REFUSED_COMMANDS: [&str; 2] = ["pkill", "killall"];
+const REFUSED_COMMANDS: [&str; 8] = [
+    "pkill",
+    "killall",
+    // Loops that never end, which are how load was once made and left running: a load is made
+    // with the helper, which bounds it.
+    "yes",
+    "stress",
+    "stress-ng",
+    "while true",
+    "while :",
+    "until false",
+];
 
 /// What the description must hold for each test, because the reviewers refuse a claim that
 /// is only said to be shown. One wording for a first run, a revision and a pre-push fix.
@@ -39,19 +52,71 @@ const PROOF: &str = "For each new or changed test, paste in a fenced block the c
 /// Why a command is refused, said where the agent reads its instructions.
 const REFUSED_BECAUSE: &str = "Never run `pkill`, `killall` or `kill` by name or pattern; stop only a process id you started. Other runs share this machine, and a pattern that matches your processes matches theirs, and stops their work. `pkill` and `killall` are refused here for that reason.";
 
+/// How an agent shows a change under load, and what is refused, said where it reads.
+fn load_section(workspace: &Path) -> String {
+    format!(
+        "To show a test under CPU load, run it as `{helper} <command>` and no other way: it ends the load with the command, at most 120 seconds each and 5 minutes in all, at most half the cores, and none when the machine is already loaded (it says so; use the load average it prints). Write no loop or background process for load: `yes`, `stress`, `stress-ng`, `while true`, `while :` and `until false` are refused. Each load goes in the record and the description.\n\n",
+        helper = crate::agent::load_path(workspace).display()
+    )
+}
+
 /// The environment the run may have: where to find programs, and its token.
 const ENVIRONMENT: [&str; 2] = ["PATH", "CLAUDE_CODE_OAUTH_TOKEN"];
 
 pub struct ClaudeCode;
 
-/// The run's own configuration directory, beside the workspace so that nothing
-/// in it is part of the repository.
+/// Put the skills the repository vendors under its lock, which are the pinned release's, into
+/// the agent's own configuration, so that it can load them when they apply. What is copied is
+/// each skill's regular files and nothing else, so no link leads out of the directory; a
+/// repository with none leaves the agent none.
+fn install_skills(workspace: &Path, config: &Path) -> std::io::Result<()> {
+    // Only those the lock names, and only from directories that are the checkout's own: a link
+    // anywhere on the way is not followed, so nothing outside the checkout is read.
+    let athenaeum = workspace.join(".athenaeum");
+    let vendored = athenaeum.join("skills");
+    if !is_real_directory(&athenaeum) || !is_real_directory(&vendored) {
+        return Ok(());
+    }
+    let lock = athenaeum.join("lock.toml");
+    let named = std::fs::symlink_metadata(&lock)
+        .ok()
+        .filter(|m| m.file_type().is_file())
+        .and_then(|_| std::fs::read_to_string(&lock).ok())
+        .and_then(|text| heph::lock::parse(&text).ok())
+        .map_or_else(Vec::new, |lock| lock.skills);
+    for name in named {
+        let from = vendored.join(&name);
+        if name.contains('/') || name.contains("..") || !is_real_directory(&from) {
+            continue;
+        }
+        if from.join("SKILL.md").is_file() {
+            copy_files(&from, &config.join("skills").join(name))?;
+        }
+    }
+    Ok(())
+}
+
+fn is_real_directory(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir())
+}
+
+fn copy_files(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)?.flatten() {
+        let kind = std::fs::symlink_metadata(entry.path())?.file_type();
+        if kind.is_dir() {
+            copy_files(&entry.path(), &to.join(entry.file_name()))?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), to.join(entry.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+/// The run's own configuration directory, beside the workspace so that nothing in it is part of
+/// the repository.
 fn config_directory(workspace: &Path) -> PathBuf {
-    let name = workspace
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    workspace.with_file_name(format!("{name}.claude-config"))
+    heph::layout::beside(workspace, "claude-config")
 }
 
 /// The most of one failing check's output the agent is given, and of all of them.
@@ -113,6 +178,7 @@ fn prompt(workload: &Workload, workspace: &Path) -> String {
         "If the change needs a database migration, make it with `mix ecto.gen.migration`, which stamps the version with the time to the second, and never write or edit a migration's version by hand: agents working at once who each pick a round number pick the same one, and a repeated version stops the migrations from running.\n\n",
     );
     text.push_str(&time_section(workload, workspace));
+    text.push_str(&load_section(workspace));
     text.push_str(&crate::toolenv::prompt_section(
         crate::toolenv::has_database(|name| std::env::var(name).ok()),
     ));
@@ -413,7 +479,47 @@ impl Adapter for ClaudeCode {
             // pattern that finds this run's agent.
             "permissions": {"deny": REFUSED_COMMANDS.map(|name| format!("Bash({name}:*)"))},
         });
-        std::fs::write(directory.join("settings.json"), settings.to_string())
+        std::fs::write(directory.join("settings.json"), settings.to_string())?;
+        install_skills(workspace, &directory)
+    }
+
+    fn offered_skills(&self, workspace: &Path) -> Vec<SkillLoaded> {
+        let installed = config_directory(workspace).join("skills");
+        let mut names: Vec<String> = std::fs::read_dir(installed)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+            .iter()
+            .filter_map(|name| self.skill_named(workspace, name))
+            .map(|skill| SkillLoaded {
+                r#use: skill_loaded::Use::Offered as i32,
+                ..skill
+            })
+            .collect()
+    }
+
+    fn skill_named(&self, workspace: &Path, name: &str) -> Option<SkillLoaded> {
+        // A name is a directory name and never a path.
+        if name.is_empty() || name.contains('/') || name.contains("..") {
+            return None;
+        }
+        let file = config_directory(workspace)
+            .join("skills")
+            .join(name)
+            .join("SKILL.md");
+        let text = std::fs::read(&file).ok()?;
+        Some(SkillLoaded {
+            name: name.to_owned(),
+            path: format!(".athenaeum/skills/{name}/SKILL.md"),
+            sha256: crate::stream::sha256_hex(&text),
+            r#use: skill_loaded::Use::Loaded as i32,
+        })
     }
 
     fn plan(&self, workload: &Workload, workspace: &Path) -> LaunchPlan {
@@ -522,7 +628,16 @@ fn assistant(value: &Value) -> Vec<Kind> {
     let blocks = value["message"]["content"]
         .as_array()
         .map_or(&[][..], Vec::as_slice);
-    blocks
+    // What Claude Code says itself carries `<synthetic>` where a model would be.
+    let answered = value["message"]["model"]
+        .as_str()
+        .filter(|model| !model.is_empty() && !model.starts_with('<'))
+        .map(|model| {
+            Kind::ModelAnswered(ModelAnswered {
+                model: model.to_owned(),
+            })
+        });
+    let said = blocks
         .iter()
         .filter_map(|block| match block["type"].as_str() {
             Some("text") => {
@@ -539,8 +654,8 @@ fn assistant(value: &Value) -> Vec<Kind> {
                 input: serde_json::from_value(block["input"].clone()).ok(),
             })),
             _ => None,
-        })
-        .collect()
+        });
+    answered.into_iter().chain(said).collect()
 }
 
 fn user(value: &Value) -> Vec<Kind> {

@@ -67,6 +67,11 @@ message Workload {
   // The names of causes that stopped recent runs, so that the same cause is named the same
   // way again and repeats can be counted.
   repeated string known_causes = 18;
+
+  // How many times a person has started this ticket again from the current base. The branch
+  // carries the number, so that a new start never pushes to an earlier one's, and no earlier
+  // attempt's change is carried into it. Zero for a ticket never started again.
+  int32 restart = 19;
 }
 
 // How an earlier attempt at the ticket ended, and why.
@@ -253,6 +258,12 @@ message OwedItem {
   string when = 3;
   // The threshold that decides it.
   string settled_by = 4;
+  // How the evidence comes: `arrives` of itself, or `needs_action` by someone doing something.
+  // Empty for an item judged before the contract had it.
+  string arrival = 5;
+  // For an item that needs an action: what is to be done, and who does it.
+  string action_do = 6;
+  string action_who = 7;
 }
 
 // A review of a pull request at one commit under one lens. The commit is the

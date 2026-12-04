@@ -21,8 +21,8 @@ marked *(inferred)* or *(unverified)*. The first live run has been made; points 
 
 Both Fly apps are in the Fly organisation the other projects use (`personal`, by what
 thestacks's scripts pass to Fly), region `fra`, matching Neon's `aws-eu-central-1`. The
-production app name is the one already in `control-plane/fly.toml`; keep it. Neon is Postgres 18
-and the CI tests run Postgres 16, see [the compatibility risk](#compatibility-risk-postgres-16-in-ci-18-on-neon).
+production app name is the one already in `control-plane/fly.toml`; keep it. Neon is Postgres 18,
+as are CI and development, see [the Postgres version](#the-postgres-version).
 
 No connection string is ever typed or pasted. CI asks the Neon API for the pooled and the direct
 string of the branch it is deploying and gives them to Fly with `fly secrets set`, on every
@@ -36,11 +36,15 @@ From the code, not from the documents:
   exchanges the code for a user token and reads `GET /user`. No private key is read.
 - **Everything else the control plane does on GitHub** (intake, settling, merging, comments,
   checks, the collaborator-permission check a reply makes) runs `gh api` as a child process
-  (`ControlPlane.GitHub`). `gh` takes its identity from `GH_TOKEN` in the environment. The
-  control plane has no code that mints an installation token for these calls. On the laptop the
-  identity is the signed-in `gh`.
-- **The review App** (`HEPH_REVIEW_APP_ID`, `HEPH_REVIEW_APP_KEY`) is the one place an App's key is
-  used: it mints a per-repository installation token, for approving a pull request only.
+  (`ControlPlane.GitHub`). `gh` takes its identity from `GH_TOKEN` in the environment. With the
+  control plane's own App configured (`HEPH_APP_ID` and `HEPH_APP_KEY`, the `hephaestium-cp` App
+  that is also the webhook and login App), each call about a repository is made with a
+  short-lived token of that App's installation on the repository, minted and renewed by the
+  control plane and handed to `gh` as `GH_TOKEN` for that one call; a repository the App is not
+  installed on is refused, naming it. Without it, `gh` uses the `GH_TOKEN` it was given, which
+  is how a laptop runs: the signed-in `gh`.
+- **The review App** (`HEPH_REVIEW_APP_ID`, `HEPH_REVIEW_APP_KEY`) is a second App, a reviewer's: it
+  mints a per-repository installation token, for approving a pull request only.
 - **A reply** (comment and ready label) is made with the signed-in person's user token, passed
   to `gh` as `GH_TOKEN` for that one request. It also needs the control plane's own identity,
   because the permission check (`collaborators/<login>/permission`) is made as the control plane.
@@ -52,13 +56,16 @@ What the hosted skeleton therefore has, as of this change:
 | Needed | State |
 | --- | --- |
 | `gh` in the image | In the image: GitHub's own release, pinned by version and checked against its checksum (`GH_VERSION` in `control-plane/Dockerfile`). Debian's package is not used, because its `gh` lacks `--slurp`. |
-| An identity for `gh` | **Only a token in `GH_TOKEN`.** An installation token lasts about an hour, so the deployed value has to be a fine-grained personal access token, which is a person's identity, not an App's. This differs from what ADR 0037 recommends (an App that mints short-lived tokens). Use a dedicated machine account, not your own, so that the labels and comments the control plane writes are not yours. A label the control plane applies as you would be read by intake as your approval. |
+| An identity for `gh` | **The control plane's own App**, `hephaestium-cp`: set `HEPH_APP_ID` (an Actions variable) and `HEPH_APP_KEY` (a secret, its private key) and each call is made with a token of its installation on that repository. Comments, labels and merges then appear as the App, which is not a person, so a label it applies is not read as anyone's approval. A fine-grained personal access token in `GH_TOKEN` (`CONTROL_PLANE_GH_TOKEN`) remains as the fallback for a deploy with no App; if you use it, use a dedicated machine account, not your own. A call that names no repository (the signed-in user) is made with `gh`'s own credential. |
 | `heph` in the image | In the image at `/usr/local/bin/heph`, and `HEPH_BIN` points to it. Intake builds every workload with `heph workload`. |
 
-The identity for `gh` is still a finding, not fixed: a token source for every `gh` call (an App
-key, a per-repository installation token, an App decided on, ADR 0037's open question about
-which identity the control plane writes as). Until it exists the deployed `GH_TOKEN` is a
-fine-grained personal access token.
+**Moving production from the personal token to the App.** The App's repository permissions are
+the table above; install it on the repositories in `HEPH_REPOSITORIES`. Then, in order:
+set the variable `HEPH_APP_ID` and the secret `HEPH_APP_KEY` (the downloaded private key, whole),
+deploy, and check that a ticket labelled ready opens a pull request, as the App. Only then delete
+the secret `CONTROL_PLANE_GH_TOKEN`: the deploy takes the App's id and key together, or the
+token, and refuses to run with neither. `HEPH_REVIEW_APP_*` stays the reviewer, which only
+approves.
 
 ## Prerequisites (you)
 
@@ -85,7 +92,8 @@ fine-grained personal access token.
    | `HEPH_API_SECRET_KEY_BASE` | one per environment (`production`, `preview`) | `openssl rand -base64 48`. Different in each, so a session from one is no good in the other. |
    | `HEPH_API_GITHUB_CLIENT_ID`, `HEPH_API_GITHUB_CLIENT_SECRET` | per environment | the App's, see below. A preview needs them because the API refuses to start without them. |
    | `HEPH_WEBHOOK_SECRET` | `production` only | `openssl rand -hex 32`. The same value goes into the App. |
-   | `CONTROL_PLANE_GH_TOKEN` | `production` only | the machine account's fine-grained token, see above. Set on Fly as `GH_TOKEN`. |
+   | `HEPH_APP_ID` (variable), `HEPH_APP_KEY` | `production` | the control plane's own App, see above. With these set no personal token is needed. |
+   | `CONTROL_PLANE_GH_TOKEN` | `production`, until the App is set | the machine account's fine-grained token, see above. Set on Fly as `GH_TOKEN`; delete it once a ticket has opened a pull request as the App. |
    | `HEPH_REVIEW_APP_KEY` | `production`, optional | the review App's private key, only if it is to approve from the hosted control plane. Set with `HEPH_REVIEW_APP_ID` (a variable, below). Never printed. |
 
    Variables (not secrets), environment `production`: `HEPH_API_ALLOWED_LOGINS` (the logins that may
@@ -99,6 +107,7 @@ fine-grained personal access token.
    | --- | --- |
    | `HEPH_REVIEW_APP_ID` | the review App's id; needs `HEPH_REVIEW_APP_KEY` too |
    | `HEPH_ATHENAEUM_REF` | the Athenaeum release lenses and skills are read from |
+   | `HEPH_OPEN_LIMIT_MULTIPLIER`, `HEPH_PROVEN_SLOTS` | optional variables: open tickets as a multiple of the slots (1.5), and the most slots a worker is counted at (1) until a soak has passed at more |
    | `HEPH_REVISIONS` | how many revisions a pull request gets |
    | `HEPH_RERUNS` | how many times a cancelled check is re-run |
    | `HEPH_REVIEWS` | repositories whose pull requests are reviewed under lenses |
@@ -163,18 +172,18 @@ repository permissions above allow and the person may do, so the reply's two cal
 `POST .../labels`) need only Issues write. The `GET /user` that names the person needs nothing
 *(inferred)*.
 
-None of the above is used by the control plane's own `gh` calls today, which run as the
-`GH_TOKEN` token, not as the App (see the first section). They are what the App needs for the
-user-token calls and for the day the control plane runs as the App.
+The control plane's own `gh` calls run as the App when `HEPH_APP_ID` and `HEPH_APP_KEY` are set,
+with a token of its installation on the repository, and as the `GH_TOKEN` token when they are not
+(see the first section). Everything above is what the App needs for both.
 
 **Where each credential goes**
 
 - Client id and a client secret (Generate a new client secret): into the two Actions secrets
   `HEPH_API_GITHUB_CLIENT_ID` and `HEPH_API_GITHUB_CLIENT_SECRET` of the `production` environment.
 - Webhook secret: `HEPH_WEBHOOK_SECRET`.
-- The App's private key (Generate a private key): **not read by any code today.** Keep the
-  downloaded file offline. It becomes `HEPH_REVIEW_APP_KEY` only if this App is also used as the
-  review App, which ADR 0037 recommends against.
+- The App's private key (Generate a private key): `HEPH_APP_KEY`, the secret the control plane
+  signs its installation-token requests with. It is never the review App's key (`HEPH_REVIEW_APP_KEY`):
+  the reviewer is a separate App, which only approves.
 
 **Which installation**: install the App on the account that owns the repositories, on the
 repositories in `HEPH_REPOSITORIES` only. Webhooks arrive for the repositories the App is
@@ -193,7 +202,7 @@ preview has its own host name.
   host is new each time, so a preview cannot be added to it. A sign-in attempted on a preview
   ends on GitHub's "redirect_uri is not associated with this application".
 - **Repositories**: a preview must not read or write the real repositories. It has no
-  `HEPH_REPOSITORIES` and no `GH_TOKEN`, so intake and settling have nothing to act on, and two
+  `HEPH_REPOSITORIES`, no `GH_TOKEN` and no App key, so intake and settling have nothing to act on, and two
   control planes do not work the same tickets.
 
 So a preview proves that the image builds, migrates the branch's database, starts, serves the
@@ -219,8 +228,8 @@ as the first deploy in [the checklist](#verify).
 1. **Production**: push to `main`, or run `deploy-production.yml` by hand. It reads the
    production Neon project's default branch, gets its pooled and direct strings from the Neon
    API, sets the Fly secrets (`DATABASE_URL`, `HEPH_MIGRATION_DATABASE_URL`, `HEPH_API_SECRET_KEY_BASE`,
-   `HEPH_API_GITHUB_CLIENT_ID`, `HEPH_API_GITHUB_CLIENT_SECRET`, `HEPH_WEBHOOK_SECRET`, `GH_TOKEN`,
-   `HEPH_API_ALLOWED_LOGINS`, `HEPH_REPOSITORIES`, the review App's two and each of the optional settings above that is set), then runs
+   `HEPH_API_GITHUB_CLIENT_ID`, `HEPH_API_GITHUB_CLIENT_SECRET`, `HEPH_WEBHOOK_SECRET`, `GH_TOKEN` or
+   `HEPH_APP_ID` and `HEPH_APP_KEY`, `HEPH_API_ALLOWED_LOGINS`, `HEPH_REPOSITORIES`, the review App's two and each of the optional settings above that is set), then runs
    `fly deploy`. The release command, `/app/bin/migrate`, runs on a temporary machine from the new
    image first, over the direct string; if it fails the old version keeps serving.
 2. **A preview**: opening or updating a pull request runs the checks, then, if they pass, makes
@@ -299,8 +308,8 @@ Against production, in this order. Each step names what a pass looks like.
 8. **A reply shows the person as the actor**: when a run has ended blocked with a question,
    answer it on the dashboard. On GitHub the ticket's event list shows the `labeled` event with
    *you* as the actor, and the comment is yours. This is the check ADR 0037 asks for before the
-   reply is relied on. It also needs the `GH_TOKEN` identity to have write access to the
-   repository, for the permission check.
+   reply is relied on. It also needs the control plane's own identity (its App, or the `GH_TOKEN`)
+   to have write access to the repository, for the permission check.
 
 ## Roll back
 
@@ -320,23 +329,18 @@ the production branch in place discards what was written since.
 - The App's private key: only the review App uses it; make a new key, set `HEPH_REVIEW_APP_KEY`,
   deploy, delete the old key in the App.
 
-## Compatibility risk: Postgres 16 in CI, 18 on Neon
+## The Postgres version
 
-The control plane's tests and the migrate check in CI run Postgres 16 (`postgres:16` in
-`.github/workflows/ci.yml`). Neon runs 18. This has not been run against 18. What to check on the
-first preview deploy, which migrates a real 18 branch:
+`flake.nix` names the major version once. CI's tests, migrate check and image check start their
+server from it (`scripts/ci-postgres.sh`), the Rust tests start theirs from its programs, and
+`nix develop` gives the same programs to a machine. The deploy asks Neon which version the project
+runs and stops, before changing anything, when the major differs.
 
-- the migrations apply (the release command's output in the deploy log);
-- Oban's own tables and its notifier: `HEPH_OBAN_NOTIFIER=pg` is set so nothing depends on
-  `LISTEN`, and the pooled connection is transaction-pooled, so look for jobs that stay `available`;
-- Postgrex's named prepared statements through the pooled string *(unverified: Neon's pooler is
-  pgbouncer in transaction mode, which supports protocol-level prepared statements from
-  pgbouncer 1.21; if queries fail with "prepared statement does not exist", the Repo needs
-  `prepare: :unnamed`, a one-line change)*;
-- the connection strings' `?sslmode=require` query: CI strips it, because `HEPH_DB_SSL` sets TLS
-  itself and an option Postgrex does not know can stop the start *(unverified)*.
-
-The cheap, durable fix is to move the CI image to `postgres:18`; that is a separate change.
+Seen on 2026-12-01: the preview deploy of pull request 565 migrated a branch of Postgres 18, and the
+control plane's and the Rust suites passed against 18.7 on a developer's machine. Not seen on 18: Oban
+and Postgrex through the pooled connection string under real load, and whether the connection
+strings' `?sslmode=require` needs the stripping CI does *(both unverified)*. If queries fail with
+"prepared statement does not exist", the Repo needs `prepare: :unnamed`, a one-line change.
 
 ## What is expected to go wrong first
 

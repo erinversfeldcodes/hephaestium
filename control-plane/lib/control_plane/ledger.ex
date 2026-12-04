@@ -74,21 +74,22 @@ defmodule ControlPlane.Ledger do
           steps
           |> Enum.with_index()
           |> Enum.map(fn {step, at} ->
-            {at, step_kind(step["kind"]), step["lens"], step["round"] || 0, step["costs"]}
+            {at, step_kind(step["kind"]), step["lens"], step["round"] || 0, step["costs"],
+             answered(step["models"])}
           end)
 
         _ ->
           [
-            {0, workload_kind(workload.workload), review_lens(workload.workload), 0,
-             record["costs"]}
+            {0, ControlPlane.WorkloadKind.of(workload.workload), review_lens(workload.workload),
+             0, record["costs"], answered(record["modelsAnswered"])}
           ]
       end
 
     context = context(workload, now)
 
-    for {at, kind, lens, round, costs} <- steps,
+    for {at, kind, lens, round, costs, model} <- steps,
         cost <- List.wrap(costs),
-        row = row(workload, context, {at, kind, lens, round}, cost),
+        row = row(workload, context, {at, kind, lens, round, model}, cost),
         do: row
   end
 
@@ -105,12 +106,26 @@ defmodule ControlPlane.Ledger do
         integer(pull["number"]) || integer(revision["pullRequestNumber"]) ||
           integer(review["pullRequestNumber"]),
       branch: pull["headBranch"] || revision["branch"],
+      runtime: runtime(record["workload"]) || runtime(request),
       occurred_at: microseconds(time(record["finishedAt"]) || workload.finished_at || now),
       recorded_at: now
     }
   end
 
-  defp row(workload, context, {at, kind, lens, round}, cost) do
+  @doc """
+  The runtime a request asked for, as a person says it, or nil where it names none.
+  """
+  @spec runtime(map() | nil) :: String.t() | nil
+  def runtime(%{"runtime" => %{"kind" => "KIND_" <> kind}}) when kind != "UNSPECIFIED",
+    do: String.downcase(kind)
+
+  def runtime(_), do: nil
+
+  # What answered, as the runtime named it, in a settled order. Never the name asked for.
+  defp answered([_ | _] = models), do: models |> Enum.sort() |> Enum.join(", ")
+  defp answered(_), do: nil
+
+  defp row(workload, context, {at, kind, lens, round, model}, cost) do
     with unit when is_binary(unit) <- cost["unit"],
          amount when is_number(amount) <- cost["amount"] do
       parts = parts(cost["breakdown"])
@@ -122,6 +137,7 @@ defmodule ControlPlane.Ledger do
         kind: kind,
         lens: lens,
         round: round,
+        model: model,
         unit: name(unit, "COST_UNIT_"),
         source: name(cost["source"] || "SOURCE_UNSPECIFIED", "SOURCE_") |> source_name(),
         amount: amount * 1.0,
@@ -158,14 +174,6 @@ defmodule ControlPlane.Ledger do
 
   defp step_kind("KIND_" <> kind), do: String.downcase(kind)
   defp step_kind(_), do: "implementation"
-
-  # What a workload that lists no steps was: a review, an evaluation of the ticket, a step of
-  # the questioning, a revision, or a first run.
-  defp workload_kind(%{"review" => _}), do: "review"
-  defp workload_kind(%{"completeness" => _}), do: "completeness"
-  defp workload_kind(%{"gap" => _}), do: "gap"
-  defp workload_kind(%{"revision" => _}), do: "revision"
-  defp workload_kind(_), do: "implementation"
 
   defp review_lens(%{"review" => %{"lens" => lens}}) when is_binary(lens), do: lens
   defp review_lens(_), do: nil

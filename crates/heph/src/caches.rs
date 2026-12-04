@@ -6,7 +6,7 @@
 //! they succeeded. So every step of a run, whatever it does to a cache, is safe beside other
 //! runs, and nothing the agent writes afterwards reaches another run.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -65,10 +65,11 @@ pub fn beside(runs: &Path) -> PathBuf {
 pub fn fill(shared: &Path, home: &Path, wait: Duration, tick: &mut Tick<'_>) -> Result<(), String> {
     // Many may read at once.
     let _held = hold(shared, FlockOperation::NonBlockingLockShared, wait, tick)?;
+    let mut beat = Beat::new(tick);
     for cache in CACHES {
         let from = shared.join(cache);
         if from.is_dir() {
-            copy(&from, &home.join(cache), false)
+            copy(&from, &home.join(cache), false, &mut beat)
                 .map_err(|e| format!("could not copy {}: {e}", from.display()))?;
         }
     }
@@ -89,26 +90,29 @@ pub fn publish(
     tick: &mut Tick<'_>,
 ) -> Result<(), String> {
     let _held = hold(shared, FlockOperation::NonBlockingLockExclusive, wait, tick)?;
+    let mut beat = Beat::new(tick);
     for cache in CACHES {
         let from = home.join(cache);
         if from.is_dir() {
-            copy(&from, &shared.join(cache), true)
+            copy(&from, &shared.join(cache), true, &mut beat)
                 .map_err(|e| format!("could not publish {}: {e}", from.display()))?;
         }
     }
-    keep_to(shared, limit).map_err(|e| format!("could not keep the caches to their size: {e}"))
+    keep_to(shared, limit, &mut beat)
+        .map_err(|e| format!("could not keep the caches to their size: {e}"))
 }
 
 /// Remove downloaded packages, those added longest ago first, until the shared caches hold no
 /// more than `limit` bytes or none is left to remove. When a file was added is its time, which
 /// publishing sets. When it was last used cannot be told: filling a run's caches reads them
 /// all.
-fn keep_to(shared: &Path, limit: u64) -> io::Result<()> {
+fn keep_to(shared: &Path, limit: u64, beat: &mut Beat<'_, '_>) -> io::Result<()> {
     let mut held = 0_u64;
     let mut removable: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
     let mut directories = vec![shared.to_owned()];
     while let Some(directory) = directories.pop() {
         for entry in fs::read_dir(&directory)? {
+            beat.send()?;
             let entry = entry?;
             let path = entry.path();
             let metadata = fs::symlink_metadata(&path)?;
@@ -136,6 +140,35 @@ fn keep_to(shared: &Path, limit: u64) -> io::Result<()> {
     Ok(())
 }
 
+/// The caller's heartbeat, sent as often as it asks while files are copied: copying and
+/// trimming gigabytes can outlast a lease.
+struct Beat<'a, 'b> {
+    tick: &'a mut Tick<'b>,
+    last: Instant,
+}
+
+impl<'a, 'b> Beat<'a, 'b> {
+    fn new(tick: &'a mut Tick<'b>) -> Self {
+        Self {
+            tick,
+            last: Instant::now(),
+        }
+    }
+
+    /// Send it when it is due. An error is the caller saying to stop.
+    fn send(&mut self) -> io::Result<()> {
+        if self.last.elapsed() >= self.tick.every {
+            self.last = Instant::now();
+            if (self.tick.call)() == Go::Stop {
+                return Err(io::Error::other(
+                    "the run was stopped while the caches were copied",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Take the shared caches' lock, calling the tick while waiting, for no longer than `wait`.
 fn hold(
     shared: &Path,
@@ -145,12 +178,7 @@ fn hold(
 ) -> Result<File, String> {
     fs::create_dir_all(shared).map_err(|e| format!("could not make {}: {e}", shared.display()))?;
     let path = shared.join("lock");
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)
-        .map_err(|e| format!("could not open {}: {e}", path.display()))?;
+    let file = crate::lockfile::open(&path)?;
     let began = Instant::now();
     let mut beaten = Instant::now();
     loop {
@@ -179,7 +207,7 @@ fn hold(
 /// same size and no older. With `whole`, each is written aside and moved into place, so that
 /// a reader never sees part of one. A file system that can share a file's blocks between two
 /// names does so, which makes this cheap.
-fn copy(from: &Path, to: &Path, whole: bool) -> io::Result<()> {
+fn copy(from: &Path, to: &Path, whole: bool, beat: &mut Beat<'_, '_>) -> io::Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
@@ -189,28 +217,60 @@ fn copy(from: &Path, to: &Path, whole: bool) -> io::Result<()> {
         }
         let kind = entry.file_type()?;
         if kind.is_dir() {
-            copy(&source, &target, whole)?;
+            copy(&source, &target, whole, beat)?;
         } else if kind.is_symlink() {
             if fs::symlink_metadata(&target).is_err() {
                 std::os::unix::fs::symlink(fs::read_link(&source)?, &target)?;
             }
         } else if kind.is_file() && !same(&source, &target) {
+            beat.send()?;
             if whole {
-                let mut aside = target.clone().into_os_string();
-                aside.push(".publishing");
-                let aside = PathBuf::from(aside);
-                fs::copy(&source, &aside)?;
-                // When it was added here is what says which to remove first.
-                File::options()
-                    .write(true)
-                    .open(&aside)?
-                    .set_modified(SystemTime::now())?;
-                fs::rename(&aside, &target)?;
+                add_whole(&source, &target, beat)?;
             } else {
-                fs::copy(&source, &target)?;
+                copy_beating(&source, &target, beat)?;
             }
         }
     }
+    Ok(())
+}
+
+/// Put a file in the shared caches whole: copied beside its place and moved into it, and
+/// nothing left beside it when that fails.
+fn add_whole(source: &Path, target: &Path, beat: &mut Beat<'_, '_>) -> io::Result<()> {
+    let mut aside = target.to_owned().into_os_string();
+    aside.push(".publishing");
+    let aside = PathBuf::from(aside);
+    let added = copy_beating(source, &aside, beat)
+        // When it was added here is what says which to remove first. It is opened to be read,
+        // which a file its owner may not write to allows.
+        .and_then(|()| File::open(&aside)?.set_modified(SystemTime::now()))
+        .and_then(|()| fs::rename(&aside, target));
+    if added.is_err() {
+        // One that was never made is not there to be removed.
+        let _ = fs::remove_file(&aside);
+    }
+    added
+}
+
+/// How much of a file is copied between looks at whether a heartbeat is due.
+const CHUNK: usize = 1 << 20;
+
+/// `fs::copy`, but in pieces, so a single file that takes longer than a lease to copy still sends
+/// the caller's heartbeat, and stops when the caller says to. The file's permissions come with it.
+fn copy_beating(source: &Path, target: &Path, beat: &mut Beat<'_, '_>) -> io::Result<()> {
+    use std::io::{Read as _, Write as _};
+    let mut from = File::open(source)?;
+    let mut to = File::create(target)?;
+    let mut piece = vec![0_u8; CHUNK];
+    loop {
+        let read = from.read(&mut piece)?;
+        if read == 0 {
+            break;
+        }
+        to.write_all(&piece[..read])?;
+        beat.send()?;
+    }
+    to.set_permissions(from.metadata()?.permissions())?;
     Ok(())
 }
 

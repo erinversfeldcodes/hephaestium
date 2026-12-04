@@ -35,6 +35,8 @@ defmodule ControlPlane.CodeHost do
               :ok | {:ok, url :: String.t()} | error
   @callback merge(repository, number :: term(), commit :: String.t()) ::
               :ok | {:refused, String.t()} | error
+  @callback close_change(repository, number :: term()) :: :ok | error
+  @callback environment(repository) :: {:ok, [{String.t(), String.t()}]} | error
   @callback update_change(repository, number :: term(), head :: String.t()) ::
               :ok | {:conflict, String.t()} | :stale | error
   @callback open_change(
@@ -75,6 +77,15 @@ defmodule ControlPlane.CodeHost do
     do: call(repository, :comment_on_change, [number, body])
 
   def merge(repository, number, commit), do: call(repository, :merge, [number, commit])
+
+  def close_change(repository, number), do: call(repository, :close_change, [number])
+
+  @doc """
+  The environment a program that reads the host through its own client (as `heph` does) is started
+  with for this repository: the control plane's own credential for it, or nothing where the host
+  is read with the client's own. A repository the control plane cannot act on is an error.
+  """
+  def environment(repository), do: call(repository, :environment, [])
 
   def update_change(repository, number, head),
     do: call(repository, :update_change, [number, head])

@@ -18,8 +18,11 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
-/// How long a run that ended keeps its checkout when nothing says: an hour, which is long
-/// enough to look at a failure as it happens. A retry after that starts from the base.
+use crate::layout;
+
+/// How long a run that ended keeps its checkout when nothing says: an hour, which a person
+/// chose, to look at a failure as it happens and free the disk soon after. A retry after that
+/// starts from the base.
 pub const DEFAULT_KEEP_HOURS: u64 = 1;
 
 /// What a sweep did.
@@ -189,7 +192,7 @@ fn checkouts(runs: &Path) -> impl Iterator<Item = (String, std::path::PathBuf)> 
             if !is_run_name(name) || fs::symlink_metadata(run.join("work")).is_err() {
                 return None;
             }
-            let id = name.split_once('-')?.1.to_owned();
+            let id = layout::parts(name)?.1.to_owned();
             Some((id, run))
         })
 }
@@ -344,7 +347,7 @@ fn due(run: &Path, keep: Duration, now: SystemTime) -> bool {
 
 /// `<ticket>-<workload id>`: digits, a hyphen, and a UUID.
 fn is_run_name(name: &str) -> bool {
-    let Some((ticket, id)) = name.split_once('-') else {
+    let Some((ticket, id)) = layout::parts(name) else {
         return false;
     };
     !ticket.is_empty()
@@ -368,6 +371,70 @@ pub struct Continuation {
     pub patch: std::path::PathBuf,
 }
 
+/// What this run's own checkout holds beyond its base, when this worker has one from before:
+/// the run was lost and put back, and goes on from what the agent had done. None when there is
+/// no checkout or it holds no change.
+///
+/// # Errors
+///
+/// Returns why a checkout that is there could not be taken from.
+pub fn own_change(run: &Path, id: &str) -> Result<Option<Continuation>, String> {
+    let checkout = run.join("work").join(id);
+    if !fs::symlink_metadata(&checkout).is_ok_and(|m| m.is_dir()) {
+        return Ok(None);
+    }
+    let base = base_of(run).ok_or("this run does not name its base commit")?;
+    let bytes = change_since(&checkout, &base)?;
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    let patch = run.join("continued.patch");
+    fs::write(&patch, bytes).map_err(|e| format!("could not write {}: {e}", patch.display()))?;
+    Ok(Some(Continuation {
+        attempt: id.to_owned(),
+        patch,
+    }))
+}
+
+/// Clear what an earlier run of this workload left, keeping what it had changed. A workload
+/// that was put back goes on from what was there of it, which is taken before the old checkout
+/// is cleared, and its old record is not to be taken for this run's. What is done is said
+/// through `say`.
+pub fn clear_for_a_new_start(
+    directory: &Path,
+    id: &str,
+    say: &dyn Fn(&str),
+) -> Option<Continuation> {
+    let own = match own_change(directory, id) {
+        Ok(found) => found,
+        Err(why) => {
+            say(&format!(
+                "workload {id}: what was there of it could not be taken ({why}), starting again"
+            ));
+            None
+        }
+    };
+    if own.is_some() {
+        say(&format!(
+            "workload {id}: continuing what this worker had of it"
+        ));
+    }
+    // There being nothing to remove is the usual case; what cannot be removed makes the
+    // executor refuse the workspace and say so.
+    let _ = fs::remove_file(directory.join("record.json"));
+    let _ = fs::remove_dir_all(directory.join("work"));
+    own
+}
+
+/// The base commit the workload kept in a run's directory names.
+fn base_of(directory: &Path) -> Option<String> {
+    let value = crate::layout::stored_workload(directory)?;
+    value["repository"]["baseCommit"]
+        .as_str()
+        .or_else(|| value["repository"]["base_commit"].as_str())
+        .map(str::to_owned)
+}
+
 /// Find the newest earlier run of the same ticket in this run's repository directory that
 /// ended failed, timed out or stopped by a usage limit and still has its checkout, and write the change it left as
 /// `continued.patch` in `run`. `Ok(None)` is no such run on this worker: another worker has
@@ -387,19 +454,11 @@ pub fn earlier_change(run: &Path, own_id: &str) -> Result<Option<Continuation>, 
     else {
         return Ok(None);
     };
-    let Some((ticket, _)) = name.split_once('-') else {
+    let Some((ticket, _)) = layout::parts(name) else {
         return Ok(None);
     };
     let Some((earlier, id)) = newest_unfinished(repository, ticket, own_id) else {
         return Ok(None);
-    };
-    let base_of = |dir: &Path| -> Option<String> {
-        let text = fs::read_to_string(dir.join("workload.json")).ok()?;
-        let value: Value = serde_json::from_str(&text).ok()?;
-        value["repository"]["baseCommit"]
-            .as_str()
-            .or_else(|| value["repository"]["base_commit"].as_str())
-            .map(str::to_owned)
     };
     let (Some(then), Some(now)) = (base_of(&earlier), base_of(run)) else {
         return Err(format!(
@@ -433,7 +492,7 @@ fn newest_unfinished(
         let Some(earlier_name) = earlier.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        let Some((earlier_ticket, id)) = earlier_name.split_once('-') else {
+        let Some((earlier_ticket, id)) = layout::parts(earlier_name) else {
             continue;
         };
         if !is_run_name(earlier_name) || earlier_ticket != ticket || id == own_id {

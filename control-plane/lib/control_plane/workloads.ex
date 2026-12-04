@@ -2,6 +2,7 @@ defmodule ControlPlane.Workloads do
   @moduledoc "Creating and reading workloads."
 
   import Ecto.Query
+  import ControlPlane.WorkloadKind.Query
 
   require Logger
 
@@ -24,7 +25,7 @@ defmodule ControlPlane.Workloads do
       when is_binary(owner) and is_binary(name) do
     with {:ok, id} <- Ecto.UUID.cast(id),
          {:ok, number} <- ticket_number(workload) do
-      %Workload{
+      made = %Workload{
         id: id,
         repository: "#{owner}/#{name}",
         ticket_number: number,
@@ -32,13 +33,17 @@ defmodule ControlPlane.Workloads do
         workload: workload,
         parent_id: options[:parent],
         budget_base: options[:budget_base] || 0,
-        provenance: provenance(options)
+        provenance: provenance(options),
+        inserted_at: DateTime.utc_now()
       }
+
+      # Due from the moment it is made: a run is never queued with no time it is due.
+      %{made | due_at: ControlPlane.Scheduling.due_of(made)}
       |> Ecto.Changeset.change()
       |> Ecto.Changeset.unique_constraint(:id, name: :workloads_pkey)
       |> Repo.insert()
       |> case do
-        {:ok, record} -> {:ok, record}
+        {:ok, record} -> {:ok, woken(record)}
         {:error, _changeset} -> {:error, :already_exists}
       end
     else
@@ -47,6 +52,14 @@ defmodule ControlPlane.Workloads do
   end
 
   def create(_, _options), do: {:error, :not_a_workload}
+
+  # A claim woken inside this transaction would not see the row yet; it looks again soon.
+  defp woken(record) do
+    if ControlPlane.Scheduling.pull_request_work?(record.workload),
+      do: ControlPlane.ClaimWakeups.notify()
+
+    record
+  end
 
   # What the control plane ran under when it made the workload, kept on it: the commit its image
   # was built from, and the Athenaeum release it read when it read one for the workload. Both are
@@ -100,11 +113,15 @@ defmodule ControlPlane.Workloads do
   """
   @spec pull_request_workload(String.t(), integer()) :: %Workload{} | nil
   def pull_request_workload(repository, number) do
+    # A ticket started again has left what it had behind, however far that was revised.
+    restart = restarts(repository, number)
+
     Repo.one(
       from w in Workload,
         where:
           w.repository == ^repository and w.ticket_number == ^number and w.state == "completed" and
-            fragment("?->'review' IS NULL", w.workload) and
+            fragment("COALESCE((?->>'restart')::int, 0) = ?", w.workload, ^restart) and
+            not review?(w.workload) and
             fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
         order_by: [
           desc: fragment("COALESCE((?->'revision'->>'attempt')::int, 0)", w.workload),
@@ -203,8 +220,8 @@ defmodule ControlPlane.Workloads do
   The settled workloads, in any repository, that opened a pull request, settled since the
   given time, the latest for each ticket.
   """
-  @spec settled_pull_requests(DateTime.t()) :: [%Workload{}]
-  def settled_pull_requests(since) do
+  @spec settled_pull_requests(DateTime.t(), :all | keyword()) :: [%Workload{}]
+  def settled_pull_requests(since, parts \\ :all) do
     repositories =
       Repo.all(
         from w in Workload,
@@ -213,7 +230,7 @@ defmodule ControlPlane.Workloads do
           select: w.repository
       )
 
-    settled_with_pull_request(repositories, since)
+    settled_with_pull_request(repositories, since, parts)
   end
 
   @doc "Make a settled workload awaiting settlement again, so it is looked at on the next pass."
@@ -231,54 +248,184 @@ defmodule ControlPlane.Workloads do
   given time, the latest for each ticket. A pull request that is merged after its ticket was
   settled is only seen by looking at these again.
   """
-  @spec settled_with_pull_request([String.t()], DateTime.t()) :: [%Workload{}]
-  def settled_with_pull_request(repositories, since) do
-    Repo.all(
+  @spec settled_with_pull_request([String.t()], DateTime.t(), :all | keyword()) :: [%Workload{}]
+  def settled_with_pull_request(repositories, since, parts \\ :all) do
+    query =
       from w in Workload,
         where:
           w.repository in ^repositories and not is_nil(w.settled_at) and w.updated_at >= ^since and
-            fragment("?->'review' IS NULL", w.workload) and
-            fragment("?->'completeness' IS NULL", w.workload) and
+            change_run?(w.workload) and
             fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
         order_by: [w.inserted_at, w.id]
-    )
+
+    query
+    |> select_parts(parts)
+    |> Repo.all()
     |> Enum.group_by(&{&1.repository, &1.ticket_number})
     |> Enum.map(fn {_ticket, workloads} -> List.last(workloads) end)
   end
 
+  @doc """
+  Who approved the ticket, and when, as the last run built on an approval says: `{:ok, %{login,
+  text}}`, or `{:skip, :no_approval}` when none of the ticket's runs carries one. Of several
+  tickets the last approval of any is the one.
+  """
+  @spec latest_approval(String.t(), [integer()]) ::
+          {:ok, %{login: String.t(), text: String.t()}} | {:skip, :no_approval}
+  def latest_approval(repository, numbers) do
+    numbers
+    |> Enum.flat_map(&for_ticket(repository, &1, workload: ["approval"]))
+    |> Enum.filter(&match?(%{"approval" => %{"approvedBy" => _}}, &1.workload))
+    |> List.last()
+    |> case do
+      %Workload{workload: %{"approval" => approval}} ->
+        {:ok, %{login: approval["approvedBy"], text: approval["approvedAt"]}}
+
+      nil ->
+        {:skip, :no_approval}
+    end
+  end
+
+  @doc """
+  The runs of a repository that made findings, before a push or in a review, oldest first, with
+  the parts of their documents asked for.
+  """
+  @spec with_findings(String.t(), :all | keyword()) :: [%Workload{}]
+  def with_findings(repository, parts) do
+    from(w in Workload,
+      where:
+        w.repository == ^repository and
+          (fragment("?->'prepushFindings' IS NOT NULL", w.record) or
+             review?(w.workload)),
+      order_by: [asc: w.inserted_at, asc: w.id]
+    )
+    |> select_parts(parts)
+    |> Repo.all()
+  end
+
   @doc "Every completeness evaluation of these repositories, oldest first."
-  @spec evaluations([String.t()]) :: [%Workload{}]
-  def evaluations(repositories) do
-    Repo.all(
+  @spec evaluations([String.t()], :all | keyword()) :: [%Workload{}]
+  def evaluations(repositories, parts \\ :all) do
+    query =
       from w in Workload,
         where:
           w.repository in ^repositories and
-            fragment("?->'completeness' IS NOT NULL", w.workload),
+            completeness?(w.workload),
         order_by: [w.inserted_at, w.started_at, w.id]
-    )
+
+    query |> select_parts(parts) |> Repo.all()
   end
 
   @doc "Every step of the questioning of these repositories' tickets, oldest first."
-  @spec steps([String.t()]) :: [%Workload{}]
-  def steps(repositories) do
-    Repo.all(
+  @spec steps([String.t()], :all | keyword()) :: [%Workload{}]
+  def steps(repositories, parts \\ :all) do
+    query =
       from w in Workload,
-        where: w.repository in ^repositories and fragment("?->'gap' IS NOT NULL", w.workload),
+        where: w.repository in ^repositories and gap?(w.workload),
         order_by: [w.inserted_at, w.started_at, w.id]
-    )
+
+    query |> select_parts(parts) |> Repo.all()
   end
 
   @doc """
   The workloads of a ticket, oldest first. Workloads made in the same instant are ordered by id,
   so the order is the same on every call rather than whatever the database happens to return.
   """
-  @spec for_ticket(String.t(), integer()) :: [%Workload{}]
-  def for_ticket(repository, number) do
-    Repo.all(
+  @spec for_ticket(String.t(), integer(), :all | keyword()) :: [%Workload{}]
+  def for_ticket(repository, number, parts \\ :all) do
+    query =
       from w in Workload,
         where: w.repository == ^repository and w.ticket_number == ^number,
         order_by: [w.inserted_at, w.id]
+
+    query |> select_parts(parts) |> Repo.all()
+  end
+
+  # Choose which parts of the two documents a listing selects. The documents are large and a pass
+  # reads many workloads, so each call names what it reads: `:all`, or `workload:`, `present:`
+  # and `record:`, each a list of top-level keys. A `present:` key of the workload is kept as an
+  # empty map, to say that it is there without its text. What is not named is an empty map.
+  @type parts :: :all | [workload: [String.t()], present: [String.t()], record: [String.t()]]
+
+  defp select_parts(query, :all), do: query
+
+  defp select_parts(query, parts) do
+    names = Keyword.get(parts, :workload, [])
+    present = Keyword.get(parts, :present, [])
+    record = Keyword.get(parts, :record, [])
+
+    # Every column but the two documents is named, so that they are not returned and then
+    # replaced: what a select_merge adds to a query with no select of its own is the whole row.
+    columns = Workload.__schema__(:fields) -- [:workload, :record]
+
+    from(w in exclude(query, :select),
+      select: struct(w, ^columns),
+      select_merge: %{
+        workload:
+          type(
+            fragment(
+              "coalesce((select jsonb_object_agg(e.key, case when e.key = any(?) then '{}'::jsonb else e.value end) from jsonb_each(?) e where e.key = any(?) or e.key = any(?)), '{}'::jsonb)",
+              ^present,
+              w.workload,
+              ^names,
+              ^present
+            ),
+            :map
+          ),
+        record:
+          type(
+            fragment(
+              "coalesce((select jsonb_object_agg(e.key, e.value) from jsonb_each(?) e where e.key = any(?)), '{}'::jsonb)",
+              w.record,
+              ^record
+            ),
+            :map
+          )
+      }
     )
+  end
+
+  @doc """
+  The newest of these listed workloads in full, or nil when it has gone since it was listed: a
+  pass reading many must not stop for one that was deleted meanwhile.
+  """
+  @spec newest_in_full([%Workload{}]) :: %Workload{} | nil
+  def newest_in_full(workloads),
+    do: workloads |> List.last() |> List.wrap() |> in_full() |> List.first()
+
+  @doc """
+  Two weeks before this time: how far back a settled pull request is still looked at, to see that
+  its base has moved on, that it was judged, or that a webhook names it.
+  """
+  @spec fortnight_before(DateTime.t()) :: DateTime.t()
+  def fortnight_before(time), do: DateTime.add(time, -14 * 86_400, :second)
+
+  @doc """
+  Look at each ticket of some listed workloads once: `fun.({repository, number}, newest, all)` is
+  given the newest of the ticket's workloads read in full (nil when it has gone since it was
+  listed) and every one of them as listed, and gives a list; those lists are joined.
+  """
+  @spec flat_map_tickets([%Workload{}], ({String.t(), integer()},
+                                         %Workload{}
+                                         | nil,
+                                         [%Workload{}] ->
+                                           [term()])) :: [term()]
+  def flat_map_tickets(listed, fun) do
+    listed
+    |> Enum.group_by(&{&1.repository, &1.ticket_number})
+    |> Enum.flat_map(fn {ticket, workloads} ->
+      fun.(ticket, newest_in_full(workloads), workloads)
+    end)
+  end
+
+  @doc "Listed workloads, found without their documents, as they are in full."
+  @spec in_full([%Workload{}]) :: [%Workload{}]
+  def in_full([]), do: []
+
+  def in_full(workloads) do
+    ids = Enum.map(workloads, & &1.id)
+    found = Repo.all(from w in Workload, where: w.id in ^ids) |> Map.new(&{&1.id, &1})
+    for w <- workloads, full = found[w.id], do: full
   end
 
   @doc """
@@ -286,21 +433,23 @@ defmodule ControlPlane.Workloads do
   awaiting settlement and those settled in the last fortnight. A webhook names a change, and this
   is how it finds the workload without asking the code host.
   """
-  @spec for_change(String.t(), integer() | String.t()) :: [%Workload{}]
-  def for_change(repository, number) do
-    since = DateTime.add(DateTime.utc_now(), -14 * 86_400, :second)
+  @spec for_change(String.t(), integer() | String.t(), :all | keyword()) :: [%Workload{}]
+  def for_change(repository, number, parts \\ :all) do
+    since = fortnight_before(DateTime.utc_now())
     url = "https://github.com/#{repository}/pull/#{number}"
 
-    Repo.all(
+    query =
       from w in Workload,
         where:
           w.repository == ^repository and w.state == "completed" and
             (is_nil(w.settled_at) or w.updated_at >= ^since) and
-            fragment("?->'review' IS NULL", w.workload) and
-            fragment("?->'completeness' IS NULL", w.workload) and
+            change_run?(w.workload) and
             fragment("?->'pullRequest'->>'url' = ?", w.record, ^url),
         order_by: [w.inserted_at, w.id]
-    )
+
+    query
+    |> select_parts(parts)
+    |> Repo.all()
     |> Enum.group_by(& &1.ticket_number)
     |> Enum.map(fn {_ticket, workloads} -> List.last(workloads) end)
   end
@@ -331,7 +480,7 @@ defmodule ControlPlane.Workloads do
   def terminal_states, do: @terminal
 
   # The states in which a workload holds its ticket's branch.
-  @in_flight ["preparing", "running", "gating"]
+  @in_flight ControlPlane.WorkloadState.running()
 
   # The key of the lock that serialises every claim, so that two claims at once cannot each see
   # the ticket free and each take a workload for it.
@@ -353,7 +502,7 @@ defmodule ControlPlane.Workloads do
   def branch_free do
     dynamic(
       [w: w],
-      not is_nil(fragment("?->'review'", w.workload)) or
+      review?(w.workload) or
         not exists(
           from(o in ControlPlane.Workload,
             where:
@@ -361,7 +510,7 @@ defmodule ControlPlane.Workloads do
                 o.ticket_number == parent_as(:w).ticket_number and
                 o.id != parent_as(:w).id and
                 o.state in ^@in_flight and
-                is_nil(fragment("?->'review'", o.workload)),
+                not review?(o.workload),
             select: 1
           )
         )
@@ -373,11 +522,13 @@ defmodule ControlPlane.Workloads do
   ended, or another job has it) is not taken again. One whose ticket's branch is held by another
   workload is not taken: `:ticket_busy`, and it stays queued.
   """
-  @spec claim(Ecto.UUID.t()) :: {:ok, %Workload{}} | :already_claimed | :ticket_busy | :unknown
+  @spec claim(Ecto.UUID.t()) ::
+          {:ok, %Workload{}} | :already_claimed | :ticket_busy | :held | :unknown
   def claim(id) do
     result =
       Repo.transaction(fn ->
         lock_claims()
+        eligible = ControlPlane.Scheduling.eligible(local_slots())
 
         {count, rows} =
           Repo.update_all(
@@ -385,21 +536,71 @@ defmodule ControlPlane.Workloads do
               as: :w,
               where: w.id == ^id and w.state == "queued",
               where: ^branch_free(),
+              where: ^eligible,
               select: w
             ),
-            set: [state: "preparing", updated_at: DateTime.utc_now()]
+            set: [
+              state: "preparing",
+              claimed_at: DateTime.utc_now(),
+              updated_at: DateTime.utc_now()
+            ]
           )
 
-        cond do
-          count == 1 -> {:ok, hd(rows)}
-          get(id) == nil -> :unknown
-          get(id).state == "queued" -> :ticket_busy
-          true -> :already_claimed
-        end
+        if count == 1, do: {:ok, hd(rows)}, else: why_not_claimed(id)
       end)
 
     {:ok, outcome} = result
     outcome
+  end
+
+  # Why a workload that was asked for was not taken: it is not there, it is held by what a claim
+  # may not give, another run of its ticket is under way, or it was taken already.
+  defp why_not_claimed(id) do
+    case get(id) do
+      nil -> :unknown
+      %Workload{state: "queued"} -> if free?(id), do: :held, else: :ticket_busy
+      %Workload{} -> :already_claimed
+    end
+  end
+
+  # How many runs the local runner has under way at once.
+  defp local_slots do
+    # The queues are off altogether in some settings, which is not a list of them.
+    case Application.get_env(:control_plane, Oban, [])[:queues] do
+      queues when is_list(queues) -> queues[:workloads] || 1
+      _ -> 1
+    end
+  end
+
+  defp free?(id),
+    do: Repo.exists?(from(w in Workload, as: :w, where: w.id == ^id, where: ^branch_free()))
+
+  @doc """
+  Cancel the ticket's other queued runs of a change, which a newer request replaces. Reviews,
+  judging and questions are not runs of a change and wait on.
+  """
+  @spec replace_queued(%Workload{}) :: :ok
+  def replace_queued(%Workload{} = newer) do
+    now = DateTime.utc_now()
+
+    if ControlPlane.WorkloadKind.of(newer.workload) in ["implementation", "revision"] do
+      Repo.update_all(
+        from(w in Workload,
+          where:
+            w.repository == ^newer.repository and w.ticket_number == ^newer.ticket_number and
+              w.id != ^newer.id and w.state == "queued" and
+              change_run?(w.workload)
+        ),
+        set: [
+          state: "cancelled",
+          reason: "replaced by a newer request",
+          finished_at: now,
+          updated_at: now
+        ]
+      )
+    end
+
+    :ok
   end
 
   @doc "Put a claimed workload back on the queue, because the executor could not be started."
@@ -479,7 +680,9 @@ defmodule ControlPlane.Workloads do
 
     Repo.update_all(
       from(w in Workload,
-        where: w.id == ^id and (w.state not in ^@terminal or w.state in ["failed", "timed_out"])
+        where:
+          w.id == ^id and
+            (w.state not in ^@terminal or w.state in ^ControlPlane.WorkloadState.failed())
       ),
       set: [
         state: "not_needed",
@@ -513,6 +716,44 @@ defmodule ControlPlane.Workloads do
       Logger.error("could not write the ledger for workload #{id}: #{Exception.message(error)}")
   end
 
+  @doc "How many times the ticket has been started again."
+  @spec restarts(String.t(), integer()) :: non_neg_integer()
+  def restarts(repository, number) do
+    for_ticket(repository, number, workload: ["restart"])
+    |> Enum.map(&(get_in(&1.workload, ["restart"]) || 0))
+    |> Enum.max(fn -> 0 end)
+  end
+
+  @doc """
+  End what the ticket had before it starts again: queued runs are cancelled and what has not
+  been settled is, so that the pull request closed for it is not looked at again.
+  """
+  @spec end_for_restart(String.t(), integer()) :: :ok
+  def end_for_restart(repository, number) do
+    now = DateTime.utc_now()
+
+    Repo.update_all(
+      from(w in Workload,
+        where: w.repository == ^repository and w.ticket_number == ^number and w.state == "queued"
+      ),
+      set: [
+        state: "cancelled",
+        reason: "the ticket was started again",
+        finished_at: now,
+        updated_at: now
+      ]
+    )
+
+    Repo.update_all(
+      from(w in Workload,
+        where: w.repository == ^repository and w.ticket_number == ^number and is_nil(w.settled_at)
+      ),
+      set: [settled_at: now, updated_at: now]
+    )
+
+    :ok
+  end
+
   @doc """
   The ticket's newest run that was to change something: not a review, an evaluation of the
   goal or a step of the questioning, none of which does the ticket's work.
@@ -523,9 +764,7 @@ defmodule ControlPlane.Workloads do
       from w in Workload,
         where:
           w.repository == ^repository and w.ticket_number == ^number and
-            is_nil(fragment("?->'review'", w.workload)) and
-            is_nil(fragment("?->'completeness'", w.workload)) and
-            is_nil(fragment("?->'gap'", w.workload)),
+            change_run?(w.workload),
         order_by: [desc: w.inserted_at, desc: w.id],
         limit: 1
     )
@@ -564,19 +803,28 @@ defmodule ControlPlane.Workloads do
     :ok
   end
 
+  # One call to find an open pull request and one to open it for each, so a pass makes at most
+  # forty. A run is rarely in this state, so twenty only bounds a bad day. What is left over is
+  # tried first by the next pass.
+  @opened_each_pass 20
+
   @doc """
-  The workloads that ended with their branch pushed and no pull request open, oldest first.
-  A claimed one is not among them: a claim left by a control plane that stopped is released
-  when the next one starts.
+  Workloads that ended with their branch pushed and no pull request open, no more than a pass
+  tries, the longest untried first so that ones which keep being refused do not hide the rest.
+  Only their ids are read. A claimed one is not among them: a claim left by a control plane
+  that stopped is released when the next one starts.
   """
   @spec awaiting_pull_request() :: [%Workload{}]
-  def awaiting_pull_request do
-    Repo.all(
-      from w in Workload,
-        # A settled one belongs to a ticket that has since ended: nothing is opened for it.
-        where: w.state == "pushed" and is_nil(w.settled_at),
-        order_by: [asc: w.inserted_at, asc: w.id]
-    )
+  def awaiting_pull_request, do: Repo.all(awaiting_pull_request_query())
+
+  @doc false
+  def awaiting_pull_request_query do
+    from w in Workload,
+      # A settled one belongs to a ticket that has since ended: nothing is opened for it.
+      where: w.state == "pushed" and is_nil(w.settled_at),
+      order_by: [asc: w.updated_at, asc: w.id],
+      limit: @opened_each_pass,
+      select: %Workload{id: w.id, ticket_number: w.ticket_number}
   end
 
   @doc """
@@ -668,10 +916,18 @@ defmodule ControlPlane.Workloads do
     Repo.all(awaiting_settlement_query())
   end
 
+  @doc "The same, listed without their documents; `in_full/1` reads each when its turn comes."
+  @spec awaiting_settlement_listed() :: [%Workload{}]
+  def awaiting_settlement_listed do
+    awaiting_settlement_query() |> select_parts([]) |> Repo.all()
+  end
+
   @doc "The same, for one repository, chosen by the database rather than after loading all."
-  @spec awaiting_settlement(String.t()) :: [%Workload{}]
-  def awaiting_settlement(repository) do
-    Repo.all(from(w in awaiting_settlement_query(), where: w.repository == ^repository))
+  @spec awaiting_settlement(String.t(), :all | keyword()) :: [%Workload{}]
+  def awaiting_settlement(repository, parts \\ :all) do
+    from(w in awaiting_settlement_query(), where: w.repository == ^repository)
+    |> select_parts(parts)
+    |> Repo.all()
   end
 
   defp awaiting_settlement_query do
@@ -720,7 +976,7 @@ defmodule ControlPlane.Workloads do
       from w in Workload,
         # A review reads the change and does none of the ticket's work, so it is never the
         # ticket's newest run.
-        where: w.repository in ^repositories and is_nil(fragment("?->'review'", w.workload)),
+        where: w.repository in ^repositories and not review?(w.workload),
         distinct: [w.repository, w.ticket_number],
         order_by: [w.repository, w.ticket_number, desc: w.inserted_at, desc: w.id],
         select: %{
@@ -737,17 +993,6 @@ defmodule ControlPlane.Workloads do
           l.state in ^terminal_states() and is_nil(l.settled_at) and
             not (l.state == "completed" and l.has_pull_request),
         select: {l.repository, l.number}
-    )
-  end
-
-  @doc "Whether a workload of the ticket is held: being prepared, run or gated."
-  @spec held?(String.t(), integer()) :: boolean()
-  def held?(repository, number) do
-    Repo.exists?(
-      from(w in Workload,
-        where:
-          w.repository == ^repository and w.ticket_number == ^number and w.state in ^@in_flight
-      )
     )
   end
 
@@ -776,6 +1021,79 @@ defmodule ControlPlane.Workloads do
     )
 
     :ok
+  end
+
+  @doc """
+  Record that the ticket has closed: it no longer counts as open, and blocks nothing and waits
+  for nothing. Settling says only that the pass has nothing more to look at, so the two are
+  kept apart.
+  """
+  @spec close_ticket(String.t(), integer()) :: :ok
+  def close_ticket(repository, number) do
+    Repo.update_all(
+      from(w in Workload,
+        where:
+          w.repository == ^repository and w.ticket_number == ^number and
+            is_nil(w.ticket_closed_at)
+      ),
+      set: [ticket_closed_at: DateTime.utc_now()]
+    )
+
+    ControlPlane.Scheduling.closed(repository, number)
+  end
+
+  @doc "The ticket was reopened, so it counts again if any run of it was ever given."
+  @spec reopen_ticket(String.t(), integer()) :: :ok
+  def reopen_ticket(repository, number) do
+    Repo.update_all(
+      from(w in Workload, where: w.repository == ^repository and w.ticket_number == ^number),
+      set: [ticket_closed_at: nil]
+    )
+
+    :ok
+  end
+
+  @doc "Those of these tickets whose newest run that is not a review judges what was merged."
+  @spec being_judged([{String.t(), integer()}]) :: MapSet.t({String.t(), integer()})
+  def being_judged(tickets) do
+    wanted = MapSet.new(tickets)
+    repositories = tickets |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+    numbers = tickets |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+
+    latest =
+      from w in Workload,
+        where:
+          w.repository in ^repositories and w.ticket_number in ^numbers and
+            not review?(w.workload),
+        distinct: [w.repository, w.ticket_number],
+        order_by: [w.repository, w.ticket_number, desc: w.inserted_at, desc: w.id],
+        select: %{
+          repository: w.repository,
+          number: w.ticket_number,
+          judging: fragment("(?->'completeness') IS NOT NULL", w.workload)
+        }
+
+    from(l in subquery(latest), where: l.judging, select: {l.repository, l.number})
+    |> Repo.all()
+    |> Enum.filter(&MapSet.member?(wanted, &1))
+    |> MapSet.new()
+  end
+
+  @doc "Those of these tickets with a run waiting or being worked."
+  @spec under_way([{String.t(), integer()}]) :: MapSet.t({String.t(), integer()})
+  def under_way(tickets) do
+    wanted = MapSet.new(tickets)
+    numbers = tickets |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+    live = ControlPlane.WorkloadState.active()
+
+    from(w in Workload,
+      where: w.ticket_number in ^numbers and w.state in ^live,
+      distinct: true,
+      select: {w.repository, w.ticket_number}
+    )
+    |> Repo.all()
+    |> Enum.filter(&MapSet.member?(wanted, &1))
+    |> MapSet.new()
   end
 
   @doc "Record that the ticket was settled."
@@ -901,6 +1219,7 @@ defmodule ControlPlane.Workloads do
                ticket_read_at: ticket_read_at(workload),
                edit_told_at: told || edit_told_at(workload)
              ),
+           :ok <- replace_queued(child),
            {:ok, _job} <- ControlPlane.Runner.enqueue(child.id) do
         child
       else

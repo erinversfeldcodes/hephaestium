@@ -25,5 +25,12 @@ config :control_plane, recover_on_start: false
 
 config :logger, level: :error
 
+# The tests declare as many slots as they like.
+config :control_plane, :parallelism, proven: 64
+
 # Tests that are about diagnoses turn them on; the others compare workloads without them.
 config :control_plane, :diagnose, false
+
+# Most tests queue and claim many tickets to look at something else. The limit on open tickets
+# is set far out of their way; its own tests set the real multiplier.
+config :control_plane, :schedule, multiplier: 1_000

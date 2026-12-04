@@ -46,7 +46,7 @@ checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
 [[package]]
 name = "athenaeum"
 version = "0.0.0"
-source = "git+https://github.com/erinversfeldcodes/athenaeum?tag=v0.28.0#d14b517d61a90ce9c5c7d308d823491ad2975542"
+source = "git+https://github.com/erinversfeldcodes/athenaeum?tag=v0.30.0#414eb682ea134f6e9539bffbce131e30ba07d723"
 
 [[package]]
 name = "autocfg"
@@ -218,6 +218,7 @@ dependencies = [
  "pbjson-types",
  "ring",
  "rustix",
+ "serde",
  "serde_json",
 ]
 
@@ -369,6 +370,7 @@ dependencies = [
  "athenaeum",
  "contracts",
  "globset",
+ "heph",
  "jsonschema",
  "pbjson-types",
  "rustix",

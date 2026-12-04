@@ -29,6 +29,7 @@ use crate::deliver;
 use crate::diagnosis;
 use crate::gap;
 use crate::prepush::{self, Reading};
+use crate::proof;
 use crate::redact::Redactor;
 use crate::review;
 use crate::secrets::{self, Secrets};
@@ -56,6 +57,26 @@ impl From<std::io::Error> for Refused {
     }
 }
 
+/// What a run is made of before it begins: the options as they stand once resolved and given the
+/// run's own change, the workload read, and the workspace it is to work in, which is never one
+/// that is already there unless a delivery is all that is asked.
+fn opened(options: &Options) -> Result<(Options, Workload, PathBuf), Refused> {
+    let options = resolved(options)?;
+    let text = fs::read_to_string(&options.workload)
+        .map_err(|e| Refused(format!("{}: {e}", options.workload.display())))?;
+    let workload = workload::read(&text)
+        .map_err(|e| Refused(format!("{}: {e}", options.workload.display())))?;
+    let options = with_own_change(&options, &workload.id);
+    let workspace = options.work_dir.join(&workload.id);
+    if workspace.exists() && !options.resume_delivery {
+        return Err(Refused(format!(
+            "{} already exists, and a workspace is never reused",
+            workspace.display()
+        )));
+    }
+    Ok((options, workload, workspace))
+}
+
 /// Run the workload `options` names, writing its events to `out`.
 ///
 /// Everything that can be checked before anything happens is checked first, so
@@ -73,21 +94,9 @@ pub fn run(
     secrets: &Secrets,
     out: &mut impl Write,
 ) -> Result<(), Refused> {
-    let options = &resolved(options)?;
-    let text = fs::read_to_string(&options.workload)
-        .map_err(|e| Refused(format!("{}: {e}", options.workload.display())))?;
-    let workload = workload::read(&text)
-        .map_err(|e| Refused(format!("{}: {e}", options.workload.display())))?;
-
+    let (options, workload, workspace) = opened(options)?;
+    let options = &options;
     let adapter = adapter_for(options, &workload)?;
-
-    let workspace = options.work_dir.join(&workload.id);
-    if workspace.exists() {
-        return Err(Refused(format!(
-            "{} already exists, and a workspace is never reused",
-            workspace.display()
-        )));
-    }
 
     let redactor = secrets.redactor();
     let mut stream = Stream::new(out, &workload.id).redacting(redactor.clone());
@@ -102,8 +111,12 @@ pub fn run(
     let started = Instant::now();
     // Which agents the run started and what each spent, when it reads its own change.
     let steps = RefCell::new(Vec::<Step>::new());
-    let (outcome, reason) = match prepare(options, &workload, &workspace, secrets, &mut stream) {
-        Ok((manifest, since, conflict)) => {
+    let (outcome, reason) = match begin(options, &workload, &workspace, secrets, &mut stream)? {
+        Begun::Ready {
+            manifest,
+            since,
+            conflict,
+        } => {
             // What the agent is told, when the base conflicted with the branch, includes the
             // commits that came in and the files in conflict.
             let workload = with_conflict(&workload, conflict.as_ref());
@@ -132,7 +145,7 @@ pub fn run(
                 &mut stream,
             )?;
             match ended {
-                End::Done if read_only(&workload) => {
+                End::Done if workload.reads_only() => {
                     match judged(&workload, &workspace, before.as_ref(), stream.account()) {
                         Ok(said) => {
                             verdict = Some(said);
@@ -166,7 +179,7 @@ pub fn run(
                 End::Cancelled => (Outcome::Failed, String::new()),
             }
         }
-        Err(reason) => (Outcome::Failed, reason),
+        Begun::Ended(outcome, reason) => (outcome, reason),
     };
 
     let (outcome, reason) = or_cancelled(outcome, reason);
@@ -181,6 +194,7 @@ pub fn run(
     clean_up(&workspace);
     let mut record = stream.finish(&workload, outcome, &reason, executor_version)?;
     record.steps = steps.into_inner();
+    record.loads = agent::loads_of(&workspace);
     keep(&mut record, verdict)?;
     write_record(&options.record, &record, &redactor)
 }
@@ -206,7 +220,7 @@ fn diagnose_if_asked<W: Write>(
 ) -> Result<(), Refused> {
     if with.workload.diagnose
         && matches!(outcome, Outcome::Failed | Outcome::TimedOut)
-        && !read_only(with.workload)
+        && !with.workload.reads_only()
         && !stream.met_limit()
     {
         diagnose(with, reason, steps, stream)?;
@@ -254,7 +268,7 @@ fn diagnose<W: Write>(
     let answered = beating(with.options.heartbeat, stream, |tick| {
         agent::answer(with.adapter, &asked, &plan, with.secrets, tick)
     })?;
-    let (answer, costs) = match answered {
+    let (answer, costs, models) = match answered {
         Ok(answered) => answered,
         Err(why) => {
             say(&format!("the run was not diagnosed: {why}"));
@@ -270,6 +284,7 @@ fn diagnose<W: Write>(
             round: 0,
             verdict: String::new(),
             costs: spent_between(&BTreeMap::new(), &before),
+            models: stream.step_models(),
         });
     }
     for cost in costs {
@@ -282,6 +297,7 @@ fn diagnose<W: Write>(
         round: 0,
         verdict: String::new(),
         costs: spent_between(&before, &now),
+        models,
     });
     if let Some(found) = diagnosis::read(&answer) {
         stream.keep_diagnosis(found);
@@ -309,6 +325,7 @@ fn or_cancelled(outcome: Outcome, reason: String) -> (Outcome, String) {
 /// the run started outlives it.
 fn clean_up(workspace: &Path) {
     let _ = heph::process::stop_processes_under(workspace);
+    heph::container::finished();
 }
 
 /// Run the agent that makes the change. A run that reads its own change says which agent is
@@ -366,18 +383,14 @@ enum Said {
     Gap(contracts::v1alpha1::GapStep),
 }
 
-/// Whether the workload is held to changing nothing and ends with a verdict.
-fn read_only(workload: &Workload) -> bool {
-    workload.review.is_some() || workload.completeness.is_some() || workload.gap.is_some()
-}
-
 /// The workspace as it is before the agent of a run that must change nothing, for the
 /// comparison after; nothing for a run that may change it.
 fn snapshot_if_read_only(
     workload: &Workload,
     workspace: &Path,
 ) -> Result<Option<review::Snapshot>, String> {
-    read_only(workload)
+    workload
+        .reads_only()
         .then(|| review::snapshot(workspace))
         .transpose()
 }
@@ -461,6 +474,46 @@ fn reviewed(
     review::verdict(workspace, commit, &review.lens)
 }
 
+/// Contain what the run starts in the container the options name, or nothing when they name none.
+/// A container whose network is not limited is not started unless the operator said so.
+fn contain(options: &Options) -> Result<(), Refused> {
+    let container = &options.container;
+    let Some(image) = &container.image else {
+        heph::container::set(None);
+        return Ok(());
+    };
+    let limited = container.network.is_some() && container.proxy.is_some();
+    if !limited && !container.open {
+        return Err(Refused(
+            "--container needs --container-network and --container-proxy, which limit what the run can reach, or --container-open-network to say that it is not limited".to_owned(),
+        ));
+    }
+    heph::container::set(Some(heph::container::Spec {
+        image: image.clone(),
+        network: container.network.clone(),
+        proxy: container.proxy.clone(),
+        mount: options.work_dir.clone(),
+    }));
+    Ok(())
+}
+
+/// The options, with what a lost run of this workload left in its own checkout as the change to
+/// go on from when asked to. That checkout is cleared, so the workspace can be made.
+fn with_own_change(options: &Options, id: &str) -> Options {
+    let own = (options.continue_own && !options.resume_delivery)
+        .then(|| {
+            let run_directory = options.work_dir.parent().unwrap_or(&options.work_dir);
+            heph::workspaces::clear_for_a_new_start(run_directory, id, &say)
+        })
+        .flatten();
+    Options {
+        continue_from: own
+            .map(|c| (c.patch, c.attempt))
+            .or_else(|| options.continue_from.clone()),
+        ..options.clone()
+    }
+}
+
 /// Apply the change an earlier attempt left to the fresh clone, as a patch and nothing else.
 /// Returns that attempt's id when it applied. A patch that does not apply cleanly leaves the
 /// clone as it was, and the run starts from the base, which the log says.
@@ -503,6 +556,176 @@ fn finish_failed(
     write_record(&options.record, &record, redactor)
 }
 
+/// What a run begins with: a workspace made ready for an agent, or how the run ended before there
+/// was one to give it (setup that failed, or a delivery that was all it was asked for).
+enum Begun {
+    Ready {
+        manifest: Box<Manifest>,
+        /// The commit the work is measured from.
+        since: String,
+        /// What the base brought in that conflicts with the branch, when it did.
+        conflict: Option<Merge>,
+    },
+    Ended(Outcome, String),
+}
+
+fn begin<W: Write>(
+    options: &Options,
+    workload: &Workload,
+    workspace: &Path,
+    secrets: &Secrets,
+    stream: &mut Stream<'_, W>,
+) -> Result<Begun, Refused> {
+    if options.resume_delivery {
+        let (outcome, reason) = resume_delivery(options, workload, workspace, secrets, stream)?;
+        stream.resumed(&workload.id);
+        return Ok(Begun::Ended(outcome, reason));
+    }
+    Ok(
+        match prepare(options, workload, workspace, secrets, stream) {
+            Ok((manifest, since, conflict)) => Begun::Ready {
+                manifest: Box::new(manifest),
+                since,
+                conflict,
+            },
+            Err(reason) => Begun::Ended(Outcome::Failed, reason),
+        },
+    )
+}
+
+/// Deliver what an earlier run left in the workspace: the checks a run makes, the push and
+/// the pull request, and no agent. The reading a run does before it pushes needs agents, so it
+/// is not repeated here; the pull request is reviewed as any is.
+fn resume_delivery<W: Write>(
+    options: &Options,
+    workload: &Workload,
+    workspace: &Path,
+    secrets: &Secrets,
+    stream: &mut Stream<'_, W>,
+) -> Result<(Outcome, String), Refused> {
+    let failed = |reason: String| Ok((Outcome::Failed, reason));
+    let Some(token) = secrets.get(secrets::GITHUB_TOKEN) else {
+        return failed("there is no token to deliver with".to_owned());
+    };
+    let committed = match deliverable(workload, workspace) {
+        Ok(committed) => committed,
+        Err(reason) => return failed(reason),
+    };
+    // Build output is dropped when a run ends without completing, so the setup runs again.
+    let manifest = match read_manifest(workload, workspace) {
+        Ok(manifest) => manifest,
+        Err(reason) => return failed(reason),
+    };
+    if let Err(reason) = set_up_tools(options, workload, workspace, &manifest, stream)? {
+        return failed(reason);
+    }
+    let since = workload
+        .repository
+        .as_ref()
+        .map(|repository| repository.base_commit.clone())
+        .unwrap_or_default();
+    let deferred = match run_gates(
+        &manifest,
+        workspace,
+        &since,
+        secrets,
+        options.heartbeat,
+        stream,
+    )? {
+        Ok(deferred) => deferred,
+        Err(gates) => return failed(gates.summary),
+    };
+    let committed = match committed {
+        Some(branch) => deliver::Committed {
+            branch,
+            made: Cell::new(true),
+            kind: deliver::Kind::Work,
+        },
+        None => match deliver::commit_locally(workload, workspace) {
+            Ok(committed) => committed,
+            Err(reason) => return failed(reason),
+        },
+    };
+    stream.emit(Kind::DeliveryBegan(DeliveryBegan {}))?;
+    let delivered = beating(options.heartbeat, stream, |tick| {
+        deliver::push_and_open(
+            workload,
+            workspace,
+            &options.gh,
+            token,
+            &deferred,
+            &committed,
+            tick,
+        )
+    })?;
+    match delivered {
+        Ok(delivered) => finish_delivery(delivered, stream),
+        Err(reason) => failed(reason),
+    }
+}
+
+/// What a workspace holds to deliver: the branch its commit is already on, or nothing when the
+/// change is still to be committed.
+fn deliverable(workload: &Workload, workspace: &Path) -> Result<Option<String>, String> {
+    if !workspace.join(".git").exists() {
+        return Err(format!(
+            "there is no workspace at {} to deliver from",
+            workspace.display()
+        ));
+    }
+    let repository = workload.repository.as_ref().expect("checked when read");
+    let expected = deliver::branch_of(workload);
+    let on = git_output(&["rev-parse", "--abbrev-ref", "HEAD"], workspace)?
+        .trim()
+        .to_owned();
+    let range = format!("{}..HEAD", repository.base_commit);
+    let ahead = git_output(&["rev-list", "--count", &range], workspace)?.trim() != "0";
+    if on == expected && ahead {
+        return Ok(Some(on));
+    }
+    // As the clone left it, before any branch was made for the change.
+    if on != "HEAD" && on != repository.base_branch && on != expected {
+        return Err(format!(
+            "the workspace is on the branch {on}, which is not the run's ({expected})"
+        ));
+    }
+    if deliver::tree_changed(workspace)? {
+        Ok(None)
+    } else {
+        Err("the workspace holds nothing to deliver: no change beyond its base".to_owned())
+    }
+}
+
+/// The manifest the workspace holds for the workload, or why it cannot be read.
+fn read_manifest(workload: &Workload, workspace: &Path) -> Result<Manifest, String> {
+    let file = workspace.join(workload::manifest_path(workload));
+    let text = fs::read_to_string(&file)
+        .map_err(|e| format!("the manifest {} could not be read: {e}", file.display()))?;
+    manifest::parse(&text).map_err(|e| format!("the manifest is not valid: {e:?}"))
+}
+
+/// Make the home the workspace's tools keep their packages in, one beside the workspaces so that a
+/// package fetched for one run is not fetched for the next, and run the manifest's bootstrap steps
+/// with them. The inner error is why the steps could not be run; the outer one, that the event of
+/// the heartbeat could not be written.
+fn set_up_tools<W: Write>(
+    options: &Options,
+    workload: &Workload,
+    workspace: &Path,
+    manifest: &Manifest,
+    stream: &mut Stream<'_, W>,
+) -> std::io::Result<Result<(), String>> {
+    let tools = toolenv::environment(workload, workspace, |name| std::env::var(name).ok());
+    if let Err(e) = fs::create_dir_all(toolenv::home(workspace)) {
+        return Ok(Err(format!(
+            "the home for the workspace's tools could not be made: {e}"
+        )));
+    }
+    beating(options.heartbeat, stream, |tick| {
+        bootstrap_with_caches(manifest, workspace, &tools, tick)
+    })
+}
+
 /// Make the workspace and run the manifest's bootstrap steps in it.
 ///
 /// Returns why the workload cannot go on, as the reason it ends failed.
@@ -541,7 +764,7 @@ fn prepare<W: Write>(
         // A run that will push finds out now whether it can, before any agent is paid for.
         if let (true, false, Some(token)) = (
             options.deliver,
-            read_only(workload),
+            workload.reads_only(),
             secrets.get(secrets::GITHUB_TOKEN),
         ) {
             deliver::check_push(workload, workspace, &options.gh, token, tick)?;
@@ -565,35 +788,26 @@ fn prepare<W: Write>(
         }))
         .map_err(|e| format!("the event could not be written: {e}"))?;
 
-    let manifest_file = workspace.join(workload::manifest_path(workload));
-    let text = fs::read_to_string(&manifest_file).map_err(|e| {
-        format!(
-            "the manifest {} could not be read: {e}",
-            manifest_file.display()
-        )
-    })?;
-    let manifest =
-        manifest::parse(&text).map_err(|e| format!("the manifest is not valid: {e:?}"))?;
-
-    // Every tool a step or the agent runs keeps its packages in one home beside the workspaces, so
-    // a package fetched for one run is not fetched for the next.
-    let tools = toolenv::environment(workload, workspace, |name| std::env::var(name).ok());
-    fs::create_dir_all(toolenv::home(workspace))
-        .map_err(|e| format!("the home for the workspace's tools could not be made: {e}"))?;
-    beating(options.heartbeat, stream, |tick| {
-        bootstrap_with_caches(&manifest, workspace, &tools, tick)
-    })
-    .map_err(|e| format!("the event could not be written: {e}"))??;
+    let manifest = read_manifest(workload, workspace)?;
+    set_up_tools(options, workload, workspace, &manifest, stream)
+        .map_err(|e| format!("the event could not be written: {e}"))??;
     Ok((manifest, commit, conflict))
 }
 
-/// How many bytes the shared caches may hold.
-fn cache_limit() -> u64 {
-    std::env::var(caches::LIMIT_VARIABLE)
-        .ok()
-        .and_then(|text| text.parse::<u64>().ok())
-        .map_or(caches::DEFAULT_LIMIT, |gigabytes| {
-            gigabytes.saturating_mul(1_000_000_000)
+/// A cache setting that is a whole number, none when it is not set, and refused by its name
+/// when it is anything else.
+fn whole_number_setting(name: &str) -> Result<Option<u64>, String> {
+    let Some(text) = std::env::var_os(name).filter(|text| !text.is_empty()) else {
+        return Ok(None);
+    };
+    text.to_str()
+        .and_then(|text| text.trim().parse().ok())
+        .map(Some)
+        .ok_or_else(|| {
+            format!(
+                "{name} must be a whole number, not '{}'",
+                text.to_string_lossy()
+            )
         })
 }
 
@@ -610,10 +824,12 @@ fn bootstrap_with_caches(
     let shared = std::env::var_os(caches::DIRECTORY_VARIABLE)
         .map(PathBuf::from)
         .filter(|directory| !directory.as_os_str().is_empty() && !manifest.bootstrap.is_empty());
-    let wait = std::env::var(caches::WAIT_VARIABLE)
-        .ok()
-        .and_then(|text| text.parse().ok())
+    let wait = whole_number_setting(caches::WAIT_VARIABLE)?
         .map_or(caches::DEFAULT_WAIT, Duration::from_secs);
+    let limit = whole_number_setting(caches::LIMIT_VARIABLE)?
+        .map_or(caches::DEFAULT_LIMIT, |gigabytes| {
+            gigabytes.saturating_mul(1_000_000_000)
+        });
     if let Some(shared) = &shared
         && let Err(why) = caches::fill(shared, &home, wait, tick)
     {
@@ -623,7 +839,7 @@ fn bootstrap_with_caches(
         bootstrap(manifest, index + 1, step, workspace, tools, tick)?;
     }
     if let Some(shared) = &shared
-        && let Err(why) = caches::publish(&home, shared, cache_limit(), wait, tick)
+        && let Err(why) = caches::publish(&home, shared, limit, wait, tick)
     {
         say(&format!("what was fetched was not shared: {why}"));
     }
@@ -873,7 +1089,7 @@ fn ask_again<W: Write>(
             "",
             round,
             "",
-            spent_between(&marked, &now),
+            (spent_between(&marked, &now), stream.step_models()),
         );
     }
     // Whatever way the ask ended, the tree it leaves is judged by the caller.
@@ -951,6 +1167,7 @@ fn deliver_if_asked<W: Write>(
     asking: &Asking<'_>,
     workload: &Workload,
     workspace: &Path,
+    (manifest, since): (&Manifest, &str),
     deferred: &[deliver::Deferred],
     stream: &mut Stream<'_, W>,
 ) -> Result<(Outcome, String), Refused> {
@@ -973,6 +1190,55 @@ fn deliver_if_asked<W: Write>(
             "nothing to bring in: the branch already holds the base branch".to_owned(),
         ));
     }
+    publish(
+        &Publishing {
+            options,
+            workload,
+            workspace,
+            checked: (manifest, since),
+            token,
+            deferred,
+            committed: &committed,
+        },
+        stream,
+    )
+}
+
+/// What a delivery is made of once the change is committed.
+struct Publishing<'a> {
+    options: &'a Options,
+    workload: &'a Workload,
+    workspace: &'a Path,
+    /// The manifest and the commit the change is measured from, which the red-first check is made
+    /// with.
+    checked: (&'a Manifest, &'a str),
+    token: &'a str,
+    deferred: &'a [deliver::Deferred],
+    committed: &'a deliver::Committed,
+}
+
+/// Prove the tests the change added, refuse a change whose description is the one already there,
+/// and push and open the pull request.
+fn publish<W: Write>(
+    delivery: &Publishing<'_>,
+    stream: &mut Stream<'_, W>,
+) -> Result<(Outcome, String), Refused> {
+    let Publishing {
+        options,
+        workload,
+        workspace,
+        checked: (manifest, since),
+        token,
+        deferred,
+        committed,
+    } = *delivery;
+    if let Err(reason) = prove(
+        (workload, workspace, manifest, since),
+        options.heartbeat,
+        stream,
+    ) {
+        return Ok((Outcome::Failed, reason));
+    }
     // Reading the pull request's description reaches the network, before anything is published.
     let worth_delivering = beating(options.heartbeat, stream, |tick| {
         deliver::refuse_unchanged_description(
@@ -981,13 +1247,15 @@ fn deliver_if_asked<W: Write>(
             &options.gh,
             token,
             deferred,
-            &committed,
+            committed,
             tick,
         )
     })?;
     if let Err(reason) = worth_delivering {
         return Ok((Outcome::Failed, reason));
     }
+    // Said before the push and not after it: a run whose executor is lost from here on may have
+    // published, and must not be started again, however the push went.
     stream.emit(Kind::DeliveryBegan(DeliveryBegan {}))?;
     // The push and the pull request's creation reach the network and can take minutes.
     let delivered = beating(options.heartbeat, stream, |tick| {
@@ -997,7 +1265,7 @@ fn deliver_if_asked<W: Write>(
             &options.gh,
             token,
             deferred,
-            &committed,
+            committed,
             tick,
         )
     })?;
@@ -1005,6 +1273,40 @@ fn deliver_if_asked<W: Write>(
         Ok(delivered) => finish_delivery(delivered, stream),
         Err(reason) => Ok((Outcome::Failed, reason)),
     }
+}
+
+/// Run the red-first check on what the run is about to deliver, and keep what it found in the
+/// record and for the description. A check that cannot be made says nothing and stops nothing; one
+/// that could not put the workspace back stops the run, since what it holds is not the agent's work.
+fn prove<W: Write>(
+    (workload, workspace, manifest, since): (&Workload, &Path, &Manifest, &str),
+    heartbeat: Duration,
+    stream: &mut Stream<'_, W>,
+) -> Result<(), String> {
+    let Ok(changed) = changed_files(workspace, since) else {
+        return Ok(());
+    };
+    let environment =
+        crate::toolenv::environment(workload, workspace, |name| std::env::var(name).ok());
+    let Ok(checked) = beating(heartbeat, stream, |tick| {
+        proof::check(
+            manifest,
+            workspace,
+            since,
+            &changed,
+            &environment,
+            &say,
+            tick,
+        )
+    }) else {
+        return Ok(());
+    };
+    let found = checked?;
+    if let Ok(text) = serde_json::to_string(&found) {
+        let _ = std::fs::write(proof::found_path(workspace), text);
+    }
+    stream.keep_proofs(proof::for_the_record(&found), found.untested);
+    Ok(())
 }
 
 /// How a run ends whose work reached the code host.
@@ -1118,7 +1420,10 @@ fn finish_first_run<W: Write>(
 ) -> Result<(Outcome, String), Refused> {
     let (options, secrets) = (asking.options, asking.secrets);
     let delivering = options.deliver && secrets.get(secrets::GITHUB_TOKEN).is_some();
-    if let Some(question) = stops_to_ask(workload, workspace, delivering, stream) {
+    if let Some(mut question) = stops_to_ask(workload, workspace, delivering, stream) {
+        if delivering {
+            draft_for_resolved(asking, workload, workspace, &mut question, stream)?;
+        }
         stream.ask(&question);
         return Ok((Outcome::Blocked, blocked_reason(workload)));
     }
@@ -1164,7 +1469,14 @@ fn finish_first_run<W: Write>(
         options.heartbeat,
         stream,
     )? {
-        Ok(deferred) => deliver_if_asked(asking, workload, workspace, &deferred, stream),
+        Ok(deferred) => deliver_if_asked(
+            asking,
+            workload,
+            workspace,
+            (manifest, &since),
+            &deferred,
+            stream,
+        ),
         Err(failed) => Ok((Outcome::Failed, failed.summary)),
     }
 }
@@ -1215,10 +1527,66 @@ fn stops_to_ask<W: Write>(
     None
 }
 
+/// When the agent found the base already fixes the ticket and left nothing changed, open the
+/// draft that says so and point the question at it. A draft that cannot be opened leaves the
+/// question, with why.
+fn draft_for_resolved<W: Write>(
+    asking: &Asking<'_>,
+    workload: &Workload,
+    workspace: &Path,
+    question: &mut String,
+    stream: &mut Stream<'_, W>,
+) -> Result<(), Refused> {
+    let (options, secrets) = (asking.options, asking.secrets);
+    // A question the agent wrote is what it stopped for, whatever else it left.
+    let asked = workspace.join(deliver::QUESTION_FILE).exists();
+    let (Some(token), Some(commit), true, false) = (
+        secrets.get(secrets::GITHUB_TOKEN),
+        deliver::resolved_by(workspace),
+        workload.revision.is_none(),
+        asked,
+    ) else {
+        return Ok(());
+    };
+    if deliver::tree_changed(workspace).unwrap_or(true) {
+        return Ok(());
+    }
+    let checked = stream
+        .account()
+        .unwrap_or("The agent said nothing of what it checked.")
+        .to_owned();
+    stream.emit(Kind::DeliveryBegan(DeliveryBegan {}))?;
+    let opened = beating(options.heartbeat, stream, |tick| {
+        deliver::open_resolved_draft(
+            workload,
+            workspace,
+            &options.gh,
+            token,
+            &commit,
+            &checked,
+            tick,
+        )
+    })?;
+    match opened {
+        Ok(pull_request) => {
+            // Writing into a string cannot fail.
+            let _ = write!(question, "\n\nDraft pull request: {}", pull_request.url);
+            stream.emit(Kind::PullRequestOpened(pull_request))?;
+        }
+        Err(why) => {
+            let _ = write!(
+                question,
+                "\n\nA draft pull request could not be opened: {why}"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Whether the run reads its own change under lenses before it pushes: it was given lenses and
 /// rounds to read them in. A workload that is itself a read is never one that reads.
 fn reads_before_push(workload: &Workload) -> bool {
-    !workload.lenses.is_empty() && workload.prepush_rounds > 0 && !read_only(workload)
+    !workload.lenses.is_empty() && workload.prepush_rounds > 0 && !workload.reads_only()
 }
 
 /// Say that the agent of a step has started: its events follow, and this is what tells one
@@ -1307,7 +1675,7 @@ fn note_step(
     lens: &str,
     round: i32,
     verdict: &str,
-    costs: Vec<CostTotal>,
+    (costs, models): (Vec<CostTotal>, Vec<String>),
 ) {
     asking.steps.borrow_mut().push(Step {
         kind: kind as i32,
@@ -1315,6 +1683,7 @@ fn note_step(
         round,
         verdict: verdict.to_owned(),
         costs,
+        models,
     });
 }
 
@@ -1395,7 +1764,10 @@ fn read_before_push<W: Write>(
         "",
         0,
         "",
-        spent_between(&BTreeMap::new(), &marked),
+        (
+            spent_between(&BTreeMap::new(), &marked),
+            stream.step_models(),
+        ),
     );
 
     // The gates come first, and a gate that fails is not the end of the run: the agent is
@@ -1442,7 +1814,7 @@ fn read_before_push<W: Write>(
                     "",
                     fixes,
                     "",
-                    spent_between(&marked, &now),
+                    (spent_between(&marked, &now), stream.step_models()),
                 );
                 marked = now;
             }
@@ -1520,7 +1892,7 @@ fn read_before_push<W: Write>(
                     &lens.pack,
                     round,
                     verdict,
-                    spent_between(&marked, &now),
+                    (spent_between(&marked, &now), stream.step_models()),
                 );
                 marked = now;
                 let again = match &said {
@@ -1539,6 +1911,13 @@ fn read_before_push<W: Write>(
             };
             // A lens that does not block is read and reported, and never stops the push.
             let outcome = prepush::outcome(&said);
+            // What a lens found is kept as it was found, and says what became of what it found
+            // the round before. A reading that gave no verdict says nothing of either.
+            match &outcome {
+                prepush::Outcome::Approved => stream.keep_reading(&lens.pack, round, &[]),
+                prepush::Outcome::Revise(found) => stream.keep_reading(&lens.pack, round, found),
+                prepush::Outcome::Unread(_) => {}
+            }
             if prepush::blocks(lens) && !matches!(outcome, prepush::Outcome::Approved) {
                 unsatisfied.push((lens.pack.clone(), outcome));
             }
@@ -1585,7 +1964,7 @@ fn read_before_push<W: Write>(
                 "",
                 round,
                 "",
-                spent_between(&marked, &now),
+                (spent_between(&marked, &now), stream.step_models()),
             );
             marked = now;
             // A fix can break a gate: an unformatted file after the last edit is enough. As for
@@ -1636,7 +2015,7 @@ fn read_before_push<W: Write>(
                     "",
                     round,
                     "",
-                    spent_between(&marked, &now),
+                    (spent_between(&marked, &now), stream.step_models()),
                 );
                 marked = now;
             }
@@ -1650,39 +2029,18 @@ fn read_before_push<W: Write>(
         round += 1;
     }
 
-    let worth_delivering = beating(options.heartbeat, stream, |tick| {
-        deliver::refuse_unchanged_description(
+    publish(
+        &Publishing {
+            options,
             workload,
             workspace,
-            &options.gh,
+            checked: (manifest, since),
             token,
-            &deferred,
-            &committed,
-            tick,
-        )
-    })?;
-    if let Err(reason) = worth_delivering {
-        return Ok((Outcome::Failed, reason));
-    }
-
-    // Said before the push and not after it: a run whose executor is lost from here on may have
-    // published, and must not be started again, however the push went.
-    stream.emit(Kind::DeliveryBegan(DeliveryBegan {}))?;
-    let pushed = beating(options.heartbeat, stream, |tick| {
-        deliver::push_and_open(
-            workload,
-            workspace,
-            &options.gh,
-            token,
-            &deferred,
-            &committed,
-            tick,
-        )
-    })?;
-    match pushed {
-        Ok(delivered) => finish_delivery(delivered, stream),
-        Err(reason) => Ok((Outcome::Failed, reason)),
-    }
+            deferred: &deferred,
+            committed: &committed,
+        },
+        stream,
+    )
 }
 
 /// Ask the agent to resolve what the base changed and reconfirm its change, and check what it
@@ -2095,10 +2453,7 @@ fn run_one_gate(
 /// What to add to a timeout so that a slow machine reads as slow: the load average the worker
 /// saw when it stopped the command.
 fn load_note() -> String {
-    format!(
-        "; the load average on this machine, over one, five and fifteen minutes, was {}",
-        heph::process::load_average().unwrap_or_else(|| "not readable".to_owned())
-    )
+    format!("; {}", heph::process::load_average_sentence())
 }
 
 /// Run every gate the manifest declares in the workspace, in name order, and
@@ -2488,19 +2843,26 @@ fn bootstrap_once(
     };
     let described = format!("bootstrap step {number} (`{}`)", step.run.join(" "));
     let said = RefCell::new(String::new());
-    match execute_with_tail(
-        &gate::wrap(manifest, &step.run, environment),
-        &directory,
-        Duration::from_secs(step.timeout_seconds),
-        false,
-        tools,
-        |message| {
-            say(message);
-            message.clone_into(&mut said.borrow_mut());
-        },
-        Some(tail),
-        Some(tick.reborrow()),
-    ) {
+    let executed = heph::container::contained(|| {
+        execute_with_tail(
+            &heph::container::wrap(
+                &gate::wrap(manifest, &step.run, environment),
+                &directory,
+                tools,
+            ),
+            &directory,
+            Duration::from_secs(step.timeout_seconds),
+            false,
+            tools,
+            |message| {
+                say(message);
+                message.clone_into(&mut said.borrow_mut());
+            },
+            Some(tail),
+            Some(tick.reborrow()),
+        )
+    });
+    match executed {
         Ok((Ended::Exited(0), _)) => Ok(()),
         Ok((Ended::Exited(code), _)) => Err(format!("{described} exited with code {code}")),
         Ok((Ended::TimedOut, _)) => Err(format!(
@@ -2547,6 +2909,7 @@ fn resolved(options: &Options) -> Result<Options, Refused> {
     };
     let mut resolved = options.clone();
     resolved.work_dir = absolute(&options.work_dir)?;
+    contain(&resolved)?;
     resolved.transcript = options.transcript.as_deref().map(absolute).transpose()?;
     if let Some(source) = &options.source
         && Path::new(source).exists()

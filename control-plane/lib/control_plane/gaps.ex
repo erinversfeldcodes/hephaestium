@@ -12,10 +12,11 @@ defmodule ControlPlane.Gaps do
   work.
   """
 
+  import ControlPlane.WorkloadState, only: [is_failed: 1]
   alias ControlPlane.{Evaluations, Intake, Runner, Tracker, Workload, Workloads}
 
   @skill "close-the-gap"
-  @active ["queued", "preparing", "running", "gating"]
+  @active ControlPlane.WorkloadState.active()
   @own "**Hephaestium:**"
 
   # However a step was asked for, a ticket takes at most this many in a day: each costs an
@@ -111,11 +112,8 @@ defmodule ControlPlane.Gaps do
   @spec unquestioned() :: [result()]
   def unquestioned do
     (Application.get_env(:control_plane, :settle)[:completeness] || [])
-    |> Workloads.evaluations()
-    |> Enum.group_by(&{&1.repository, &1.ticket_number})
-    |> Enum.flat_map(fn {{repository, number}, evaluations} ->
-      latest = List.last(evaluations)
-
+    |> Workloads.evaluations([])
+    |> Workloads.flat_map_tickets(fn {repository, number}, latest, _evaluations ->
       with %Workload{
              state: "completed",
              record: %{"completeness" => verdict},
@@ -138,25 +136,22 @@ defmodule ControlPlane.Gaps do
   closes, and which have had no step since that verdict.
   """
   @spec reopened() :: [result()]
-  def reopened, do: reopened_among(Workloads.evaluations(setting(:closures)))
+  def reopened, do: reopened_among(Workloads.evaluations(setting(:closures), []))
 
   @doc "`reopened/0` for one ticket: what a reopening's webhook calls."
   @spec reopened(String.t(), term()) :: [result()]
   def reopened(repository, number) do
     if repository in setting(:closures),
-      do: [repository] |> Workloads.evaluations() |> only(number) |> reopened_among(),
+      do: [repository] |> Workloads.evaluations([]) |> only(number) |> reopened_among(),
       else: []
   end
 
   defp reopened_among(evaluations) do
-    evaluations
-    |> Enum.group_by(&{&1.repository, &1.ticket_number})
-    |> Enum.flat_map(fn {{repository, number}, evaluations} ->
-      latest = List.last(evaluations)
-
-      if closed_on_evidence?(latest) and not stepped_since?(repository, number, latest),
-        do: reopened_since(repository, number, latest),
-        else: []
+    Workloads.flat_map_tickets(evaluations, fn {repository, number}, latest, _evaluations ->
+      if (latest && closed_on_evidence?(latest)) and
+           not stepped_since?(repository, number, latest),
+         do: reopened_since(repository, number, latest),
+         else: []
     end)
   end
 
@@ -175,7 +170,7 @@ defmodule ControlPlane.Gaps do
 
   defp stepped_since?(repository, number, %Workload{finished_at: ended}) do
     repository
-    |> Workloads.for_ticket(number)
+    |> Workloads.for_ticket(number, present: ["gap"])
     |> Enum.any?(
       &(step?(&1) and
           DateTime.compare(&1.inserted_at, ended) != :lt)
@@ -211,23 +206,19 @@ defmodule ControlPlane.Gaps do
   Hephaestium's own was made after it ended.
   """
   @spec replies() :: [result()]
-  def replies, do: replies_among(Workloads.steps(setting(:completeness)))
+  def replies, do: replies_among(Workloads.steps(setting(:completeness), []))
 
   @doc "`replies/0` for one ticket: what a comment's webhook calls."
   @spec replies(String.t(), term()) :: [result()]
   def replies(repository, number) do
     if repository in setting(:completeness),
-      do: [repository] |> Workloads.steps() |> only(number) |> replies_among(),
+      do: [repository] |> Workloads.steps([]) |> only(number) |> replies_among(),
       else: []
   end
 
   defp replies_among(steps) do
-    steps
-    |> Enum.group_by(&{&1.repository, &1.ticket_number})
-    |> Enum.flat_map(fn {{repository, number}, steps} ->
-      latest = List.last(steps)
-
-      if waiting?(latest), do: answered(repository, number, latest), else: []
+    Workloads.flat_map_tickets(steps, fn {repository, number}, latest, _steps ->
+      if latest && waiting?(latest), do: answered(repository, number, latest), else: []
     end)
   end
 
@@ -235,7 +226,7 @@ defmodule ControlPlane.Gaps do
 
   defp setting(key), do: Application.get_env(:control_plane, :settle)[key] || []
 
-  defp waiting?(%Workload{state: state}) when state in ["failed", "timed_out"], do: true
+  defp waiting?(%Workload{state: state}) when is_failed(state), do: true
 
   defp waiting?(%Workload{state: "completed", record: %{"gap" => %{"step" => "question"}}}),
     do: true
@@ -258,10 +249,14 @@ defmodule ControlPlane.Gaps do
 
   # A person's comment is any that Hephaestium did not write: it comments under the
   # person's own login, so its comments are told apart by how they begin.
-  defp replied_after?(%{at: %DateTime{} = at, body: body}, ended) when is_binary(body),
+  @doc "Whether a comment was made by a person after the time: Hephaestium's own are not."
+  @spec person_replied_after?(map(), DateTime.t()) :: boolean()
+  def person_replied_after?(%{at: %DateTime{} = at, body: body}, ended) when is_binary(body),
     do: DateTime.compare(at, ended) == :gt and not String.starts_with?(body, @own)
 
-  defp replied_after?(_comment, _ended), do: false
+  def person_replied_after?(_comment, _ended), do: false
+
+  defp replied_after?(comment, ended), do: person_replied_after?(comment, ended)
 
   @doc """
   Make a proposal into tickets: each is created, then made a sub-issue of the ticket it is
@@ -336,7 +331,7 @@ defmodule ControlPlane.Gaps do
   defp not_stepping(repository, number) do
     stepping? =
       repository
-      |> Workloads.for_ticket(number)
+      |> Workloads.for_ticket(number, present: ["gap"])
       |> Enum.any?(&(step?(&1) and &1.state in @active))
 
     if stepping?, do: {:skip, :already_stepping}, else: :ok
@@ -347,7 +342,7 @@ defmodule ControlPlane.Gaps do
 
     count =
       repository
-      |> Workloads.for_ticket(number)
+      |> Workloads.for_ticket(number, present: ["gap"])
       |> Enum.count(&(step?(&1) and DateTime.compare(&1.inserted_at, since) != :lt))
 
     if count >= @daily_limit, do: {:skip, :asked_too_often}, else: :ok
@@ -357,17 +352,5 @@ defmodule ControlPlane.Gaps do
   defp step?(_), do: false
 
   # Who approved the ticket, from the latest workload that carries it.
-  defp approval(repository, number) do
-    repository
-    |> Workloads.for_ticket(number)
-    |> Enum.filter(&match?(%{"approval" => %{"approvedBy" => _}}, &1.workload))
-    |> List.last()
-    |> case do
-      %Workload{workload: %{"approval" => approval}} ->
-        {:ok, %{login: approval["approvedBy"], text: approval["approvedAt"]}}
-
-      nil ->
-        {:skip, :no_approval}
-    end
-  end
+  defp approval(repository, number), do: Workloads.latest_approval(repository, [number])
 end

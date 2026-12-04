@@ -94,7 +94,11 @@ and the design in [the walking skeleton](../docs/design/walking-skeleton.md).
   not change and a comment says revision k of N has started. A pull request that is not
   on a `heph/` branch of the same repository is never revised. When no revisions are
   left, the ticket is labelled `heph:failed` and the comment says what each revision
-  did. When a revision ends, its comment carries the agent's last message, as the
+  did. Nor is
+  another revision made when one meets the same error it was made for: the same check failing
+  with the same output, numbers, times and colour codes aside, or a review raising the same
+  finding after it. The ticket is labelled `heph:failed` and a person is asked; approving the
+  ticket again allows a fresh try. When a revision ends, its comment carries the agent's last message, as the
   agent's account of what it found and did (or says it gave none): cleaned of control
   characters, cut at 2,000 characters, and in a fenced block its own text cannot end,
   so a mention or a command in it does nothing. So does the comment of a first run that
@@ -188,12 +192,16 @@ and the design in [the walking skeleton](../docs/design/walking-skeleton.md).
   and a pack directory with no `review.md` is ignored. The flag counts only in the front
   matter.
 - Restart recovery ([#133](https://github.com/erinversfeldcodes/hephaestium/issues/133)).
-  When the control plane starts, every workload that was `preparing`, `running` or
-  `gating` and last updated before this start is failed, saying the control plane stopped
-  and the run was lost, and its ticket is told as for any failed workload (a lost review is
-  written on its pull request as "could not review"). A workload updated after the start
-  is left alone, and so is a `queued` one, whose job is still in the queue. A lost workload
-  is not re-run: re-approve the ticket, or resume its pull request. The jobs in the
+  When the control plane starts, every workload that this control plane ran itself (not a
+  worker's, which holds its own lease) that was `preparing`, `running` or `gating` and last
+  updated before this start is put back on the queue when its checkout is still there, its
+  delivery had not begun and it has not been put back `max_requeues` times; it then goes on
+  from its checkout, its events numbered after the lost run's. One that cannot be put back
+  is failed, saying why (the run was lost, it may have pushed, or it was put back too
+  often), and its ticket is told as for any failed workload (a lost review is written on its
+  pull request as "could not review"). A workload updated after the start is left alone, and
+  so is a `queued` one, whose job is still in the queue. A workload that is failed is not
+  re-run: re-approve the ticket, or resume its pull request. The jobs in the
   `workloads` queue that an earlier control plane left `executing` are cancelled in the same
   step, since nothing else would end them; a job started since this start, or still waiting,
   is left alone. It is a setting, `recover_on_start`, on unless set false, and off in the
@@ -206,6 +214,15 @@ and the design in [the walking skeleton](../docs/design/walking-skeleton.md).
   resumed it. A resume grants a fresh `HEPH_REVISIONS`, counted from the attempt the pull
   request had reached. An approval resumes once. A merged or closed pull request, one the
   runtime did not make, and one GitHub cannot be asked about are skipped with the reason.
+- Already fixed. A run that finds the base branch already holds what the ticket asks pushes an
+  empty commit to a branch ending `-already-fixed` and opens a draft pull request naming the
+  commit (and the pull request that landed it, when the host knows one) and what the run checked.
+  It ends blocked and asks a person; the draft only refers to the ticket and is never merged.
+- Start again. A person with write access labels a ticket `heph:restart` to have it started
+  from the base as it is now: the ticket's open pull request is closed once, with a comment
+  saying who asked, its branch is left, queued work is cancelled and one new implementation is
+  queued on a branch ending `-restart-<n>`, carrying no earlier change. It is never done by
+  itself, and not while a run of the ticket is under way.
 - On the pull request ([#127](https://github.com/erinversfeldcodes/hephaestium/issues/127)).
   When a review ends, one comment on the pull request says which lens read which commit,
   its verdict, and each finding with its severity, whether it blocks, where it is
@@ -277,8 +294,11 @@ provider.
 
 While the database is struggling (a connection that cannot be had in time, a statement cancelled
 for time, too many connections) intake starts nothing and a claim is answered 503. The wait begins
-at thirty seconds, doubles with each failure to ten minutes, and ends at the first settle pass that
-gets through.
+at ten seconds (four times the slowest start of the production database's compute that Neon has
+recorded), doubles with each wait that runs out and meets the failure again, to ten minutes, and
+ends at the first settle pass that gets through. When it ends, the log says how long the database
+struggled, in how many waits, and what began it: the ten minutes is unmeasured and is to be set
+from those lines.
 
 A run whose branch is pushed and whose pull request could not be opened ends `pushed`, not failed,
 and the next settle pass opens the pull request from what the record keeps, once. Where the code host refused, the run ends failed and
@@ -348,6 +368,9 @@ the app, the Neon project and the secrets is done by hand once, and is not part 
 | `HEPH_LOG_LEVEL` | `debug`, `info`, `warning` or `error`. A release logs at `info` if not set, which leaves out every SQL query (they are logged at `debug`, with their parameters); development and tests keep their own level. Raise it to `debug` to find a fault, no rebuild. |
 | `HEPH_OBAN_NOTIFIER` | `pg` or `postgres` (the default); see below. |
 | `HEPH_HEALTH_PORT` | Starts the health listener on this port. Off if not set. |
+| `HEPH_OPEN_LIMIT_MULTIPLIER` | How many tickets may be open at once, as a multiple of the connected slots (default 1.5); see ADR 0046. A number above zero. |
+| `HEPH_PROVEN_SLOTS` | The most slots a worker is counted at, once a soak (`GET /api/soak?hours=24&slots=N`) has passed at that many with no collision, loss or intervention; see `docs/isolation.md`. With none set a worker is counted at one slot until a soak has passed at more. |
+| `HEPH_APP_ID`, `HEPH_APP_KEY` | The App the control plane acts as on GitHub, with its private key held in the variable itself (`HEPH_APP_KEY_FILE`, a path, is what a laptop uses; the variable wins if both are set). With these, each call about a repository is made with a short-lived token of the App's installation on it and a repository the App is not installed on is refused; without them `gh` acts with the credential it holds. |
 | `HEPH_REVIEW_APP_ID`, `HEPH_REVIEW_APP_KEY` | The review App, with its private key held in the variable itself, for a platform whose secrets are variables. `HEPH_REVIEW_APP_KEY_FILE` (a path) still works and is what the laptop uses; if both are set the variable is used. |
 | `HEPH_API_PORT` | Starts the HTTP API (the login and the read-only endpoints) on this port. Off if not set. When it is set the next four are needed, and the control plane does not start without them. |
 | `HEPH_API_SECRET_KEY_BASE` | The key sessions are signed with, at least 32 bytes (`openssl rand -base64 48`). `HEPH_API_SECRET_KEY_BASE_FILE` names a file that holds it. Changing it signs everyone out. |
@@ -359,7 +382,7 @@ the app, the Neon project and the secrets is done by hand once, and is not part 
 | `HEPH_API_STATIC_DIR` | A directory holding the built dashboard (`index.html` and its assets), which the API then serves on its own listener. The image sets it. Off if not set: the API then answers exactly as it did without it. The control plane does not start if it is set to a directory with no `index.html`. |
 | `HEPH_WEBHOOK_SECRET` | The webhook secret itself, for a platform that keeps secrets as variables (Fly). Turns on `POST /webhooks/github` as the file variable does, is read for each delivery, and is refused together with `HEPH_WEBHOOK_SECRET_FILE`. |
 | `HEPH_WEBHOOK_SECRET_FILE` | The path of a file holding the webhook secret, which turns on `POST /webhooks/github` (see below). Off if not set; it needs `HEPH_API_PORT`, and the control plane does not start if the file is empty or cannot be read. The file is read again for each delivery, so the secret can be rotated without a restart. |
-| `HEPH_DASHBOARD_URL` | The dashboard's public address, such as `https://heph.example`. Set, the comments on a ticket and a pull request carry the outcome, the spend and a link to the run, and not what the agent wrote (its account, its question, the diagnosis of a failed run and what a revision says of each finding), which is read on the run's page behind the login. Not set, those comments carry the agent's words as they always did. Separate from `HEPH_API_BASE_URL` on purpose: a laptop sets that for the login and has no public address to point to. |
+| `HEPH_DASHBOARD_URL` | The dashboard's public address, such as `https://heph.example`. Set, the comments on a ticket and a pull request carry the outcome, the spend and a link to the run, and not what the agent wrote (its account, its question, the diagnosis of a failed run, what a revision says of each finding, a run's reason, and a review's findings and notes), which is read on the run's page behind the login. A run's reason becomes one of a few fixed phrases (a gate failed, the push was refused, the run timed out); a review's comment says how many findings there are, and where to read them. Not set, those comments carry the agent's words as they always did. Separate from `HEPH_API_BASE_URL` on purpose: a laptop sets that for the login and has no public address to point to. |
 | `HEPH_API_BASE_URL` | The address the API is served at, such as `https://heph.example`. The callback is `<base>/auth/callback`. Cookies are marked secure unless this is `http://`. |
 
 `GET /health` answers `200` with `{"status":"ok"}` when the database answers a query, and `503`
@@ -383,7 +406,7 @@ while the link is on, and the webhook route, which exists only while webhooks ar
 | `GET /api/tickets/:owner/:name/:number` | A ticket's workloads and what it spent. |
 | `GET /api/workloads/:id`, `/events`, `/steps` | A workload; a page of its events (`after`, `limit`); the steps its record lists. |
 | `GET /api/workloads/:id/events/stream` | The events after `after` (or `Last-Event-ID`), then each one as it is kept, as server-sent events, until the event that finishes the workload. |
-| `GET /api/spend/tickets/...`, `/epics/...`, `/branch`, `/days` | The spend roll-ups. |
+| `GET /api/spend/tickets/...`, `/epics/...`, `/branch`, `/days` | The spend roll-ups, with spend by model that answered (`by_model`) and by runtime (`by_runtime`); `unknown` is what a record did not say. |
 | `GET /api/questions` | Workloads that ended blocked with a question, for tickets with no later workload. |
 
 With `HEPH_API_STATIC_DIR` set, any `GET` or `HEAD` outside `/api`, `/auth` and `/worker` is answered
@@ -422,6 +445,12 @@ token from `HEPH_WORKER_TOKEN`, `HEPH_WORKER_TOKEN_FILE` or `~/.config/hephaesti
 | --- | --- | --- |
 | `GET /api/csrf` | session | The CSRF token the two writes below need. |
 | `POST /api/workloads/:id/cancel` | session + CSRF | Cancels a workload. A queued one with no lease ends `cancelled` at once (`200`), keeping the reason "cancelled by <login>", and is never claimed afterwards; one an executor holds is asked to stop through its lease (`202`) and ends `cancelled` when the executor says so; one that has ended is `409` and unchanged; none is `404`. Present with the executor link on or off. |
+| `GET /api/schedule` | session | `open`, `limit`, `in_flight`, `needs_you`: the tickets counted against the limit on open ones. |
+| `GET /api/queue` | session | `waiting`: the runs not yet given, in the order they would be, each with its ticket, kind, age, due time, whether it is pinned and what it waits for. |
+| `GET /api/tickets/:owner/:name/:number/findings` | session | Every finding the lenses made on the ticket, those read before a push and those of the reviews: lens, round, text, whether it was fixed or raised again as far as the next reading says, and whether a person marked it wrong. |
+| `POST /api/findings/mark` | session and CSRF token | `{"workload", "key", "wrong"}`: a person's word that a finding was wrong, or taking it back. Kept with their login. |
+| `GET /api/lenses/precision?repository=` | session | For each lens, the findings raised, fixed, raised again and marked wrong, and the share not wrong. |
+| `POST /api/workloads/:id/move` | session + CSRF | `{"to": "top"|"bottom"}`, `{"up": n}`, `{"down": n}`, `{"before": id}` or `{"after": id}`. Pins what it takes to give that order. `200`; `400` for a body that is not a move; `404` for no workload; `409` for one not waiting. |
 | `GET /api/device-tokens` | session | The person's own tokens: name, when made, last seen, revoked. |
 | `POST /api/device-tokens` | session + CSRF | `{"name": "laptop"}`: makes a token. It is in the answer once and is kept only as a hash. |
 | `POST /api/device-tokens/:id/revoke` | session + CSRF | Revokes one of the person's tokens; what it held lapses at once. |

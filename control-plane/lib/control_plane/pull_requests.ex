@@ -11,6 +11,7 @@ defmodule ControlPlane.PullRequests do
   """
 
   import Ecto.Query
+  import ControlPlane.WorkloadKind.Query
 
   require Logger
 
@@ -18,7 +19,6 @@ defmodule ControlPlane.PullRequests do
 
   @good ["success", "skipped", "neutral"]
   @stale_after 3600
-  @recent_days 14
 
   @doc """
   How a pull request's checks stand: `none` when there are none, `failing` when any ended as
@@ -98,14 +98,13 @@ defmodule ControlPlane.PullRequests do
   end
 
   defp opened_by_workloads(repository \\ nil) do
-    since = DateTime.add(DateTime.utc_now(), -@recent_days * 86_400, :second)
+    since = Workloads.fortnight_before(DateTime.utc_now())
 
     query =
       from w in Workload,
         where:
           w.state == "completed" and w.updated_at >= ^since and
-            fragment("?->'review' IS NULL", w.workload) and
-            fragment("?->'completeness' IS NULL", w.workload) and
+            change_run?(w.workload) and
             fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
         select: %{repository: w.repository, url: fragment("?->'pullRequest'->>'url'", w.record)}
 
@@ -206,6 +205,18 @@ defmodule ControlPlane.PullRequests do
           where:
             w.repository in ^repositories and w.ticket_number in ^numbers and
               fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
+          # Not one from before the ticket was last started again.
+          where:
+            fragment(
+              """
+              COALESCE((?->>'restart')::int, 0) >=
+              (SELECT COALESCE(max((o.workload->>'restart')::int), 0) FROM workloads o
+                WHERE o.repository = ? AND o.ticket_number = ?)
+              """,
+              w.workload,
+              w.repository,
+              w.ticket_number
+            ),
           order_by: [asc: w.inserted_at, asc: w.id],
           select: %{
             repository: w.repository,

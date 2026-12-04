@@ -402,6 +402,48 @@ defmodule ControlPlane.ExecutorLinkTest do
       assert Workloads.get(id).state == "preparing"
     end
 
+    # The reviewing slot takes work the moment there is some, not at its next look.
+    test "that is waiting is woken when work on a pull request appears", ctx do
+      Application.put_env(:control_plane, :executor_link,
+        enabled: true,
+        lease_seconds: 120,
+        claim_wait_ms: 5_000,
+        reap_ms: 60_000
+      )
+
+      waiting =
+        Task.async(fn ->
+          conn(:post, "/worker/claim")
+          |> put_req_header("authorization", "Bearer " <> ctx.mine)
+          |> Router.call(Router.init(settings: settings(poll_ms: 4_000)))
+        end)
+
+      Process.sleep(300)
+      began = System.monotonic_time(:millisecond)
+      id = queued_review()
+
+      assert %{status: 200} = Task.await(waiting, 10_000)
+      assert System.monotonic_time(:millisecond) - began < 2_000
+      assert Workloads.get(id).state == "preparing"
+    end
+
+    test "that is given nothing records how long the slot stood idle", ctx do
+      Application.put_env(:control_plane, :executor_link,
+        enabled: true,
+        lease_seconds: 120,
+        claim_wait_ms: 1_100,
+        reap_ms: 60_000
+      )
+
+      for _ <- 1..2 do
+        conn(:post, "/worker/claim")
+        |> put_req_header("authorization", "Bearer " <> ctx.mine)
+        |> Router.call(Router.init(settings: settings(poll_ms: 100)))
+      end
+
+      assert [[2]] = Repo.query!("SELECT seconds FROM slot_idle").rows
+    end
+
     test "of a login that has left the allowlist is refused", ctx do
       id = queued()
       narrow = settings(allowed_logins: [@other])

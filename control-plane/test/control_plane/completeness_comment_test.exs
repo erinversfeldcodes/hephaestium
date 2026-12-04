@@ -37,13 +37,159 @@ defmodule ControlPlane.CompletenessCommentTest do
     )
   end
 
+  describe "the comment for a verdict, with the dashboard's address" do
+    @link "https://heph.example.test/tickets/o/r/12"
+
+    test "says the verdict and the counts and where to read the rest, and none of the agent's words" do
+      text =
+        CompletenessComment.render(
+          verdict(%{
+            "could_not_check" => ["PRIVATE_NOTE at /srv/keys.pem"],
+            "owed" => [%{"what" => "PRIVATE_OWED", "when" => "later", "arrival" => "scheduled"}],
+            "goal" => %{"status" => "achieved", "why" => "PRIVATE_GOAL"}
+          }),
+          false,
+          link: @link
+        )
+
+      assert text =~ "**met**"
+      assert text =~ "1 of 1 requirements rest on something observed or tested"
+      assert text =~ "1 owed; 1 could not be checked"
+      assert text =~ @link
+      assert text =~ "This ticket stays open."
+
+      for private <- ["PRIVATE_NOTE", "PRIVATE_OWED", "PRIVATE_GOAL", "hydration", "e2e/tests"] do
+        refute text =~ private
+      end
+    end
+
+    test "says when it is closing the ticket" do
+      assert CompletenessComment.render(verdict(), true, link: @link) =~
+               "The evidence supports closing this ticket."
+    end
+
+    test "a proposal names the tickets it made by number only" do
+      text =
+        CompletenessComment.proposed(
+          [{"PRIVATE_TITLE", 31}, {"Another", 32}],
+          ["PRIVATE_PROBLEM"],
+          [],
+          @link
+        )
+
+      assert text =~ "#31, #32"
+      assert text =~ "1 could not be done"
+      assert text =~ @link
+      refute text =~ "PRIVATE"
+    end
+  end
+
   describe "the comment for a verdict" do
-    test "says the verdict, the commit it judged, and that the evidence supports closing" do
-      text = CompletenessComment.render(verdict())
+    test "says the verdict, the commit it judged, and that it is closing the ticket when it is" do
+      text = CompletenessComment.render(verdict(), true)
 
       assert text =~ "met"
       assert text =~ "0123456", "the commit, shortened"
       assert text =~ "The evidence supports closing this ticket"
+      assert text =~ "is closing this ticket"
+    end
+
+    test "a met verdict with something unchecked says the ticket stays open and quotes it" do
+      text =
+        CompletenessComment.render(
+          verdict(%{"could_not_check" => ["the preview deploy log was not readable"]}),
+          false
+        )
+
+      refute text =~ "The evidence supports closing this ticket"
+      assert text =~ "stays open"
+      assert text =~ "the preview deploy log was not readable"
+    end
+
+    test "names each thing that holds a ticket open" do
+      text =
+        CompletenessComment.render(
+          verdict(%{
+            "owed" => [
+              %{
+                "what" => "a day of soak",
+                "run" => "make soak",
+                "when" => "friday",
+                "settled_by" => "a person"
+              }
+            ],
+            "requirements" => [
+              %{
+                "text" => "It is documented",
+                "settled_by" => "evidence",
+                "status" => "met",
+                "evidence" => %{"kind" => "code", "where" => "README.md"}
+              }
+            ]
+          }),
+          false,
+          epic: true,
+          enabled: false
+        )
+
+      assert text =~ "stays open"
+      assert text =~ "a day of soak"
+      assert text =~ "requirement 1"
+      assert text =~ "code"
+      assert text =~ "epic"
+      assert text =~ "not switched on"
+    end
+
+    test "a met verdict that nothing holds back and that is not closed only because closing is off says so" do
+      text = CompletenessComment.render(verdict(), false, enabled: false)
+
+      assert text =~ "stays open"
+      assert text =~ "not switched on"
+      refute text =~ "is closing this ticket"
+    end
+
+    test "an owed item that needs an action says what is to be done and by whom" do
+      text =
+        CompletenessComment.render(
+          verdict(%{
+            "verdict" => "owed",
+            "owed" => [
+              %{
+                "what" => "a cold run completes inside its limit",
+                "run" => "gh run list",
+                "when" => "after the caches are cleared",
+                "settled_by" => "under 10 minutes",
+                "arrival" => "needs_action",
+                "action" => %{"do" => "delete the caches and run CI", "who" => "a maintainer"}
+              },
+              %{
+                "what" => "a day of runs",
+                "run" => "gh run list",
+                "when" => "tomorrow",
+                "settled_by" => "no failures",
+                "arrival" => "arrives"
+              }
+            ]
+          })
+        )
+
+      assert text =~ "Needs action: delete the caches and run CI (a maintainer)"
+      assert text =~ "a cold run completes inside its limit"
+
+      refute text =~
+               "a day of runs (run: `gh run list`; when: tomorrow; settled by: no failures) Needs"
+    end
+
+    test "an owed item with none of the new fields is shown as it was" do
+      text =
+        CompletenessComment.render(
+          verdict(%{
+            "owed" => [%{"what" => "x", "run" => "r", "when" => "w", "settled_by" => "s"}]
+          })
+        )
+
+      assert text =~ "- x (run: `r`; when: w; settled by: s)"
+      refute text =~ "Needs action"
     end
 
     test "gives each requirement with what settles it, its status and its evidence" do
@@ -219,8 +365,7 @@ defmodule ControlPlane.CompletenessCommentTest do
       Tickets.ended(Workloads.get(id))
     end
 
-    defp comments(gh),
-      do: for({"POST", @issue <> "/comments", [body]} <- StandInGitHub.writes(gh), do: body)
+    defp comments(gh), do: StandInGitHub.comment_bodies(gh, @issue <> "/comments")
 
     defp label_writes(gh),
       do: for({_, @issue <> "/labels" <> _, _} = write <- StandInGitHub.writes(gh), do: write)
@@ -235,7 +380,9 @@ defmodule ControlPlane.CompletenessCommentTest do
 
       assert [comment] = comments(gh)
       assert comment =~ "Hephaestium"
-      assert comment =~ "The evidence supports closing this ticket"
+      refute comment =~ "The evidence supports closing this ticket"
+      assert comment =~ "stays open"
+      assert comment =~ "not switched on", "closing is off here, and it says so"
       assert label_writes(gh) == []
     end
 

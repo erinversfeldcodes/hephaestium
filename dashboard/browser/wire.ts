@@ -1,19 +1,153 @@
 // The control plane's answers, written from the fixtures the dashboard's other tests already
 // use. The fixtures hold what the client reads; this writes what the API sends, the same fields
 // under their wire names, so the real client reads them back as the fixtures. A test in src
-// proves the round trip, so a field one side renames cannot leave the other behind.
-import type { DeviceToken, PullRequest, Question, TicketDetail, TicketSummary } from "../src/api";
+// proves the round trip, and each function here is typed against the client's own types, so a
+// field one side adds or renames is a compile error and not a drifted answer.
+import type {
+  DeviceToken,
+  Finding,
+  Gate,
+  PullRequest,
+  QueueEntry,
+  Question,
+  ReviewEffort,
+  Run,
+  RunDetail,
+  Schedule,
+  SpendDay,
+  TicketDetail,
+  TicketSummary,
+  TrackRun,
+  Verdict,
+  Waiting,
+} from "../src/api";
 import {
-  days,
   deviceTokens,
   detail,
-  gates,
   question,
-  reviewEffort,
-  runDetail,
   summary,
-  verdicts,
 } from "../src/fixtures";
+
+/** Every field of a client type, each with the name it has on the wire. A field added to the type has no name yet, which is the error. */
+type Names<T> = { readonly [K in keyof T]-?: string };
+
+type Body = Record<string, unknown>;
+
+/** A value written under its wire names. */
+function onTheWire<T extends object>(value: T, names: Names<T>): Body {
+  const own = value as Record<string, unknown>;
+  return Object.fromEntries(Object.entries(names).map(([field, wire]) => [wire, own[field]]));
+}
+
+const queueNames: Names<QueueEntry> = {
+  id: "id",
+  repository: "repository",
+  ticket: "ticket",
+  title: "title",
+  kind: "kind",
+  lens: "lens",
+  createdAt: "created_at",
+  dueAt: "due_at",
+  pinned: "pinned",
+  waitsFor: "waits_for",
+};
+
+const findingNames: Names<Finding> = {
+  workload: "workload",
+  key: "key",
+  source: "source",
+  lens: "lens",
+  round: "round",
+  title: "title",
+  severity: "severity",
+  location: "location",
+  evidence: "evidence",
+  revision: "revision",
+  outcome: "outcome",
+  saidBy: "said_by",
+  wrong: "wrong",
+};
+
+const scheduleNames: Names<Schedule> = { open: "open", limit: "limit", inFlight: "in_flight", needsYou: "needs_you" };
+
+const summaryNames: Names<TicketSummary> = {
+  repository: "repository",
+  number: "number",
+  title: "title",
+  workloads: "workloads",
+  settledAt: "settled_at",
+  latest: "latest",
+  waiting: "waiting",
+  pullRequest: "pull_request",
+  runs: "runs",
+  spendUsd: "spend_usd",
+  needs: "needs",
+  held: "held",
+};
+
+const waitingNames: Names<Waiting> = { since: "since", approvedBy: "approved_by", noWorker: "no_worker" };
+
+const trackRunNames: Names<TrackRun> = {
+  kind: "kind",
+  state: "state",
+  lens: "lens",
+  at: "at",
+  failedGate: "failed_gate",
+  verdict: "verdict",
+};
+
+const detailNames: Names<TicketDetail> = {
+  repository: "repository",
+  number: "number",
+  title: "title",
+  url: "url",
+  pullRequest: "pull_request",
+  workloads: "workloads",
+  spend: "spend",
+};
+
+const spendNames: Names<TicketDetail["spend"]> = { totals: "totals", byKind: "by_kind", workloads: "workloads" };
+
+const runNames: Names<Run> = {
+  id: "id",
+  kind: "kind",
+  state: "state",
+  approvedBy: "approved_by",
+  createdAt: "created_at",
+  startedAt: "started_at",
+  finishedAt: "finished_at",
+  lens: "lens",
+  ticketText: "ticket_sha256",
+  verdict: "verdict",
+};
+
+const runDetailNames: Names<RunDetail> = {
+  id: "id",
+  repository: "repository",
+  ticket: "ticket_number",
+  kind: "kind",
+  state: "state",
+  startedAt: "started_at",
+  finishedAt: "finished_at",
+};
+
+const questionNames: Names<Question> = {
+  workload: "workload",
+  repository: "repository",
+  ticket: "ticket",
+  title: "title",
+  question: "question",
+  askedAt: "asked_at",
+  earlierAnswer: "earlier_answer",
+};
+
+const gateNames: Names<Gate> = {
+  name: "name",
+  outcome: "outcome",
+  reason: "reason",
+  ciCheck: "ci_check",
+  durationMs: "duration_ms",
+};
 
 export const pullRequest: PullRequest = {
   number: 14,
@@ -22,13 +156,68 @@ export const pullRequest: PullRequest = {
   checks: "passing",
 };
 
+/** A pull request that was closed without merging, whose last checks were failing. */
+export const closedPullRequest: PullRequest = {
+  number: 17,
+  url: "https://github.com/erinversfeldcodes/gazebolang/pull/17",
+  state: "closed",
+  checks: "failing",
+};
+
+/** The number of the ticket whose pull request is closed. */
+export const closedTicket = 16;
+
+// Times near now, so that a ticket that ended a moment ago is still on the board, which keeps
+// what ended more than a week ago off it.
+const recently = new Date(Date.now() - 3_600_000).toISOString();
+
 /** The data a page is shown from: the fixtures, with a pull request and a waiting question so those parts of a page are on screen. */
 export interface World {
   readonly tickets: readonly TicketSummary[];
   readonly detail: TicketDetail;
   readonly questions: readonly Question[];
   readonly tokens: readonly DeviceToken[];
+  readonly queue: readonly QueueEntry[];
+  readonly findings: readonly Finding[];
+  readonly schedule: Schedule;
 }
+
+/** The id of the waiting run that a worker has taken, which the control plane refuses to move. */
+export const takenRun = "q-3";
+
+/** The key of the finding that the control plane no longer has, whose mark it refuses. */
+export const goneFinding = "gone";
+
+const waiting = (id: string, ticket: number, title: string, over: Partial<QueueEntry> = {}): QueueEntry => ({
+  id,
+  repository: "erinversfeldcodes/gazebolang",
+  ticket,
+  title,
+  kind: "implementation",
+  lens: null,
+  createdAt: "2026-11-24T07:00:00Z",
+  dueAt: "2026-11-24T11:00:00Z",
+  pinned: false,
+  waitsFor: "a free worker",
+  ...over,
+});
+
+const finding = (key: string, title: string, over: Partial<Finding> = {}): Finding => ({
+  workload: "w-2",
+  key,
+  source: "before the push",
+  lens: "rust",
+  round: 1,
+  title,
+  severity: "P1",
+  location: "src/guards.rs:41",
+  evidence: "The guard is parsed before the pattern it guards, so a guard that names a binding fails.",
+  revision: "Parse the pattern first.",
+  outcome: null,
+  saidBy: null,
+  wrong: null,
+  ...over,
+});
 
 export const world: World = {
   tickets: [
@@ -42,6 +231,7 @@ export const world: World = {
       runs: [],
       spendUsd: 0,
       waiting: { since: "2026-11-20T09:00:00Z", approvedBy: "octocat", noWorker: true },
+      held: "held at the limit: open 3/3",
     },
     {
       ...summary,
@@ -49,96 +239,90 @@ export const world: World = {
       title: "A ticket whose runs failed and a ticket with a very long title that has to wrap on a narrow screen",
       workloads: 3,
       latest: { id: "w-9", state: "failed", kind: "implementation", at: "2026-11-20T08:00:00Z" },
-      runs: [{ kind: "implementation", state: "failed", lens: null, at: "2026-11-20T08:00:00Z", failedGate: "format-rust" }],
+      runs: [{ kind: "implementation", state: "failed", lens: null, at: "2026-11-20T08:00:00Z", failedGate: "format-rust", verdict: null }],
       needs: { kind: "failure", step: "format-rust", runs: 3 },
+    },
+    {
+      ...summary,
+      number: 15,
+      title: "A merged ticket judged and left open",
+      workloads: 4,
+      latest: { id: "w-12", state: "completed", kind: "completeness", at: recently },
+      pullRequest: { number: 15, url: "https://github.com/erinversfeldcodes/gazebolang/pull/15", state: "merged", checks: "passing" },
+      runs: [
+        { kind: "implementation", state: "completed", lens: null, at: "2026-11-20T08:00:00Z", failedGate: null, verdict: null },
+        { kind: "completeness", state: "completed", lens: null, at: recently, failedGate: null, verdict: "cannot_judge" },
+      ],
+      needs: { kind: "verdict", verdict: "cannot_judge", holding: ["the goal names a measurement that has not been taken"] },
     },
   ],
   detail: { ...detail, pullRequest },
   questions: [question],
   tokens: deviceTokens,
+  queue: [
+    waiting("q-1", 1, "A waiting ticket with a very long title that has to wrap on a narrow screen", { pinned: true }),
+    waiting("q-2", 2, "Another"),
+    waiting(takenRun, 3, "A run a worker takes first"),
+  ],
+  findings: [
+    finding("a1", "An unchecked unwrap in the guard parser", { outcome: "fixed", saidBy: "the next reading" }),
+    finding("b2", "A clone inside the loop"),
+    finding("c3", "A guard that names no binding", {
+      source: "review",
+      lens: "spec",
+      round: 2,
+      outcome: "rejected",
+      saidBy: "the next review",
+      wrong: { by: "maint", at: "2026-11-23T09:30:00Z" },
+    }),
+    finding(goneFinding, "A finding the control plane no longer has"),
+  ],
+  schedule: { open: 3, limit: 3, inFlight: 2, needsYou: 1 },
 };
 
 export function wireTickets(tickets: readonly TicketSummary[]) {
   return {
     tickets: tickets.map((t) => ({
-      repository: t.repository,
-      number: t.number,
-      title: t.title,
-      workloads: t.workloads,
-      settled_at: t.settledAt,
-      latest: t.latest,
-      waiting: t.waiting && {
-        since: t.waiting.since,
-        approved_by: t.waiting.approvedBy,
-        no_worker: t.waiting.noWorker,
-      },
-      pull_request: t.pullRequest,
-      runs: t.runs.map((r) => ({ kind: r.kind, state: r.state, lens: r.lens, at: r.at, failed_gate: r.failedGate })),
-      spend_usd: t.spendUsd,
-      needs: t.needs,
+      ...onTheWire(t, summaryNames),
+      waiting: t.waiting && onTheWire(t.waiting, waitingNames),
+      runs: t.runs.map((r) => onTheWire(r, trackRunNames)),
     })),
   };
 }
 
 export function wireTicket(t: TicketDetail) {
   return {
-    repository: t.repository,
-    number: t.number,
-    title: t.title,
-    url: t.url,
-    pull_request: t.pullRequest,
-    workloads: t.workloads.map((w) => ({
-      id: w.id,
-      kind: w.kind,
-      state: w.state,
-      approved_by: w.approvedBy,
-      created_at: w.createdAt,
-      started_at: w.startedAt,
-      finished_at: w.finishedAt,
-    })),
-    spend: { totals: t.spend.totals, by_kind: t.spend.byKind, workloads: t.spend.workloads },
+    ...onTheWire(t, detailNames),
+    workloads: t.workloads.map((w) => onTheWire(w, runNames)),
+    spend: onTheWire(t.spend, spendNames),
   };
 }
 
-export function wireRun() {
-  return {
-    id: runDetail.id,
-    repository: runDetail.repository,
-    ticket_number: runDetail.ticket,
-    kind: runDetail.kind,
-    state: runDetail.state,
-    started_at: runDetail.startedAt,
-    finished_at: runDetail.finishedAt,
-  };
+export function wireRun(run: RunDetail) {
+  return onTheWire(run, runDetailNames);
+}
+
+export function wireQueue(entries: readonly QueueEntry[]) {
+  return { waiting: entries.map((e) => onTheWire(e, queueNames)) };
+}
+
+export function wireFindings(findings: readonly Finding[]) {
+  return { findings: findings.map((f) => onTheWire(f, findingNames)) };
+}
+
+export function wireSchedule(schedule: Schedule) {
+  return onTheWire(schedule, scheduleNames);
 }
 
 export function wireQuestions(questions: readonly Question[]) {
-  return {
-    questions: questions.map((q) => ({
-      workload: q.workload,
-      repository: q.repository,
-      ticket: q.ticket,
-      title: q.title,
-      question: q.question,
-      asked_at: q.askedAt,
-      earlier_answer: q.earlierAnswer,
-    })),
-  };
+  return { questions: questions.map((q) => onTheWire(q, questionNames)) };
 }
 
-export function wireGates() {
-  return {
-    gates: gates.map((g) => ({
-      name: g.name,
-      outcome: g.outcome,
-      reason: g.reason,
-      ci_check: g.ciCheck,
-      duration_ms: g.durationMs,
-    })),
-  };
+export function wireGates(gates: readonly Gate[]) {
+  return { gates: gates.map((g) => onTheWire(g, gateNames)) };
 }
 
-export function wireVerdicts() {
+export function wireVerdicts(verdicts: readonly Verdict[]) {
   return {
     verdicts: verdicts.map((v) => ({
       workload: v.workload,
@@ -155,17 +339,17 @@ export function wireVerdicts() {
   };
 }
 
-export function wireReviewEffort() {
+export function wireReviewEffort(effort: ReviewEffort) {
   return {
-    local_rounds: reviewEffort.localRounds,
-    reviews: reviewEffort.reviews,
-    revisions: reviewEffort.revisions,
-    lenses: reviewEffort.lenses,
+    local_rounds: effort.localRounds,
+    reviews: effort.reviews,
+    revisions: effort.revisions,
+    lenses: effort.lenses,
   };
 }
 
-export function wireDays() {
-  return { days };
+export function wireDays(spent: readonly SpendDay[]) {
+  return { days: spent };
 }
 
 export function wireTokens(tokens: readonly DeviceToken[]) {

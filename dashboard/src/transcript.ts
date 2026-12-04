@@ -46,6 +46,8 @@ export function describe(event: RunEvent): string | null {
       return `Called ${str(body, "name") ?? "a tool"}`;
     case "toolResult":
       return body["isError"] === true ? "A tool returned an error" : "A tool returned";
+    case "modelAnswered":
+      return `Answered by ${str(body, "model") ?? "a model it did not name"}`;
     case "skillLoaded":
       return `Loaded skill ${str(body, "name") ?? ""}`.trim();
     case "pullRequestOpened":

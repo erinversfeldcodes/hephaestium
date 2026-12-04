@@ -149,7 +149,7 @@ pub(crate) fn executor_command(
     }
     // The runs of this machine share their package caches, kept beside the runs. A run's
     // record is at `<runs>/<repository>/<run>/record.json`.
-    if let Some(runs) = record.ancestors().nth(3) {
+    if let Some(runs) = record.parent().and_then(crate::layout::runs_above) {
         command.env(
             crate::caches::DIRECTORY_VARIABLE,
             crate::caches::beside(runs),
@@ -211,72 +211,173 @@ pub fn run(options: &Options) -> Result<Ended, String> {
     std::fs::write(&workload_file, text + "\n")
         .map_err(|e| format!("could not write {}: {e}", workload_file.display()))?;
 
-    let work = directory.join("work");
+    Ran {
+        directory: &directory,
+        id: &workload.id,
+        runs: &runs,
+        executor: options.executor.as_deref(),
+        offered,
+        extra: &[],
+    }
+    .drive()
+}
+
+/// Deliver what the workspace of an earlier run holds, running no agent. `reference` is the
+/// run's workload id, its directory or its checkout.
+///
+/// # Errors
+///
+/// Returns why there is no such run or it could not be run.
+pub fn resume(
+    reference: &str,
+    runs_dir_option: Option<&Path>,
+    executor: Option<&Path>,
+) -> Result<Ended, String> {
+    let runs = runs_dir(runs_dir_option)?;
+    let directory = run_named(reference, &runs)
+        .ok_or_else(|| format!("there is no run {reference} to resume"))?;
+    let _held = crate::run_lock::hold(&directory)?;
+    let id = crate::layout::stored_workload(&directory)
+        .ok_or("could not read the run's workload")?["id"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or("the run's workload names no id")?;
+    // What the first run said is kept beside what this one says.
     let record = directory.join("record.json");
-    let log = directory.join("executor.log");
-    let events_file = directory.join("events.jsonl");
-    let this_program = std::env::current_exe().ok();
-    let executor = executor_path(
-        options.executor.as_deref(),
-        this_program.as_deref().and_then(Path::parent),
-    );
+    if record.is_file() {
+        std::fs::rename(&record, directory.join("record.before-resume.json"))
+            .map_err(|e| format!("could not keep the earlier record: {e}"))?;
+    }
+    Ran {
+        directory: &directory,
+        id: &id,
+        runs: &runs,
+        executor,
+        offered: secret_files()?,
+        extra: &["--resume-delivery"],
+    }
+    .drive()
+}
 
-    let log_file = std::fs::File::create(&log)
-        .map_err(|e| format!("could not make {}: {e}", log.display()))?;
-    // Dropped, with its role, when this run ends.
-    let database = match Given::to(&workload.id, &runs, environment) {
-        Ok(database) => Some(database),
-        Err(Without::Unavailable(why)) => {
-            eprintln!("heph: warning: this run has no database: {why}");
-            None
+/// The directory of the run a reference names: a workload id, a run's directory or the
+/// checkout in one.
+fn run_named(reference: &str, runs: &Path) -> Option<PathBuf> {
+    let path = Path::new(reference);
+    if path.is_dir() {
+        return std::iter::successors(Some(path), |p| p.parent())
+            .take(3)
+            .find(|candidate| candidate.join("workload.json").is_file())
+            .map(Path::to_owned);
+    }
+    std::fs::read_dir(runs)
+        .ok()?
+        .flatten()
+        .flat_map(|repository| {
+            std::fs::read_dir(repository.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+        })
+        .map(|entry| entry.path())
+        .find(|run| {
+            run.file_name()
+                .and_then(|name| name.to_str())
+                .and_then(crate::layout::parts)
+                .is_some_and(|(_, id)| id == reference)
+        })
+}
+
+/// A run in its directory, with what its executor is to be given.
+struct Ran<'a> {
+    directory: &'a Path,
+    id: &'a str,
+    runs: &'a Path,
+    executor: Option<&'a Path>,
+    offered: Vec<(String, PathBuf)>,
+    extra: &'a [&'a str],
+}
+
+impl Ran<'_> {
+    /// Run the executor on it, keep what it says and clear what the run no longer needs.
+    fn drive(self) -> Result<Ended, String> {
+        let Ran {
+            directory,
+            id,
+            runs,
+            executor,
+            offered,
+            extra,
+        } = self;
+        let workload_file = directory.join("workload.json");
+        let work = directory.join("work");
+        let record = directory.join("record.json");
+        let log = directory.join("executor.log");
+        let events_file = directory.join("events.jsonl");
+        let this_program = std::env::current_exe().ok();
+        let executor = executor_path(executor, this_program.as_deref().and_then(Path::parent));
+
+        let log_file = std::fs::File::create(&log)
+            .map_err(|e| format!("could not make {}: {e}", log.display()))?;
+        // Dropped, with its role, when this run ends.
+        let database = match Given::to(id, runs, environment) {
+            Ok(database) => Some(database),
+            Err(Without::Unavailable(why)) => {
+                eprintln!("heph: warning: this run has no database: {why}");
+                None
+            }
+            Err(Without::Unsafe(why)) => return Err(why),
+        };
+        let mut command =
+            executor_command(&executor, &workload_file, &work, &record, offered, None);
+        command.args(extra);
+        command
+            .env_remove(run_database::URL_VARIABLE)
+            .env_remove(run_database::FORMER_SERVER_VARIABLE)
+            .stderr(Stdio::from(log_file));
+        if let Some(database) = &database {
+            command.env(run_database::URL_VARIABLE, database.url());
         }
-        Err(Without::Unsafe(why)) => return Err(why),
-    };
-    let mut command = executor_command(&executor, &workload_file, &work, &record, offered, None);
-    command
-        .env_remove(run_database::URL_VARIABLE)
-        .env_remove(run_database::FORMER_SERVER_VARIABLE)
-        .stderr(Stdio::from(log_file));
-    if let Some(database) = &database {
-        command.env(run_database::URL_VARIABLE, database.url());
-    }
-    let mut child = command.spawn().map_err(|error| {
-        format!(
-            "could not start the executor ({}): {error}",
-            executor.display()
-        )
-    })?;
+        let mut child = command.spawn().map_err(|error| {
+            format!(
+                "could not start the executor ({}): {error}",
+                executor.display()
+            )
+        })?;
 
-    let mut events = std::fs::File::create(&events_file)
-        .map_err(|e| format!("could not make {}: {e}", events_file.display()))?;
-    let started = Instant::now();
+        let mut events = std::fs::File::options()
+            .create(true)
+            .append(true)
+            .open(&events_file)
+            .map_err(|e| format!("could not make {}: {e}", events_file.display()))?;
+        let started = Instant::now();
 
-    let output = child.stdout.take().ok_or("the executor has no output")?;
-    follow(&child, output, &mut events, started);
-    let status = child
-        .wait()
-        .map_err(|e| format!("waiting for the executor failed: {e}"))?;
-    if status.code() != Some(0) {
-        return Err(format!(
-            "the executor exited with {}: {}",
-            status
-                .code()
-                .map_or_else(|| "a signal".to_owned(), |c| c.to_string()),
-            tail(&log)
-        ));
-    }
+        let output = child.stdout.take().ok_or("the executor has no output")?;
+        follow(&child, output, &mut events, started);
+        let status = child
+            .wait()
+            .map_err(|e| format!("waiting for the executor failed: {e}"))?;
+        if status.code() != Some(0) {
+            return Err(format!(
+                "the executor exited with {}: {}",
+                status
+                    .code()
+                    .map_or_else(|| "a signal".to_owned(), |c| c.to_string()),
+                tail(&log)
+            ));
+        }
 
-    let ended = summarise(&record, &directory)?;
-    // Its record is kept; a run that completed has no more use for its checkout.
-    if matches!(ended, Ended::Completed) {
-        say_removed(workspaces::delete_completed(&directory));
+        let ended = summarise(&record, directory)?;
+        // Its record is kept; a run that completed has no more use for its checkout.
+        if matches!(ended, Ended::Completed) {
+            say_removed(workspaces::delete_completed(directory));
+        }
+        // One that did not complete keeps its source to be looked at, but its build output
+        // is the bulk of the disk and nobody reads it.
+        if matches!(ended, Ended::Otherwise) {
+            say_removed(workspaces::discard_unfinished(directory));
+        }
+        Ok(ended)
     }
-    // One that did not complete keeps its source to be looked at, but its build output
-    // is the bulk of the disk and nobody reads it.
-    if matches!(ended, Ended::Otherwise) {
-        say_removed(workspaces::discard_unfinished(&directory));
-    }
-    Ok(ended)
 }
 
 /// How long a run that did not complete keeps its checkout: the option, else the

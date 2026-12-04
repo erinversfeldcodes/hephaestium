@@ -10,10 +10,11 @@ export const summary: TicketSummary = {
   waiting: null,
   pullRequest: null,
   runs: [
-    { kind: "implementation", state: "running", lens: null, at: "2026-11-19T09:00:00Z", failedGate: null },
+    { kind: "implementation", state: "running", lens: null, at: "2026-11-19T09:00:00Z", failedGate: null, verdict: null },
   ],
   spendUsd: 1.5,
   needs: null,
+  held: null,
 };
 
 export const detail: TicketDetail = {
@@ -179,6 +180,11 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
   return {
     session: async () => ({ login: "octocat" }),
     tickets: async () => [summary],
+    queue: async () => [],
+    move: async () => ({ ok: true as const, value: null }),
+    findings: async () => [],
+    markFinding: async () => ({ ok: true as const, value: null }),
+    schedule: async () => ({ open: 0, limit: 2, inFlight: 0, needsYou: 0 }),
     ticket: async () => detail,
     spendDays: async () => days,
     question: async () => null,

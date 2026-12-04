@@ -365,7 +365,7 @@ describe("a question waiting for a person", () => {
 describe("the board", () => {
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   const at = (state: string, minutes: number) => ({ id: "w", kind: "implementation", state, at: ago(minutes) });
-  const runs = (state: string) => [{ kind: "implementation", state, lens: null, at: ago(10), failedGate: null }];
+  const runs = (state: string) => [{ kind: "implementation", state, lens: null, at: ago(10), failedGate: null, verdict: null }];
   const inFlight = { ...summary, number: 13, title: "Moving one", latest: at("running", 10), runs: runs("running") };
   const asking = {
     ...summary,
@@ -423,6 +423,23 @@ describe("the board", () => {
     expect(row("Asked one")).toHaveTextContent("Asks: \u201cWhich database should the guards be stored in?\u201d");
     expect(row("Failed one")).toHaveTextContent("Failed: format-rust on all 3 runs. Fix it, or run it again.");
     expect(row("Moving one")).not.toHaveTextContent(/Asks:|Failed:/);
+  });
+
+  it("shows the count against the limit, why a ticket is held, and a verdict that waits on a person", async () => {
+    const held = { ...inFlight, number: 21, title: "Held one", held: "held at the limit: open 3/3" };
+    const judged = { ...inFlight, number: 22, title: "Judged one", needs: { kind: "verdict" as const, verdict: "owed" as const, holding: ["owed: a day of soak"] } };
+    const client = fakeClient({
+      tickets: async () => [held, judged],
+      schedule: async () => ({ open: 3, limit: 3, inFlight: 2, needsYou: 1 }),
+    });
+    render(<BoardPage client={client} />);
+
+    expect(await screen.findByText("Open 3/3 (2 in flight, 1 needs you)")).toBeInTheDocument();
+    expect(row("Held one")).toHaveTextContent("held at the limit: open 3/3");
+    expect(row("Judged one")).toHaveTextContent(
+      "Judged: owed. A person decides whether it closes. It stays open: owed: a day of soak.",
+    );
+    expect(within(screen.getByRole("region", { name: "Needs you" })).getByRole("link", { name: "Judged one" })).toBeInTheDocument();
   });
 
   it("fails the check on a row's question when the text is left out", async () => {

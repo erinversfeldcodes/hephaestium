@@ -21,7 +21,8 @@
 # preview:         NEON_STAGING_API_KEY NEON_STAGING_PROJECT_ID
 #                  (NEON_PARENT_BRANCH, default production; PREVIEW_SUFFIX, optional)
 # production:      NEON_PRODUCTION_API_KEY NEON_PRODUCTION_PROJECT_ID HEPH_WEBHOOK_SECRET
-#                  CONTROL_PLANE_GH_TOKEN HEPH_API_ALLOWED_LOGINS HEPH_REPOSITORIES
+#                  (HEPH_APP_ID and HEPH_APP_KEY together: the App the control plane acts as; or,
+#                  without them, CONTROL_PLANE_GH_TOKEN) HEPH_API_ALLOWED_LOGINS HEPH_REPOSITORIES
 #                  (HEPH_REVIEW_APP_ID and HEPH_REVIEW_APP_KEY together, optional;
 #                   each of these is passed to the control plane only when set, so a deployment
 #                   that leaves one out keeps the behaviour it has without it:
@@ -35,6 +36,8 @@
 #                     HEPH_COMPLETENESS   repositories whose merged tickets are judged
 #                     HEPH_CLOSURES       repositories where a ticket is closed on its verdict
 #                     HEPH_AUTOMERGE      repositories whose approved, green pull requests merge
+#                     HEPH_OPEN_LIMIT_MULTIPLIER  open tickets as a multiple of the slots (1.5)
+#                     HEPH_PROVEN_SLOTS   the most slots a worker is counted at, after a passing soak (1)
 #                   HEPH_REVIEWS, HEPH_COMPLETENESS, HEPH_CLOSURES and HEPH_AUTOMERGE are lists
 #                   of repositories and may name only repositories in HEPH_REPOSITORIES;
 #                   HEPH_REVIEW_APP_KEY is a secret and is never printed;
@@ -106,7 +109,14 @@ case $mode in
     ;;
   production)
     require NEON_PRODUCTION_API_KEY NEON_PRODUCTION_PROJECT_ID HEPH_WEBHOOK_SECRET \
-      CONTROL_PLANE_GH_TOKEN HEPH_API_ALLOWED_LOGINS HEPH_REPOSITORIES
+      HEPH_API_ALLOWED_LOGINS HEPH_REPOSITORIES
+    # The control plane acts as its own App; a personal token is the fallback, for when there
+    # is no App.
+    if [[ -n ${HEPH_APP_ID:-} || -n ${HEPH_APP_KEY:-} ]]; then
+      require HEPH_APP_ID HEPH_APP_KEY
+    else
+      require CONTROL_PLANE_GH_TOKEN
+    fi
     if [[ -n ${HEPH_REVIEW_APP_ID:-} || -n ${HEPH_REVIEW_APP_KEY:-} ]]; then
       require HEPH_REVIEW_APP_ID HEPH_REVIEW_APP_KEY
     fi
@@ -141,6 +151,15 @@ case $mode in
     ;;
   *) usage ;;
 esac
+
+# The code is built and tested against the Postgres the flake pins. Nix cannot set the hosted
+# database's version, so it is asked, before anything is created or changed.
+pinned=$(sed -n 's/.*pkgs\.postgresql_\([0-9]*\);.*/\1/p' "$root/flake.nix")
+[[ $pinned =~ ^[0-9]+$ ]] || die "could not read the Postgres major version from flake.nix"
+running=$(neon_pg_version "$neon_key" "$neon_project") ||
+  die "could not ask which Postgres project ${neon_project} runs. Nothing was created or changed."
+[[ $running == "$pinned" ]] ||
+  die "project ${neon_project} runs Postgres ${running}, and flake.nix pins ${pinned}. Nothing was created or changed."
 
 echo "==> ${mode}: Fly app ${app}"
 
@@ -185,13 +204,19 @@ secrets+=("DATABASE_URL=${pooled}" "HEPH_MIGRATION_DATABASE_URL=${direct}"
   "HEPH_API_GITHUB_CLIENT_ID=${HEPH_API_GITHUB_CLIENT_ID}"
   "HEPH_API_GITHUB_CLIENT_SECRET=${HEPH_API_GITHUB_CLIENT_SECRET}")
 if [[ $mode == production ]]; then
-  secrets+=("HEPH_WEBHOOK_SECRET=${HEPH_WEBHOOK_SECRET}" "GH_TOKEN=${CONTROL_PLANE_GH_TOKEN}"
+  secrets+=("HEPH_WEBHOOK_SECRET=${HEPH_WEBHOOK_SECRET}"
     "HEPH_API_ALLOWED_LOGINS=${HEPH_API_ALLOWED_LOGINS}" "HEPH_REPOSITORIES=${HEPH_REPOSITORIES}")
+  # The App's, when there is one; otherwise the personal token `gh` acts with.
+  if [[ -n ${HEPH_APP_ID:-} ]]; then
+    secrets+=("HEPH_APP_ID=${HEPH_APP_ID}" "HEPH_APP_KEY=${HEPH_APP_KEY}")
+  else
+    secrets+=("GH_TOKEN=${CONTROL_PLANE_GH_TOKEN}")
+  fi
   if [[ -n ${HEPH_REVIEW_APP_ID:-} ]]; then
     secrets+=("HEPH_REVIEW_APP_ID=${HEPH_REVIEW_APP_ID}" "HEPH_REVIEW_APP_KEY=${HEPH_REVIEW_APP_KEY}")
   fi
   for name in HEPH_ATHENAEUM_REF HEPH_REVISIONS HEPH_WORKLOAD_TIMEOUT HEPH_DIAGNOSE HEPH_HARNESS_REPOSITORY HEPH_RERUNS HEPH_REVIEWS HEPH_COMPLETENESS \
-    HEPH_CLOSURES HEPH_AUTOMERGE; do
+    HEPH_CLOSURES HEPH_AUTOMERGE HEPH_OPEN_LIMIT_MULTIPLIER HEPH_PROVEN_SLOTS; do
     [[ -z ${!name:-} ]] || secrets+=("${name}=${!name}")
   done
 fi

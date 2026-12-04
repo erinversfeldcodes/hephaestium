@@ -15,7 +15,9 @@ defmodule ControlPlane.Diagnoses do
   alias ControlPlane.{Account, Dashboard, Repo, Tracker, Workload}
 
   # Three different tickets stopped by one cause in a week: one ticket failing again and again
-  # is that ticket's trouble, and two can be chance.
+  # is that ticket's trouble, and two can be chance. Not measured: production had diagnosed no
+  # run when this was set (2026-12-01). Too low costs a proposal a person closes; too high
+  # leaves a repeated cause unraised.
   @tickets 3
   @days 7
   # Enough names for the causes of a bad week, and few enough to read at a glance.
@@ -42,21 +44,21 @@ defmodule ControlPlane.Diagnoses do
   defp since, do: DateTime.add(DateTime.utc_now(), -@days * 86_400, :second)
 
   # The causes in the system seen lately, the most recently seen first.
-  defp known_causes do
+  defp known_causes, do: known_causes_query() |> Repo.all() |> Enum.filter(&cause?/1)
+
+  @doc false
+  def known_causes_query do
     since = since()
 
-    Repo.all(
-      from w in Workload,
-        where:
-          w.inserted_at > ^since and
-            fragment("?->'diagnosis'->>'harness' = 'true'", w.record) and
-            fragment("coalesce(?->'diagnosis'->>'cause', '') <> ''", w.record),
-        group_by: fragment("1"),
-        order_by: [desc: max(w.inserted_at)],
-        limit: @known,
-        select: fragment("?->'diagnosis'->>'cause'", w.record)
-    )
-    |> Enum.filter(&cause?/1)
+    from w in Workload,
+      where:
+        w.inserted_at > ^since and
+          fragment("?->'diagnosis'->>'harness' = 'true'", w.record) and
+          fragment("coalesce(?->'diagnosis'->>'cause', '') <> ''", w.record),
+      group_by: fragment("1"),
+      order_by: [desc: max(w.inserted_at)],
+      limit: @known,
+      select: fragment("?->'diagnosis'->>'cause'", w.record)
   end
 
   # A cause is a model's word and goes into a title and a key, so only a short name is one:
@@ -94,18 +96,27 @@ defmodule ControlPlane.Diagnoses do
   def raise_repeated(_workload), do: :ok
 
   # The tickets the cause stopped in the window, each once, with its newest run.
-  defp stopped_by(cause) do
+  defp stopped_by(cause), do: cause |> stopped_by_query() |> Repo.all()
+
+  # Of each run only what the proposal says of it is read: not its request, and of its record
+  # the diagnosis alone.
+  @doc false
+  def stopped_by_query(cause) do
     since = since()
 
-    Repo.all(
-      from w in Workload,
-        where:
-          w.inserted_at > ^since and
-            fragment("?->'diagnosis'->>'harness' = 'true'", w.record) and
-            fragment("?->'diagnosis'->>'cause' = ?", w.record, ^cause),
-        distinct: [w.repository, w.ticket_number],
-        order_by: [w.repository, w.ticket_number, desc: w.inserted_at]
-    )
+    from w in Workload,
+      where:
+        w.inserted_at > ^since and
+          fragment("?->'diagnosis'->>'harness' = 'true'", w.record) and
+          fragment("?->'diagnosis'->>'cause' = ?", w.record, ^cause),
+      distinct: [w.repository, w.ticket_number],
+      order_by: [w.repository, w.ticket_number, desc: w.inserted_at],
+      select: %Workload{
+        id: w.id,
+        repository: w.repository,
+        ticket_number: w.ticket_number,
+        record: fragment("jsonb_build_object('diagnosis', ?->'diagnosis')", w.record)
+      }
   end
 
   defp propose(workload, cause, stopped) do

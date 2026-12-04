@@ -18,6 +18,7 @@ defmodule ControlPlane.Webhooks.Handle do
     Intake,
     Leases,
     PullRequests,
+    ReadyRemovals,
     Settle,
     Tracker,
     WaitingTickets,
@@ -65,7 +66,7 @@ defmodule ControlPlane.Webhooks.Handle do
 
   defp record_pull_request(_event), do: :ok
 
-  defp repositories, do: Application.get_env(:control_plane, :intake, [])[:repositories] || []
+  defp repositories, do: ControlPlane.Intake.repositories()
 
   # An approval is read from the ticket's history by intake, never from the event.
   defp handle(%Event{kind: :ticket_approved} = event),
@@ -74,16 +75,26 @@ defmodule ControlPlane.Webhooks.Handle do
   # An edit, or the label coming off, matters to a ticket the control plane has met: one whose
   # workload may still be waiting. A running workload is untouched, as intake leaves it.
   defp handle(%Event{kind: :ticket_edited, cause: cause} = event) do
-    if cause == :unapproved, do: unapproved(event.repository, event.number)
+    own? = cause == :unapproved and ReadyRemovals.own?(event.repository, event.number)
+    if cause == :unapproved and not own?, do: called_off(event.repository, event.number)
 
-    if Workloads.for_ticket(event.repository, event.number) == [],
-      do: :unknown_ticket,
-      else: Intake.ticket(event.repository, event.number)
+    result =
+      if Workloads.for_ticket(event.repository, event.number, []) == [],
+        do: :unknown_ticket,
+        else: Intake.ticket(event.repository, event.number)
+
+    # The note is spent when the delivery has been handled whole, so that one handled again
+    # after a failure is still known for the control plane's own.
+    if own? and not match?({:error, _}, result),
+      do: ReadyRemovals.take?(event.repository, event.number)
+
+    result
   end
 
   defp handle(%Event{kind: :ticket_closed} = event) do
     _ = Leases.cancel_queued(event.repository, event.number, "the ticket was closed")
     :ok = Workloads.settle_ticket(event.repository, event.number)
+    :ok = Workloads.close_ticket(event.repository, event.number)
     :ok = WaitingTickets.clear(event.repository, event.number)
 
     if Evaluations.enabled?(event.repository) do
@@ -97,8 +108,10 @@ defmodule ControlPlane.Webhooks.Handle do
     end
   end
 
-  defp handle(%Event{kind: :ticket_reopened} = event),
-    do: Gaps.reopened(event.repository, event.number)
+  defp handle(%Event{kind: :ticket_reopened} = event) do
+    :ok = Workloads.reopen_ticket(event.repository, event.number)
+    Gaps.reopened(event.repository, event.number)
+  end
 
   # A comment on a change is not a reply to a question.
   defp handle(%Event{kind: :comment_added, on: :change}), do: :not_a_ticket
@@ -115,7 +128,9 @@ defmodule ControlPlane.Webhooks.Handle do
   # does not keep, so each workload awaiting settlement in the repository is looked at. That is
   # what the poll does, for the few that await.
   defp handle(%Event{kind: :checks_completed, number: nil} = event) do
-    for workload <- Workloads.awaiting_settlement(event.repository) do
+    # Each is read in full when it is its turn to be settled, and not before.
+    for slim <- Workloads.awaiting_settlement(event.repository, []),
+        workload <- Workloads.in_full([slim]) do
       Settle.one(workload)
     end
   end
@@ -127,34 +142,38 @@ defmodule ControlPlane.Webhooks.Handle do
 
   defp handle(%Event{kind: kind} = event)
        when kind in [:checks_completed, :change_closed, :change_merged, :change_updated] do
-    for workload <- Workloads.for_change(event.repository, event.number) do
-      change(kind, workload)
+    for slim <- Workloads.for_change(event.repository, event.number, []) do
+      change(kind, slim)
     end
   end
 
-  # Awaiting settlement: whichever of these happened, the settling looks at the change.
-  defp change(_kind, %{settled_at: nil} = workload), do: Settle.one(workload)
+  # Awaiting settlement: whichever of these happened, the settling looks at the change. The
+  # workload is read in full here, as it is settled, and not when the changes were listed.
+  defp change(_kind, %{settled_at: nil} = slim), do: with_full(slim, &Settle.one/1)
 
   # Settled already: a merge is judged, and a head that moved is kept current. Anything else
-  # is nothing to do, because a settled workload is not settled again.
-  defp change(:change_merged, workload), do: Evaluations.merged_workload(workload)
-  defp change(:change_updated, workload), do: Settle.keep_current(workload)
-  defp change(_kind, _workload), do: :settled
+  # is nothing to do, because a settled workload is not settled again, and nothing is read.
+  defp change(:change_merged, slim), do: with_full(slim, &Evaluations.merged_workload/1)
+  defp change(:change_updated, slim), do: with_full(slim, &Settle.keep_current/1)
+  defp change(_kind, _slim), do: :settled
 
-  # The ready label stands for a run that has not started, so taking it off calls that run off.
-  # A revision, a review or a judgement was never waiting on the label. The control plane takes
-  # the label off itself as it starts a run, with the approver's own login, so the removal does
-  # not say who made it: it is its own whenever a workload of the ticket is held, and then
-  # nothing is cancelled.
-  defp unapproved(repository, number) do
-    unless Workloads.held?(repository, number) do
-      _ =
-        Leases.cancel_queued(repository, number, "the ready label was removed", fn workload ->
-          not Enum.any?(
-            ["revision", "review", "completeness", "gap"],
-            &Map.has_key?(workload.workload, &1)
-          )
-        end)
+  # A workload that has gone since it was listed has nothing left to settle.
+  defp with_full(slim, fun) do
+    case Workloads.in_full([slim]) do
+      [workload] -> fun.(workload)
+      [] -> :gone
     end
+  end
+
+  # The ready label stands for a run that has not started, so a person taking it off calls that
+  # run off. A revision, a review or a judgement was never waiting on the label. The control
+  # plane's own removal calls nothing off.
+  defp called_off(repository, number) do
+    _ =
+      Leases.cancel_queued(repository, number, "the ready label was removed", fn workload ->
+        ControlPlane.WorkloadKind.of(workload.workload) == "implementation"
+      end)
+
+    :ok
   end
 end

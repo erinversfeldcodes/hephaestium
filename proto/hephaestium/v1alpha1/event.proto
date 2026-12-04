@@ -40,7 +40,14 @@ message Event {
     StepStarted step_started = 22;
     StepFinished step_finished = 23;
     DeliveryBegan delivery_began = 24;
+    ModelAnswered model_answered = 25;
   }
+}
+
+// The model that answered what follows, as the runtime named it. Said when it first answers and
+// again when it changes, within each step. Never the name the run was given.
+message ModelAnswered {
+  string model = 1;
 }
 
 // The executor began.
@@ -75,13 +82,25 @@ message ToolResult {
   bool is_error = 3;
 }
 
-// The agent loaded a skill. The hash of its text goes into the run record, so
-// two runs can be told apart by the skills they had.
+// A skill the agent had or used. The hash of its text goes into the run record, so two runs can
+// be told apart by the skills they had.
 message SkillLoaded {
+  // How the agent came to have the skill.
+  enum Use {
+    USE_UNSPECIFIED = 0;
+    // It was installed in the agent's configuration, to be loaded when it applies.
+    USE_OFFERED = 1;
+    // The agent asked for it.
+    USE_LOADED = 2;
+    // Its text was put in the agent's prompt.
+    USE_GIVEN = 3;
+  }
+
   string name = 1;
   string path = 2;
   // The SHA-256 of the skill's text, as lower-case hexadecimal.
   string sha256 = 3;
+  Use use = 4;
 }
 
 message GateStarted {

@@ -6,7 +6,7 @@
 //! sweep for leftover processes stops them only under such directories, and so
 //! never takes another worker's live run, on the same machine, for a finished one.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -29,12 +29,7 @@ pub struct Held {
 /// Returns why the lock file could not be made, or that someone else holds it.
 pub fn hold(directory: &Path) -> Result<Held, String> {
     let path = directory.join(NAME);
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)
-        .map_err(|e| format!("could not open {}: {e}", path.display()))?;
+    let file = crate::lockfile::open(&path)?;
     match flock(&file, FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => Ok(Held { _file: file }),
         Err(Errno::WOULDBLOCK) => Err(format!("{} is held by another run", directory.display())),

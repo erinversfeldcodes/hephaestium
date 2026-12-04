@@ -110,13 +110,13 @@ fn an_account_that_is_only_blank_is_no_account() {
 }
 
 #[test]
-fn a_ticket_the_base_already_fixes_ends_blocked_proposing_a_person_close_it() {
+fn a_ticket_the_base_already_fixes_ends_in_a_draft_pull_request_and_a_question() {
     let script = format!(
         "printf 'resolved-by: 0123abc\\n' > .heph-resolution;{}",
-        message("The change is already on main.")
+        message("The change is already on main. I ran the reset spec and it passes.")
     );
 
-    let (ran, source, _) = delivering("question-resolved", &script);
+    let (ran, source, base) = delivering("question-resolved", &script);
 
     assert_eq!(ran.code(), 0, "{}", ran.stderr());
     let (outcome, reason, asked) = ended(&ran);
@@ -124,9 +124,57 @@ fn a_ticket_the_base_already_fixes_ends_blocked_proposing_a_person_close_it() {
     assert!(asked.contains("0123abc"), "it names the commit: {asked}");
     assert!(asked.contains("close"), "it proposes closing: {asked}");
     assert!(
-        asked.contains("The change is already on main."),
-        "it carries the agent's account: {asked}"
+        asked.contains("/pull/77"),
+        "it points at the draft: {asked}"
     );
+
+    // A draft, on a branch of its own that a later run of the ticket will not meet, with a
+    // commit that changes nothing.
+    let arguments = std::fs::read_to_string(ran.scratch.path("seen/gh-args.txt")).expect("gh");
+    assert!(arguments.lines().any(|a| a == "--draft"), "{arguments}");
+    let branches = git(
+        &source,
+        &["branch", "--list", "heph/*", "--format=%(refname:short)"],
+    );
+    assert!(branches.ends_with("-already-fixed"), "{branches}");
+    assert_eq!(
+        git(&source, &["rev-parse", &format!("{branches}^{{tree}}")]),
+        git(&source, &["rev-parse", &format!("{base}^{{tree}}")]),
+        "the draft changes nothing"
+    );
+    let body = std::fs::read_to_string(ran.scratch.path("seen/gh-body.txt")).expect("a body");
+    assert!(body.contains("0123abc"), "what landed it: {body}");
+    assert!(
+        body.contains("I ran the reset spec"),
+        "what was checked: {body}"
+    );
+    assert!(
+        body.contains("Refs #12") && !body.contains("Closes #12"),
+        "{body}"
+    );
+    assert!(
+        ran.events()
+            .iter()
+            .any(|e| matches!(e.kind, Some(Kind::PullRequestOpened(_))))
+    );
+}
+
+#[test]
+fn a_run_that_does_not_deliver_asks_about_an_already_fixed_ticket_and_pushes_nothing() {
+    let script = format!(
+        "printf 'resolved-by: 0123abc\\n' > .heph-resolution;{}",
+        message("The change is already on main.")
+    );
+
+    let (ran, source, _) = run(
+        rig("resolved-local", &manifest(&[])),
+        &script,
+        false,
+        0,
+        &IDENTITY,
+    );
+
+    assert_eq!(ended(&ran).0, Outcome::Blocked);
     nothing_left_the_machine(&ran, &source);
 }
 

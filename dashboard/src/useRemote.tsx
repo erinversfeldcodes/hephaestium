@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "./api";
 
 export type Remote<T> =
@@ -6,13 +6,34 @@ export type Remote<T> =
   | { readonly kind: "loaded"; readonly value: T }
   | { readonly kind: "failed"; readonly error: unknown };
 
+const same = (a: readonly unknown[], b: readonly unknown[]) =>
+  a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
+
 /** Runs a read when the page opens and again when what it depends on changes. */
 export function useRemote<T>(load: () => Promise<T>, dependencies: readonly unknown[]): Remote<T> {
+  return useReloadable(load, dependencies)[0];
+}
+
+/**
+ * `useRemote`, and a way to read again after something was done on the page. A read again keeps
+ * what was shown until the new value arrives, so a list that was acted on is not taken away and
+ * brought back, which would drop the keyboard's place in it. A change of what it depends on shows
+ * waiting, since what was shown then belongs to something else.
+ */
+export function useReloadable<T>(
+  load: () => Promise<T>,
+  dependencies: readonly unknown[],
+): readonly [Remote<T>, () => void] {
   const [state, setState] = useState<Remote<T>>({ kind: "loading" });
+  const [again, setAgain] = useState(0);
+  const last = useRef<readonly unknown[] | null>(null);
 
   useEffect(() => {
     let current = true;
-    setState({ kind: "loading" });
+    if (last.current === null || !same(last.current, dependencies)) {
+      setState({ kind: "loading" });
+    }
+    last.current = dependencies;
     load().then(
       (value) => {
         if (current) setState({ kind: "loaded", value });
@@ -24,9 +45,9 @@ export function useRemote<T>(load: () => Promise<T>, dependencies: readonly unkn
     return () => {
       current = false;
     };
-  }, dependencies);
+  }, [...dependencies, again]);
 
-  return state;
+  return [state, useCallback(() => setAgain((n) => n + 1), [])];
 }
 
 /** What a read looks like while it is not yet a value: waiting, failed, or signed out. */

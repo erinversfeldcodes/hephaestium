@@ -1,6 +1,6 @@
 defmodule ControlPlane.Recovery do
   @moduledoc """
-  What becomes of the workloads a stopped control plane left running (#133).
+  What becomes of the workloads a stopped control plane left running.
 
   A workload that was preparing, running or gating when the control plane stopped has no
   one reading its executor any more: the executor exits on its broken pipe, and nothing
@@ -8,6 +8,10 @@ defmodule ControlPlane.Recovery do
   `heph:running`. When the control plane starts, each such workload is failed, saying the
   control plane stopped and the run was lost, and its ticket is told as it is for any
   failed workload: the failed label, the running one removed, a comment.
+
+  A workload whose checkout is still there, whose delivery had not begun and which has not been
+  put back too often is put back on the queue instead, and goes on from its checkout as a run a
+  worker lost does. One that began to deliver may have pushed, so it is failed.
 
   Only a workload last updated before this control plane began is recovered, so one that a
   job has started since is never failed. A `queued` workload is left alone, because its
@@ -19,9 +23,9 @@ defmodule ControlPlane.Recovery do
 
   require Logger
 
-  alias ControlPlane.{Repo, Tickets, Workload, Workloads}
+  alias ControlPlane.{ExecutorLink, Repo, Runner, Tickets, Workload, Workloads}
 
-  @in_flight ["preparing", "running", "gating"]
+  @in_flight ControlPlane.WorkloadState.running()
   @queue "workloads"
   @reason "the control plane stopped while this ran, so the run was lost"
 
@@ -30,7 +34,9 @@ defmodule ControlPlane.Recovery do
   Returns what became of each. A write to GitHub that fails is that workload's result and
   does not stop the others.
   """
-  @spec run(DateTime.t()) :: [%{workload_id: String.t(), result: :ok | {:error, String.t()}}]
+  @spec run(DateTime.t()) :: [
+          %{workload_id: String.t(), result: :ok | :resumed | {:error, String.t()}}
+        ]
   def run(started_at \\ DateTime.utc_now()) do
     lost =
       Repo.all(
@@ -46,17 +52,73 @@ defmodule ControlPlane.Recovery do
       )
 
     for workload <- lost do
-      Workloads.fail(workload.id, @reason)
-      result = Tickets.ended(Workloads.get(workload.id))
-
-      if match?({:error, _}, result),
-        do:
-          Logger.warning(
-            "recovered #{workload.id}, but could not tell its ticket: #{inspect(result)}"
-          )
+      result =
+        case resumable(workload) do
+          :ok -> resume(workload)
+          {:error, reason} -> fail(workload, reason)
+        end
 
       %{workload_id: workload.id, result: result}
     end
+  end
+
+  defp fail(workload, reason) do
+    Workloads.fail(workload.id, reason)
+    result = Tickets.ended(Workloads.get(workload.id))
+
+    case result do
+      {:error, _} ->
+        Logger.warning(
+          "recovered #{workload.id}, but could not tell its ticket: #{inspect(result)}"
+        )
+
+      _ ->
+        :ok
+    end
+
+    result
+  end
+
+  # Whether a lost workload can be put back, or why it cannot.
+  defp resumable(workload) do
+    cond do
+      not File.dir?(Path.join([Runner.run_directory(workload), "work", workload.id])) ->
+        {:error, @reason}
+
+      delivery_began?(workload.id) ->
+        {:error,
+         "the control plane stopped after the run began to deliver, so it is not started again: it may have pushed"}
+
+      workload.local_resumes >= ExecutorLink.config(:max_requeues) ->
+        {:error,
+         "the control plane stopped, and the workload has been put back #{workload.local_resumes} times already"}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp delivery_began?(id),
+    do:
+      Repo.exists?(
+        from e in ControlPlane.Event, where: e.workload_id == ^id and e.kind == "deliveryBegan"
+      )
+
+  # Put back and queued together: a crash between the two must not leave a queued run that no job
+  # will take.
+  defp resume(workload) do
+    {:ok, :resumed} =
+      Repo.transaction(fn ->
+        Repo.update_all(from(w in Workload, where: w.id == ^workload.id),
+          set: [state: "queued", started_at: nil, reason: nil, updated_at: DateTime.utc_now()],
+          inc: [local_resumes: 1]
+        )
+
+        {:ok, _} = Runner.enqueue(workload.id)
+        :resumed
+      end)
+
+    :resumed
   end
 
   @doc """

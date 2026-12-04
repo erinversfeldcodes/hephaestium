@@ -33,6 +33,16 @@ describe("the ticket page's header", () => {
     expect(within(pr).getByRole("img")).toHaveAttribute("data-checks", "passing");
   });
 
+  it.each(["merged", "closed"] as const)("says a %s pull request is that, whatever its last checks were", async (state) => {
+    page({ ticket: async () => ({ ...detail, pullRequest: pull(state, "failing") }) });
+
+    const pr = await screen.findByRole("link", { name: new RegExp(`PR #63 · ${state}`) });
+    expect(pr).not.toHaveTextContent("checks");
+    expect(within(pr).getByRole("img")).toHaveAccessibleName(`pull request ${state}`);
+    // Checks of a pull request that is no longer open say nothing, so its dot carries none.
+    expect(within(pr).getByRole("img")).not.toHaveAttribute("data-checks");
+  });
+
   it("has no pull request link when there is no pull request", async () => {
     page();
     await screen.findByRole("link", { name: /On GitHub/ });

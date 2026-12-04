@@ -9,12 +9,48 @@ defmodule ControlPlane.CompletenessComment do
   a table escaped, and nothing in it can start a heading or a new block.
   """
 
-  @doc "The comment for a verdict, as the run record holds it."
-  @spec render(map(), boolean()) :: String.t()
-  def render(verdict, closing \\ false) do
+  @doc """
+  The comment for a verdict, as the run record holds it. `closing` says the ticket is being
+  closed on it. When it is not, the comment names what holds it open; `epic` and `enabled` (is
+  closing on evidence switched on for the repository) are what only the caller knows.
+  """
+  @spec render(map(), boolean(), keyword()) :: String.t()
+  def render(verdict, closing \\ false, opts \\ [])
+
+  # Where the dashboard holds the account, the ticket is told the verdict and how many of each
+  # thing there are, and where to read them: the requirements, what is owed and what could not be
+  # checked were written by an agent from text other people wrote, and stay behind the login.
+  def render(verdict, closing, opts) do
+    case Keyword.get(opts, :link) do
+      link when is_binary(link) -> summary(verdict, closing, link)
+      _ -> in_full(verdict, closing, opts)
+    end
+  end
+
+  defp summary(verdict, closing, link) do
+    requirements = verdict["requirements"] || []
+    settled = Enum.count(requirements, &ControlPlane.Evaluations.settled?/1)
+
     [
       headline(verdict),
-      deciding(verdict),
+      cond do
+        closing -> "The evidence supports closing this ticket."
+        verdict["decides"] == "evidence" -> "This ticket stays open."
+        true -> "A person decides whether to close this ticket."
+      end,
+      "#{settled} of #{length(requirements)} requirements rest on something observed or tested; " <>
+        "#{length(verdict["owed"] || [])} owed; #{length(verdict["could_not_check"] || [])} could not be checked.",
+      "Read them, signed in, on the dashboard: #{link}",
+      closing(closing)
+    ]
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.join("\n\n")
+  end
+
+  defp in_full(verdict, closing, opts) do
+    [
+      headline(verdict),
+      deciding(verdict, closing, opts),
       table(verdict["requirements"] || []),
       goal(verdict["goal"]),
       owed(verdict["owed"] || []),
@@ -31,7 +67,28 @@ defmodule ControlPlane.CompletenessComment do
   could not be. None is approved, so the comment says what starts the work.
   """
   @spec proposed([{String.t(), integer()}], [String.t()], [map()]) :: String.t()
-  def proposed(made, problems, tickets) do
+  def proposed(made, problems, tickets, link \\ nil)
+
+  # The tickets are public in their own right; the comment names them by number only.
+  def proposed(made, problems, _tickets, link) when is_binary(link) do
+    numbers = Enum.map_join(made, ", ", fn {_title, number} -> "##{number}" end)
+
+    intro =
+      if made == [],
+        do: "**Hephaestium:** could not make any of the tickets it proposed.",
+        else:
+          "**Hephaestium:** proposed #{length(made)} tickets to close the gap (#{numbers}), each a sub-issue of this ticket. None is approved: add `heph:ready` to each one you want worked."
+
+    [
+      intro,
+      if(problems != [], do: "#{length(problems)} could not be done."),
+      "Read them, signed in, on the dashboard: #{link}"
+    ]
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.join("\n\n")
+  end
+
+  def proposed(made, problems, tickets, nil) do
     waits = Map.new(tickets, &{&1["title"], &1["dependsOn"] || []})
 
     lines =
@@ -115,6 +172,47 @@ defmodule ControlPlane.CompletenessComment do
     |> String.replace(~r/^(\S+ \d+) /, "\\1, ")
   end
 
+  @doc """
+  What keeps a ticket open that a verdict on its evidence would otherwise close, each as a line
+  of words. `epic` and `enabled` are what the verdict does not say: that the tracker holds
+  sub-issues under the ticket, and whether closing on evidence is on for the repository.
+  """
+  @spec holding(map(), keyword()) :: [String.t()]
+  def holding(verdict, opts \\ []) do
+    requirements = verdict["requirements"]
+
+    unsettled =
+      for {requirement, number} <- Enum.with_index(requirements || [], 1),
+          not ControlPlane.Evaluations.settled?(requirement) do
+        "requirement #{number} (#{line(requirement["text"])}) rests on #{rests_on(requirement)}, not on something observed or tested"
+      end
+
+    [
+      if(verdict["verdict"] != "met", do: "the verdict is #{words(verdict["verdict"])}"),
+      if(Keyword.get(opts, :epic, verdict["epic"] == true),
+        do: "it is an epic, which a person judges complete"
+      )
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Kernel.++(for item <- verdict["owed"] || [], do: "owed: #{line(item["what"])}")
+    |> Kernel.++(for note <- verdict["could_not_check"] || [], do: "not checked: #{line(note)}")
+    |> Kernel.++(
+      if is_list(requirements) and requirements != [], do: [], else: ["it lists no requirements"]
+    )
+    |> Kernel.++(unsettled)
+    |> Kernel.++(
+      if Keyword.get(opts, :enabled, true),
+        do: [],
+        else: ["closing on evidence is not switched on for this repository"]
+    )
+  end
+
+  defp rests_on(%{"settled_by" => by, "evidence" => %{"kind" => kind}}),
+    do: "#{words(kind)} evidence (settled by #{words(by)})"
+
+  defp rests_on(%{"settled_by" => by}), do: "no evidence (settled by #{words(by)})"
+  defp rests_on(_), do: "no evidence"
+
   defp closing(true),
     do:
       "Hephaestium is closing this ticket on this evidence. Reopen it if the verdict is wrong; a reopened ticket is taken as the verdict having been wrong."
@@ -125,9 +223,21 @@ defmodule ControlPlane.CompletenessComment do
     "**Hephaestium:** judged whether this ticket's goal is met, at `#{short(verdict["commit"])}` of the default branch: **#{words(verdict["verdict"])}**."
   end
 
-  defp deciding(%{"decides" => "evidence"}), do: "The evidence supports closing this ticket."
+  defp deciding(%{"decides" => "evidence"}, true, _opts),
+    do: "The evidence supports closing this ticket."
 
-  defp deciding(verdict) do
+  # The evidence could settle it, and something else keeps it open: each thing is named.
+  defp deciding(%{"decides" => "evidence"} = verdict, false, opts) do
+    case holding(verdict, opts) do
+      [] ->
+        "This ticket stays open."
+
+      reasons ->
+        Enum.join(["This ticket stays open, because:" | Enum.map(reasons, &"- #{&1}")], "\n")
+    end
+  end
+
+  defp deciding(verdict, _closing, _opts) do
     stays =
       if verdict["verdict"] == "owed",
         do: " The ticket stays open until what is owed is settled.",
@@ -170,11 +280,18 @@ defmodule ControlPlane.CompletenessComment do
   defp owed(items) do
     lines =
       for item <- items do
-        "- #{line(item["what"])} (run: `#{code(item["run"])}`; when: #{line(item["when"])}; settled by: #{line(item["settled_by"])})"
+        "- #{line(item["what"])} (run: `#{code(item["run"])}`; when: #{line(item["when"])}; settled by: #{line(item["settled_by"])})#{needs_action(item)}"
       end
 
     Enum.join(["Owed:" | lines], "\n")
   end
+
+  # An item that never comes about by itself says what is to be done and who does it. One
+  # without the fields is shown as before.
+  defp needs_action(%{"arrival" => "needs_action", "action" => %{"do" => what, "who" => who}}),
+    do: " Needs action: #{line(what)} (#{line(who)})"
+
+  defp needs_action(_), do: ""
 
   defp list(_title, []), do: ""
 

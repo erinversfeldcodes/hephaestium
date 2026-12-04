@@ -187,3 +187,35 @@ export async function checkTheme(page: Page, shows: "light" | "dark"): Promise<v
   const seen = lightness > 0.5 ? "light" : "dark";
   if (seen !== shows) throw new Error(`the ${shows} theme was asked for and the page shows the ${seen} one`);
 }
+
+/** Presses Tab until the control with this accessible name has focus: the keyboard only, in page order. */
+export async function tabTo(page: Page, name: string): Promise<void> {
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  for (let press = 0; press < 40; press += 1) {
+    await page.keyboard.press("Tab");
+    const label = await page.evaluate(
+      () => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim() ?? "",
+    );
+    if (label === name) return;
+  }
+  throw new Error(`Tab never reached "${name}"`);
+}
+
+/** Everything in the box lies inside it, and none of it scrolls sideways within it: a long title wraps and does not spill. */
+export async function checkContained(page: Page, selector: string): Promise<void> {
+  const found = await page.evaluate((selector) => {
+    const box = document.querySelector(selector);
+    if (box === null) return { missing: true as const };
+    const outer = box.getBoundingClientRect();
+    const spilling = [...box.querySelectorAll("*")]
+      .filter((el) => el.getClientRects().length > 0)
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left < outer.left - 1 || r.right > outer.right + 1;
+      })
+      .map((el) => `${el.tagName.toLowerCase()}${el.className ? "." + String(el.className) : ""}`);
+    return { missing: false as const, scrolls: box.scrollWidth > box.clientWidth + 1, spilling };
+  }, selector);
+  if (found.missing) throw new Error(`nothing matches ${selector}`);
+  if (found.scrolls || found.spilling.length > 0) throw new Error(`${selector} does not hold its content: ${JSON.stringify(found)}`);
+}

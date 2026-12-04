@@ -147,7 +147,18 @@ be an open issue. You are the approver: the workload names the signed-in GitHub 
 the time, unless `--approver` names a login and `--approved-at` a time, which is how the
 control plane records the maintainer who labelled the ticket. It changes nothing and runs nothing.
 
-`heph run TICKET` is the one command: from inside any project it builds the ticket's
+**Running in a container.** `executor run --container IMAGE` (or `HEPH_CONTAINER`) runs the agent, the
+setup steps and the gates each in a Docker container of that image, with the run's work directory
+mounted at the same path and nothing else: not your home, not the worker's files, not its device
+token. The variables the run holds are passed by name, so no value is in a command line; the
+container runs as your user, with no capabilities and no way to gain any. Its network must be
+limited: `--container-network NAME --container-proxy URL` name an internal Docker network and the
+proxy on it that allows only the hosts in `docs/container-allowlist.txt` (`scripts/container-network.sh up`
+makes both), or `--container-open-network` says that it is not limited. Git, which holds the
+credential that clones and pushes, is never run in a container. The image holds the agent's own
+program and the project's tools. Without the flag a run is as it always was.
+
+`heph run TICKET` is the one command: from inside any project, in any directory of its checkout, it finds the repository from the checkout's `origin` remote (a directory that is not a checkout, or whose origin is not on github.com, is refused and told to name the repository with `--repo OWNER/NAME`) and builds the ticket's
 workload as `heph workload` does, runs the executor on it with delivery, shows what is
 happening one line at a time (the workspace, what the agent says and does, each gate,
 the pull request), and ends with the outcome, the cost, a line for each step the record lists (what it was, what a reading ended in, and what it spent, each unit written apart) and the pull request. The run is
@@ -160,9 +171,15 @@ the next `heph run` deletes it then, going by each run's own record. Each remova
 freed. The tokens are found in the
 environment or in `~/.config/hephaestium/github-token` and `claude-token`; what
 each needs, and how to make it, is in [`docs/tokens.md`](./docs/tokens.md). It exits 0
-if the workload completed and 1 if it ended any other way. Interrupting it (Ctrl-C, or a
+if the workload completed and 1 if it ended any other way. When a run's work was done and delivering
+it failed, `heph run --resume <id or path>` delivers that workspace without running the agent again,
+while the checkout is still there. Interrupting it (Ctrl-C, or a
 termination signal) stops the agent and everything it started, and the run ends
 `cancelled`, with its record written.
+
+Postgres is the version `flake.nix` names, which is production's. `nix develop` puts it on the path
+and points the runtime at it (`HEPH_POSTGRES_BIN`); start a worker from that shell so that runs are
+given the same version.
 
 `heph worker --control-plane URL` is the same run for a control plane that is hosted
 somewhere else (the control plane's README says how to turn that on). The worker opens every
@@ -263,7 +280,8 @@ A first run that is to deliver and changed nothing ends blocked with the agent's
 question, when it left one; with no message it still fails, "nothing to deliver". A first run whose
 `.heph-resolution` says `resolved-by: <commit>` (a hexadecimal commit name) says the ticket's problem
 is already fixed on the base branch: it ends blocked with the question proposing that a person close
-the ticket, naming the commit, and nothing is opened. A revision that changes nothing is judged as
+the ticket, naming the commit. When it is to deliver and changed nothing else, it also opens a draft
+pull request that changes nothing, on a branch ending `-already-fixed`, naming what landed the fix. A revision that changes nothing is judged as
 before, and stays failed when it says what the head already says.
 
 A workload that carries `lenses` (every lens of the pinned Athenaeum release, with its text) and
@@ -346,7 +364,9 @@ a setting that stays off until it is named, so a repository chooses how far it g
   read-only GitHub token of its own ([`docs/tokens.md`](./docs/tokens.md)). Its verdict (met,
   not met, owed or cannot judge, with the evidence for each requirement and who should decide)
   is commented on the ticket, and a ticket whose verdict is owed, or whose evaluation failed, is
-  judged again daily, up to a limit. A ticket's labels never change. Where a repository opts in
+  judged again daily, up to a limit. An owed item says whether it arrives by itself or needs an
+  action, and the comment names the action and who does it; a ticket whose every owed item needs
+  an action is judged again only once a person has commented since the verdict. A ticket's labels never change. Where a repository opts in
   (`HEPH_CLOSURES`), a ticket is closed by Hephaestium when its verdict is met on observed or
   tested evidence, nothing needs a person and it is not an epic; the reason is commented first.
   An epic is judged when its last sub-issue closes, and only a person closes it. When the goal

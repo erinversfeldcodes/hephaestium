@@ -24,6 +24,90 @@ defmodule ControlPlane.Api.Endpoints do
     end
   end
 
+  def schedule(conn, _params, _settings, _login), do: json(conn, 200, Read.schedule())
+
+  def queue(conn, _params, _settings, _login),
+    do: json(conn, 200, %{waiting: ControlPlane.Queue.list()})
+
+  # The body is read by the parser every write goes through, so a body that is not a move is
+  # one the queue refuses.
+  def move(conn, %{"id" => id}, _settings, login) do
+    with {:ok, id} <- Ecto.UUID.cast(id),
+         {:ok, move, conn} <- sent(conn) do
+      case ControlPlane.Queue.move(id, move, login) do
+        :ok -> json(conn, 200, %{moved: true})
+        {:error, :unknown} -> not_found(conn)
+        {:error, :not_waiting} -> json(conn, 409, %{error: "the workload is not waiting"})
+        {:error, :bad_move} -> bad(conn, "that is not a move")
+      end
+    else
+      :error -> not_found(conn)
+      {:error, conn} -> bad(conn, "a move is a small JSON object")
+    end
+  end
+
+  # A move is a few bytes.
+  defp sent(conn) do
+    with {:ok, body, conn} <- Plug.Conn.read_body(conn, length: 1_000),
+         {:ok, %{} = move} <- Jason.decode(body) do
+      {:ok, move, conn}
+    else
+      _ -> {:error, conn}
+    end
+  end
+
+  # `GET /api/soak?hours=24&slots=2`: what the last `hours` hours of running showed, for a test
+  # of `slots` slots.
+  def soak(conn, _params, _settings, _login) do
+    conn = fetch_query_params(conn)
+
+    with {:ok, hours} <- int(conn, "hours", 24, 1..720),
+         {:ok, slots} <- int(conn, "slots", 1, 1..64) do
+      to = DateTime.utc_now()
+      from = DateTime.add(to, -hours * 3600, :second)
+      json(conn, 200, ControlPlane.Soak.report(from, to, slots))
+    else
+      _ -> bad(conn, "hours is a whole number from 1 to 720 and slots one from 1 to 64")
+    end
+  end
+
+  def findings(conn, params, _settings, _login) do
+    case ticket_params(params) do
+      {:ok, repository, number} ->
+        json(conn, 200, %{findings: ControlPlane.Findings.of_ticket(repository, number)})
+
+      _ ->
+        not_found(conn)
+    end
+  end
+
+  def precision(conn, _params, _settings, _login) do
+    conn = fetch_query_params(conn)
+
+    case conn.query_params["repository"] do
+      repository when is_binary(repository) and repository != "" ->
+        json(conn, 200, %{lenses: ControlPlane.Findings.precision(repository)})
+
+      _ ->
+        bad(conn, "repository is needed")
+    end
+  end
+
+  # A mark is a few bytes: which workload, which finding, and whether it is wrong.
+  def mark_finding(conn, _params, _settings, login) do
+    with {:ok, %{"workload" => id, "key" => key, "wrong" => wrong}, conn}
+         when is_boolean(wrong) and is_binary(key) <-
+           sent(conn),
+         {:ok, id} <- Ecto.UUID.cast(id) do
+      case ControlPlane.Findings.mark(id, key, wrong, login) do
+        :ok -> json(conn, 200, %{marked: wrong})
+        {:error, :unknown} -> not_found(conn)
+      end
+    else
+      _ -> bad(conn, "a mark names a workload and a finding, and says whether it is wrong")
+    end
+  end
+
   def ticket(conn, params, _settings, _login) do
     with {:ok, repository, number} <- ticket_params(params),
          %{} = ticket <- Read.ticket(repository, number) do

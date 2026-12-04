@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { checkAccessible, checkKeyboard, checkNoSideScroll } from "./checks";
+import { checkAccessible, checkContained, checkKeyboard, checkNoSideScroll } from "./checks";
 import { origin, prepare, themes } from "./pages";
 
 // A check that has never failed is not known to work. Each is shown a page with one fault put in,
@@ -33,6 +33,19 @@ test.describe("a planted fault is refused", () => {
       document.querySelector("main")?.append(box);
     });
     await expect(checkNoSideScroll(page)).rejects.toThrow(/wider than the window/);
+  });
+
+  test("a queued row whose content spills out of it", async ({ page }) => {
+    const shown = await prepare(page, origin, themes[0]);
+    await shown.open("/queue", "Queue");
+    await checkContained(page, ".row.queued");
+    await page.evaluate(() => {
+      const wide = document.createElement("span");
+      wide.style.cssText = "display:inline-block;width:900px";
+      wide.textContent = "fixed";
+      document.querySelector(".row.queued .title")?.append(wide);
+    });
+    await expect(checkContained(page, ".row.queued")).rejects.toThrow(/does not hold its content/);
   });
 
   test("text whose colour fails contrast in the dark theme", async ({ page }) => {

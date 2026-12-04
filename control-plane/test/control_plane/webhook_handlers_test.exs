@@ -14,7 +14,16 @@ defmodule ControlPlane.WebhookHandlersTest do
   import Ecto.Query
 
   alias ControlPlane.Jobs.{HandleEvent, SettleWorkload}
-  alias ControlPlane.{Events, StandInCodeHost, StandInGitHub, StandInSystems, StandInTracker}
+
+  alias ControlPlane.{
+    Events,
+    QueryProbe,
+    StandInCodeHost,
+    StandInGitHub,
+    StandInSystems,
+    StandInTracker
+  }
+
   alias ControlPlane.{Ticket, TicketEvent, Workloads}
   alias ControlPlane.Webhooks.{Event, Handle}
   alias ControlPlane.WebhookFixtures, as: W
@@ -197,6 +206,24 @@ defmodule ControlPlane.WebhookHandlersTest do
     end
   end
 
+  describe "checks that only changed" do
+    test "move the record of the pull request without reading any run's documents" do
+      awaiting(52)
+
+      results =
+        QueryProbe.columns_returned(fn ->
+          assert Handle.run(event(:checks_changed, number: 52)) == :recorded
+        end)
+
+      assert results != []
+
+      for columns <- results do
+        refute "workload" in columns, inspect(columns)
+        refute "record" in columns, inspect(columns)
+      end
+    end
+  end
+
   describe "queued work of a ticket that is called off" do
     setup do
       StandInSystems.answer(:tracker, :ticket, {:ok, %Ticket{key: 12, state: :open, labels: []}})
@@ -255,15 +282,71 @@ defmodule ControlPlane.WebhookHandlersTest do
     end
 
     test "the removal the control plane makes as it starts a run cancels nothing" do
-      # It removes the label once a run of the ticket is held, and only then.
       started = of_ticket_12()
       state_of(started, "preparing")
+      :ok = ControlPlane.Tickets.started(Workloads.get(started))
       second = of_ticket_12()
 
       Handle.run(event(:ticket_edited, cause: :unapproved))
 
       assert %{state: "preparing"} = Workloads.get(started)
       assert %{state: "queued"} = Workloads.get(second)
+    end
+
+    # The usage limit can end a run before the removal's delivery is handled, and the work is
+    # then queued again with no run held.
+    test "the removal cancels nothing however quickly the run ends" do
+      started = of_ticket_12()
+      state_of(started, "preparing")
+      :ok = ControlPlane.Tickets.started(Workloads.get(started))
+      state_of(started, "limited")
+      {:ok, copy} = Workloads.queue_again(Workloads.get(started), nil)
+
+      Handle.run(event(:ticket_edited, cause: :unapproved))
+
+      assert %{state: "queued"} = Workloads.get(copy.id)
+    end
+
+    test "a removal whose handling failed and is tried again is still the control plane's" do
+      started = of_ticket_12()
+      state_of(started, "preparing")
+      :ok = ControlPlane.Tickets.started(Workloads.get(started))
+      state_of(started, "limited")
+      {:ok, copy} = Workloads.queue_again(Workloads.get(started), nil)
+      StandInSystems.answer(:tracker, :ticket, {:error, "GitHub is down"})
+
+      assert {:error, _} = Handle.run(event(:ticket_edited, cause: :unapproved))
+      assert %{state: "queued"} = Workloads.get(copy.id)
+
+      # The job is tried again.
+      assert {:error, _} = Handle.run(event(:ticket_edited, cause: :unapproved))
+      assert %{state: "queued"} = Workloads.get(copy.id)
+    end
+
+    test "a note whose delivery never came does not swallow a person's removal later" do
+      started = of_ticket_12()
+      :ok = ControlPlane.Tickets.started(Workloads.get(started))
+      state_of(started, "failed")
+
+      Repo.query!("UPDATE ready_removals SET noted_at = now() - interval '1 hour'")
+
+      waiting = of_ticket_12()
+
+      Handle.run(event(:ticket_edited, cause: :unapproved))
+
+      assert %{state: "cancelled"} = Workloads.get(waiting)
+    end
+
+    test "after the control plane's own removal was heard, a person's cancels as before" do
+      started = of_ticket_12()
+      :ok = ControlPlane.Tickets.started(Workloads.get(started))
+      state_of(started, "failed")
+      Handle.run(event(:ticket_edited, cause: :unapproved))
+      waiting = of_ticket_12()
+
+      Handle.run(event(:ticket_edited, cause: :unapproved))
+
+      assert %{state: "cancelled"} = Workloads.get(waiting)
     end
 
     test "removing the label leaves a pull request's queued revision and review alone" do

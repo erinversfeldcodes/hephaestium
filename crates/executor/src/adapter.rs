@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use contracts::v1alpha1::event::Kind;
-use contracts::v1alpha1::{LaunchPlan, Workload};
+use contracts::v1alpha1::{LaunchPlan, SkillLoaded, Workload};
 
 use crate::transcript;
 
@@ -32,6 +32,18 @@ pub trait Adapter {
     ///
     /// Returns why the line cannot be understood.
     fn translate(&self, line: &str) -> Result<Vec<Kind>, String>;
+
+    /// The skills the runtime was left holding for this workspace, each with the hash of its
+    /// text. Nothing by default.
+    fn offered_skills(&self, _workspace: &Path) -> Vec<SkillLoaded> {
+        Vec::new()
+    }
+
+    /// The skill of this name among those offered, as it is when the agent loads it. None when
+    /// it is not one of them.
+    fn skill_named(&self, _workspace: &Path, _name: &str) -> Option<SkillLoaded> {
+        None
+    }
 
     /// How to start the runtime for a call that only answers `prompt`: no tools and nothing
     /// changed. By default, the ordinary plan with that on its standard input.

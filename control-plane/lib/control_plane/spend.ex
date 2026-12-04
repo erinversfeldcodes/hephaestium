@@ -33,6 +33,7 @@ defmodule ControlPlane.Spend do
       parts: parts(rows),
       steps: steps(repository, number)
     }
+    |> Map.merge(by_producer(rows))
   end
 
   @doc """
@@ -58,7 +59,9 @@ defmodule ControlPlane.Spend do
         step: first.step,
         kind: first.kind,
         lens: first.lens,
-        round: first.round
+        round: first.round,
+        runtime: first.runtime,
+        model: first.model
       }
       |> Map.merge(figures(Enum.map(group, &elem(&1, 0)), state))
     end)
@@ -122,14 +125,17 @@ defmodule ControlPlane.Spend do
         &{-Map.get(&1.totals, "usd", 0.0), -Map.get(&1.totals, "tokens", 0.0), &1.ticket}
       )
 
-    %{totals: totals(rows), workloads: workloads(rows), tickets: tickets}
+    Map.merge(
+      %{totals: totals(rows), workloads: workloads(rows), tickets: tickets},
+      by_producer(rows)
+    )
   end
 
   @doc "What the workloads that concerned a branch spent."
   @spec branch(String.t(), String.t()) :: map()
   def branch(repository, branch) do
     rows = rows(from(e in SpendEntry, where: e.repository == ^repository and e.branch == ^branch))
-    %{totals: totals(rows), workloads: workloads(rows)}
+    Map.merge(%{totals: totals(rows), workloads: workloads(rows)}, by_producer(rows))
   end
 
   @doc """
@@ -145,11 +151,25 @@ defmodule ControlPlane.Spend do
 
     rows
     |> Enum.group_by(&DateTime.to_date(&1.occurred_at))
-    |> Enum.map(fn {day, rows} -> %{day: day, totals: totals(rows)} end)
+    |> Enum.map(fn {day, rows} ->
+      Map.merge(%{day: day, totals: totals(rows)}, by_producer(rows))
+    end)
     |> Enum.sort_by(& &1.day, {:desc, Date})
   end
 
   defp rows(query), do: Repo.all(query)
+
+  # Spend by what produced it: the model that answered and the runtime that ran, with what is
+  # not known said to be.
+  defp by_producer(rows) do
+    group = fn field ->
+      rows
+      |> Enum.group_by(&(Map.get(&1, field) || "unknown"))
+      |> Map.new(fn {name, rows} -> {name, totals(rows)} end)
+    end
+
+    %{by_model: group.(:model), by_runtime: group.(:runtime)}
+  end
 
   # Each unit on its own.
   defp totals(rows) do

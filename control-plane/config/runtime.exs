@@ -300,15 +300,13 @@ integer = fn name ->
   end
 end
 
-# The review App that approves a pull request on GitHub: its id and its private key, which is
-# in a file (the laptop's way) or in a variable (a platform's secret store). With the id or the
-# key missing nothing is approved. A key file is never read here, only where it is.
-review_app =
-  for {name, key} <- [
-        {"HEPH_REVIEW_APP_ID", :app_id},
-        {"HEPH_REVIEW_APP_KEY", :key},
-        {"HEPH_REVIEW_APP_KEY_FILE", :key_file}
-      ],
+# An App on GitHub: its id and its private key, which is in a file (the laptop's way) or in a
+# variable (a platform's secret store), named `<PREFIX>_ID`, `<PREFIX>_KEY` and `<PREFIX>_KEY_FILE`.
+# With the id or the key missing nothing is done as the App. A key file is never read here, only
+# where it is.
+github_app = fn prefix ->
+  for {suffix, key} <- [{"_ID", :app_id}, {"_KEY", :key}, {"_KEY_FILE", :key_file}],
+      name = prefix <> suffix,
       value = System.get_env(name, "") |> String.trim(),
       value != "",
       do:
@@ -319,8 +317,49 @@ review_app =
            :key -> String.trim_trailing(System.get_env(name)) <> "\n"
            _ -> value
          end}
+end
 
+# The review App approves a pull request.
+review_app = github_app.("HEPH_REVIEW_APP")
 if review_app != [], do: config(:control_plane, :review_app, review_app)
+
+# How many slots a soak has shown safe, which a worker's declared slots are held to. With none
+# set, a worker is counted at one. Raise it only after a passing soak report (`/api/soak`).
+case System.get_env("HEPH_PROVEN_SLOTS", "") |> String.trim() do
+  # Until a soak has passed at more, a worker is counted at one slot. The tests set their own.
+  "" ->
+    if config_env() != :test, do: config(:control_plane, :parallelism, proven: 1)
+
+  text ->
+    case Integer.parse(text) do
+      {proven, ""} when proven >= 1 and proven <= 64 ->
+        config :control_plane, :parallelism, proven: proven
+
+      _ ->
+        raise "HEPH_PROVEN_SLOTS must be a whole number from 1 to 64, not #{inspect(text)}"
+    end
+end
+
+# How many tickets may be open at once, as a multiple of the connected slots (see ADR 0046).
+case System.get_env("HEPH_OPEN_LIMIT_MULTIPLIER", "") |> String.trim() do
+  "" ->
+    :ok
+
+  text ->
+    case Float.parse(text) do
+      {multiplier, ""} when multiplier > 0 ->
+        config :control_plane, :schedule, multiplier: multiplier
+
+      _ ->
+        raise "HEPH_OPEN_LIMIT_MULTIPLIER must be a number above zero, not #{inspect(text)}"
+    end
+end
+
+# The App the control plane acts as on GitHub, with a token of its installation on the repository
+# each call concerns, in place of a personal token. With none set, `gh` acts with the credential
+# it holds.
+control_app = github_app.("HEPH_APP")
+if control_app != [], do: config(:control_plane, :control_app, control_app)
 
 settle =
   for({"HEPH_RERUNS", count} <- integer.("HEPH_RERUNS"), do: {:reruns, count}) ++

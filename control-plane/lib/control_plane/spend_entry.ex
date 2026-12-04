@@ -26,6 +26,9 @@ defmodule ControlPlane.SpendEntry do
     field :epic_number, :integer
     field :pull_request_number, :integer
     field :branch, :string
+    # The runtime that ran, and the model or models that answered: nil where not known.
+    field :runtime, :string
+    field :model, :string
     field :occurred_at, :utc_datetime_usec
     field :recorded_at, :utc_datetime_usec
   end

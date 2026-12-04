@@ -1,0 +1,14 @@
+# The hosts a run in a container may reach, one for each line; a leading dot is the host and
+# everything under it. What an agent is given the network for is the model, the code host and the
+# registries a project's tools fetch from. Anything else is refused by the proxy.
+.anthropic.com
+github.com
+api.github.com
+codeload.github.com
+.githubusercontent.com
+.githubassets.com
+registry.npmjs.org
+.crates.io
+.hex.pm
+pypi.org
+files.pythonhosted.org

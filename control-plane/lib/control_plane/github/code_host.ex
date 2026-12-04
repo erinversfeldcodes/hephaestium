@@ -8,7 +8,7 @@ defmodule ControlPlane.GitHub.CodeHost do
 
   @behaviour ControlPlane.CodeHost
 
-  alias ControlPlane.{Change, ChangeReview, Check, GitHub, ReviewApp}
+  alias ControlPlane.{Change, ChangeReview, Check, GitHub}
 
   @impl true
   def capabilities, do: MapSet.new([:approval, :check_rerun, :check_annotations])
@@ -79,6 +79,17 @@ defmodule ControlPlane.GitHub.CodeHost do
   def comment_on_change(repository, number, body) do
     case GitHub.write("POST", "repos/#{repository}/issues/#{number}/comments", ["body=" <> body]) do
       {:ok, %{"html_url" => url}} when is_binary(url) -> {:ok, url}
+      {:ok, _} -> :ok
+      {:error, message} -> {:error, message}
+    end
+  end
+
+  @impl true
+  def environment(repository), do: ControlPlane.GitHub.environment_for(repository)
+
+  @impl true
+  def close_change(repository, number) do
+    case GitHub.write("PATCH", "repos/#{repository}/pulls/#{number}", ["state=closed"]) do
       {:ok, _} -> :ok
       {:error, message} -> {:error, message}
     end
@@ -169,7 +180,7 @@ defmodule ControlPlane.GitHub.CodeHost do
   # approval of this commit stands, and an approval of another commit is not this one's.
   @impl true
   def approve(repository, number, commit, body) do
-    case ReviewApp.token(repository) do
+    case ControlPlane.GitHubApp.token(:review_app, repository) do
       :disabled ->
         :disabled
 

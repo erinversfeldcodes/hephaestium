@@ -17,10 +17,7 @@ use serde_json::{Value, json};
 const SEES: &str = r#"u() { printf %s "$1" | tr a-z A-Z; }; printf '{"agentMessage":{"text":"%s|%s|%s"}}\n' "$(u "${GH_TOKEN:-none}")" "$(u "${HEPH_GITHUB_TOKEN:-none}")" "$(u "${HEPH_GITHUB_READ_TOKEN:-none}")""#;
 
 fn arguments() -> Vec<String> {
-    vec![
-        "--agent-command".to_owned(),
-        json!(["sh", "-c", SEES]).to_string(),
-    ]
+    vec!["--agent-command".to_owned(), common::agent_command(SEES)]
 }
 
 fn as_args(arguments: &[String]) -> Vec<&str> {

@@ -31,6 +31,7 @@ defmodule ControlPlane.Leases do
     ExecutorLink,
     Repo,
     RevisionNeeded,
+    Scheduling,
     Tickets,
     Workload,
     WorkloadLease,
@@ -63,6 +64,8 @@ defmodule ControlPlane.Leases do
         # free and each take a workload for it.
         Workloads.lock_claims()
 
+        eligible = Scheduling.eligible(Scheduling.slots(token))
+
         candidate =
           Repo.one(
             from w in Workload,
@@ -71,10 +74,13 @@ defmodule ControlPlane.Leases do
               on: l.workload_id == w.id and l.active,
               where: w.state == "queued" and is_nil(l.workload_id),
               where: ^Workloads.branch_free(),
+              where: ^eligible,
               where: fragment("lower(?->'approval'->>'approvedBy')", w.workload) == ^approver,
               order_by: [
-                asc: fragment("CASE WHEN ?->'review' IS NULL THEN 1 ELSE 0 END", w.workload),
+                asc_nulls_last: w.pin_position,
+                asc: w.due_at,
                 asc: w.inserted_at,
+                asc: w.ticket_number,
                 asc: w.id
               ],
               limit: 1,
@@ -133,7 +139,7 @@ defmodule ControlPlane.Leases do
     {1, [taken]} =
       Repo.update_all(
         from(w in Workload, where: w.id == ^workload.id, select: w),
-        set: [state: "preparing", updated_at: now]
+        set: [state: "preparing", claimed_at: now, updated_at: now]
       )
 
     taken
@@ -395,7 +401,9 @@ defmodule ControlPlane.Leases do
           [Ecto.UUID.t()]
   def cancel_queued(repository, number, reason, called_off? \\ fn _ -> true end) do
     repository
-    |> Workloads.for_ticket(number)
+    |> Workloads.for_ticket(number,
+      present: ["review", "completeness", "gap", "revision"]
+    )
     |> Enum.filter(&(&1.state == "queued" and called_off?.(&1)))
     |> Enum.filter(fn queued ->
       cancelled =

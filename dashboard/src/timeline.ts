@@ -1,5 +1,5 @@
 import type { Run } from "./api";
-import { runWord, type RunWord } from "./runwords";
+import { isJudgingKind, runWord, type RunWord } from "./runwords";
 
 /** A wait between runs longer than this is drawn as a break and not to scale. */
 export const BREAK_AFTER_MS = 60 * 60 * 1000;
@@ -52,7 +52,7 @@ function tickLabel(ms: number): string {
 function laneLabel(run: Run, lens: string | null | undefined): string {
   if (run.kind === "implementation") return "Implementation";
   if (run.kind === "review") return lens ? `Review · ${lens}` : "Review";
-  if (run.kind === "completeness" || run.kind === "gap") return "Judging";
+  if (isJudgingKind(run.kind)) return "Judging";
   return run.kind.charAt(0).toUpperCase() + run.kind.slice(1);
 }
 

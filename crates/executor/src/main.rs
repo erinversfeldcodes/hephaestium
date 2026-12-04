@@ -22,6 +22,14 @@ fn main() -> ExitCode {
         println!("executor {VERSION}");
         return ExitCode::SUCCESS;
     }
+    // The helper an agent shows its change under load with: `heph load`, which this binary
+    // carries so that a run needs nothing beside it.
+    if let [first, rest @ ..] = args.as_slice()
+        && first == "load"
+    {
+        let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+        return heph::load::run(&rest);
+    }
     let options = match cli::parse(args) {
         Ok(options) => options,
         Err(message) => {
@@ -56,7 +64,10 @@ fn main() -> ExitCode {
         return ExitCode::from(1);
     }
     keep_out_of_the_log(&secrets);
-    match run(&options, VERSION, &secrets, &mut std::io::stdout().lock()) {
+    let ran = run(&options, VERSION, &secrets, &mut std::io::stdout().lock());
+    // Whatever way the run ended, no container it started is left running.
+    heph::container::finished();
+    match ran {
         Ok(()) => ExitCode::SUCCESS,
         Err(refused) => {
             eprintln!(

@@ -58,6 +58,8 @@ defmodule ControlPlane.Jobs.RunWorkload do
       :already_claimed -> :ok
       # Another workload of the ticket holds its branch: wait, and do not count an attempt.
       :ticket_busy -> {:snooze, @wait_seconds}
+      # Held at the limit on open tickets.
+      :held -> {:snooze, @wait_seconds}
       :unknown -> {:discard, "there is no workload #{id}"}
     end
   end
@@ -72,7 +74,7 @@ defmodule ControlPlane.Jobs.RunWorkload do
   end
 
   defp dispatch(workload, last_attempt?) do
-    directory = run_directory(workload)
+    directory = Runner.run_directory(workload)
 
     with {:ok, executor} <- find_executor(),
          :ok <- File.mkdir_p(directory),
@@ -94,14 +96,6 @@ defmodule ControlPlane.Jobs.RunWorkload do
 
         {:error, message}
     end
-  end
-
-  defp run_directory(workload) do
-    Path.join([
-      Runner.runs_dir(),
-      String.replace(workload.repository, "/", "-"),
-      "#{workload.ticket_number}-#{workload.id}"
-    ])
   end
 
   defp usable(path) do
@@ -140,6 +134,12 @@ defmodule ControlPlane.Jobs.RunWorkload do
       "--deliver"
     ]
 
+    # A run put back after the control plane stopped goes on from its own checkout, and its
+    # events are numbered after the ones the lost run left.
+    resumed? = workload.local_resumes > 0
+    arguments = if resumed?, do: arguments ++ ["--continue-own"], else: arguments
+    offset = ControlPlane.Leases.next_sequence(workload.id) - 1
+
     # The executor's error output goes to its own file, and its standard output,
     # which is its events, comes to this process.
     port =
@@ -166,6 +166,7 @@ defmodule ControlPlane.Jobs.RunWorkload do
       events_file: File.open!(Path.join(directory, "events.jsonl"), [:append]),
       directory: directory,
       buffer: "",
+      offset: offset,
       stopping: nil,
       silence_limit: Runner.config(:silence_limit_ms, 120_000),
       grace: Runner.config(:kill_grace_ms, 10_000)
@@ -216,7 +217,7 @@ defmodule ControlPlane.Jobs.RunWorkload do
     IO.binwrite(state.events_file, line <> "\n")
 
     with {:ok, event} <- Jason.decode(line),
-         {:ok, _} <- Events.append(state.workload.id, event) do
+         {:ok, _} <- Events.append(state.workload.id, numbered(event, state.offset)) do
       state
     else
       {:error, %Jason.DecodeError{}} ->
@@ -226,6 +227,18 @@ defmodule ControlPlane.Jobs.RunWorkload do
         stop(state, "the stream broke a rule (#{rule})")
     end
   end
+
+  # The executor numbers its events from 1; a run put back goes on from where the lost one left.
+  defp numbered(event, 0), do: event
+
+  defp numbered(%{"sequence" => sequence} = event, offset) do
+    case Integer.parse(to_string(sequence)) do
+      {number, ""} -> %{event | "sequence" => Integer.to_string(number + offset)}
+      _ -> event
+    end
+  end
+
+  defp numbered(event, _offset), do: event
 
   # Ask the executor to stop, and kill it if it has not by the end of the grace
   # period. `reason` is why the workload is failed, or nil for a cancellation,

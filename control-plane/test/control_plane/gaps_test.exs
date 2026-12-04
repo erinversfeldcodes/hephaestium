@@ -133,6 +133,24 @@ defmodule ControlPlane.GapsTest do
       assert label_writes(gh) == []
     end
 
+    test "with the dashboard's address, a question is not posted, only where to read it", %{
+      gh: gh
+    } do
+      Application.put_env(:control_plane, :dashboard, url: "https://heph.example.test")
+      on_exit(fn -> Application.delete_env(:control_plane, :dashboard) end)
+
+      step =
+        ended_step("OUTCOME_COMPLETED", "", %{
+          "gap" => %{"step" => "question", "text" => "PRIVATE_QUESTION about /srv/keys.pem"}
+        })
+
+      assert :ok = Tickets.ended(step)
+
+      assert [comment] = comments(gh)
+      assert comment =~ "https://heph.example.test/tickets/#{@repo}/12"
+      refute comment =~ "PRIVATE"
+    end
+
     test "starting a step changes no label", %{gh: gh} do
       {:ok, record} = Workloads.create(Map.put(workload(), "gap", %{"skillDocument" => "x"}))
 

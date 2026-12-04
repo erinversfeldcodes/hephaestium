@@ -8,7 +8,6 @@ use std::os::unix::fs::PermissionsExt as _;
 
 use common::{IDENTITY, Rig, Scratch, agent_script, finished, run_with_env, source, stand_in_gh};
 use contracts::v1alpha1::finished::Outcome;
-use serde_json::json;
 
 const VALUE: &str = "a-pixabay-key";
 
@@ -48,7 +47,7 @@ fn run(rig: Rig, script: &str, environment: &[(&str, &str)]) -> common::Ran {
     let gh = stand_in_gh(&rig.scratch, 0);
     let arguments = [
         "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
+        common::agent_command(script),
         "--gh".to_owned(),
         gh.display().to_string(),
     ];

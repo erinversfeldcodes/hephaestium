@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { PullRequest } from "./api";
+import type { JudgingVerdict, PullRequest } from "./api";
 import { stageWords, trackOf, type StepState, type Track, type TrackInput, type TrackWorkload } from "./track";
 
 const pull = (state: PullRequest["state"], checks: PullRequest["checks"] = "none"): PullRequest => ({
@@ -10,7 +10,7 @@ const pull = (state: PullRequest["state"], checks: PullRequest["checks"] = "none
 });
 const run = (state: string, over: Partial<TrackWorkload> = {}): TrackWorkload => ({ kind: "implementation", state, ...over });
 const review = (lens: string, state: string): TrackWorkload => ({ kind: "review", state, lens });
-const judge = (state: string): TrackWorkload => ({ kind: "completeness", state });
+const judge = (state: string, verdict: JudgingVerdict | null = null): TrackWorkload => ({ kind: "completeness", state, verdict });
 const states = (track: Track): readonly StepState[] => track.steps.map((s) => s.state);
 
 type Case = { name: string; input: TrackInput; steps: readonly StepState[]; words: string };
@@ -68,8 +68,13 @@ const cases: readonly Case[] = [
   },
   { name: "a merged pull request not yet judged", input: { workloads: [run("completed")], pullRequest: pull("merged", "passing"), settled: false }, steps: [D, D, D, D, D, N], words: "Waiting to be judged" },
   { name: "a merged pull request being judged", input: { workloads: [run("completed"), judge("running")], pullRequest: pull("merged"), settled: false }, steps: [D, D, D, D, D, N], words: "Being judged" },
+  { name: "a judging that ended owed", input: { workloads: [run("completed"), judge("completed", "owed")], pullRequest: pull("merged"), settled: false }, steps: [D, D, D, D, D, N], words: "Owed to you" },
+  { name: "a judging that ended not met", input: { workloads: [run("completed"), judge("completed", "not_met")], pullRequest: pull("merged"), settled: false }, steps: [D, D, D, D, D, N], words: "Judged: not met" },
+  { name: "a judging that could not judge", input: { workloads: [run("completed"), judge("completed", "cannot_judge")], pullRequest: pull("merged"), settled: false }, steps: [D, D, D, D, D, N], words: "Could not be judged" },
+  { name: "a judging that ended met, left open for a person", input: { workloads: [run("completed"), judge("completed", "met")], pullRequest: pull("merged"), settled: false }, steps: [D, D, D, D, D, N], words: "Judged: met" },
   { name: "a judging that failed", input: { workloads: [run("completed"), judge("failed")], pullRequest: pull("merged"), settled: false }, steps: [D, D, D, D, D, B], words: "Judging failed" },
   { name: "a pull request closed without merging", input: { workloads: [run("completed")], pullRequest: pull("closed"), settled: false }, steps: [D, D, D, D, B, T], words: "Closed without merging" },
+  { name: "a closed ticket names its verdict", input: { workloads: [run("completed"), judge("completed", "met")], pullRequest: pull("merged"), settled: true }, steps: [D, D, D, D, D, D], words: "Closed, judged met" },
   { name: "a settled ticket", input: { workloads: [run("completed"), judge("completed")], pullRequest: pull("merged"), settled: true }, steps: [D, D, D, D, D, D], words: "Closed" },
 ];
 

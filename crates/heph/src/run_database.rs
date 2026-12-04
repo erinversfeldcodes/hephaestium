@@ -6,13 +6,16 @@
 //! that trusts them.
 
 use std::fs::{File, OpenOptions};
-use std::io::{Read as _, Write as _};
+use std::io::Write as _;
 use std::net::TcpListener;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use rustix::fs::{FlockOperation, flock};
+
+use crate::{layout, random};
 
 /// The variable the executor is given a run's database in. It is the only way one reaches a
 /// run: the executor makes, drops and names none.
@@ -35,6 +38,23 @@ const PREFIX: &str = "heph_";
 /// How many seconds `psql` waits to connect. The server is on this machine and answers at
 /// once when it is up, so one that has not answered by then is not going to.
 const CONNECT_SECONDS: &str = "10";
+
+/// How long one statement may take. They make and drop roles and small databases, and the
+/// eleven tests that run some hundreds of them take under five seconds together, so a minute is
+/// a server that is stuck and not one that is slow.
+const STATEMENT: Duration = Duration::from_mins(1);
+
+/// How long `initdb` or `pg_ctl` may take. `pg_ctl` gives up by itself after [`WAIT_SECONDS`],
+/// and `initdb` takes a few seconds, so twice that long is a program that is stuck.
+const PROGRAM: Duration = Duration::from_mins(2);
+
+/// How long the cluster's lock is waited for. Its holder at worst starts the server, which
+/// `pg_ctl` gives up on after a minute, and runs a few statements, which take seconds; held
+/// twice that long, it is stuck.
+const LOCK_WAIT: Duration = Duration::from_mins(2);
+
+/// How often a wait for the lock, or for a command, looks again.
+const LOCK_POLL: Duration = Duration::from_millis(50);
 
 /// The longest a Postgres name may be.
 const NAME_LIMIT: usize = 63;
@@ -101,13 +121,28 @@ pub fn state_beside(runs: &Path) -> PathBuf {
 }
 
 /// Why a run has no database.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Without {
     /// This machine has no Postgres server, or it could not be used: the run goes on
     /// without one, and is told.
     Unavailable(String),
     /// The role made for it could drop what it did not make: the run is not started.
     Unsafe(String),
+}
+
+impl std::fmt::Display for Without {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unavailable(why) | Self::Unsafe(why) => f.write_str(why),
+        }
+    }
+}
+
+/// What could not be done for a run's database, said by the cluster in words.
+impl From<String> for Without {
+    fn from(why: String) -> Self {
+        Self::Unavailable(why)
+    }
 }
 
 /// A database a run holds, dropped with its role when this is dropped. The cluster runs only
@@ -149,11 +184,7 @@ impl Given {
                         "heph: the database or server of a run that got neither was left behind: {left}"
                     );
                 }
-                if why.contains(UNSAFE) {
-                    Err(Without::Unsafe(why))
-                } else {
-                    Err(Without::Unavailable(why))
-                }
+                Err(why)
             }
         }
     }
@@ -217,10 +248,10 @@ pub fn drop_strays(runs: &Path, lookup: impl Fn(&str) -> Option<String>) -> Resu
         }
     }
     swept.left_alone = server
-        .admin(
+        .admin(&format!(
             "select d.datname from pg_database d join pg_roles r on r.oid = d.datdba \
-             where r.rolname = 'heph_admin' and not d.datistemplate and d.datname <> 'postgres' order by 1",
-        )?
+             where r.rolname = '{ADMIN}' and not d.datistemplate and d.datname <> 'postgres' order by 1",
+        ))?
         .lines()
         .map(str::to_owned)
         .collect();
@@ -247,13 +278,10 @@ fn held_runs(runs: &Path) -> Vec<String> {
         .filter(|run| crate::run_lock::is_held(run))
         .filter_map(|run| {
             let name = run.file_name()?.to_str()?;
-            name.split_once('-').map(|(_, id)| run_name(id))
+            layout::parts(name).map(|(_, id)| run_name(id))
         })
         .collect()
 }
-
-/// What says a role was refused, in the error that refuses it.
-const UNSAFE: &str = "so the run is not given it";
 
 /// A run's database, and how it is connected to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -297,14 +325,16 @@ impl Server {
             .map_err(|e| format!("could not read {}: {e}", password_file.display()))?;
         let password = password.trim().to_owned();
         let port_file = state.join("port");
-        let running = Command::new(bin.join("pg_ctl"))
-            .arg("status")
-            .arg("-D")
-            .arg(&data)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success());
+        // Held under the cluster's lock like the rest, so it is bounded like the rest.
+        let running = bounded(
+            Command::new(bin.join("pg_ctl"))
+                .arg("status")
+                .arg("-D")
+                .arg(&data),
+            "",
+            PROGRAM,
+        )
+        .is_ok_and(|output| output.status.success());
         // A port file that cannot be read or holds no number is the one error said below.
         let port = if running {
             std::fs::read_to_string(&port_file)
@@ -381,7 +411,7 @@ impl Server {
     ///
     /// Returns why it could not be made, or that the role made could drop what it did not
     /// make, in which case it is not given.
-    pub fn database(&self, run: &str) -> Result<Database, String> {
+    pub fn database(&self, run: &str) -> Result<Database, Without> {
         let name = run_name(run);
         self.drop_run(&name)?;
         let password = secret()?;
@@ -409,7 +439,7 @@ impl Server {
     /// # Errors
     ///
     /// Returns that the role could, or why the cluster could not say.
-    pub fn refuse_if_able_to_drop_others(&self, name: &str) -> Result<(), String> {
+    pub fn refuse_if_able_to_drop_others(&self, name: &str) -> Result<(), Without> {
         let able = self.admin(&format!(
             "select r.rolsuper or exists (select 1 from pg_database d join pg_roles o on o.oid = d.datdba \
              where o.rolname <> r.rolname and pg_has_role(r.oid, o.oid, 'member')) \
@@ -418,9 +448,9 @@ impl Server {
         if able == "f" {
             return Ok(());
         }
-        Err(format!(
-            "the role {name} could drop a database the run did not make, {UNSAFE}"
-        ))
+        Err(Without::Unsafe(format!(
+            "the role {name} could drop a database the run did not make, so the run is not given it"
+        )))
     }
 
     /// The runs that have a role here.
@@ -429,9 +459,10 @@ impl Server {
     ///
     /// Returns why the cluster could not say.
     pub fn runs(&self) -> Result<Vec<String>, String> {
-        let listed = self.admin(
-            "select rolname from pg_roles where rolname like 'heph\\_%' and rolname <> 'heph_admin' order by 1",
-        )?;
+        let listed = self.admin(&format!(
+            "select rolname from pg_roles where starts_with(rolname, '{PREFIX}') \
+             and rolname <> '{ADMIN}' order by 1",
+        ))?;
         Ok(listed.lines().map(str::to_owned).collect())
     }
 
@@ -461,24 +492,15 @@ impl Server {
 
     /// Run one statement as the cluster's superuser and give what it printed.
     fn admin(&self, sql: &str) -> Result<String, String> {
-        let output = Command::new(self.bin.join("psql"))
-            .args(["--no-psqlrc", "--quiet", "--set=ON_ERROR_STOP=1", "-At"])
+        let mut psql = Command::new(self.bin.join("psql"));
+        psql.args(["--no-psqlrc", "--quiet", "--set=ON_ERROR_STOP=1", "-At"])
             .args(["-h", "127.0.0.1", "-p", &self.port.to_string(), "-U", ADMIN])
             .args(["-d", "postgres", "-f", "-"])
             // The password goes by the environment and the statement by standard input, so
             // neither is in the list of processes.
             .env("PGPASSWORD", &self.password)
-            .env("PGCONNECT_TIMEOUT", CONNECT_SECONDS)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .and_then(|mut child| {
-                if let Some(mut stdin) = child.stdin.take() {
-                    stdin.write_all(sql.as_bytes())?;
-                }
-                child.wait_with_output()
-            })
+            .env("PGCONNECT_TIMEOUT", CONNECT_SECONDS);
+        let output = bounded(&mut psql, sql, STATEMENT)
             .map_err(|e| format!("psql could not be run: {e}"))?;
         if output.status.success() {
             Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
@@ -486,6 +508,51 @@ impl Server {
             Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
         }
     }
+}
+
+/// Run a command with `input` on its standard input and give what it wrote, or end it when it
+/// has not ended by itself within `limit`.
+fn bounded(command: &mut Command, input: &str, limit: Duration) -> Result<Output, String> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    // Threads of their own write and read, so that a command which does neither cannot hold this
+    // one past the limit; this one keeps the child, so it is the one that stops it.
+    let input = input.to_owned();
+    let writer = child
+        .stdin
+        .take()
+        .map(|mut stdin| std::thread::spawn(move || stdin.write_all(input.as_bytes())));
+    let out = child.stdout.take().map(drain);
+    let err = child.stderr.take().map(drain);
+    let status = waited(&mut child, limit)?;
+    // A command that ended without reading what it was given is not an error of this one.
+    if let Some(Ok(Err(error))) = writer.map(std::thread::JoinHandle::join)
+        && error.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        return Err(error.to_string());
+    }
+    let collect = |pipe: Option<std::thread::JoinHandle<Vec<u8>>>| {
+        pipe.and_then(|reader| reader.join().ok())
+            .unwrap_or_default()
+    };
+    Ok(Output {
+        status,
+        stdout: collect(out),
+        stderr: collect(err),
+    })
+}
+
+/// Everything a pipe holds until it ends.
+fn drain(mut pipe: impl std::io::Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = pipe.read_to_end(&mut bytes);
+        bytes
+    })
 }
 
 /// The name a run's role and database have: made from the run's id, so that no two share one.
@@ -524,12 +591,18 @@ fn make_state(state: &Path) -> Result<(), String> {
 }
 
 fn initialise(bin: &Path, data: &Path, password_file: &Path) -> Result<(), String> {
-    // What an earlier, unfinished attempt left is not a cluster.
-    match std::fs::remove_dir_all(data) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            return Err(format!("could not clear {}: {e}", data.display()));
+    // Made beside where it belongs and moved there when whole, so that a directory in its
+    // place is a cluster and never part of one: `initdb` writes `PG_VERSION` early, and one
+    // that was stopped would otherwise be taken for made. What an earlier attempt left is
+    // cleared from both.
+    let making = data.with_extension("making");
+    for left in [data, &making] {
+        match std::fs::remove_dir_all(left) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("could not clear {}: {e}", left.display()));
+            }
+            _ => {}
         }
-        _ => {}
     }
     let mut file = OpenOptions::new()
         .create(true)
@@ -545,13 +618,42 @@ fn initialise(bin: &Path, data: &Path, password_file: &Path) -> Result<(), Strin
             .args(["-U", ADMIN, "--auth=scram-sha-256", "--encoding=UTF8"])
             .arg(format!("--pwfile={}", password_file.display()))
             .arg("-D")
-            .arg(data),
+            .arg(&making),
         "the Postgres of the runs could not be made",
-    )
+    )?;
+    std::fs::rename(&making, data)
+        .map_err(|e| format!("could not move the new cluster to {}: {e}", data.display()))
+}
+
+/// Wait for a command for no longer than `limit`, and stop it when that has passed.
+fn waited(child: &mut Child, limit: Duration) -> Result<ExitStatus, String> {
+    let began = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) if began.elapsed() < limit => std::thread::sleep(LOCK_POLL),
+            Ok(None) => {
+                // One that ended in this instant is not there to be stopped, and is still
+                // waited for below so that nothing of it is left.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "it did not end within {} seconds and was stopped",
+                    limit.as_secs()
+                ));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
 }
 
 /// Run a command and say why it failed when it does.
 fn done(command: &mut Command, failed: &str) -> Result<(), String> {
+    done_within(command, failed, PROGRAM)
+}
+
+/// As [`done`], ending the command when it has not ended within `limit`.
+fn done_within(command: &mut Command, failed: &str, limit: Duration) -> Result<(), String> {
     // The server `pg_ctl` starts outlives it and would hold a pipe open, so what is said is
     // taken through a file.
     let said = std::env::temp_dir().join(format!("heph-pg-{}-{}", std::process::id(), secret()?));
@@ -563,9 +665,10 @@ fn done(command: &mut Command, failed: &str) -> Result<(), String> {
                 .stdin(Stdio::null())
                 .stdout(Stdio::from(out))
                 .stderr(Stdio::from(errors))
-                .status()
+                .spawn()
         })
-        .map_err(|e| format!("{failed}: {e}"));
+        .map_err(|e| format!("{failed}: {e}"))
+        .and_then(|mut child| waited(&mut child, limit).map_err(|e| format!("{failed}: {e}")));
     let text = std::fs::read_to_string(&said).unwrap_or_default();
     // A file left in the temporary directory is cleared by the system.
     let _ = std::fs::remove_file(&said);
@@ -577,15 +680,29 @@ fn done(command: &mut Command, failed: &str) -> Result<(), String> {
 }
 
 fn lock(path: &Path) -> Result<File, String> {
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path)
-        .map_err(|e| format!("could not open {}: {e}", path.display()))?;
-    flock(&file, FlockOperation::LockExclusive)
-        .map_err(|e| format!("could not lock {}: {e}", path.display()))?;
-    Ok(file)
+    lock_within(path, LOCK_WAIT)
+}
+
+/// The lock on `path`, waited for no longer than `wait`.
+fn lock_within(path: &Path, wait: Duration) -> Result<File, String> {
+    let file = crate::lockfile::open(path)?;
+    let began = Instant::now();
+    loop {
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(file),
+            Err(rustix::io::Errno::WOULDBLOCK) if began.elapsed() < wait => {
+                std::thread::sleep(LOCK_POLL);
+            }
+            Err(rustix::io::Errno::WOULDBLOCK) => {
+                return Err(format!(
+                    "{} is still held after {} seconds",
+                    path.display(),
+                    wait.as_secs()
+                ));
+            }
+            Err(e) => return Err(format!("could not lock {}: {e}", path.display())),
+        }
+    }
 }
 
 /// A port nothing listens on at this moment.
@@ -596,18 +713,11 @@ fn free_port() -> Result<u16, String> {
         .map_err(|e| format!("could not find a free port: {e}"))
 }
 
-/// 24 bytes from the system's own source, as hex.
+/// A password no one could guess: 24 random bytes, as hex.
 fn secret() -> Result<String, String> {
-    use std::fmt::Write as _;
-    let mut bytes = [0_u8; 24];
-    File::open("/dev/urandom")
-        .and_then(|mut source| source.read_exact(&mut bytes))
-        .map_err(|e| format!("could not read /dev/urandom: {e}"))?;
-    Ok(bytes.iter().fold(String::new(), |mut hex, byte| {
-        // Writing into a string cannot fail.
-        let _ = write!(hex, "{byte:02x}");
-        hex
-    }))
+    random::bytes::<24>()
+        .map(|bytes| random::hex(&bytes))
+        .map_err(|e| format!("could not get random bytes: {e}"))
 }
 
 #[cfg(test)]
@@ -634,5 +744,83 @@ mod tests {
         ] {
             assert!(!is_run_name(name), "{name}");
         }
+    }
+
+    #[test]
+    fn a_command_that_stalls_is_ended_at_its_bound_and_says_so() {
+        let began = Instant::now();
+        let ended = bounded(
+            Command::new("sh").args(["-c", "sleep 60"]),
+            "",
+            Duration::from_millis(500),
+        )
+        .expect_err("it never ends by itself");
+
+        assert!(ended.contains("did not end within"), "{ended}");
+        assert!(began.elapsed() < Duration::from_secs(30), "{ended}");
+    }
+
+    #[test]
+    fn what_a_command_is_given_comes_back_with_what_it_wrote_and_how_it_ended() {
+        let said = bounded(
+            Command::new("sh").args(["-c", "cat; echo problem >&2; exit 3"]),
+            "hello",
+            Duration::from_secs(30),
+        )
+        .expect("it ended");
+
+        assert_eq!(String::from_utf8_lossy(&said.stdout), "hello");
+        assert_eq!(String::from_utf8_lossy(&said.stderr).trim(), "problem");
+        assert_eq!(said.status.code(), Some(3));
+    }
+
+    #[test]
+    fn a_command_that_never_reads_what_it_is_given_is_not_an_error_of_ours() {
+        let big = "x".repeat(1 << 20);
+
+        let said =
+            bounded(&mut Command::new("true"), &big, Duration::from_secs(30)).expect("it ended");
+
+        assert!(said.status.success());
+    }
+
+    #[test]
+    fn a_program_that_stalls_is_ended_at_its_bound_and_says_so() {
+        let ended = done_within(
+            Command::new("sh").args(["-c", "sleep 60"]),
+            "the Postgres of the runs could not be made",
+            Duration::from_millis(500),
+        )
+        .expect_err("it never ends by itself");
+
+        assert!(ended.contains("could not be made"), "{ended}");
+        assert!(ended.contains("did not end within"), "{ended}");
+    }
+
+    #[test]
+    fn a_command_that_ends_gives_what_it_was_given_and_what_it_said() {
+        let said = bounded(
+            &mut Command::new("cat"),
+            "select 1",
+            Duration::from_secs(30),
+        )
+        .expect("it ends");
+
+        assert_eq!(said.stdout, b"select 1");
+        assert!(said.status.success());
+    }
+
+    #[test]
+    fn a_lock_another_holds_is_waited_for_only_so_long() {
+        let path = std::env::temp_dir().join(format!("heph-db-lock-{}", std::process::id()));
+        let held = lock(&path).expect("the first");
+
+        let refused = lock_within(&path, Duration::from_millis(300)).expect_err("it is held");
+
+        assert!(refused.contains("still held"), "{refused}");
+        drop(held);
+        assert!(lock_within(&path, Duration::from_millis(300)).is_ok());
+        // A file left in the temporary directory is the system's to clear.
+        let _ = std::fs::remove_file(&path);
     }
 }

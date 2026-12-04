@@ -38,7 +38,7 @@ fn delivered(
     let gh = stand_in_gh(&rig.scratch, 0);
     let arguments = [
         "--agent-command".to_owned(),
-        json!(["sh", "-c", agent_script(&extra)]).to_string(),
+        common::agent_command(agent_script(&extra)),
         "--gh".to_owned(),
         gh.display().to_string(),
         "--deliver".to_owned(),
@@ -143,7 +143,7 @@ fn the_description_file_is_never_part_of_the_change() {
     let script = agent_script(&format!("printf '{DESCRIPTION}' > .heph-description.md;"));
     let arguments = [
         "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
+        common::agent_command(script),
         "--gh".to_owned(),
         gh.display().to_string(),
         "--deliver".to_owned(),

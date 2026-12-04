@@ -28,7 +28,7 @@ defmodule ControlPlane.Answers do
   @spec for_ticket(String.t(), integer()) :: [%{String.t() => String.t()}]
   def for_ticket(repository, number) do
     repository
-    |> Workloads.for_ticket(number)
+    |> Workloads.for_ticket(number, record: ["question"])
     |> Enum.flat_map(fn
       %Workload{answer: answer, record: %{"question" => question}} ->
         answered(question, answer)

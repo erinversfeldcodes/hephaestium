@@ -1,0 +1,217 @@
+//! Running what a run starts inside a container: the agent, the setup and the gates.
+//!
+//! Where the executor is asked to, each command of those is run as `docker run` of an image the
+//! operator names, with the run's own work directory mounted at the same path and nothing else:
+//! not the home directory, not the worker's files, not the device token. The container has the
+//! environment variables the caller named, passed by name so that no value is in a command line,
+//! runs as the user that started the executor, has no capabilities and cannot gain any, and has a
+//! network that is a limited one: the operator's internal network, with a proxy that allows what
+//! the run needs and nothing else, which the container is told of. Docker is the first.
+//!
+//! Git is not run in a container: it holds the credential that clones and pushes, which no agent
+//! may.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// What a run's commands are contained in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spec {
+    /// The image they run in. It holds the tools, and so the agent's own program.
+    pub image: String,
+    /// The Docker network they are on, which is internal: it reaches the proxy and nothing else.
+    /// None only where the operator said the network is open.
+    pub network: Option<String>,
+    /// The address of the proxy that allows what the run needs, given to the tools.
+    pub proxy: Option<String>,
+    /// The only directory they can see.
+    pub mount: PathBuf,
+}
+
+static SPEC: Mutex<Option<Spec>> = Mutex::new(None);
+static STARTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static NUMBER: AtomicU64 = AtomicU64::new(0);
+/// The repository configuration as it was before a contained command could write to it.
+static GIT_CONFIGS: Mutex<Vec<(PathBuf, Vec<u8>)>> = Mutex::new(Vec::new());
+
+/// Contain what is started from here on, or, with none, nothing.
+pub fn set(spec: Option<Spec>) {
+    *SPEC
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = spec;
+}
+
+/// The command to run in place of `command` so that it runs in the container, from `directory`,
+/// with the variables named by `environment` (their values are in the environment `docker` is
+/// started with, not in the command). The command itself when nothing is contained.
+#[must_use]
+pub fn wrap(command: &[String], directory: &Path, environment: &[(String, String)]) -> Vec<String> {
+    let guard = SPEC
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(spec) = guard.as_ref() else {
+        return command.to_vec();
+    };
+    let name = format!(
+        "heph-{}-{}",
+        std::process::id(),
+        NUMBER.fetch_add(1, Ordering::SeqCst)
+    );
+    STARTED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(name.clone());
+
+    keep_git_config(directory);
+    let mount = spec.mount.display();
+    // A command is started with only the environment it was given, which holds neither a search
+    // path that finds `docker` nor the place its configuration and its daemon are named, so
+    // the program is started through `env` with those, which are paths and secrets of nobody.
+    let mut words: Vec<String> = vec!["/usr/bin/env".to_owned()];
+    words.extend(client_environment());
+    words.extend(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--init",
+            "--interactive",
+            "--name",
+            &name,
+            "--user",
+            &format!(
+                "{}:{}",
+                rustix::process::getuid().as_raw(),
+                rustix::process::getgid().as_raw()
+            ),
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--tmpfs",
+            "/tmp",
+            "--mount",
+            &format!("type=bind,src={mount},dst={mount}"),
+            "--workdir",
+            &directory.display().to_string(),
+        ]
+        .iter()
+        .map(|word| (*word).to_owned()),
+    );
+    if let Some(network) = &spec.network {
+        words.extend(["--network".to_owned(), network.clone()]);
+    }
+    if let Some(proxy) = &spec.proxy {
+        for variable in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+            words.extend(["-e".to_owned(), format!("{variable}={proxy}")]);
+        }
+        words.extend(["-e".to_owned(), "NO_PROXY=localhost,127.0.0.1".to_owned()]);
+    }
+    // By name: docker reads the value from its own environment, which is the one the command
+    // was started with. The host's own search path is of no use in the image.
+    for (name, _) in environment {
+        if name != "PATH" {
+            words.extend(["-e".to_owned(), name.clone()]);
+        }
+    }
+    words.push(spec.image.clone());
+    words.extend(command.iter().cloned());
+    words
+}
+
+/// What the `docker` client needs that a command's own environment lacks: where to find the
+/// program and its plugins, and where its configuration and its daemon are, as the executor was
+/// given them. None of it is a secret.
+fn client_environment() -> Vec<String> {
+    let mut assignments = Vec::new();
+    if let Ok(path) = std::env::var("PATH") {
+        assignments.push(format!("PATH={path}"));
+    }
+    match std::env::var("DOCKER_CONFIG") {
+        Ok(config) => assignments.push(format!("DOCKER_CONFIG={config}")),
+        Err(_) => {
+            if let Ok(home) = std::env::var("HOME") {
+                assignments.push(format!("DOCKER_CONFIG={home}/.docker"));
+            }
+        }
+    }
+    for name in ["DOCKER_HOST", "DOCKER_CONTEXT"] {
+        if let Ok(value) = std::env::var(name) {
+            assignments.push(format!("{name}={value}"));
+        }
+    }
+    assignments
+}
+
+/// A contained command can write anywhere in the mounted directory, including the repository's own
+/// `.git`, whose config and hooks the host's git (which holds the credential that pushes) would
+/// run and obey. So the config is kept as it was before the first command started, and put back,
+/// and the hooks taken away, whenever a contained command ends.
+fn keep_git_config(directory: &Path) {
+    let Some(git) = directory
+        .ancestors()
+        .map(|d| d.join(".git"))
+        .find(|g| g.is_dir())
+    else {
+        return;
+    };
+    let mut kept = GIT_CONFIGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if kept.iter().all(|(known, _)| *known != git)
+        && let Ok(bytes) = std::fs::read(git.join("config"))
+    {
+        kept.push((git, bytes));
+    }
+}
+
+/// Put back what a contained command may have changed in the repository's git directory.
+fn restore_git() {
+    let kept = GIT_CONFIGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (git, bytes) in kept.iter() {
+        let _ = std::fs::write(git.join("config"), bytes);
+        let _ = std::fs::remove_dir_all(git.join("hooks"));
+        let _ = std::fs::remove_file(git.join("info/attributes"));
+        let _ = std::fs::remove_file(git.join("config.worktree"));
+    }
+}
+
+/// Runs what starts a contained command, and when it ends, however it ended (a failure, an early
+/// return or a panic included), removes what the command left running and puts back what it may
+/// have changed, before anything of the host's reads the workspace.
+pub fn contained<T>(run: impl FnOnce() -> T) -> T {
+    struct Finishing;
+    impl Drop for Finishing {
+        fn drop(&mut self) {
+            finished();
+        }
+    }
+    let _finishing = Finishing;
+    run()
+}
+
+/// What to do when a contained command has ended, however it ended: remove what it left running
+/// and put back what it may have changed.
+pub fn finished() {
+    remove_started();
+    restore_git();
+}
+
+/// Remove every container this process started, which a command that was killed may have left.
+fn remove_started() {
+    let names: Vec<String> = std::mem::take(
+        &mut *STARTED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    for name in names {
+        let _ = std::process::Command::new("docker")
+            .args(["rm", "-f", &name])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+}

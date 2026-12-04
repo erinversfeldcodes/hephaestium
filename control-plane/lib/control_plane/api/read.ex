@@ -5,7 +5,9 @@ defmodule ControlPlane.Api.Read do
   shown by what a person looks at, and its steps are read from the record on their own.
   """
 
+  import ControlPlane.WorkloadState, only: [is_failed: 1]
   import Ecto.Query
+  import ControlPlane.WorkloadKind.Query
 
   alias ControlPlane.{
     Account,
@@ -15,6 +17,7 @@ defmodule ControlPlane.Api.Read do
     Finding,
     PullRequests,
     Repo,
+    Scheduling,
     WaitingTickets,
     Workload,
     Workloads
@@ -24,7 +27,7 @@ defmodule ControlPlane.Api.Read do
 
   # The kinds a run's document can ask for, in the order they take precedence; the board's SQL
   # and `kind/1` both read this list.
-  @kinds ~w(revision review completeness gap)
+  @kinds ControlPlane.WorkloadKind.fields()
 
   @doc "The largest page of events one request may ask for."
   def max_page, do: @max_page
@@ -70,6 +73,7 @@ defmodule ControlPlane.Api.Read do
     runs = runs_of(keys)
     spent = spent_usd(keys)
     asked = for q <- questions(), into: %{}, do: {{q.repository, q.ticket}, q.question}
+    held = held_of(keys)
 
     Enum.map(page, fn row ->
       key = {row.repository, row.number}
@@ -79,15 +83,85 @@ defmodule ControlPlane.Api.Read do
       |> Map.delete(:sort_at)
       |> Map.update!(:waiting, &worker_known(&1, connected))
       |> Map.put(:pull_request, pulls[key])
-      |> Map.put(:runs, row_runs)
+      |> Map.put(:runs, Enum.map(row_runs, &Map.drop(&1, [:settled])))
       |> Map.put(:spend_usd, Map.get(spent, key, 0.0))
       |> Map.put(:needs, needs(row, asked[key], row_runs, pulls[key]))
+      |> Map.put(:held, held[key])
     end)
+  end
+
+  @doc """
+  The tickets that count against the limit on open ones, how many of them are being worked
+  and how many wait on a person, and the limit for the workers connected now.
+  """
+  @spec schedule() :: map()
+  def schedule do
+    keys = MapSet.to_list(Scheduling.open_tickets())
+    runs = runs_of(keys)
+    pulls = PullRequests.for_tickets(keys)
+    asked = for q <- questions(), into: %{}, do: {{q.repository, q.ticket}, q.question}
+
+    going = Workloads.under_way(keys)
+
+    # In flight is work waiting or running, or a pull request waiting on its checks or reviews.
+    # Every other open ticket waits on a person, if only to be closed or tried again.
+    needing =
+      Enum.count(keys, fn key ->
+        # What holds a judged ticket open is for the board's row, not for the count.
+        row = %{settled_at: nil, waiting: nil}
+        waiting_on_pull? = match?(%{state: "open"}, pulls[key])
+
+        needs(row, asked[key], Map.get(runs, key, []), pulls[key]) != nil or
+          (key not in going and not waiting_on_pull?)
+      end)
+
+    %{
+      open: length(keys),
+      limit: Scheduling.limit(Scheduling.slots()),
+      needs_you: needing,
+      in_flight: length(keys) - needing
+    }
+  end
+
+  # Why each of these tickets' waiting work is not being done, where something holds it.
+  defp held_of([]), do: %{}
+
+  defp held_of(keys) do
+    repositories = keys |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+    numbers = keys |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+    wanted = MapSet.new(keys)
+
+    queued =
+      Repo.all(
+        from w in Workload,
+          where:
+            w.repository in ^repositories and w.ticket_number in ^numbers and
+              w.state == "queued" and not review?(w.workload)
+      )
+
+    context = Scheduling.context()
+
+    limited =
+      for w <- queued, reason = Scheduling.held(w, context), into: %{} do
+        {{w.repository, w.ticket_number}, reason}
+      end
+
+    blocked =
+      Repo.all(
+        from b in ControlPlane.TicketBlock,
+          where: b.repository in ^repositories and b.blocked in ^numbers,
+          order_by: [asc: b.blocker],
+          select: {{b.repository, b.blocked}, b.blocker}
+      )
+      |> Enum.group_by(&elem(&1, 0), &"##{elem(&1, 1)}")
+      |> Map.new(fn {key, blockers} -> {key, "waits for " <> Enum.join(blockers, ", ")} end)
+
+    blocked |> Map.merge(limited) |> Map.filter(fn {key, _} -> MapSet.member?(wanted, key) end)
   end
 
   # The repositories the control plane watches. A ticket of any other repository is not on the
   # board: its repository may be deleted or no longer served, and nothing will ever settle it.
-  defp watched, do: Application.get_env(:control_plane, :intake, [])[:repositories] || []
+  defp watched, do: ControlPlane.Intake.repositories()
 
   # A ticket is one row. One that has workloads and waits again keeps its latest workload,
   # count, runs and spend, and takes the waiting that the approval gives; one that has no
@@ -115,9 +189,49 @@ defmodule ControlPlane.Api.Read do
   # What a person is asked for on a ticket: the question a run stopped to ask, or the step a run
   # failed at when nothing has started a run since. A settled ticket, one that waits, one whose
   # pull request ended, and one that needs nothing, carry nil.
-  defp needs(%{settled_at: settled}, _question, _runs, _pull) when not is_nil(settled), do: nil
-
   defp needs(row, question, runs, pull) do
+    # A merged ticket judged and still open waits on a person, whatever else says it is done.
+    case runs |> Enum.reverse() |> Enum.find(&(&1.kind == "completeness")) do
+      %{state: "completed", verdict: verdict, settled: false} when is_binary(verdict) ->
+        %{kind: "verdict", verdict: verdict, holding: holding(row)}
+
+      _ ->
+        unjudged_needs(row, question, runs, pull)
+    end
+  end
+
+  # What keeps a judged ticket open, as its comment says, from the verdict the run kept.
+  defp holding(%{repository: repository, number: number}) do
+    # Only what the reasons are made from is read: not the whole of either document.
+    latest =
+      repository
+      |> Workloads.for_ticket(number,
+        workload: ["ticket"],
+        present: ["completeness"],
+        record: ["completeness"]
+      )
+      |> Enum.filter(&(&1.state == "completed" and is_map(&1.workload["completeness"])))
+      |> List.last()
+
+    case latest do
+      %Workload{record: %{"completeness" => verdict}} = workload when is_map(verdict) ->
+        ControlPlane.CompletenessComment.holding(verdict,
+          epic: ControlPlane.Evaluations.epic?(workload),
+          enabled: ControlPlane.Evaluations.closing?(repository)
+        )
+
+      _ ->
+        []
+    end
+  end
+
+  defp holding(_), do: []
+
+  defp unjudged_needs(%{settled_at: settled}, _question, _runs, _pull)
+       when not is_nil(settled),
+       do: nil
+
+  defp unjudged_needs(row, question, runs, pull) do
     case {question, Enum.reverse(runs)} do
       {text, _} when is_binary(text) and text != "" ->
         %{kind: "question", text: text |> Account.clean() |> String.trim()}
@@ -131,11 +245,12 @@ defmodule ControlPlane.Api.Read do
       {_, _} when is_map(pull) and pull.state in ["merged", "closed"] ->
         nil
 
-      {_, [%{state: state} = latest | earlier]} when state in ["failed", "timed_out"] ->
+      {_, [%{state: state} = latest | earlier]} when is_failed(state) ->
         same =
           Enum.take_while(
             earlier,
-            &(&1.state in ["failed", "timed_out"] and &1.failed_gate == latest.failed_gate and
+            &(&1.state in ControlPlane.WorkloadState.failed() and
+                &1.failed_gate == latest.failed_gate and
                 &1.kind == latest.kind)
           )
 
@@ -181,6 +296,8 @@ defmodule ControlPlane.Api.Read do
               w.workload
             ),
           lens: fragment("?->'review'->>'lens'", w.workload),
+          verdict: fragment("?->'completeness'->>'verdict'", w.record),
+          settled: not is_nil(w.settled_at),
           failed_gate:
             fragment(
               """
@@ -203,6 +320,8 @@ defmodule ControlPlane.Api.Read do
         state: w.state,
         lens: w.lens,
         at: utc(w.at),
+        verdict: w.verdict,
+        settled: w.settled,
         failed_gate: w.failed_gate
       }
     end)
@@ -347,9 +466,40 @@ defmodule ControlPlane.Api.Read do
       settled_at: w.settled_at,
       created_at: w.inserted_at,
       ticket_sha256: get_in(w.record || %{}, ["ticketSha256"]),
-      provenance: provenance(w)
+      verdict: get_in(w.record || %{}, ["completeness", "verdict"]),
+      provenance: provenance(w),
+      agent: agent(w),
+      tests: tests(w)
     }
   end
+
+  # What the run's red-first check found: how many tests it proved, which it flags and whether
+  # code with tests to run was left without one.
+  defp tests(%Workload{record: record}) do
+    proofs = List.wrap((record || %{})["proofs"])
+
+    %{
+      proven: Enum.count(proofs, &(&1["verdict"] == "VERDICT_PROVEN")),
+      flagged: for(p <- proofs, p["verdict"] != "VERDICT_PROVEN", do: p["path"]),
+      untested: (record || %{})["untested"] == true
+    }
+  end
+
+  # What ran a workload's agent: what it was asked to use, apart from what answered it. What a
+  # record does not say is nil, not what was asked for.
+  defp agent(%Workload{} = w) do
+    record = w.record || %{}
+
+    %{
+      runtime: ControlPlane.Ledger.runtime(w.workload),
+      model_given: blank(get_in(w.workload || %{}, ["runtime", "model"])),
+      models_answered: answered(record["modelsAnswered"]),
+      configuration_sha256: blank(record["configurationSha256"])
+    }
+  end
+
+  defp answered([_ | _] = models), do: models
+  defp answered(_), do: nil
 
   @doc """
   What ran a workload: the control plane that made it and the executor that ran it. A part the
@@ -444,7 +594,7 @@ defmodule ControlPlane.Api.Read do
   @spec verdicts(String.t(), integer()) :: [map()]
   def verdicts(repository, number) do
     for %Workload{state: "completed", record: %{"completeness" => %{} = verdict}} = w <-
-          Workloads.for_ticket(repository, number) do
+          Workloads.for_ticket(repository, number, record: ["completeness"]) do
       %{workload: w.id, at: w.finished_at || w.inserted_at, verdict: verdict}
     end
   end
@@ -464,7 +614,12 @@ defmodule ControlPlane.Api.Read do
   """
   @spec review_effort(String.t(), integer()) :: map()
   def review_effort(repository, number) do
-    workloads = Workloads.for_ticket(repository, number)
+    workloads =
+      Workloads.for_ticket(repository, number,
+        workload: ["review"],
+        present: ["completeness", "gap", "revision"],
+        record: ["steps", "review"]
+      )
 
     steps =
       for %Workload{record: %{"steps" => steps}} <- workloads,
@@ -544,10 +699,7 @@ defmodule ControlPlane.Api.Read do
 
   @doc "What kind of run a workload's document asks for."
   @spec kind(map() | nil) :: String.t()
-  def kind(document) do
-    document = document || %{}
-    Enum.find(@kinds, "implementation", &Map.has_key?(document, &1))
-  end
+  def kind(document), do: ControlPlane.WorkloadKind.of(document)
 
   @doc """
   A page of a workload's events after a sequence number, in order, with the cursor to ask for

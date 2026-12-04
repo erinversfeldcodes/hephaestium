@@ -51,6 +51,16 @@ defmodule ControlPlane.Runner do
     config(:runs_dir) || Path.join([state_home(), "hephaestium", "runs"])
   end
 
+  @doc "The directory of one run: its workload, its checkout, its events and its record."
+  @spec run_directory(%ControlPlane.Workload{}) :: Path.t()
+  def run_directory(workload) do
+    Path.join([
+      runs_dir(),
+      String.replace(workload.repository, "/", "-"),
+      "#{workload.ticket_number}-#{workload.id}"
+    ])
+  end
+
   defp state_home do
     case System.get_env("XDG_STATE_HOME") do
       path when is_binary(path) and path != "" -> path

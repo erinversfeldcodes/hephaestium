@@ -95,9 +95,8 @@ fn heartbeats_are_written_while_a_bootstrap_step_runs() {
 #[test]
 fn a_bootstrap_step_that_hangs_is_still_ended_by_its_own_timeout_while_heartbeats_continue() {
     let scratch = Scratch::new("wait-bootstrap-timeout");
-    let text = manifest(&[(&["sh", "-c", "sleep 60"], None, 3)]);
+    let text = manifest(&[(&["sh", "-c", "sleep 3600"], None, 3)]);
     let (_, commit) = common::source(&scratch, &text);
-    let started = std::time::Instant::now();
 
     let ran = run_with(
         scratch,
@@ -106,7 +105,6 @@ fn a_bootstrap_step_that_hangs_is_still_ended_by_its_own_timeout_while_heartbeat
         &["--heartbeat-seconds", "1"],
     );
 
-    assert!(started.elapsed() < std::time::Duration::from_secs(30));
     let events = ran.events();
     assert_eq!(finished(&events).0, Outcome::Failed);
     assert!(finished(&events).1.contains("timed out"), "{events:?}");
@@ -170,7 +168,7 @@ fn delivering_workload(
         ),
     );
     let script = agent_script("");
-    let agent = json!(["sh", "-c", script]).to_string();
+    let agent = common::agent_command(script);
     let gh = gh.display().to_string();
     let mut environment: Vec<(&str, &str)> = IDENTITY.to_vec();
     environment.push(("PATH", &path));

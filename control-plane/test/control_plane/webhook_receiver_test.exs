@@ -65,6 +65,55 @@ defmodule ControlPlane.WebhookReceiverTest do
   defp deliveries, do: Repo.aggregate(Delivery, :count)
   defp jobs, do: all_enqueued(worker: HandleEvent)
 
+  describe "the checks of one commit" do
+    defp completed_check_runs(count, payload \\ W.check_run()) do
+      for _ <- 1..count do
+        conn = post(W.delivery("check_run", payload))
+        assert conn.status in [200, 202]
+      end
+    end
+
+    test "fourteen check runs that completed are one job, and each delivery is still kept" do
+      completed_check_runs(14)
+
+      assert length(jobs()) == 1
+      assert deliveries() == 14
+    end
+
+    test "when the job runs, the fourteen are handled once, and the deliveries stay kept" do
+      completed_check_runs(14)
+
+      assert %{success: 1, failure: 0, snoozed: 0, discard: 0, cancelled: 0} =
+               Oban.drain_queue(queue: :intake, with_scheduled: true)
+
+      assert jobs() == []
+      assert deliveries() == 14
+    end
+
+    test "that job is held for a short quiet time, so the last check run is in it" do
+      completed_check_runs(2)
+
+      assert [%Oban.Job{scheduled_at: at, inserted_at: made}] = jobs()
+      assert DateTime.diff(at, made) >= 10
+    end
+
+    test "another commit's checks are their own job" do
+      completed_check_runs(3)
+
+      other = put_in(W.check_run(), ["check_run", "head_sha"], "def456")
+      completed_check_runs(3, other)
+
+      assert length(jobs()) == 2
+    end
+
+    test "checks that only changed are not held or merged with those that completed" do
+      completed_check_runs(2, W.check_run("created"))
+      completed_check_runs(2)
+
+      assert length(jobs()) == 1 + 2
+    end
+  end
+
   describe "a delivery that does not verify" do
     test "with no signature is 401, and nothing is stored or enqueued" do
       conn = post(W.delivery("issues", W.labeled(), signature: :none))

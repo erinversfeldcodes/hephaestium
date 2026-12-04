@@ -6,7 +6,8 @@
 # least fourteen such citations, one of them in every reviewer's instructions.
 #
 # Checked: inline links of the form [text](target) whose target is a path in
-# this repository. Not checked: absolute URLs, mail links, and bare anchors.
+# this repository. Not checked: absolute URLs, mail links, bare anchors, and the vendored skills,
+# which link into the Athenaeum release they were taken from.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -34,7 +35,7 @@ while IFS= read -r file; do
       status=1
     fi
   done < <(grep -oE '\]\([^) ]+\)' "$file" | sed -E 's/^\]\(//; s/\)$//' || true)
-done < <(git ls-files --cached --others --exclude-standard -- '*.md')
+done < <(git ls-files --cached --others --exclude-standard -- '*.md' ':!.athenaeum/skills')
 
 if [ "$status" -ne 0 ]; then
   exit 1

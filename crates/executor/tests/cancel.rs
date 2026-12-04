@@ -136,10 +136,7 @@ fn the_agent_is_stopped_with_what_it_started_and_the_workload_ends_cancelled_for
             ),
         );
         let script = hang(&scratch);
-        let arguments = [
-            "--agent-command".to_owned(),
-            json!(["sh", "-c", script]).to_string(),
-        ];
+        let arguments = ["--agent-command".to_owned(), common::agent_command(script)];
         let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
 
         let (ran, _) = interrupted(scratch, &workload(&commit), &refs, signal, &[]);
@@ -163,10 +160,7 @@ fn a_bootstrap_step_is_stopped_and_the_agent_is_never_started() {
         scratch.path("agent-ran").display(),
         json!({"agentMessage": {"text": "hi"}})
     );
-    let arguments = [
-        "--agent-command".to_owned(),
-        json!(["sh", "-c", agent]).to_string(),
-    ];
+    let arguments = ["--agent-command".to_owned(), common::agent_command(agent)];
     let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
 
     let (ran, _) = interrupted(scratch, &workload(&commit), &refs, "INT", &[]);
@@ -186,10 +180,7 @@ fn a_gate_is_stopped_and_is_not_reported_as_failed() {
         + &format!("\n[gates.slow]\nrun = [\"sh\", \"-c\", {gate:?}]\ntimeout_seconds = 300\n");
     let (_, commit) = source(&scratch, &text);
     let agent = format!("echo '{}'", json!({"agentMessage": {"text": "done"}}));
-    let arguments = [
-        "--agent-command".to_owned(),
-        json!(["sh", "-c", agent]).to_string(),
-    ];
+    let arguments = ["--agent-command".to_owned(), common::agent_command(agent)];
     let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
 
     let (ran, _) = interrupted(scratch, &workload(&commit), &refs, "TERM", &[]);
@@ -217,7 +208,7 @@ fn the_pull_request_step_is_stopped_and_what_was_already_pushed_stays() {
     let script = agent_script("");
     let arguments = [
         "--agent-command".to_owned(),
-        json!(["sh", "-c", script]).to_string(),
+        common::agent_command(script),
         "--gh".to_owned(),
         gh.display().to_string(),
         "--deliver".to_owned(),

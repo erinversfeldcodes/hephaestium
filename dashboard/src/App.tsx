@@ -3,6 +3,7 @@ import type { Client, Session } from "./api";
 import { Link, NavigateContext } from "./Link";
 import { parseRoute, spendPath, type Route } from "./route";
 import { BoardPage } from "./views/BoardPage";
+import { QueuePage } from "./views/QueuePage";
 import { RunPage } from "./views/RunPage";
 import { SpendPage } from "./views/SpendPage";
 import { TicketDetailPage } from "./views/TicketDetailPage";
@@ -56,7 +57,7 @@ export function App({ client }: { readonly client: Client }) {
         <h1>Hephaestium</h1>
         {state.kind === "signed-in" && (
           <nav aria-label="Pages">
-            <Link to="/board" current={route.page === "board"}>Board</Link> <Link to="/" current={route.page === "tickets" || route.page === "ticket" || route.page === "run"}>Tickets</Link> <Link to={spendPath(null)} current={route.page === "spend"}>Spend</Link>{" "}
+            <Link to="/board" current={route.page === "board"}>Board</Link> <Link to="/queue" current={route.page === "queue"}>Queue</Link> <Link to="/" current={route.page === "tickets" || route.page === "ticket" || route.page === "run"}>Tickets</Link> <Link to={spendPath(null)} current={route.page === "spend"}>Spend</Link>{" "}
             <Link to="/workers" current={route.page === "workers"}>Workers</Link>
           </nav>
         )}
@@ -84,6 +85,8 @@ function Page({ client, route }: { readonly client: Client; readonly route: Rout
       return <TicketListPage client={client} />;
     case "board":
       return <BoardPage client={client} />;
+    case "queue":
+      return <QueuePage client={client} />;
     case "run":
       return <RunPage client={client} id={route.id} />;
     case "ticket":

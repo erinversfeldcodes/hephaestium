@@ -40,6 +40,7 @@ defmodule ControlPlane.Settle do
     PullRequests,
     ReviewApproval,
     Reviews,
+    Scheduling,
     SettleAnnouncement,
     StandingFindings,
     Tickets,
@@ -50,12 +51,15 @@ defmodule ControlPlane.Settle do
 
   @good ["success", "skipped", "neutral"]
 
+  @repeated "the same error again after a revision for it, so a person is asked"
+
   @doc "Look at every workload awaiting settlement. Returns what became of each."
   @spec run() :: [%{workload_id: String.t(), result: term()}]
   def run do
     open_pending()
 
-    for workload <- Workloads.awaiting_settlement() do
+    # Each is read in full when its turn comes, and not when they were listed.
+    for slim <- Workloads.awaiting_settlement_listed(), workload <- Workloads.in_full([slim]) do
       %{workload_id: workload.id, result: settle_safely(workload)}
     end
   end
@@ -163,34 +167,64 @@ defmodule ControlPlane.Settle do
   """
   @spec closed_tickets() :: [%{ticket: {String.t(), integer()}, result: term()}]
   def closed_tickets do
-    repositories = Application.get_env(:control_plane, :intake, [])[:repositories] || []
+    repositories = ControlPlane.Intake.repositories()
     cancel_called_off(repositories)
     ended = Workloads.unsettled_ended(repositories)
     pulls = PullRequests.for_tickets(ended)
+    # A merged pull request ends the work, save where what was merged has been judged and a
+    # person has the verdict to read: that ends when the ticket closes.
+    judged = Workloads.being_judged(ended)
 
-    for {repository, number} = ticket <- ended do
-      result =
-        if pulls[ticket] && pulls[ticket].state in ["merged", "closed"],
-          do: :pull_request_ended,
-          else: ticket_state(repository, number)
+    results =
+      for ticket <- ended do
+        pull = pulls[ticket]
 
-      if result in [:pull_request_ended, :ticket_closed],
-        do: Workloads.settle_ticket(repository, number)
+        result =
+          if pull && pull.state in ["merged", "closed"] && ticket not in judged,
+            do: :pull_request_ended,
+            else: ticket_state(ticket)
 
-      %{ticket: ticket, result: result}
+        if result in [:pull_request_ended, :ticket_closed], do: finished_with(ticket, result)
+
+        %{ticket: ticket, result: result}
+      end
+
+    results ++ closed_unheard(repositories, MapSet.new(ended))
+  end
+
+  # The backstop for a lost delivery of a close: each ticket counted as open with nothing
+  # waiting or running is asked about, or it would count against the limit for ever.
+  defp closed_unheard(repositories, asked) do
+    open =
+      for {repository, _} = ticket <- Scheduling.open_tickets(),
+          repository in repositories,
+          ticket not in asked,
+          do: ticket
+
+    going = Workloads.under_way(open)
+
+    for ticket <- open, ticket not in going, ticket_state(ticket) == :ticket_closed do
+      finished_with(ticket, :ticket_closed)
+      %{ticket: ticket, result: :ticket_closed}
     end
+  end
+
+  defp finished_with({repository, number}, result) do
+    :ok = Workloads.settle_ticket(repository, number)
+    if result == :ticket_closed, do: Workloads.close_ticket(repository, number)
   end
 
   # The backstop for a lost delivery: work still waiting on a ticket that has closed would run
   # for nothing.
   defp cancel_called_off(repositories) do
-    for {repository, number} <- Workloads.queued_tickets(repositories),
-        ticket_state(repository, number) == :ticket_closed do
+    for {repository, number} = ticket <- Workloads.queued_tickets(repositories),
+        ticket_state(ticket) == :ticket_closed do
       Leases.cancel_queued(repository, number, "the ticket was closed")
+      Workloads.close_ticket(repository, number)
     end
   end
 
-  defp ticket_state(repository, number) do
+  defp ticket_state({repository, number}) do
     case Tracker.ticket(repository, number) do
       {:ok, %{state: :closed}} -> :ticket_closed
       {:ok, _open} -> :open
@@ -208,13 +242,23 @@ defmodule ControlPlane.Settle do
   green is left, because looking again would announce its failure again.
   """
   @spec stale() :: [%{workload_id: String.t(), result: :unsettled}]
-  def stale, do: Enum.flat_map(settled_since(), &keep_current/1)
+  def stale, do: Enum.flat_map(settled_since(), &keep_current_in_full/1)
 
   @doc "`stale/0` for the pull requests of one repository, which is what a push to its base moves."
   @spec stale(String.t()) :: [%{workload_id: String.t(), result: :unsettled}]
   def stale(repository),
     do:
-      for(w <- settled_since(), w.repository == repository, result <- keep_current(w), do: result)
+      for(
+        w <- settled_since(),
+        w.repository == repository,
+        result <- keep_current_in_full(w),
+        do: result
+      )
+
+  # Listed without their documents, each is read in full as its turn comes and not before, so a
+  # push to a base branch does not hold the documents of every settled pull request at once.
+  defp keep_current_in_full(slim),
+    do: slim |> List.wrap() |> Workloads.in_full() |> Enum.flat_map(&keep_current/1)
 
   @doc "`stale/0` for one settled workload: it is made awaiting again if its base has moved on."
   @spec keep_current(%Workload{}) :: [%{workload_id: String.t(), result: :unsettled}]
@@ -228,7 +272,7 @@ defmodule ControlPlane.Settle do
   end
 
   defp settled_since,
-    do: Workloads.settled_pull_requests(DateTime.add(DateTime.utc_now(), -14 * 86_400, :second))
+    do: Workloads.settled_pull_requests(Workloads.fortnight_before(DateTime.utc_now()), [])
 
   defp stale?(workload) do
     with {:ok, number} <- Workloads.pull_request_number(workload),
@@ -508,7 +552,7 @@ defmodule ControlPlane.Settle do
       read_afresh(workload, pull, number)
     else
       case StandingFindings.check(workload, number, pull.head_sha) do
-        {:stands, findings} -> reviewed(workload, pull, number, {:revise, findings})
+        {:stands, findings} -> reviewed(workload, pull, number, {:standing, findings})
         {:error, message} -> {:waiting, message}
         :none -> read_afresh(workload, pull, number)
       end
@@ -548,24 +592,103 @@ defmodule ControlPlane.Settle do
     {:ok, {:failed, lenses, Enum.join(lines, "\n"), :review}, nil}
   end
 
+  # A verdict given now, after whatever revision was made, so one that raises what the
+  # revision was made for is the same failure met again. A finding is the same when the same
+  # lens raises it under the same title: what it says of it is written afresh by each reading.
   defp reviewed(workload, pull, number, {:revise, findings}) do
-    case revisable(workload, {pull, number}) do
-      :yes ->
-        {:ok, {:revise_review, findings, pull, number}, nil}
+    same =
+      for %{lens: lens, finding: finding} <- findings, do: {finding_name(lens, finding), nil}
 
-      why ->
-        lenses = findings |> Enum.map(& &1.lens) |> Enum.uniq()
+    why = revisable(workload, {pull, number})
+    why = if why == :yes and repeated?(workload, same), do: {:no, @repeated}, else: why
+    revise_for(workload, pull, number, findings, why)
+  end
 
-        {:ok, {:failed, lenses, not_revised(workload, why) <> "\n\n" <> found(findings), :review},
-         nil}
+  # Findings that stand on a head which only merged the base were not looked for again since
+  # the revision, so they are not a failure met twice.
+  defp reviewed(workload, pull, number, {:standing, findings}),
+    do: revise_for(workload, pull, number, findings, revisable(workload, {pull, number}))
+
+  defp revise_for(_workload, pull, number, findings, :yes),
+    do: {:ok, {:revise_review, findings, pull, number}, nil}
+
+  defp revise_for(workload, _pull, _number, findings, why) do
+    lenses = findings |> Enum.map(& &1.lens) |> Enum.uniq()
+
+    where = {workload.repository, workload.ticket_number}
+
+    {:ok,
+     {:failed, lenses, not_revised(workload, why) <> "\n\n" <> found(findings, where), :review},
+     nil}
+  end
+
+  @doc false
+  # What held a pull request back, for the ticket. The findings are the lenses' words about the
+  # code, so where the dashboard holds them the ticket says how many and where to read them.
+  def found(findings, {repository, number}) do
+    case ControlPlane.Dashboard.ticket_link(repository, number) do
+      nil ->
+        Enum.map_join(findings, "\n", fn %{lens: lens, finding: finding} ->
+          "- #{lens} [#{finding["severity"]}] #{finding["title"]}: #{finding["evidence"]}" <>
+            if(finding["revision"], do: " Revise: #{finding["revision"]}", else: "")
+        end)
+
+      link ->
+        "#{length(findings)} blocking #{if length(findings) == 1, do: "finding", else: "findings"}. Read them, signed in, on the dashboard: #{link}"
     end
   end
 
-  defp found(findings) do
-    Enum.map_join(findings, "\n", fn %{lens: lens, finding: finding} ->
-      "- #{lens} [#{finding["severity"]}] #{finding["title"]}: #{finding["evidence"]}" <>
-        if(finding["revision"], do: " Revise: #{finding["revision"]}", else: "")
-    end)
+  @doc false
+  # How one revision ended, for the ticket: in the executor's words, or, where the dashboard holds
+  # them, only as which kind it was.
+  def revision_line(state, reason, index) do
+    what =
+      cond do
+        ControlPlane.Dashboard.url() ->
+          state
+
+        reason in [nil, ""] ->
+          state
+
+        true ->
+          "#{state}: #{reason}"
+      end
+
+    "revision #{index}: #{what}"
+  end
+
+  # What stands between a lens and the title of its finding in the name a finding is kept under,
+  # which is also how a finding is told from a check by name alone.
+  @finding_marker " review: "
+
+  defp finding_name(lens, finding), do: "#{lens}#{@finding_marker}#{finding["title"]}"
+
+  # Whether the run settled here was itself a revision for exactly these failures, which
+  # another revision would only try again. A person who has re-approved the ticket since that
+  # revision was made has asked for a fresh try.
+  defp repeated?(%{workload: %{"revision" => %{"failures" => [_ | _] = before}}} = workload, now) do
+    not resumed_since?(workload) and
+      MapSet.new(before, &signature(&1["name"], &1["excerpt"])) ==
+        MapSet.new(now, fn {name, text} -> signature(name, text) end)
+  end
+
+  defp repeated?(_workload, _now), do: false
+
+  defp resumed_since?(%{resumed_for: %DateTime{} = resumed, inserted_at: made}),
+    do: DateTime.after?(resumed, made)
+
+  defp resumed_since?(_), do: false
+
+  # A check's error, with what differs between two runs of one failure taken out: colour codes,
+  # and every run of digits, which covers times, durations, seeds, process ids and line
+  # numbers. A finding is told by its name alone.
+  defp signature(name, text) do
+    if String.contains?(name, @finding_marker) do
+      {name, nil}
+    else
+      {name,
+       text |> to_string() |> strip_colours() |> String.replace(~r/\d+/, "#") |> String.trim()}
+    end
   end
 
   defp not_revised(_workload, :off), do: "It was not revised: revisions are off."
@@ -678,7 +801,7 @@ defmodule ControlPlane.Settle do
     failures =
       for %{lens: lens, finding: finding} <- findings do
         %{
-          "name" => "#{lens} review: #{finding["title"]}",
+          "name" => finding_name(lens, finding),
           "result" => "needs_revision",
           "excerpt" => Finding.text(finding)
         }
@@ -807,7 +930,15 @@ defmodule ControlPlane.Settle do
     unreadable = for {name, run, {:unreadable, why}} <- read, do: {name, run, why}
 
     if unreadable == [] do
-      {:ok, {:revise, for({name, run, {:ok, text}} <- read, do: {name, run, text}), pull, number}}
+      runs = for({name, run, {:ok, text}} <- read, do: {name, run, text})
+      failures = for {name, _run, text} <- runs, do: {name, text}
+
+      if repeated?(workload, failures) do
+        names = failures |> Enum.map(&elem(&1, 0)) |> Enum.sort()
+        {:ok, {:failed, names, not_revised(workload, {:no, @repeated})}}
+      else
+        {:ok, {:revise, runs, pull, number}}
+      end
     else
       unread_logs = workload.unread_logs || %{}
 
@@ -851,7 +982,7 @@ defmodule ControlPlane.Settle do
       [run.title, run.summary]
       |> Enum.filter(&(is_binary(&1) and &1 != ""))
       |> Enum.join("\n")
-      |> cut_start(1_500)
+      |> ControlPlane.Cut.first(1_500)
 
     case CodeHost.check_log(workload.repository, run.id) do
       {:ok, text} ->
@@ -891,11 +1022,6 @@ defmodule ControlPlane.Settle do
 
     "#{cause}: #{String.slice(message, 0, 200)}"
   end
-
-  defp cut_start(text, bytes) when byte_size(text) <= bytes, do: text
-
-  defp cut_start(text, bytes),
-    do: binary_part(text, 0, bytes) |> String.replace(~r/[^[:print:]\n]\z/u, "")
 
   defp strip_colours(text), do: String.replace(text, ~r/\e\[[0-9;]*[A-Za-z]/, "")
 
@@ -1106,8 +1232,7 @@ defmodule ControlPlane.Settle do
   defp failed(workload, names, true, :exhausted) do
     lines =
       for {w, index} <- Enum.with_index(Workloads.chain(workload)), index > 0 do
-        what = if w.reason in [nil, ""], do: w.state, else: "#{w.state}: #{w.reason}"
-        "- revision #{index}: #{what}\n\n" <> Account.public_section(w)
+        "- " <> revision_line(w.state, w.reason, index) <> "\n\n" <> Account.public_section(w)
       end
 
     {:failed, names,

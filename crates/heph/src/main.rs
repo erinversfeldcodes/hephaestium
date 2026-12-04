@@ -13,6 +13,7 @@ use heph::baseline;
 use heph::gate;
 use heph::github;
 use heph::lenses;
+use heph::load;
 use heph::lock;
 use heph::manifest::{self, Invalid};
 use heph::run;
@@ -86,6 +87,15 @@ Commands:
                          Exits 0 if the workload completed, 1 if it ended any
                          other way, 2 on a usage error and 3 if it could not
                          be run.
+
+  run --resume RUN [--runs-dir PATH] [--executor PATH]
+                         Deliver what an earlier run left in its workspace when
+                         delivery failed: run the setup and the gates again,
+                         push and open the pull request. No agent runs. RUN is
+                         the run's workload id, its directory or its checkout.
+                         Refused when there is nothing to deliver or the
+                         checkout is on a branch that is not the run's. The
+                         earlier record is kept as record.before-resume.json.
 
   worker --control-plane URL [--runs-dir PATH] [--executor PATH]
          [--workloads N] [--keep-runs-hours HOURS] [--min-free-gb GB]
@@ -231,8 +241,10 @@ fn main() -> ExitCode {
         ["baseline", ..] => baseline_usage_error(),
         ["workload", rest @ ..] => WorkloadRequest::parse(rest, false)
             .map_or_else(workload_usage_error, |request| run_workload(&request)),
+        ["run", "--resume", reference, rest @ ..] => resume_run(reference, rest),
         ["run", rest @ ..] => WorkloadRequest::parse(rest, true)
             .map_or_else(run_usage_error, |request| run_ticket(&request)),
+        ["load", rest @ ..] => load::run(rest),
         ["worker", rest @ ..] => {
             Worker::parse(rest).map_or_else(worker_usage_error, |request| run_worker(&request))
         }
@@ -1068,6 +1080,31 @@ fn run_usage_error() -> ExitCode {
         "heph: expected 'run TICKET [--repo OWNER/NAME] [--root PATH] [--model NAME] [--timeout-seconds N] [--budget-usd X] [--runs-dir PATH] [--executor PATH] [--keep-hours N]'\n\n{USAGE}"
     );
     ExitCode::from(USAGE_ERROR)
+}
+
+/// Deliver an earlier run's workspace.
+fn resume_run(reference: &str, rest: &[&str]) -> ExitCode {
+    let (mut runs_dir, mut executor) = (None, None);
+    let mut remaining = rest.iter();
+    while let Some(argument) = remaining.next() {
+        let Some(value) = remaining.next() else {
+            return run_usage_error();
+        };
+        match *argument {
+            "--runs-dir" => runs_dir = Some(std::path::PathBuf::from(value)),
+            "--executor" => executor = Some(std::path::PathBuf::from(value)),
+            _ => return run_usage_error(),
+        }
+    }
+    // A stop is passed on to the executor and waited for.
+    if let Err(error) = heph::process::install_cancellation() {
+        return could_not_run(&format!("could not install the signal handlers: {error}"));
+    }
+    match run::resume(reference, runs_dir.as_deref(), executor.as_deref()) {
+        Ok(run::Ended::Completed) => ExitCode::SUCCESS,
+        Ok(run::Ended::Otherwise) => ExitCode::FAILURE,
+        Err(message) => could_not_run(&message),
+    }
 }
 
 /// Run a ticket with the executor and say how it ended.
