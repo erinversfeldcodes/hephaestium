@@ -9,7 +9,7 @@ const now = Date.parse("2026-11-20T11:40:00Z");
 const repository = "erinversfeldcodes/gazebolang";
 
 function run(id: string, kind: string, state: string, over: Partial<Run> = {}): Run {
-  return { id, kind, state, approvedBy: "octocat", createdAt: "2026-11-19T09:00:00Z", startedAt: "2026-11-19T09:01:00Z", finishedAt: "2026-11-19T09:30:00Z", trigger: null, pushed: null, branch: null, failedGate: null, spend: noSpend, provenance: unknownProvenance, ...over };
+  return { id, kind, state, approvedBy: "octocat", createdAt: "2026-11-19T09:00:00Z", startedAt: "2026-11-19T09:01:00Z", finishedAt: "2026-11-19T09:30:00Z", trigger: null, pushed: null, branch: null, failedGate: null, worker: null, spend: noSpend, provenance: unknownProvenance, ...over };
 }
 
 const failedGate: Gate = {

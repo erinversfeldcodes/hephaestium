@@ -1,12 +1,22 @@
-import type { Run } from "./api";
+import type { Run, SkillUse } from "./api";
 import { labelsOf } from "./timeline";
+
+/** A skill a step was given: its name, the short hash of its text, how it was used, and where its text is. What is not recorded is null. */
+export interface RanSkill {
+  readonly name: string;
+  readonly hash: string | null;
+  readonly use: SkillUse | null;
+  readonly url: string | null;
+}
 
 /** One step of a ticket and what ran it. A value the run was kept without is null, and is shown as unknown, never filled in from what is set today. */
 export interface RanRow {
   readonly id: string;
   readonly label: string;
   /** The skills the step loaded, null when what ran it is not known, empty when it is known and none was recorded. */
-  readonly skills: readonly string[] | null;
+  readonly skills: readonly RanSkill[] | null;
+  /** The device that ran the step, null where none is recorded. */
+  readonly worker: string | null;
   /** The lens of a review. */
   readonly lens: string | null;
   readonly release: string | null;
@@ -22,6 +32,10 @@ export interface Ran {
   readonly line: string;
   /** What ran the ticket most recently, for the cells at the top: null where nothing recorded it. */
   readonly release: string | null;
+  /** The page of that release, null where it is not known. */
+  readonly releaseUrl: string | null;
+  /** The devices that ran the steps, each once, in the order they first ran one. */
+  readonly workers: readonly string[];
   readonly planeBuild: string | null;
   readonly executorBuild: string | null;
   /** True when more than one release, or more than one build, ran the ticket. */
@@ -29,6 +43,14 @@ export interface Ran {
 }
 
 const short = (commit: string | null): string | null => (commit === null || commit === "" ? null : commit.slice(0, 7));
+
+/** The skills of a step: those it was given as files first, with what is known of each, then any the run's own list names that no file does. */
+function skillsOf(executor: Extract<Run["provenance"]["executor"], { known: true }>): readonly RanSkill[] {
+  const files = executor.skillFiles.map((file): RanSkill => ({ name: file.name, hash: short(file.sha256), use: file.use, url: file.url }));
+  const named = new Set(files.map((file) => file.name));
+  const rest = executor.skills.filter((name) => !named.has(name)).map((name): RanSkill => ({ name, hash: null, use: null, url: null }));
+  return [...files, ...rest];
+}
 
 function distinct(values: readonly (string | null)[]): readonly string[] {
   return [...new Set(values.filter((value): value is string => value !== null))];
@@ -43,6 +65,7 @@ export function ranWith(runs: readonly Run[]): Ran {
     return {
       run,
       release: executor.known ? (executor.athenaeumTag === "" ? null : executor.athenaeumTag) : null,
+      releaseUrl: executor.known ? executor.releaseUrl : null,
       build: executor.known ? short(executor.commit) : null,
       planeBuild: plane.known ? short(plane.commit) : null,
     };
@@ -52,12 +75,15 @@ export function ranWith(runs: readonly Run[]): Ran {
   const latestRelease = releases.at(-1) ?? null;
   const latestBuild = builds.at(-1) ?? null;
 
+  const latestReleaseUrl = [...facts].reverse().find((f) => f.release === latestRelease && f.releaseUrl !== null)?.releaseUrl ?? null;
+
   const rows = facts.map(({ run, release, build }): RanRow => {
     const executor = run.provenance.executor;
     return {
       id: run.id,
       label: labels.get(run.id) ?? run.kind,
-      skills: executor.known ? executor.skills : null,
+      skills: executor.known ? skillsOf(executor) : null,
+      worker: run.worker,
       lens: run.kind === "review" ? (run.lens ?? null) : null,
       release,
       build,
@@ -87,6 +113,8 @@ export function ranWith(runs: readonly Run[]): Ran {
     rows,
     line,
     release: latestRelease,
+    releaseUrl: latestReleaseUrl,
+    workers: distinct(runs.map((run) => run.worker)),
     planeBuild: planeBuilds.at(-1) ?? null,
     executorBuild: latestBuild,
     moved: releases.length > 1 || builds.length > 1,

@@ -5,13 +5,15 @@ import { detail, fakeClient, noSpend, unknownProvenance } from "./fixtures";
 import { ranWith } from "./ranwith";
 import { TicketDetailPage } from "./views/TicketDetailPage";
 
-const executor = (tag: string | null, build: string | null, skills: string[] = ["baseline"]): Provenance["executor"] => ({
+const executor = (tag: string | null, build: string | null, skills: string[] = ["baseline"]): Extract<Provenance["executor"], { known: true }> => ({
   known: true,
   athenaeumTag: tag,
   athenaeumCommit: "a".repeat(40),
   commit: build,
   skills,
   lenses: [],
+  releaseUrl: tag === null ? null : `https://github.com/erinversfeldcodes/athenaeum/releases/tag/${tag}`,
+  skillFiles: [],
 });
 const ranUnder = (tag: string | null, build: string | null, skills?: string[]): Provenance => ({
   controlPlane: { known: true, commit: "1234567890", athenaeumRef: tag },
@@ -19,11 +21,11 @@ const ranUnder = (tag: string | null, build: string | null, skills?: string[]): 
 });
 
 function run(id: string, kind: string, provenance: Provenance, over: Partial<Run> = {}): Run {
-  return { id, kind, state: "completed", approvedBy: "octocat", createdAt: "2026-11-19T09:00:00Z", startedAt: "2026-11-19T09:01:00Z", finishedAt: "2026-11-19T09:30:00Z", trigger: null, pushed: null, branch: null, failedGate: null, spend: noSpend, provenance, ...over };
+  return { id, kind, state: "completed", approvedBy: "octocat", createdAt: "2026-11-19T09:00:00Z", startedAt: "2026-11-19T09:01:00Z", finishedAt: "2026-11-19T09:30:00Z", trigger: null, pushed: null, branch: null, failedGate: null, worker: null, spend: noSpend, provenance, ...over };
 }
 
 const same = [
-  run("a", "implementation", ranUnder("v0.26.1", "8c772bfabc")),
+  run("a", "implementation", ranUnder("v0.26.1", "8c772bfabc"), { worker: "mac-studio" }),
   run("b", "review", ranUnder("v0.26.1", "8c772bfabc", ["review"]), { lens: "security" }),
   run("c", "completeness", ranUnder("v0.26.1", "8c772bfabc", ["ticket-completeness"])),
 ];
@@ -64,6 +66,32 @@ describe("what ran each step", () => {
     );
   });
 
+  it("names the skills a step was given with the short hash of each, how it was used, and where its text is", () => {
+    const files: Extract<Provenance["executor"], { known: true }>["skillFiles"] = [
+      { name: "tdd", sha256: "f00dfeed".repeat(8), use: "loaded", url: "https://github.com/o/athenaeum/blob/v1/skills/tdd/SKILL.md" },
+      { name: "review", sha256: null, use: "offered", url: null },
+    ];
+    const provenance: Provenance = { ...ranUnder("v1", "aaaaaaa", ["tdd", "baseline"]), executor: { ...executor("v1", "aaaaaaa", ["tdd", "baseline"]), skillFiles: files } };
+    const [row] = ranWith([run("a", "implementation", provenance)]).rows;
+    // The files first, then a skill only the run's own list names, which has no hash or page to say.
+    expect(row!.skills).toEqual([
+      { name: "tdd", hash: "f00dfee", use: "loaded", url: "https://github.com/o/athenaeum/blob/v1/skills/tdd/SKILL.md" },
+      { name: "review", hash: null, use: "offered", url: null },
+      { name: "baseline", hash: null, use: null, url: null },
+    ]);
+  });
+
+  it("says which worker ran each step, and leaves a step that has none unnamed", () => {
+    const ran = ranWith(same);
+    expect(ran.rows.map((r) => r.worker)).toEqual(["mac-studio", null, null]);
+    expect(ran.workers).toEqual(["mac-studio"]);
+  });
+
+  it("gives the page of the latest release, and none when the release is not known", () => {
+    expect(ranWith(moved).releaseUrl).toBe("https://github.com/erinversfeldcodes/athenaeum/releases/tag/v0.26.1");
+    expect(ranWith([run("a", "implementation", unknownProvenance)]).releaseUrl).toBeNull();
+  });
+
   it("tells a step with no skill recorded from a step that is not known at all", () => {
     const ran = ranWith([run("a", "implementation", ranUnder("v1", "aaaaaaa", [])), run("b", "review", unknownProvenance)]);
     expect(ran.rows.map((r) => r.skills)).toEqual([[], null]);
@@ -91,13 +119,49 @@ describe("the panel What ran it", () => {
     expect(cells).toHaveTextContent("Athenaeum");
     expect(cells).toHaveTextContent("v0.26.1");
     expect(cells).toHaveTextContent("heph executor");
-    expect(cells).toHaveTextContent("worker: unknown");
+    expect(cells).toHaveTextContent("worker: mac-studio");
     const rows = within(within(panel).getByRole("table", { name: "What ran each step" })).getAllByRole("row").slice(1);
     expect(rows.map((r) => r.textContent)).toEqual([
-      "Implementationbaselinev0.26.18c772bf",
-      "Review · securityreview lens securityv0.26.18c772bf",
-      "Judgingticket-completenessv0.26.18c772bf",
+      "Implementationmac-studiobaselinev0.26.18c772bf",
+      "Review · securitynot recordedreview lens securityv0.26.18c772bf",
+      "Judgingnot recordedticket-completenessv0.26.18c772bf",
     ]);
+  });
+
+  it("links the release to its page", async () => {
+    page(same);
+    const panel = await screen.findByRole("region", { name: "What ran it" });
+    expect(within(panel.querySelector(".vers") as HTMLElement).getByRole("link", { name: /v0.26.1/ })).toHaveAttribute(
+      "href",
+      "https://github.com/erinversfeldcodes/athenaeum/releases/tag/v0.26.1",
+    );
+  });
+
+  it("shows each skill as a chip that links to its text, with the short hash and how it was used", async () => {
+    const files = [
+      { name: "tdd", sha256: "f00dfeed".repeat(8), use: "loaded" as const, url: "https://github.com/o/athenaeum/blob/v1/skills/tdd/SKILL.md" },
+      { name: "review", sha256: null, use: "offered" as const, url: null },
+    ];
+    const provenance: Provenance = { ...ranUnder("v1", "aaaaaaa", ["tdd", "review"]), executor: { ...executor("v1", "aaaaaaa", ["tdd", "review"]), skillFiles: files } };
+    page([run("a", "implementation", provenance)]);
+    const panel = await screen.findByRole("region", { name: "What ran it" });
+
+    const chip = within(panel).getByRole("link", { name: /^tdd/ });
+    expect(chip).toHaveAttribute("href", "https://github.com/o/athenaeum/blob/v1/skills/tdd/SKILL.md");
+    expect(chip).toHaveTextContent("f00dfee · loaded");
+    // A skill with no page is a chip that is not a link, and says only what it knows.
+    expect(within(panel).queryByRole("link", { name: /^review/ })).toBeNull();
+    expect(panel).toHaveTextContent("review offered");
+  });
+
+  it("says plainly what is not recorded: the worker of a ticket none ran on, the build time, and the persona", async () => {
+    page(same.map((r) => ({ ...r, worker: null })));
+    const panel = await screen.findByRole("region", { name: "What ran it" });
+    const cells = panel.querySelector(".vers") as HTMLElement;
+    expect(cells).toHaveTextContent("worker: not recorded");
+    expect(cells).toHaveTextContent("build time: not recorded");
+    expect(within(cells).getByText("Persona").parentElement).toHaveTextContent("not recorded");
+    expect(cells).not.toHaveTextContent("worker: unknown");
   });
 
   it("marks the rows that ran under another release, in words and not only in colour", async () => {
@@ -114,7 +178,7 @@ describe("the panel What ran it", () => {
     page([run("a", "implementation", unknownProvenance), run("b", "review", unknownProvenance, { lens: "spec" })]);
     const panel = await screen.findByRole("region", { name: "What ran it" });
     const rows = within(panel).getAllByRole("row").slice(1);
-    expect(rows.map((r) => r.textContent)).toEqual(["Implementationunknownunknownunknown", "Review · specunknownunknownunknown"]);
+    expect(rows.map((r) => r.textContent)).toEqual(["Implementationnot recordedunknownunknownunknown", "Review · specnot recordedunknownunknownunknown"]);
     expect(panel).toHaveTextContent("Nothing recorded what ran these steps");
   });
 

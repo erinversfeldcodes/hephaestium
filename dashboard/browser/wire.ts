@@ -136,6 +136,7 @@ const runNames: Names<Run> = {
   pushed: "pushed",
   branch: "branch",
   failedGate: "failed_gate",
+  worker: "worker",
   spend: "spend",
   provenance: "provenance",
 };
@@ -149,6 +150,8 @@ const executorNames: Names<Extract<Provenance["executor"], { known: true }>> = {
   commit: "commit",
   skills: "skills",
   lenses: "lenses",
+  releaseUrl: "release_url",
+  skillFiles: "skill_files",
 };
 
 /** What the API writes of what ran a run: the known parts under their wire names, an unknown one as `known: false` alone. */
@@ -364,7 +367,21 @@ export const revisedTicket = 18;
 
 const ran = (tag: string, build: string, skills: string[] = ["baseline"]): Provenance => ({
   controlPlane: { known: true, commit: build, athenaeumRef: tag },
-  executor: { known: true, athenaeumTag: tag, athenaeumCommit: "a".repeat(40), commit: build, skills, lenses: [] },
+  executor: {
+    known: true,
+    athenaeumTag: tag,
+    athenaeumCommit: "a".repeat(40),
+    commit: build,
+    skills,
+    lenses: [],
+    releaseUrl: `https://github.com/erinversfeldcodes/athenaeum/releases/tag/${tag}`,
+    skillFiles: skills.map((name, n) => ({
+      name,
+      sha256: `${n}f00dfeed`.repeat(8),
+      use: "loaded" as const,
+      url: `https://github.com/erinversfeldcodes/athenaeum/blob/${tag}/skills/${name}/SKILL.md`,
+    })),
+  },
 });
 const spent = (usd: number, tokens: number, running = false): Run["spend"] => ({
   usd,
@@ -385,6 +402,7 @@ const aRun = (id: string, kind: string, state: string, from: number, to: number 
   pushed: null,
   branch: null,
   failedGate: null,
+  worker: "mac-studio",
   spend: spent(0.1, 100000),
   provenance: ran("v0.26.1", "8c772bf"),
   ...over,
@@ -523,6 +541,7 @@ export const failedDetail: TicketDetail = {
       pushed: null,
       branch: { name: "heph/14-format", url: "https://github.com/erinversfeldcodes/gazebolang/tree/heph/14-format" },
       failedGate: failedGateName,
+      worker: "mac-studio",
       spend: noSpend,
       provenance: unknownProvenance,
     },

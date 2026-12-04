@@ -189,7 +189,23 @@ export interface Provenance {
         /** The name of each skill the run loaded. Empty both for a run that used none and for one kept before skills were recorded. */
         readonly skills: readonly string[];
         readonly lenses: readonly string[];
+        /** The page of the Athenaeum release the executor was built with, or null when the release is not known. */
+        readonly releaseUrl: string | null;
+        /** Each skill the run was given, with its hash, how the agent came to have it and where its text is. */
+        readonly skillFiles: readonly SkillFile[];
       };
+}
+
+const skillUses = ["loaded", "offered", "given"] as const;
+/** How the agent came to have a skill: it loaded it, was offered it, or was given it. */
+export type SkillUse = (typeof skillUses)[number];
+
+/** A skill of a run: its name, the hash of its text, how it was used, and the page of its text at the release the run was built with. */
+export interface SkillFile {
+  readonly name: string;
+  readonly sha256: string | null;
+  readonly use: SkillUse | null;
+  readonly url: string | null;
 }
 
 /** The branch a run pushed, and where the code host shows it. */
@@ -226,6 +242,8 @@ export interface Run {
   readonly branch: Branch | null;
   /** The gate the run stopped at, or null when it stopped at none. */
   readonly failedGate: string | null;
+  /** The name of the device that ran it, or null when no worker is recorded for it. */
+  readonly worker: string | null;
   readonly spend: RunSpend;
   /** What ran it. */
   readonly provenance: Provenance;
@@ -868,6 +886,7 @@ function parseTicket(body: unknown): TicketDetail {
         pushed: parsePushed(run["pushed"]),
         branch: parseBranch(run["branch"]),
         failedGate: maybeText(run["failed_gate"]),
+        worker: maybeText(run["worker"]),
         spend: parseRunSpend(run["spend"]),
         provenance: parseProvenance(run["provenance"]),
       };
@@ -926,9 +945,18 @@ function parseProvenance(value: unknown): Provenance {
             commit: maybeText(executor["commit"]),
             skills: list(executor["skills"]).map(text),
             lenses: list(executor["lenses"]).map(text),
+            releaseUrl: maybeText(executor["release_url"]),
+            skillFiles: list(executor["skill_files"] ?? []).map(parseSkillFile),
           }
         : { known: false },
   };
+}
+
+function parseSkillFile(value: unknown): SkillFile {
+  const file = fields(value);
+  // A use this reader does not know is not guessed at: it reads as not recorded.
+  const use = skillUses.find((known) => known === file["use"]);
+  return { name: text(file["name"]), sha256: maybeText(file["sha256"]), use: use ?? null, url: maybeText(file["url"]) };
 }
 
 function parseRunSpend(value: unknown): RunSpend {

@@ -1545,6 +1545,11 @@ table.ran td.diff {
   font-weight: 600;
 }
 
+/* The muted colour of small text is not read on the chip's own background in the dark theme. */
+.sk small {
+  color: inherit;
+}
+
 .sk {
   display: inline-block;
   margin: 0 0.35rem 0.15rem 0;

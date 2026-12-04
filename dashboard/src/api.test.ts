@@ -302,6 +302,7 @@ describe("the API client", () => {
             pushed: null,
             branch: null,
             failedGate: null,
+            worker: null,
             spend: { usd: 0, tokens: 0, tokensByKind: { input: 0, output: 0, cacheCreation: 0, cacheRead: 0 }, running: false },
             provenance: { controlPlane: { known: false }, executor: { known: false } },
           },
@@ -895,7 +896,47 @@ describe("what ran a run", () => {
 
     expect(provenance).toEqual({
       controlPlane: { known: true, commit: "c0ffee", athenaeumRef: "v1.0.0" },
-      executor: { known: true, athenaeumTag: "v0.26.1", athenaeumCommit: "a".repeat(40), commit: sha, skills: ["tdd"], lenses: ["elixir"] },
+      executor: { known: true, athenaeumTag: "v0.26.1", athenaeumCommit: "a".repeat(40), commit: sha, skills: ["tdd"], lenses: ["elixir"], releaseUrl: null, skillFiles: [] },
+    });
+  });
+
+  it("reads the release page, the worker that ran it, and each skill with its hash, how it was used and where its text is", async () => {
+    const files = [
+      { name: "tdd", sha256: "f00dfeed".repeat(8), use: "loaded", url: "https://github.com/o/athenaeum/blob/v0.26.1/skills/tdd/SKILL.md" },
+      { name: "baseline", sha256: null, use: null, url: null },
+      { name: "odd", sha256: "ab", use: "reticulated", url: null },
+    ];
+    const ticket = await createClient(
+      respond(200, {
+        repository: "o/r",
+        number: 1,
+        title: null,
+        url: null,
+        pull_request: null,
+        workloads: [
+          {
+            ...run,
+            worker: "mac-studio",
+            provenance: {
+              control_plane: { known: false },
+              executor: { known: true, athenaeum_tag: "v0.26.1", skills: ["tdd"], lenses: [], release_url: "https://github.com/o/athenaeum/releases/tag/v0.26.1", skill_files: files },
+            },
+          },
+        ],
+        spend: { totals: {}, by_kind: {}, workloads: 0 },
+      }),
+    ).ticket("o/r", 1);
+
+    const [first] = ticket!.workloads;
+    expect(first!.worker).toBe("mac-studio");
+    expect(first!.provenance.executor).toMatchObject({
+      known: true,
+      releaseUrl: "https://github.com/o/athenaeum/releases/tag/v0.26.1",
+      skillFiles: [
+        { name: "tdd", sha256: "f00dfeed".repeat(8), use: "loaded", url: "https://github.com/o/athenaeum/blob/v0.26.1/skills/tdd/SKILL.md" },
+        { name: "baseline", sha256: null, use: null, url: null },
+        { name: "odd", sha256: "ab", use: null, url: null },
+      ],
     });
   });
 
@@ -908,6 +949,8 @@ describe("what ran a run", () => {
       commit: null,
       skills: [],
       lenses: [],
+      releaseUrl: null,
+      skillFiles: [],
     });
   });
 

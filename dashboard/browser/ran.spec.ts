@@ -20,6 +20,15 @@ for (const theme of themes) {
         await expect(panel.getByRole("row", { name: /^Implementation/ })).toContainText("v0.26.0 differs");
         await expect(panel.getByRole("row", { name: /^Revision 1/ })).not.toContainText("differs");
 
+        // The release links to its page, each step names its worker, and a skill is a chip with its hash and use that links to its text.
+        await expect(panel.locator(".vers").getByRole("link", { name: /v0\.26\.1/ })).toHaveAttribute("href", /\/releases\/tag\/v0\.26\.1$/);
+        await expect(panel.locator(".vers")).toContainText("worker: mac-studio");
+        await expect(panel.locator(".vers")).toContainText("build time: not recorded");
+        await expect(panel.getByRole("row", { name: /^Implementation/ })).toContainText("mac-studio");
+        const chip = panel.getByRole("row", { name: /^Revision 1/ }).getByRole("link", { name: /^baseline/ });
+        await expect(chip).toHaveAttribute("href", /\/blob\/v0\.26\.1\/skills\/baseline\/SKILL\.md$/);
+        await expect(chip).toContainText("loaded");
+
         // The table scrolls inside its own box, which the keyboard can reach.
         const box = panel.locator(".table-scroll");
         await box.focus();

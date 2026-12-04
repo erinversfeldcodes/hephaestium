@@ -15,7 +15,7 @@ const pull = (state: PullRequest["state"], checks: PullRequest["checks"] = "pass
   checks,
 });
 function run(id: string, kind: string, state: string, from: number, to: number | null): Run {
-  return { id, kind, state, approvedBy: "octocat", createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to), trigger: null, pushed: null, branch: null, failedGate: null, spend: noSpend, provenance: unknownProvenance };
+  return { id, kind, state, approvedBy: "octocat", createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to), trigger: null, pushed: null, branch: null, failedGate: null, worker: null, spend: noSpend, provenance: unknownProvenance };
 }
 
 function page(overrides: Parameters<typeof fakeClient>[0] = {}) {
