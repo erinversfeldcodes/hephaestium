@@ -123,7 +123,7 @@ describe("the client's reads of the three panels", () => {
 
   it("reads each from its own route and refuses a body of another shape", async () => {
     const fetcher = respond({
-      gates: [{ name: "format", outcome: "passed", duration_ms: 3 }],
+      gates: [{ name: "format", outcome: "passed", duration_ms: 3, exit_code: 0, output: "all formatted", omitted_lines: 4 }],
     });
     expect(await createClient(fetcher).gates("w 1")).toEqual([
       {
@@ -132,7 +132,14 @@ describe("the client's reads of the three panels", () => {
         reason: null,
         ciCheck: null,
         durationMs: 3,
+        exitCode: 0,
+        output: "all formatted",
+        omittedLines: 4,
       },
+    ]);
+    // A gate with no output kept has none, and no lines are said to be left out.
+    expect(await createClient(respond({ gates: [{ name: "test", outcome: "deferred" }] })).gates("w")).toEqual([
+      { name: "test", outcome: "deferred", reason: null, ciCheck: null, durationMs: null, exitCode: null, output: null, omittedLines: 0 },
     ]);
     expect(fetcher).toHaveBeenCalledWith(
       "/api/workloads/w%201/gates",

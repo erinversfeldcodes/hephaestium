@@ -8,6 +8,10 @@ import {
   closedPullRequest,
   closedTicket,
   eventStream,
+  failedDetail,
+  failedGates,
+  failedRun,
+  failedTicket,
   goneFinding,
   takenRun,
   wireDays,
@@ -111,7 +115,12 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
     if (head === "tickets" && parts.length === 1) return route.fulfill(json(wireTickets(world.tickets)));
     if (head === "tickets" && a && b && c !== undefined) {
       if (d === undefined) {
-        const shown = Number(c) === closedTicket ? { ...world.detail, number: closedTicket, title: "A ticket whose pull request was closed", pullRequest: closedPullRequest } : world.detail;
+        const shown =
+          Number(c) === closedTicket
+            ? { ...world.detail, number: closedTicket, title: "A ticket whose pull request was closed", pullRequest: closedPullRequest }
+            : Number(c) === failedTicket
+              ? failedDetail
+              : world.detail;
         return route.fulfill(json(wireTicket(shown)));
       }
       if (d === "verdicts") return route.fulfill(json(wireVerdicts(verdicts)));
@@ -124,7 +133,7 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
     if (head === "questions") return route.fulfill(json(wireQuestions(world.questions)));
     if (head === "spend" && a === "days") return route.fulfill(json(wireDays(days)));
     // The ticket page asks for the gates of every one of its runs, so any run answers for them.
-    if (head === "workloads" && a && b === "gates") return route.fulfill(json(wireGates(gates)));
+    if (head === "workloads" && a && b === "gates") return route.fulfill(json(wireGates(a === failedRun ? failedGates : gates)));
     if (head === "workloads" && a === "w-2") {
       if (b === undefined) return route.fulfill(json(wireRun(runDetail)));
       if (b === "account") return route.fulfill(json({ account: "Guards now parse.", question: null, diagnosis: null, findings: [] }));

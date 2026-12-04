@@ -107,6 +107,9 @@ export const gates: Gate[] = [
     reason: null,
     ciCheck: null,
     durationMs: 40,
+    exitCode: 0,
+    output: "",
+    omittedLines: 0,
   },
   {
     name: "test",
@@ -114,6 +117,9 @@ export const gates: Gate[] = [
     reason: "timed out after 60s",
     ciCheck: "ci / test",
     durationMs: 60000,
+    exitCode: null,
+    output: null,
+    omittedLines: 0,
   },
 ];
 

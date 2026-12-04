@@ -241,7 +241,7 @@ describe("a question waiting for a person", () => {
     const asked = { ...question, question: "Use <b>Postgres</b>?\nOr SQLite?" };
     render(<TicketDetailPage client={fakeClient({ question: async () => asked })} repository="o/r" number={12} />);
 
-    const panel = await screen.findByRole("region", { name: "Question" });
+    const panel = await screen.findByRole("region", { name: "Needs your answer" });
     expect(panel).toHaveTextContent("Use <b>Postgres</b>?");
     expect(panel.querySelector("b")).toBeNull();
   });
@@ -265,7 +265,7 @@ describe("a question waiting for a person", () => {
     render(<TicketDetailPage client={fakeClient()} repository="o/r" number={12} />);
 
     await screen.findByRole("region", { name: "Runs" });
-    expect(screen.queryByRole("region", { name: "Question" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Needs your answer" })).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 

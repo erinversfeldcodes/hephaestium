@@ -193,13 +193,18 @@ export interface SpendDay {
   readonly totals: Totals;
 }
 
-/** One gate a run ran: what it was and what it came to. Nothing in it is an agent's text. */
+/** One gate a run ran: what it was and what it came to, with the last lines it printed. */
 export interface Gate {
   readonly name: string;
   readonly outcome: string | null;
   readonly reason: string | null;
   readonly ciCheck: string | null;
   readonly durationMs: number | null;
+  readonly exitCode: number | null;
+  /** The last lines the gate printed, which can hold private paths: it is read only behind the login. */
+  readonly output: string | null;
+  /** How many lines came before `output` and were left out. */
+  readonly omittedLines: number;
 }
 
 /** One finding a lens made, and what is known of it. The text is the lens's own words. */
@@ -786,6 +791,9 @@ function parseGates(body: unknown): readonly Gate[] {
       reason: maybeText(gate["reason"]),
       ciCheck: maybeText(gate["ci_check"]),
       durationMs: maybeCount(gate["duration_ms"]),
+      exitCode: maybeCount(gate["exit_code"]),
+      output: maybeText(gate["output"]),
+      omittedLines: maybeCount(gate["omitted_lines"]) ?? 0,
     };
   });
 }

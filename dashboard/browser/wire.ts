@@ -147,6 +147,9 @@ const gateNames: Names<Gate> = {
   reason: "reason",
   ciCheck: "ci_check",
   durationMs: "duration_ms",
+  exitCode: "exit_code",
+  output: "output",
+  omittedLines: "omitted_lines",
 };
 
 export const pullRequest: PullRequest = {
@@ -166,6 +169,16 @@ export const closedPullRequest: PullRequest = {
 
 /** The number of the ticket whose pull request is closed. */
 export const closedTicket = 16;
+
+/** The number of the ticket whose implementation failed at a gate, and which the board says needs a person. */
+export const failedTicket = 14;
+
+/** The run of that ticket, and the gates it kept. */
+export const failedRun = "w-9";
+
+export const failedGates: Gate[] = [
+  { name: "format-rust", outcome: "failed", reason: null, ciCheck: null, durationMs: 900, exitCode: 1, output: "Diff in crates/executor/src/deliver.rs:412:\n-        let body = fetch_description(&workspace)?;\n+        let body = fetch_description(&workspace)?; // unformatted\ncargo fmt --check exited with code 1", omittedLines: 3 },
+];
 
 // Times near now, so that a ticket that ended a moment ago is still on the board, which keeps
 // what ended more than a week ago off it.
@@ -278,6 +291,24 @@ export const world: World = {
     finding(goneFinding, "A finding the control plane no longer has"),
   ],
   schedule: { open: 3, limit: 3, inFlight: 2, needsYou: 1 },
+};
+
+/** The detail of the failed ticket: one implementation run, failed at a gate. */
+export const failedDetail: TicketDetail = {
+  ...world.detail,
+  number: failedTicket,
+  title: "A ticket whose runs failed",
+  workloads: [
+    {
+      id: failedRun,
+      kind: "implementation",
+      state: "failed",
+      approvedBy: "octocat",
+      createdAt: "2026-11-20T07:00:00Z",
+      startedAt: "2026-11-20T07:01:00Z",
+      finishedAt: "2026-11-20T08:00:00Z",
+    },
+  ],
 };
 
 export function wireTickets(tickets: readonly TicketSummary[]) {

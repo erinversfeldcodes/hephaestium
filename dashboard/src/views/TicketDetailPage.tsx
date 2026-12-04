@@ -10,7 +10,7 @@ import { TableScroll } from "../TableScroll";
 import { Link } from "../Link";
 import { runPath } from "../route";
 import { Shown, useReloadable, useRemote, type Remote } from "../useRemote";
-import { QuestionPanel } from "./QuestionPanel";
+import { NeedsPanel } from "./NeedsPanel";
 
 type Words =
   | { readonly kind: "closed" }
@@ -559,23 +559,28 @@ export function TicketDetailPage({
         ) : (
           <>
             <Header detail={detail} now={now} summary={summary} />
+            <NeedsPanel
+              client={client}
+              detail={detail}
+              summary={summary}
+              verdict={verdicts.kind === "loaded" ? verdicts.value.at(-1) : undefined}
+              now={now}
+            />
             <WhereItIs detail={detail} settled={settled} />
             <Figures detail={detail} effort={effort} now={now} />
-
-            <QuestionPanel client={client} repository={repository} number={number} />
 
             <RunsPanel detail={detail} now={now} />
 
             <GatesPanel client={client} runs={detail.workloads} />
 
-            <section className="panel" aria-labelledby="words-heading">
+            <section className="panel" id="words" aria-labelledby="words-heading">
               <h3 id="words-heading">What the agent said</h3>
               {detail.workloads.map((run) => (
                 <RunWords key={run.id} client={client} run={run} />
               ))}
             </section>
 
-            <section className="panel" aria-labelledby="verdicts-heading">
+            <section className="panel" id="verdict" aria-labelledby="verdicts-heading">
               <h3 id="verdicts-heading">Verdict history</h3>
               <Shown state={verdicts}>
                 {(all) => <VerdictHistory verdicts={all} />}
