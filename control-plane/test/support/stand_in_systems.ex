@@ -113,6 +113,8 @@ defmodule ControlPlane.StandInCodeHost do
   @impl true
   def open_change(r, h, b, t, body), do: S.ask(:code_host, :open_change, [r, h, b, t, body])
   @impl true
+  def ensure_branch(r, name), do: S.ask(:code_host, :ensure_branch, [r, name])
+  @impl true
   def reviews(r, n), do: S.ask(:code_host, :reviews, [r, n])
   @impl true
   def approve(r, n, c, b), do: S.ask(:code_host, :approve, [r, n, c, b])

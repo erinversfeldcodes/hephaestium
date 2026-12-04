@@ -47,6 +47,8 @@ defmodule ControlPlane.CodeHost do
               body :: String.t()
             ) ::
               {:ok, %{url: String.t(), number: integer()}} | error
+  @callback ensure_branch(repository, name :: String.t()) ::
+              {:ok, :created | :exists} | error
   @callback reviews(repository, number :: term()) :: {:ok, [ChangeReview.t()]} | error
   @callback approve(repository, number :: term(), commit :: String.t(), body :: String.t()) ::
               approval | error
@@ -92,6 +94,12 @@ defmodule ControlPlane.CodeHost do
 
   def open_change(repository, head, base, title, body),
     do: call(repository, :open_change, [head, base, title, body])
+
+  @doc """
+  Make sure a branch exists, made from the tip of the default branch when it does not. An epic's
+  integration branch is made this way. A branch that is there is left as it is.
+  """
+  def ensure_branch(repository, name), do: call(repository, :ensure_branch, [name])
 
   def reviews(repository, number), do: call(repository, :reviews, [number])
 

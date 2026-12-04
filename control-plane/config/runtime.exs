@@ -369,6 +369,12 @@ settle =
          |> Enum.map(&String.trim/1) do
       [] -> []
       repositories -> [automerge: repositories]
+    end ++
+    case System.get_env("HEPH_INTEGRATION", "")
+         |> String.split(",", trim: true)
+         |> Enum.map(&String.trim/1) do
+      [] -> []
+      repositories -> [integration: repositories]
     end
 
 # What a run's agent may reach beyond its workspace, each off until a person lists the repository

@@ -38,6 +38,7 @@
 #                     HEPH_AUTOMERGE      repositories whose approved, green pull requests merge
 #                     HEPH_OPEN_LIMIT_MULTIPLIER  open tickets as a multiple of the slots (1.5)
 #                     HEPH_PROVEN_SLOTS   the most slots a worker is counted at, after a passing soak (1)
+#                     HEPH_INTEGRATION    repositories whose epics are delivered on an integration branch (none)
 #                     HEPH_SUBAGENTS      repositories whose runs may start subagents (none)
 #                     HEPH_SEARCH         repositories whose runs may search the web (none)
 #                     HEPH_FETCH_DOMAINS  hosts a run may fetch a page from, where it may search (none)
@@ -126,7 +127,7 @@ case $mode in
     fi
     # A setting that names repositories may name only ones the control plane takes in: any other
     # would be a repository that is reviewed or merged but whose tickets never arrive.
-    for list in HEPH_REVIEWS HEPH_COMPLETENESS HEPH_CLOSURES HEPH_AUTOMERGE HEPH_SUBAGENTS HEPH_SEARCH; do
+    for list in HEPH_REVIEWS HEPH_COMPLETENESS HEPH_CLOSURES HEPH_AUTOMERGE HEPH_INTEGRATION HEPH_SUBAGENTS HEPH_SEARCH; do
       [[ -n ${!list:-} ]] || continue
       outside=()
       IFS=, read -ra named <<<"${!list}"
@@ -221,7 +222,7 @@ if [[ $mode == production ]]; then
   fi
   for name in HEPH_ATHENAEUM_REF HEPH_REVISIONS HEPH_WORKLOAD_TIMEOUT HEPH_DIAGNOSE HEPH_HARNESS_REPOSITORY HEPH_RERUNS HEPH_REVIEWS HEPH_COMPLETENESS \
     HEPH_CLOSURES HEPH_AUTOMERGE HEPH_OPEN_LIMIT_MULTIPLIER HEPH_PROVEN_SLOTS HEPH_SUBAGENTS HEPH_SEARCH \
-    HEPH_FETCH_DOMAINS HEPH_OBSERVE; do
+    HEPH_FETCH_DOMAINS HEPH_OBSERVE HEPH_INTEGRATION; do
     [[ -z ${!name:-} ]] || secrets+=("${name}=${!name}")
   done
 fi

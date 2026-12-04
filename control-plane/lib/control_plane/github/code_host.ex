@@ -163,6 +163,50 @@ defmodule ControlPlane.GitHub.CodeHost do
   end
 
   @impl true
+  def ensure_branch(repository, name) do
+    if branch_name?(name) do
+      case GitHub.get("repos/#{repository}/git/ref/heads/#{name}") do
+        {:ok, %{"object" => %{"sha" => _}}} ->
+          {:ok, :exists}
+
+        {:ok, _} ->
+          {:error, "GitHub gave no commit for #{name}"}
+
+        {:error, message} ->
+          if message =~ "Not Found" or message =~ "HTTP 404",
+            do: create_branch(repository, name),
+            else: {:error, message}
+      end
+    else
+      {:error, "#{inspect(name)} is not a branch name the control plane makes"}
+    end
+  end
+
+  defp create_branch(repository, name) do
+    with {:ok, %{"default_branch" => default}} when is_binary(default) <-
+           GitHub.get("repos/#{repository}"),
+         {:ok, %{"object" => %{"sha" => sha}}} <-
+           GitHub.get("repos/#{repository}/git/ref/heads/#{default}"),
+         {:ok, _} <-
+           GitHub.write("POST", "repos/#{repository}/git/refs", [
+             "ref=refs/heads/#{name}",
+             "sha=#{sha}"
+           ]) do
+      {:ok, :created}
+    else
+      {:error, message} -> {:error, message}
+      _ -> {:error, "GitHub did not say what the default branch of #{repository} is"}
+    end
+  end
+
+  # What git accepts in the common case, and nothing that could be read as an option or climb out
+  # of a path.
+  defp branch_name?(name) do
+    is_binary(name) and name =~ ~r"\A[A-Za-z0-9_][A-Za-z0-9_.\/-]{0,199}\z" and
+      not String.contains?(name, ["..", "//"]) and not String.ends_with?(name, [".", "/"])
+  end
+
+  @impl true
   def reviews(repository, number) do
     with {:ok, reviews} <- GitHub.get_all("repos/#{repository}/pulls/#{number}/reviews") do
       {:ok,

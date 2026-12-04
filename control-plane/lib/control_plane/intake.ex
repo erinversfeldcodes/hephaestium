@@ -21,6 +21,7 @@ defmodule ControlPlane.Intake do
     Diagnoses,
     EarlierAttempts,
     Evaluations,
+    Integration,
     Prepush,
     Programs,
     Runner,
@@ -517,12 +518,22 @@ defmodule ControlPlane.Intake do
     ]
 
     with true <- Programs.allowed?(heph()) || {:could_not_build, Programs.refusal(heph())},
-         {:ok, environment} <- credential(repo) do
-      run_heph(arguments, number, approval, environment)
+         {:ok, environment} <- credential(repo),
+         {:ok, base} <- base_branch(repo, number) do
+      run_heph(arguments ++ base, number, approval, environment)
     end
   rescue
     error in ErlangError ->
       {:could_not_build, "heph could not be run: #{inspect(error.original)}"}
+  end
+
+  # A child of an epic that is delivered on an integration branch starts from that branch.
+  defp base_branch(repo, number) do
+    case Integration.base_for(repo, number) do
+      {:ok, nil} -> {:ok, []}
+      {:ok, branch} -> {:ok, ["--base-branch", branch]}
+      {:error, message} -> {:could_not_build, message}
+    end
   end
 
   # heph prints the workload on its standard output and may warn on its error output

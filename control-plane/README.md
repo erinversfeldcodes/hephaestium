@@ -370,6 +370,7 @@ the app, the Neon project and the secrets is done by hand once, and is not part 
 | `HEPH_HEALTH_PORT` | Starts the health listener on this port. Off if not set. |
 | `HEPH_SUBAGENTS`, `HEPH_SEARCH` | Repositories (comma-separated, within `HEPH_REPOSITORIES`) whose runs may start subagents, and may search the web for documentation. Both are off for a repository not listed; see ADR 0047. | none |
 | `HEPH_FETCH_DOMAINS` | Hosts a run may fetch a page from, for the repositories `HEPH_SEARCH` lists. None means no page is fetched. | none |
+| `HEPH_INTEGRATION` | Repositories (comma-separated, within `HEPH_REPOSITORIES`) whose epics are delivered on an integration branch `epic/<number>`, with one pull request for the whole epic; see ADR 0051. An epic's label `heph:integration` or `heph:per-child` overrides it. | none |
 | `HEPH_OBSERVE` | Named read-only observations a run may make, per repository: `owner/name=statements+logs`. The machine defines each in the file `HEPH_OBSERVATIONS_FILE` names; see ADR 0048. | none |
 | `HEPH_OPEN_LIMIT_MULTIPLIER` | How many tickets may be open at once, as a multiple of the connected slots (default 1.5); see ADR 0046. A number above zero. |
 | `HEPH_PROVEN_SLOTS` | The most slots a worker is counted at, once a soak (`GET /api/soak?hours=24&slots=N`) has passed at that many with no collision, loss or intervention; see `docs/isolation.md`. With none set a worker is counted at one slot until a soak has passed at more. |
