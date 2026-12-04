@@ -86,7 +86,7 @@ defmodule ControlPlane.Api.Read do
       |> Map.put(:pull_request, pulls[key])
       |> Map.put(:approved_at, approved[key])
       |> Map.put(:merged_at, merged_at(pulls[key]))
-      |> Map.put(:runs, Enum.map(row_runs, &Map.drop(&1, [:settled])))
+      |> Map.put(:runs, Enum.map(row_runs, &Map.drop(&1, [:settled, :reason])))
       |> Map.put(:spend_usd, Map.get(spent, key, 0.0))
       |> Map.put(:needs, needs(row, asked[key], row_runs, pulls[key]))
       |> Map.put(:held, held[key])
@@ -282,7 +282,12 @@ defmodule ControlPlane.Api.Read do
                 &1.kind == latest.kind)
           )
 
-        %{kind: "failure", step: latest.failed_gate || latest.kind, runs: 1 + length(same)}
+        %{
+          kind: "failure",
+          step: latest.failed_gate || latest.kind,
+          runs: 1 + length(same),
+          reason: latest.reason
+        }
 
       {_, newest_first} ->
         if cancelled_and_stopped?(newest_first), do: %{kind: "cancelled"}, else: nil
@@ -326,6 +331,7 @@ defmodule ControlPlane.Api.Read do
           lens: fragment("?->'review'->>'lens'", w.workload),
           verdict: fragment("?->'completeness'->>'verdict'", w.record),
           settled: not is_nil(w.settled_at),
+          reason: w.reason,
           failed_gate:
             fragment(
               """
@@ -350,6 +356,7 @@ defmodule ControlPlane.Api.Read do
         at: utc(w.at),
         verdict: w.verdict,
         settled: w.settled,
+        reason: w.reason,
         failed_gate: w.failed_gate
       }
     end)
@@ -467,11 +474,31 @@ defmodule ControlPlane.Api.Read do
           url: get_in(first.workload, ["ticket", "url"]),
           workloads: Enum.map(workloads, &with_spend(&1, spends)),
           pull_request: pull,
+          needs: ticket_needs(repository, number, workloads, pull),
           approved_at: approved_at_of([{repository, number}])[{repository, number}],
           merged_at: merged_at(pull),
           spend: ControlPlane.Spend.ticket(repository, number)
         }
     end
+  end
+
+  # What the ticket needs of a person, as its row on the board says. A ticket with a workload
+  # queued is waiting for a worker, and the earlier failure was answered by the approval.
+  defp ticket_needs(repository, number, workloads, pull) do
+    key = {repository, number}
+    latest = List.last(workloads)
+
+    row = %{
+      repository: repository,
+      number: number,
+      settled_at: latest.settled_at,
+      waiting: if(latest.state == "queued", do: %{}, else: nil)
+    }
+
+    asked =
+      for q <- questions(), q.repository == repository and q.ticket == number, do: q.question
+
+    needs(row, List.first(asked), Map.get(runs_of([key]), key, []), pull)
   end
 
   # A workload that spent nothing carries zeros, so a reader never has to test for absence.
@@ -503,9 +530,17 @@ defmodule ControlPlane.Api.Read do
       agent: agent(w),
       tests: tests(w),
       trigger: trigger(w),
-      pushed: pushed(w)
+      pushed: pushed(w),
+      branch: branch(w)
     }
   end
+
+  # The branch a run pushed, and where the code host shows it; nil for a run that pushed none.
+  defp branch(%Workload{repository: repository, record: %{"pushedBranch" => %{"branch" => name}}})
+       when is_binary(name) and name != "",
+       do: %{name: name, url: "https://github.com/#{repository}/tree/#{name}"}
+
+  defp branch(_), do: nil
 
   # Why a revision was made: what it was told when it was made. A revision kept before that was
   # recorded is `unknown`, and is not guessed from what it was told to fix. A run that is not a
@@ -889,12 +924,16 @@ defmodule ControlPlane.Api.Read do
       ControlPlane.Answers.for_tickets(Enum.map(waiting, &{&1.repository, &1.ticket_number}))
 
     Enum.map(waiting, fn w ->
+      asked = split_question(w.record["question"])
+
       %{
         workload: w.id,
+        question: asked.question,
+        about: asked.about,
+        recommended: asked.recommended,
         repository: w.repository,
         ticket: w.ticket_number,
         title: get_in(w.workload, ["ticket", "title"]),
-        question: w.record["question"],
         asked_at: w.finished_at,
         earlier_answer:
           ControlPlane.Answers.earlier(
@@ -904,4 +943,35 @@ defmodule ControlPlane.Api.Read do
       }
     end)
   end
+
+  # What an agent wrote as its question: the question, then optionally the requirement it is about
+  # (a line `About:`) and the answer it would choose (a line `Recommended answer:`, which runs to
+  # the end). A question that has neither is served as written.
+  defp split_question(text) when is_binary(text) do
+    lines = String.split(text, "\n")
+
+    {before, recommended} =
+      case Enum.split_while(lines, &(not String.starts_with?(&1, "Recommended answer:"))) do
+        {before, [first | rest]} ->
+          answer = String.trim_leading(String.replace_prefix(first, "Recommended answer:", ""))
+          {before, String.trim(Enum.join([answer | rest], "\n"))}
+
+        {before, []} ->
+          {before, nil}
+      end
+
+    {about, question} = Enum.split_with(before, &String.starts_with?(&1, "About:"))
+
+    %{
+      question: question |> Enum.join("\n") |> String.trim(),
+      about:
+        case about do
+          [line | _] -> line |> String.replace_prefix("About:", "") |> String.trim() |> blank()
+          [] -> nil
+        end,
+      recommended: if(recommended in [nil, ""], do: nil, else: recommended)
+    }
+  end
+
+  defp split_question(other), do: %{question: other, about: nil, recommended: nil}
 end

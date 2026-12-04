@@ -273,7 +273,9 @@ fn the_launch_carries_the_prompt_the_model_the_permissions_and_the_tools() {
     assert!(
         prompt.contains("No person will answer")
             && prompt.contains(".heph-question")
-            && prompt.contains("resolved-by:"),
+            && prompt.contains("resolved-by:")
+            && prompt.contains("Recommended answer:")
+            && prompt.contains("About:"),
         "the agent must be told nobody answers mid-run, how to stop with a question, and how to say the base already fixes the ticket: {prompt}"
     );
     assert!(

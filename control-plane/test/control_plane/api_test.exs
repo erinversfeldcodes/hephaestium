@@ -607,7 +607,14 @@ defmodule ControlPlane.ApiTest do
       end
 
       ticket = tickets_by_number()[61]
-      assert ticket["needs"] == %{"kind" => "failure", "step" => "format-rust", "runs" => 3}
+
+      assert ticket["needs"] == %{
+               "kind" => "failure",
+               "step" => "format-rust",
+               "runs" => 3,
+               "reason" => nil
+             }
+
       assert ticket["workloads"] == 3
     end
 
@@ -834,6 +841,60 @@ defmodule ControlPlane.ApiTest do
                }
              ] =
                ticket["runs"]
+    end
+
+    test "a ticket carries what it needs of a person, as the board's row does, and why a run failed" do
+      failed = seed_kind(70, %{}, "failed")
+
+      :ok =
+        Workloads.keep_record(failed, %{
+          "gates" => [%{"name" => "format-rust", "result" => %{"outcome" => "failed"}}]
+        })
+
+      ControlPlane.Repo.update_all(
+        from(w in ControlPlane.Workload, where: w.id == ^failed),
+        set: [reason: "the format-rust gate failed"]
+      )
+
+      assert get_as("/api/tickets/#{@repository}/70") |> json() |> Map.fetch!("needs") == %{
+               "kind" => "failure",
+               "step" => "format-rust",
+               "runs" => 1,
+               "reason" => "the format-rust gate failed"
+             }
+
+      asked = seed_kind(71, %{}, "blocked")
+      :ok = Workloads.keep_record(asked, %{"question" => "Which one?"})
+
+      assert get_as("/api/tickets/#{@repository}/71") |> json() |> Map.fetch!("needs") ==
+               %{"kind" => "question", "text" => "Which one?"}
+
+      seed_kind(72, %{}, "running")
+      assert get_as("/api/tickets/#{@repository}/72") |> json() |> Map.fetch!("needs") == nil
+    end
+
+    test "a run that pushed a branch says which, and where the code host shows it" do
+      id = seed_kind(73, %{}, "completed")
+
+      :ok =
+        Workloads.keep_record(id, %{
+          "pushedBranch" => %{"branch" => "heph/73-fix"},
+          "pullRequest" => %{"commit" => "abc123"}
+        })
+
+      [run] = get_as("/api/tickets/#{@repository}/73") |> json() |> Map.fetch!("workloads")
+
+      assert run["branch"] == %{
+               "name" => "heph/73-fix",
+               "url" => "https://github.com/#{@repository}/tree/heph/73-fix"
+             }
+
+      none = seed_kind(74, %{}, "completed")
+
+      assert [%{"branch" => nil}] =
+               get_as("/api/tickets/#{@repository}/74") |> json() |> Map.fetch!("workloads")
+
+      _ = none
     end
 
     test "a ticket with its workloads and what it spent" do
@@ -1413,6 +1474,42 @@ defmodule ControlPlane.ApiTest do
 
       assert [%{"workload" => ^asked, "ticket" => 20, "question" => "Which database?"}] =
                body["questions"]
+    end
+
+    test "a question's recommended answer and the requirement it is about are served apart from it" do
+      asked =
+        seed(30, [Fixtures.started(), Fixtures.finished("OUTCOME_BLOCKED", "needs an answer")])
+
+      :ok =
+        Workloads.keep_record(asked, %{
+          "outcome" => "OUTCOME_BLOCKED",
+          "question" =>
+            "Which database should the guards be stored in?\nAbout: Guards survive a restart\nRecommended answer: Postgres, because the rest of the state is there.\nIt is already running."
+        })
+
+      assert [question] = get_as("/api/questions") |> json() |> Map.fetch!("questions")
+
+      assert question["question"] == "Which database should the guards be stored in?"
+      assert question["about"] == "Guards survive a restart"
+
+      assert question["recommended"] ==
+               "Postgres, because the rest of the state is there.\nIt is already running."
+    end
+
+    test "a question that says neither carries neither, and is served as written" do
+      asked = seed(31, [Fixtures.started(), Fixtures.finished("OUTCOME_BLOCKED", "q")])
+
+      :ok =
+        Workloads.keep_record(asked, %{
+          "outcome" => "OUTCOME_BLOCKED",
+          "question" => "Which one?\nWith a second line."
+        })
+
+      assert [question] = get_as("/api/questions") |> json() |> Map.fetch!("questions")
+
+      assert question["question"] == "Which one?\nWith a second line."
+      assert question["about"] == nil
+      assert question["recommended"] == nil
     end
   end
 
