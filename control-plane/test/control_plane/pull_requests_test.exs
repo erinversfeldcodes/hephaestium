@@ -299,11 +299,18 @@ defmodule ControlPlane.PullRequestsTest do
           "checks" => unquote(checks)
         }
 
-        assert board_entry(12)["pull_request"] == expected
+        # When it merged is there for a merged pull request, and is nothing for the others.
+        served = fn pull ->
+          {merged_at, rest} = Map.pop(pull, "merged_at")
+          assert is_binary(merged_at) == (unquote(state) == "merged")
+          rest
+        end
+
+        assert served.(board_entry(12)["pull_request"]) == expected
 
         ticket = get_as("/api/tickets/#{@repo}/12")
         assert ticket.status == 200
-        assert Jason.decode!(ticket.resp_body)["pull_request"] == expected
+        assert served.(Jason.decode!(ticket.resp_body)["pull_request"]) == expected
       end
     end
 
