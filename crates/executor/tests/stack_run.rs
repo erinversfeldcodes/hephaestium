@@ -1,7 +1,5 @@
 //! A run that has a stack in its manifest starts it after the other gates have passed, as a gate
-//! called `stack` (#496). The manifest key needs an Athenaeum release that has it: against one
-//! that does not, these tests say so and stop, and they run as soon as the pin moves to one that
-//! does.
+//! called `stack` (#496). The manifest key is Athenaeum's, from v0.32.0.
 
 mod common;
 
@@ -22,11 +20,11 @@ fn with_stack(journey: &str) -> String {
 }
 
 fn pinned_release_knows_the_stack(text: &str) -> bool {
-    let known = heph::manifest::check(text).is_ok();
-    if !known {
-        eprintln!("skipped: the pinned Athenaeum release has no [stack] in its manifest schema");
-    }
-    known
+    assert!(
+        heph::manifest::check(text).is_ok(),
+        "the pinned Athenaeum release must know the manifest's [stack]"
+    );
+    true
 }
 
 fn gate_finished(events: &[contracts::v1alpha1::Event], name: &str) -> Option<Value> {
