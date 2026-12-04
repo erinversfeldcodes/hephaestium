@@ -23,6 +23,9 @@ defmodule ControlPlane.Api.Read do
     Workloads
   }
 
+  # Where the skills and the releases the executor is built with are kept.
+  @athenaeum "https://github.com/erinversfeldcodes/athenaeum"
+
   @max_page 500
 
   # The kinds a run's document can ask for, in the order they take precedence; the board's SQL
@@ -465,6 +468,7 @@ defmodule ControlPlane.Api.Read do
 
       [first | _] = workloads ->
         spends = ControlPlane.Spend.by_workload(repository, number)
+        workers = workers_of(Enum.map(workloads, & &1.id))
         pull = PullRequests.for_tickets([{repository, number}])[{repository, number}]
 
         %{
@@ -472,7 +476,7 @@ defmodule ControlPlane.Api.Read do
           number: number,
           title: get_in(first.workload, ["ticket", "title"]),
           url: get_in(first.workload, ["ticket", "url"]),
-          workloads: Enum.map(workloads, &with_spend(&1, spends)),
+          workloads: Enum.map(workloads, &(&1 |> with_spend(spends) |> with_worker(workers))),
           pull_request: pull,
           needs: ticket_needs(repository, number, workloads, pull),
           approved_at: approved_at_of([{repository, number}])[{repository, number}],
@@ -481,6 +485,20 @@ defmodule ControlPlane.Api.Read do
         }
     end
   end
+
+  # The name of the device that holds, or last held, each workload's lease: which worker ran it.
+  defp workers_of(ids) do
+    Repo.all(
+      from l in ControlPlane.WorkloadLease,
+        join: t in ControlPlane.DeviceToken,
+        on: t.id == l.token_id,
+        where: l.workload_id in ^ids,
+        select: {l.workload_id, t.name}
+    )
+    |> Map.new()
+  end
+
+  defp with_worker(run, workers), do: Map.put(run, :worker, Map.get(workers, run.id))
 
   # What the ticket needs of a person, as its row on the board says. A ticket with a workload
   # queued is waiting for a worker, and the earlier failure was answered by the approval.
@@ -531,9 +549,24 @@ defmodule ControlPlane.Api.Read do
       tests: tests(w),
       trigger: trigger(w),
       pushed: pushed(w),
-      branch: branch(w)
+      branch: branch(w),
+      failed_gate: failed_gate(w)
     }
   end
+
+  # The first gate that failed or timed out, by name; nil for a run with none.
+  defp failed_gate(%Workload{record: %{"gates" => gates}}) when is_list(gates) do
+    Enum.find_value(gates, fn
+      %{"name" => name, "result" => %{"outcome" => outcome}}
+      when is_binary(name) and outcome in ["failed", "timed out", "timed_out"] ->
+        name
+
+      _ ->
+        nil
+    end)
+  end
+
+  defp failed_gate(_), do: nil
 
   # The branch a run pushed, and where the code host shows it; nil for a run that pushed none.
   defp branch(%Workload{repository: repository, record: %{"pushedBranch" => %{"branch" => name}}})
@@ -594,7 +627,7 @@ defmodule ControlPlane.Api.Read do
   """
   @spec provenance(%Workload{}) :: map()
   def provenance(%Workload{} = w) do
-    %{control_plane: control_plane(w.provenance), executor: executor(w.record)}
+    %{control_plane: control_plane(w.provenance), executor: executor(w.repository, w.record)}
   end
 
   defp control_plane(%{"controlPlaneCommit" => commit} = kept) do
@@ -610,18 +643,43 @@ defmodule ControlPlane.Api.Read do
 
   defp control_plane(_), do: %{known: false}
 
-  defp executor(%{"provenance" => %{} = kept}) do
+  defp executor(_repository, %{"provenance" => %{} = kept} = record) do
+    tag = blank(kept["athenaeumTag"])
+
     %{
       known: true,
-      athenaeum_tag: blank(kept["athenaeumTag"]),
+      athenaeum_tag: tag,
       athenaeum_commit: blank(kept["athenaeumCommit"]),
       commit: blank(kept["executorCommit"]),
       skills: kept["skills"] || [],
-      lenses: kept["lenses"] || []
+      lenses: kept["lenses"] || [],
+      release_url: tag && "#{@athenaeum}/releases/tag/#{tag}",
+      skill_files: skill_files(record["skills"], tag)
     }
   end
 
-  defp executor(_), do: %{known: false}
+  defp executor(_repository, _record), do: %{known: false}
+
+  # The skills the run loaded, each with its hash, how the agent came to have it, and where its
+  # text is at the release the run was built with (nil when the release is not known).
+  defp skill_files(skills, tag) when is_list(skills) do
+    for %{"name" => name} = skill <- skills do
+      %{
+        name: name,
+        sha256: blank(skill["sha256"]),
+        use:
+          skill["use"]
+          |> to_string()
+          |> String.replace_prefix("USE_", "")
+          |> String.downcase()
+          |> blank(),
+        url:
+          tag && "#{@athenaeum}/blob/#{tag}/#{blank(skill["path"]) || "skills/#{name}/SKILL.md"}"
+      }
+    end
+  end
+
+  defp skill_files(_, _), do: []
 
   defp blank(""), do: nil
   defp blank(value), do: value

@@ -1042,7 +1042,15 @@ defmodule ControlPlane.ApiTest do
               "executorCommit" => String.duplicate("b", 40),
               "skills" => ["tdd"],
               "lenses" => ["elixir"]
-            }
+            },
+            "skills" => [
+              %{
+                "name" => "tdd",
+                "path" => "skills/tdd/SKILL.md",
+                "sha256" => "f00d",
+                "use" => "USE_LOADED"
+              }
+            ]
           })
 
         id
@@ -1068,7 +1076,18 @@ defmodule ControlPlane.ApiTest do
                "athenaeum_commit" => String.duplicate("a", 40),
                "commit" => String.duplicate("b", 40),
                "skills" => ["tdd"],
-               "lenses" => ["elixir"]
+               "lenses" => ["elixir"],
+               "release_url" =>
+                 "https://github.com/erinversfeldcodes/athenaeum/releases/tag/v0.26.1",
+               "skill_files" => [
+                 %{
+                   "name" => "tdd",
+                   "sha256" => "f00d",
+                   "use" => "loaded",
+                   "url" =>
+                     "https://github.com/erinversfeldcodes/athenaeum/blob/v0.26.1/skills/tdd/SKILL.md"
+                 }
+               ]
              }
 
       # A ticket whose runs differ says so: each run carries its own release.
@@ -1077,6 +1096,39 @@ defmodule ControlPlane.ApiTest do
             do: {w["id"], w["provenance"]["executor"]["athenaeum_tag"]}
 
       assert Enum.sort(tags) == Enum.sort([{first, "v0.26.1"}, {second, "v0.27.0"}])
+    end
+
+    test "a run says which gate it failed, and a ticket's runs say which worker took each" do
+      id = seed_kind(80, %{}, "failed")
+
+      :ok =
+        Workloads.keep_record(id, %{
+          "gates" => [
+            %{"name" => "build", "result" => %{"outcome" => "passed"}},
+            %{"name" => "tests", "result" => %{"outcome" => "failed"}}
+          ]
+        })
+
+      {:ok, %{record: token}} = ControlPlane.DeviceTokens.issue("octocat", "mac-studio")
+
+      ControlPlane.Repo.insert!(%ControlPlane.WorkloadLease{
+        workload_id: id,
+        token_id: token.id,
+        active: false,
+        expires_at: DateTime.utc_now()
+      })
+
+      assert [run] = json(get_as("/api/tickets/#{@repository}/80"))["workloads"]
+      assert run["failed_gate"] == "tests"
+      assert run["worker"] == "mac-studio"
+
+      assert json(get_as("/api/workloads/#{id}"))["failed_gate"] == "tests"
+      none = seed_kind(81, %{}, "completed")
+
+      assert [%{"worker" => nil, "failed_gate" => nil}] =
+               json(get_as("/api/tickets/#{@repository}/81"))["workloads"]
+
+      _ = none
     end
 
     test "a run kept before it was recorded is shown as unknown" do
