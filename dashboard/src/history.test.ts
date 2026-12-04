@@ -9,7 +9,7 @@ const at = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
 const now = T0 + 120 * 60_000;
 
 function run(id: string, kind: string, state: string, from: number, to: number | null, over: Partial<Run> = {}): Run {
-  return { id, kind, state, approvedBy: "octocat", createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to), trigger: null, pushed: null, spend: noSpend, provenance: unknownProvenance, ...over };
+  return { id, kind, state, approvedBy: "octocat", createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to), trigger: null, pushed: null, branch: null, failedGate: null, spend: noSpend, provenance: unknownProvenance, ...over };
 }
 const spend = (usd: number): Run["spend"] => ({ ...noSpend, usd, tokens: 1000 });
 const pushed = (sha: string) => ({ sha, url: `https://github.com/o/r/commit/${sha}` });

@@ -138,7 +138,7 @@ export interface TrackRun {
 /** What a ticket needs from a person: its question, or the step its runs failed at. */
 export type Needs =
   | { readonly kind: "question"; readonly text: string }
-  | { readonly kind: "failure"; readonly step: string; readonly runs: number }
+  | { readonly kind: "failure"; readonly step: string; readonly runs: number; readonly reason: string | null }
   | { readonly kind: "verdict"; readonly verdict: JudgingVerdict; readonly holding: readonly string[] }
   | { readonly kind: "cancelled" };
 
@@ -192,6 +192,12 @@ export interface Provenance {
       };
 }
 
+/** The branch a run pushed, and where the code host shows it. */
+export interface Branch {
+  readonly name: string;
+  readonly url: string;
+}
+
 /** The commit a run put on its branch, and where the code host shows it. */
 export interface Pushed {
   readonly sha: string;
@@ -216,6 +222,10 @@ export interface Run {
   readonly trigger: Trigger | null;
   /** The commit the run pushed, or null for a run that pushed none. */
   readonly pushed: Pushed | null;
+  /** The branch the run pushed, and where the code host shows it, or null for a run that pushed none. */
+  readonly branch: Branch | null;
+  /** The gate the run stopped at, or null when it stopped at none. */
+  readonly failedGate: string | null;
   readonly spend: RunSpend;
   /** What ran it. */
   readonly provenance: Provenance;
@@ -243,6 +253,8 @@ export interface TicketDetail {
   readonly approvedAt: string | null;
   /** When its pull request merged, or null while it has not. */
   readonly mergedAt: string | null;
+  /** What the ticket asks of a person, as its row on the board says it, or null when it asks nothing. */
+  readonly needs: Needs | null;
   readonly workloads: readonly Run[];
   readonly spend: {
     readonly totals: Totals;
@@ -379,6 +391,10 @@ export interface Question {
   readonly askedAt: string | null;
   /** What a person already answered to this same question on this ticket, or null. */
   readonly earlierAnswer: string | null;
+  /** The requirement of the ticket the question is about, as the agent wrote it, or null when it named none. */
+  readonly about: string | null;
+  /** The answer the agent recommends, or null when it gave none. */
+  readonly recommended: string | null;
 }
 
 /**
@@ -787,7 +803,8 @@ function parseNeeds(raw: unknown): Needs | null {
   if (needs["kind"] === "cancelled") return { kind: "cancelled" };
   if (needs["kind"] === "verdict")
     return { kind: "verdict", verdict: oneOf(needs["verdict"], verdictWords), holding: list(needs["holding"]).map(text) };
-  if (needs["kind"] === "failure") return { kind: "failure", step: text(needs["step"]), runs: count(needs["runs"]) };
+  if (needs["kind"] === "failure")
+    return { kind: "failure", step: text(needs["step"]), runs: count(needs["runs"]), reason: maybeText(needs["reason"]) };
   throw shapeError();
 }
 
@@ -815,6 +832,7 @@ function parseTicket(body: unknown): TicketDetail {
     pullRequest: parsePullRequest(ticket["pull_request"]),
     approvedAt: maybeText(ticket["approved_at"]),
     mergedAt: maybeText(ticket["merged_at"]),
+    needs: parseNeeds(ticket["needs"]),
     workloads: list(ticket["workloads"]).map((raw) => {
       const run = fields(raw);
       return {
@@ -830,6 +848,8 @@ function parseTicket(body: unknown): TicketDetail {
         ...(run["verdict"] === undefined ? {} : { verdict: maybeOneOf(run["verdict"], verdictWords) }),
         trigger: parseTrigger(run["trigger"]),
         pushed: parsePushed(run["pushed"]),
+        branch: parseBranch(run["branch"]),
+        failedGate: maybeText(run["failed_gate"]),
         spend: parseRunSpend(run["spend"]),
         provenance: parseProvenance(run["provenance"]),
       };
@@ -866,6 +886,11 @@ function parseTrigger(value: unknown): Trigger | null {
 function parsePushed(value: unknown): Pushed | null {
   const pushed = maybeFields(value);
   return pushed && { sha: text(pushed["sha"]), url: text(pushed["url"]) };
+}
+
+function parseBranch(value: unknown): Branch | null {
+  const branch = maybeFields(value);
+  return branch && { name: text(branch["name"]), url: text(branch["url"]) };
 }
 
 function parseProvenance(value: unknown): Provenance {
@@ -936,6 +961,8 @@ function parseQuestions(body: unknown): readonly Question[] {
       question: text(row["question"]),
       askedAt: maybeText(row["asked_at"]),
       earlierAnswer: maybeText(row["earlier_answer"]),
+      about: maybeText(row["about"]),
+      recommended: maybeText(row["recommended"]),
     };
   });
 }

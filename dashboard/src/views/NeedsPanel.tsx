@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from "react";
-import type { Client, Gate, Needs, Question, ReplyResult, TicketDetail, TicketSummary, Verdict } from "../api";
+import { useRef, useState, type ReactNode } from "react";
+import type { Branch, Client, Gate, Needs, Question, ReplyResult, TicketDetail, Verdict } from "../api";
 import { Copyable } from "../Copyable";
 import { ago, unsnake } from "../format";
 import { isJudgingKind } from "../runwords";
@@ -10,20 +10,17 @@ import { metWords } from "../verdict";
  * What a ticket needs from a person, above everything else on its page: the question a run
  * stopped to ask, with a box to answer it as the person who is signed in; or why the ticket
  * failed, what the failed gate said and what the person can do about it. A ticket that needs
- * nothing has no panel, and neither has one whose question or row cannot be read: the rest of
- * the page still shows.
+ * nothing has no panel, and neither has one whose question cannot be read: the rest of the page
+ * still shows. What a ticket needs comes with the ticket, so no other page is read for it.
  */
 export function NeedsPanel({
   client,
   detail,
-  summary,
   verdict,
   now,
 }: {
   readonly client: Client;
   readonly detail: TicketDetail;
-  /** The board's row for the ticket, which says what it asks of a person; undefined until read. */
-  readonly summary: TicketSummary | undefined;
   /** The ticket's latest verdict, once read. */
   readonly verdict: Verdict | undefined;
   readonly now: number;
@@ -33,11 +30,11 @@ export function NeedsPanel({
   if (asked.kind === "loaded" && asked.value !== null) {
     return <Asking client={client} detail={detail} question={asked.value} verdict={verdict} now={now} />;
   }
-  const needs = summary?.needs ?? null;
-  if (summary === undefined || needs === null) return null;
+  const needs = detail.needs;
+  if (needs === null) return null;
   switch (needs.kind) {
     case "failure":
-      return <Failing client={client} detail={detail} summary={summary} needs={needs} />;
+      return <Failing client={client} detail={detail} needs={needs} />;
     case "cancelled":
       return (
         <Shell title="Cancelled: nothing is queued" why="The ticket's newest run was cancelled, and nothing restarts it by itself.">
@@ -95,21 +92,26 @@ function Asking({
 }) {
   const [text, setText] = useState("");
   const [state, setState] = useState<Sending>({ kind: "writing" });
+  const box = useRef<HTMLTextAreaElement>(null);
   const asker = detail.workloads.find((run) => run.id === question.workload);
   // A question asked by a judging step is about what the verdict found; no other says what it is about.
   const afterJudging = asker !== undefined && isJudgingKind(asker.kind);
 
-  async function send() {
-    if (state.kind === "sending" || text.trim() === "") return;
+  // The person's own act: the text is what they sent, whether they wrote it or took the agent's.
+  async function send(answer: string) {
+    if (state.kind === "sending" || answer.trim() === "") return;
     setState({ kind: "sending" });
     let result: ReplyResult;
     try {
-      result = await client.reply(question.repository, question.ticket, text.trim());
+      result = await client.reply(question.repository, question.ticket, answer.trim());
     } catch {
       result = { commented: false, approved: false, error: "The control plane could not be reached, and nothing was changed." };
     }
     setState(result.error === null ? { kind: "sent" } : { kind: "refused", result });
   }
+
+  // The requirement the question is about is found in the latest verdict by its text, to link to it.
+  const aboutAt = question.about === null ? -1 : (verdict?.requirements.findIndex((r) => r.text === question.about) ?? -1);
 
   return (
     <section className="needs-panel" aria-labelledby="needs-heading">
@@ -127,6 +129,20 @@ function Asking({
       )}
       <div className="lbl">The question</div>
       <blockquote style={{ whiteSpace: "pre-wrap" }}>{question.question}</blockquote>
+      {question.about !== null && (
+        <>
+          <div className="lbl">About the requirement</div>
+          <p className="in-response">
+            {question.about}
+            {aboutAt >= 0 && (
+              <>
+                {" "}
+                <a href={`#req-${aboutAt + 1}`}>{`See requirement ${aboutAt + 1}`}</a>
+              </>
+            )}
+          </p>
+        </>
+      )}
       {question.earlierAnswer !== null && (
         <>
           <div className="lbl">This was answered before, and the agent asked it again. The answer given then</div>
@@ -140,14 +156,37 @@ function Asking({
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            void send();
+            void send(text);
           }}
         >
+          {question.recommended !== null && (
+            <>
+              <div className="lbl">The agent recommends</div>
+              <blockquote style={{ whiteSpace: "pre-wrap" }}>{question.recommended}</blockquote>
+              <div className="btns">
+                <button type="button" className="primary" disabled={state.kind === "sending"} onClick={() => void send(question.recommended ?? "")}>
+                  Send this answer
+                </button>
+                <button
+                  type="button"
+                  disabled={state.kind === "sending"}
+                  onClick={() => {
+                    setText(question.recommended ?? "");
+                    box.current?.focus();
+                  }}
+                >
+                  Edit it first
+                </button>
+                <span className="small">Sent as your answer, posted on the issue as you.</span>
+              </div>
+            </>
+          )}
           <label htmlFor="answer" className="lbl">
             Your answer
           </label>
           <textarea
             id="answer"
+            ref={box}
             value={text}
             onChange={(event) => setText(event.target.value)}
             rows={5}
@@ -177,16 +216,14 @@ const failedStates = ["failed", "timed_out", "cancelled"];
 function Failing({
   client,
   detail,
-  summary,
   needs,
 }: {
   readonly client: Client;
   readonly detail: TicketDetail;
-  readonly summary: TicketSummary;
   readonly needs: Extract<Needs, { kind: "failure" }>;
 }) {
   // What a ticket's failure names is a gate when the latest run of its own stopped at one, and a step otherwise.
-  const own = summary.runs.filter((run) => run.kind !== "review").at(-1);
+  const own = detail.workloads.filter((run) => run.kind !== "review").at(-1);
   const atGate = own?.failedGate === needs.step;
   const failed = [...detail.workloads].reverse().find((run) => run.kind !== "review" && failedStates.includes(run.state));
   const gates = useRemote<readonly Gate[]>(
@@ -200,6 +237,12 @@ function Failing({
       title={atGate ? `Failed at a gate: ${needs.step}` : `Failed: the ${needs.step} run`}
       why={atGate ? `${times} stopped at this gate.` : `${times} of this step failed.`}
     >
+      {needs.reason !== null && (
+        <>
+          <div className="lbl">Why it failed</div>
+          <p className="reason">{needs.reason}</p>
+        </>
+      )}
       {atGate ? (
         <>
           <div className="lbl">What the gate said</div>
@@ -232,6 +275,8 @@ function Failing({
 }
 
 function WhatYouCanDo({ detail, lead }: { readonly detail: TicketDetail; readonly lead: string }) {
+  // The branch of the newest run that pushed one: that is where a fix by hand goes.
+  const branch: Branch | null = [...detail.workloads].reverse().find((run) => run.branch !== null)?.branch ?? null;
   const command = `gh issue edit ${detail.number} --repo ${detail.repository} --add-label heph:ready`;
   return (
     <>
@@ -239,6 +284,11 @@ function WhatYouCanDo({ detail, lead }: { readonly detail: TicketDetail; readonl
       <ul className="steps">
         <li>
           Fix it by hand on the branch and push; the checks run again.{" "}
+          {branch !== null && (
+            <a href={branch.url} rel="noreferrer noopener">
+              Open the branch ↗
+            </a>
+          )}{" "}
           {detail.pullRequest !== null && (
             <a href={detail.pullRequest.url} rel="noreferrer noopener">
               Open the pull request ↗

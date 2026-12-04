@@ -38,6 +38,7 @@ export const detail: TicketDetail = {
   pullRequest: null,
   approvedAt: "2026-11-19T08:59:00Z",
   mergedAt: null,
+  needs: null,
   workloads: [
     {
       id: "w-1",
@@ -49,6 +50,8 @@ export const detail: TicketDetail = {
       finishedAt: "2026-11-19T09:30:00Z",
       trigger: null,
       pushed: { sha: "882cbda4f0e1d2c3b4a5968778695a4b3c2d1e0f", url: "https://github.com/erinversfeldcodes/gazebolang/commit/882cbda4f0e1d2c3b4a5968778695a4b3c2d1e0f" },
+      branch: { name: "heph/12-guards", url: "https://github.com/erinversfeldcodes/gazebolang/tree/heph/12-guards" },
+      failedGate: null,
       spend: { usd: 1.25, tokens: 10345, tokensByKind: { input: 345, output: 1000, cacheCreation: 2000, cacheRead: 7000 }, running: false },
       provenance: {
         controlPlane: { known: true, commit: "8c772bf", athenaeumRef: "v0.26.1" },
@@ -66,6 +69,8 @@ export const detail: TicketDetail = {
       finishedAt: null,
       trigger: null,
       pushed: null,
+      branch: null,
+      failedGate: null,
       spend: { usd: 0.25, tokens: 2000, tokensByKind: { input: 100, output: 100, cacheCreation: 300, cacheRead: 1500 }, running: true },
       provenance: {
         controlPlane: { known: true, commit: "8c772bf", athenaeumRef: "v0.26.1" },
@@ -88,6 +93,8 @@ export const question: Question = {
   question: "Which database should the guards be stored in?",
   askedAt: "2026-11-20T11:00:00Z",
   earlierAnswer: null,
+  about: "Guards survive a restart",
+  recommended: "Use Postgres, because the rest of the state is there.",
 };
 
 export const runDetail: RunDetail = {

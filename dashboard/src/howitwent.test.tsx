@@ -10,7 +10,7 @@ const at = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
 const now = T0 + 100 * 60_000;
 
 function run(id: string, kind: string, state: string, from: number, to: number | null, over: Partial<Run> = {}): Run {
-  return { id, kind, state, approvedBy: "octocat", createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to), trigger: null, pushed: null, spend: noSpend, provenance: unknownProvenance, ...over };
+  return { id, kind, state, approvedBy: "octocat", createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to), trigger: null, pushed: null, branch: null, failedGate: null, spend: noSpend, provenance: unknownProvenance, ...over };
 }
 const sha = (c: string) => c.repeat(40);
 const pushed = (c: string) => ({ sha: sha(c), url: `https://github.com/erinversfeldcodes/gazebolang/commit/${sha(c)}` });

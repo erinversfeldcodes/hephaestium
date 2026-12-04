@@ -114,6 +114,7 @@ const detailNames: Names<TicketDetail> = {
   pullRequest: "pull_request",
   approvedAt: "approved_at",
   mergedAt: "merged_at",
+  needs: "needs",
   workloads: "workloads",
   spend: "spend",
 };
@@ -133,6 +134,8 @@ const runNames: Names<Run> = {
   verdict: "verdict",
   trigger: "trigger",
   pushed: "pushed",
+  branch: "branch",
+  failedGate: "failed_gate",
   spend: "spend",
   provenance: "provenance",
 };
@@ -196,6 +199,8 @@ const questionNames: Names<Question> = {
   question: "question",
   askedAt: "asked_at",
   earlierAnswer: "earlier_answer",
+  about: "about",
+  recommended: "recommended",
 };
 
 const gateNames: Names<Gate> = {
@@ -232,6 +237,9 @@ export const failedTicket = 14;
 
 /** The run of that ticket, and the gates it kept. */
 export const failedRun = "w-9";
+
+/** The gate that run stopped at. */
+const failedGateName = "format-rust";
 
 export const failedGates: Gate[] = [
   { name: "format-rust", outcome: "failed", reason: null, ciCheck: null, durationMs: 900, exitCode: 1, output: "Diff in crates/executor/src/deliver.rs:412:\n-        let body = fetch_description(&workspace)?;\n+        let body = fetch_description(&workspace)?; // unformatted\ncargo fmt --check exited with code 1", omittedLines: 3 },
@@ -311,7 +319,7 @@ export const world: World = {
       workloads: 3,
       latest: { id: "w-9", state: "failed", kind: "implementation", at: "2026-11-20T08:00:00Z" },
       runs: [{ kind: "implementation", state: "failed", lens: null, at: "2026-11-20T08:00:00Z", failedGate: "format-rust", verdict: null }],
-      needs: { kind: "failure", step: "format-rust", runs: 3 },
+      needs: { kind: "failure", step: "format-rust", runs: 3, reason: "the format-rust gate failed" },
     },
     {
       ...summary,
@@ -327,7 +335,7 @@ export const world: World = {
       needs: { kind: "verdict", verdict: "cannot_judge", holding: ["the goal names a measurement that has not been taken"] },
     },
   ],
-  detail: { ...detail, pullRequest },
+  detail: { ...detail, pullRequest, needs: { kind: "question", text: question.question } },
   questions: [question],
   tokens: deviceTokens,
   queue: [
@@ -375,6 +383,8 @@ const aRun = (id: string, kind: string, state: string, from: number, to: number 
   finishedAt: to === null ? null : `2026-11-20T09:${String(to).padStart(2, "0")}:00Z`,
   trigger: null,
   pushed: null,
+  branch: null,
+  failedGate: null,
   spend: spent(0.1, 100000),
   provenance: ran("v0.26.1", "8c772bf"),
   ...over,
@@ -486,6 +496,7 @@ export const failedDetail: TicketDetail = {
   ...world.detail,
   number: failedTicket,
   title: "A ticket whose runs failed",
+  needs: { kind: "failure", step: failedGateName, runs: 3, reason: "the format-rust gate failed" },
   workloads: [
     {
       id: failedRun,
@@ -497,6 +508,8 @@ export const failedDetail: TicketDetail = {
       finishedAt: "2026-11-20T08:00:00Z",
       trigger: null,
       pushed: null,
+      branch: { name: "heph/14-format", url: "https://github.com/erinversfeldcodes/gazebolang/tree/heph/14-format" },
+      failedGate: failedGateName,
       spend: noSpend,
       provenance: unknownProvenance,
     },

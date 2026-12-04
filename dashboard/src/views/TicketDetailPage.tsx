@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Client, Finding, TicketSummary, FindingOutcome, Gate, ReviewEffort, Run, TicketDetail, Verdict } from "../api";
+import type { Client, Finding, FindingOutcome, Gate, ReviewEffort, Run, TicketDetail, Verdict } from "../api";
 import { assertNever } from "../never";
 import { ago, amount, when } from "../format";
 import { historyOf, stepKeys } from "../history";
@@ -12,7 +12,7 @@ import { labelsOf, span, timelineOf } from "../timeline";
 import { CancelRun } from "../CancelRun";
 import { gateHistories, historyWords } from "../lenses";
 import { trackOf, stageWords } from "../track";
-import { ticketState } from "../ticketstate";
+import { stateOf } from "../ticketstate";
 import { TableScroll } from "../TableScroll";
 import { Link } from "../Link";
 import { Tile } from "../Tile";
@@ -78,22 +78,26 @@ function Figures({
   );
 }
 
-function Header({ detail, now, summary }: { readonly detail: TicketDetail; readonly now: number; readonly summary: TicketSummary | undefined }) {
+function Header({ detail, now, settled }: { readonly detail: TicketDetail; readonly now: number; readonly settled: boolean }) {
   const first = detail.workloads[0];
   const approver = detail.workloads.find((run) => run.approvedBy !== null)?.approvedBy ?? null;
   const pull = detail.pullRequest;
   // Checks are the pull request's own only while it is open; after that they say nothing.
   const live = pull?.state === "open";
+  const state = stateOf({
+    pullRequest: pull,
+    needs: detail.needs,
+    settled,
+    waiting: trackOf({ workloads: detail.workloads, pullRequest: pull, settled }).waiting,
+  });
   return (
     <div className="head">
       <div>
         <h2>{detail.title ?? `Ticket #${detail.number}`}</h2>
         <p className="sub">
-          {summary !== undefined && (
-            <span className="state" data-state={ticketState(summary)}>
-              {ticketState(summary)}
-            </span>
-          )}
+          <span className="state" data-state={state}>
+            {state}
+          </span>
           {` ${detail.repository} #${detail.number}`}
           {approver !== null && ` · approved by ${approver}`}
           {first !== undefined && ` · ${approver === null ? "approved " : ""}${ago(Date.parse(first.createdAt), now)}`}
@@ -424,9 +428,6 @@ export function TicketDetailPage({
   const [ticket, reload] = useReloadable(() => client.ticket(repository, number), [client, repository, number]);
   const verdicts = useRemote(() => client.verdicts(repository, number), [client, repository, number]);
   const effort = useRemote(() => client.reviewEffort(repository, number), [client, repository, number]);
-  // The detail does not say what a ticket asks of a person; the board's row for it does.
-  const board = useRemote(() => client.tickets(), [client]);
-  const summary = board.kind === "loaded" ? board.value.find((t) => t.repository === repository && t.number === number) : undefined;
 
   return (
     <Shown state={ticket}>
@@ -434,7 +435,7 @@ export function TicketDetailPage({
         detail === null ? (
           <p>No run has been made for this ticket.</p>
         ) : (
-          <Body client={client} changed={reload} detail={detail} verdicts={verdicts} effort={effort} summary={summary} now={now} />
+          <Body client={client} changed={reload} detail={detail} verdicts={verdicts} effort={effort} now={now} />
         )
       }
     </Shown>
@@ -447,7 +448,6 @@ function Body({
   detail,
   verdicts,
   effort,
-  summary,
   now,
 }: {
   readonly client: Client;
@@ -455,7 +455,6 @@ function Body({
   readonly detail: TicketDetail;
   readonly verdicts: Remote<readonly Verdict[]>;
   readonly effort: Remote<ReviewEffort>;
-  readonly summary: TicketSummary | undefined;
   readonly now: number;
 }) {
   // The gates every run kept, read once for the panels that show them. A run whose gates cannot be read has none.
@@ -486,11 +485,10 @@ function Body({
 
   return (
     <>
-      <Header detail={detail} now={now} summary={summary} />
+      <Header detail={detail} now={now} settled={settled} />
       <NeedsPanel
         client={client}
         detail={detail}
-        summary={summary}
         verdict={verdicts.kind === "loaded" ? verdicts.value.at(-1) : undefined}
         now={now}
       />

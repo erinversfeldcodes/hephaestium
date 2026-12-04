@@ -72,7 +72,7 @@ describe("a ticket's state comes from its track", () => {
   });
 
   it("reads needs you for a ticket that asks a person for something", () => {
-    expect(ticketState(ticket([run("implementation", "failed")], { needs: { kind: "failure", step: "format-rust", runs: 1 } }))).toBe("needs you");
+    expect(ticketState(ticket([run("implementation", "failed")], { needs: { kind: "failure", step: "format-rust", runs: 1, reason: null } }))).toBe("needs you");
     expect(ticketState(ticket([run("implementation", "blocked")], { needs: { kind: "question", text: "Which?" } }))).toBe("needs you");
   });
 

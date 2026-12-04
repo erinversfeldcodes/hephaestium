@@ -10,7 +10,7 @@ function ticket(over: Partial<TicketSummary> = {}, state = "running", at = minut
   return { ...summary, ...over, latest: { id: "w", kind: "implementation", state, at } };
 }
 const pull = (state: "open" | "merged" | "closed") => ({ number: 7, url: "https://example.test/7", state, checks: "none" as const });
-const failed = ticket({ needs: { kind: "failure", step: "format-rust", runs: 3 } }, "failed");
+const failed = ticket({ needs: { kind: "failure", step: "format-rust", runs: 3, reason: null } }, "failed");
 const asking = ticket({ needs: { kind: "question", text: "Which database should the guards be stored in?" } }, "blocked");
 
 describe("a ticket whose run was cancelled", () => {
@@ -87,9 +87,9 @@ describe("a ticket in words", () => {
   it("says a question and a failure as the ticket asks", () => {
     expect(needsText(asking.needs!, 1)).toBe("Asks: “Which database should the guards be stored in?”");
     expect(needsText(failed.needs!, 3)).toBe("Failed: format-rust on all 3 runs. Fix it, or run it again.");
-    expect(needsText({ kind: "failure", step: "test", runs: 2 }, 5)).toBe("Failed: test on the last 2 runs. Fix it, or run it again.");
-    expect(needsText({ kind: "failure", step: "test", runs: 1 }, 1)).toBe("Failed: test on its only run. Fix it, or run it again.");
-    expect(needsText({ kind: "failure", step: "test", runs: 1 }, 4)).toBe("Failed: test on the last run. Fix it, or run it again.");
+    expect(needsText({ kind: "failure", step: "test", runs: 2, reason: null }, 5)).toBe("Failed: test on the last 2 runs. Fix it, or run it again.");
+    expect(needsText({ kind: "failure", step: "test", runs: 1, reason: null }, 1)).toBe("Failed: test on its only run. Fix it, or run it again.");
+    expect(needsText({ kind: "failure", step: "test", runs: 1, reason: null }, 4)).toBe("Failed: test on the last run. Fix it, or run it again.");
   });
 
   it("gives a short account of the last event", () => {

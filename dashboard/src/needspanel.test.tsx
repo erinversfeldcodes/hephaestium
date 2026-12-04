@@ -1,15 +1,15 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { Client, Gate, Run, TicketSummary, Verdict } from "./api";
-import { detail, fakeClient, noSpend, question, replied, summary, unknownProvenance, verdicts } from "./fixtures";
+import type { Client, Gate, Needs, Question, Run, TicketDetail, Verdict } from "./api";
+import { detail, fakeClient, noSpend, question, replied, unknownProvenance, verdicts } from "./fixtures";
 import { TicketDetailPage } from "./views/TicketDetailPage";
 
 const now = Date.parse("2026-11-20T11:40:00Z");
 const repository = "erinversfeldcodes/gazebolang";
 
-function run(id: string, kind: string, state: string): Run {
-  return { id, kind, state, approvedBy: "octocat", createdAt: "2026-11-19T09:00:00Z", startedAt: "2026-11-19T09:01:00Z", finishedAt: "2026-11-19T09:30:00Z", trigger: null, pushed: null, spend: noSpend, provenance: unknownProvenance };
+function run(id: string, kind: string, state: string, over: Partial<Run> = {}): Run {
+  return { id, kind, state, approvedBy: "octocat", createdAt: "2026-11-19T09:00:00Z", startedAt: "2026-11-19T09:01:00Z", finishedAt: "2026-11-19T09:30:00Z", trigger: null, pushed: null, branch: null, failedGate: null, spend: noSpend, provenance: unknownProvenance, ...over };
 }
 
 const failedGate: Gate = {
@@ -23,22 +23,20 @@ const failedGate: Gate = {
   omittedLines: 7,
 };
 
-const failing: TicketSummary = {
-  ...summary,
-  runs: [{ kind: "implementation", state: "failed", lens: null, at: "2026-11-19T09:00:00Z", failedGate: "format-rust", verdict: null }],
-  needs: { kind: "failure", step: "format-rust", runs: 3 },
-};
-const failedDetail = {
+const branch = { name: "heph/12-format", url: "https://github.com/erinversfeldcodes/gazebolang/tree/heph/12-format" };
+const failure: Needs = { kind: "failure", step: "format-rust", runs: 3, reason: "the format-rust gate failed" };
+const failedDetail: TicketDetail = {
   ...detail,
   pullRequest: { number: 14, url: "https://github.com/erinversfeldcodes/gazebolang/pull/14", state: "open" as const, checks: "failing" as const },
-  workloads: [run("w-1", "implementation", "failed")],
+  needs: failure,
+  workloads: [run("w-1", "implementation", "failed", { failedGate: "format-rust", branch })],
 };
 
 function page(overrides: Parameters<typeof fakeClient>[0] = {}) {
   render(<TicketDetailPage client={fakeClient(overrides)} repository={repository} number={12} now={now} />);
 }
 
-const failedClient = { tickets: async () => [failing], ticket: async () => failedDetail, gates: async () => [failedGate] };
+const failedClient = { ticket: async () => failedDetail, gates: async () => [failedGate] };
 
 describe("the panel for a ticket that needs a person", () => {
   it("is above the rest of the page, for a question, and says what it was asked in", async () => {
@@ -77,23 +75,98 @@ describe("the panel for a ticket that needs a person", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Sent.");
   });
 
-  it("shows why a ticket failed, what the gate said, and what a person can do, from the API", async () => {
-    page(failedClient);
+  it("shows the answer the agent recommends and sends exactly that text when the person says so", async () => {
+    const reply = vi.fn(async () => replied);
+    const user = userEvent.setup();
+    page({ question: async () => question, reply });
+
+    const panel = await screen.findByRole("region", { name: "Needs your answer" });
+    expect(within(panel).getByText(question.recommended!)).toBeInTheDocument();
+    await user.click(within(panel).getByRole("button", { name: "Send this answer" }));
+
+    expect(reply).toHaveBeenCalledExactlyOnceWith(repository, 12, question.recommended);
+    expect(await screen.findByRole("status")).toHaveTextContent("Sent.");
+  });
+
+  it("puts the recommended answer in the box to be changed first, and sends what the person left there", async () => {
+    const reply = vi.fn(async () => replied);
+    const user = userEvent.setup();
+    page({ question: async () => question, reply });
+
+    await user.click(await screen.findByRole("button", { name: "Edit it first" }));
+    const box = screen.getByRole("textbox", { name: "Your answer" });
+    expect(box).toHaveValue(question.recommended);
+    await user.type(box, " And keep a backup.");
+    // Nothing is sent by editing: the person sends it.
+    expect(reply).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Send answer" }));
+
+    expect(reply).toHaveBeenCalledExactlyOnceWith(repository, 12, `${question.recommended} And keep a backup.`);
+  });
+
+  it("offers no recommended answer when the agent gave none, and the person can still write one", async () => {
+    page({ question: async () => ({ ...question, recommended: null }) });
+    const panel = await screen.findByRole("region", { name: "Needs your answer" });
+    expect(within(panel).queryByRole("button", { name: "Send this answer" })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: "Edit it first" })).toBeNull();
+    expect(within(panel).getByRole("textbox", { name: "Your answer" })).toBeInTheDocument();
+  });
+
+  it("says which requirement the question is about, and links to it when the verdict has it", async () => {
+    page({ question: async () => ({ ...question, about: "Guards parse" }) });
+    const panel = await screen.findByRole("region", { name: "Needs your answer" });
+    expect(panel).toHaveTextContent("About the requirement");
+    expect(panel).toHaveTextContent("Guards parse");
+    const link = await within(panel).findByRole("link", { name: "See requirement 1" });
+    expect(link).toHaveAttribute("href", "#req-1");
+    expect(document.getElementById("req-1")).not.toBeNull();
+  });
+
+  it("says what the question is about without a link when no requirement of the verdict has that text, and says nothing when it is about none", async () => {
+    const { unmount } = render(<TicketDetailPage client={fakeClient({ question: async () => question })} repository={repository} number={12} now={now} />);
+    const panel = await screen.findByRole("region", { name: "Needs your answer" });
+    expect(panel).toHaveTextContent("Guards survive a restart");
+    await screen.findByRole("region", { name: "Runs" });
+    expect(within(panel).queryByRole("link", { name: /See requirement/ })).toBeNull();
+    unmount();
+
+    page({ question: async () => ({ ...question, about: null }) });
+    expect(await screen.findByRole("region", { name: "Needs your answer" })).not.toHaveTextContent("About the requirement");
+  });
+
+  it("shows why a ticket failed, what the gate said, and what a person can do, from the ticket itself", async () => {
+    const tickets = vi.fn(async () => []);
+    page({ ...failedClient, tickets });
 
     const panel = await screen.findByRole("region", { name: "Failed at a gate: format-rust" });
     expect(panel).toHaveTextContent("The last 3 runs in a row stopped at this gate.");
+    expect(panel).toHaveTextContent("the format-rust gate failed");
     expect(await within(panel).findByLabelText("Output of format-rust")).toHaveTextContent("cargo fmt --check exited with code 1");
     expect(panel).toHaveTextContent("7 earlier lines are left out.");
     expect(panel).toHaveTextContent("It exited with code 1.");
-    expect(within(panel).getByRole("link", { name: /Open the pull request/ })).toHaveAttribute("href", failedDetail.pullRequest.url);
+    expect(within(panel).getByRole("link", { name: /Open the branch/ })).toHaveAttribute("href", branch.url);
+    expect(within(panel).getByRole("link", { name: /Open the pull request/ })).toHaveAttribute("href", failedDetail.pullRequest!.url);
     expect(within(panel).getByRole("link", { name: /Open the issue/ })).toHaveAttribute("href", detail.url);
     expect(within(panel).getByLabelText("Label command")).toHaveTextContent(`gh issue edit 12 --repo ${repository} --add-label heph:ready`);
     expect(within(panel).getByRole("button", { name: "Copy label command" })).toBeInTheDocument();
     // There is no one-click re-approval: it is the person's own act.
     expect(within(panel).queryByRole("button", { name: /run again/i })).toBeNull();
+    // What a ticket needs comes with the ticket: the board is not read for it.
+    expect(tickets).not.toHaveBeenCalled();
   });
 
-  it("says when the gate's output was not kept, and names a failure that is not at a gate as a step", async () => {
+  it("says nothing of a reason or a branch the API did not give", async () => {
+    page({
+      ticket: async () => ({ ...failedDetail, needs: { ...failure, reason: null }, workloads: [run("w-1", "implementation", "failed", { failedGate: "format-rust" })] }),
+      gates: async () => [failedGate],
+    });
+    const panel = await screen.findByRole("region", { name: "Failed at a gate: format-rust" });
+    expect(panel).not.toHaveTextContent("the format-rust gate failed");
+    expect(within(panel).queryByRole("link", { name: /Open the branch/ })).toBeNull();
+    expect(within(panel).getByRole("link", { name: /Open the pull request/ })).toBeInTheDocument();
+  });
+
+  it("says when the gate's output was not kept", async () => {
     page({ ...failedClient, gates: async () => [{ ...failedGate, output: null }] });
     const panel = await screen.findByRole("region", { name: "Failed at a gate: format-rust" });
     expect(await within(panel).findByText("The gate's output was not kept.")).toBeInTheDocument();
@@ -101,11 +174,15 @@ describe("the panel for a ticket that needs a person", () => {
 
   it("names the step when the run stopped before any gate", async () => {
     page({
-      tickets: async () => [{ ...failing, runs: [{ ...failing.runs[0]!, failedGate: null }], needs: { kind: "failure", step: "implementation", runs: 1 } }],
-      ticket: async () => failedDetail,
+      ticket: async () => ({
+        ...failedDetail,
+        needs: { kind: "failure", step: "implementation", runs: 1, reason: "the agent ran out of turns" },
+        workloads: [run("w-1", "implementation", "failed")],
+      }),
     });
     const panel = await screen.findByRole("region", { name: "Failed: the implementation run" });
     expect(panel).toHaveTextContent("The last run of this step failed.");
+    expect(panel).toHaveTextContent("the agent ran out of turns");
     expect(within(panel).getByRole("link", { name: "how it went" })).toHaveAttribute("href", "#history");
   });
 
@@ -117,7 +194,7 @@ describe("the panel for a ticket that needs a person", () => {
 
   it("has a panel for a cancelled ticket and for one judged and left open", async () => {
     const { unmount } = render(
-      <TicketDetailPage client={fakeClient({ tickets: async () => [{ ...summary, needs: { kind: "cancelled" } }] })} repository={repository} number={12} now={now} />,
+      <TicketDetailPage client={fakeClient({ ticket: async () => ({ ...detail, needs: { kind: "cancelled" } }) })} repository={repository} number={12} now={now} />,
     );
     expect(await screen.findByRole("region", { name: "Cancelled: nothing is queued" })).toBeInTheDocument();
     unmount();
@@ -125,7 +202,7 @@ describe("the panel for a ticket that needs a person", () => {
     const held: Verdict[] = verdicts;
     render(
       <TicketDetailPage
-        client={fakeClient({ verdicts: async () => held, tickets: async () => [{ ...summary, needs: { kind: "verdict", verdict: "owed", holding: ["a day of soak"] } }] })}
+        client={fakeClient({ verdicts: async () => held, ticket: async () => ({ ...detail, needs: { kind: "verdict", verdict: "owed", holding: ["a day of soak"] } }) })}
         repository={repository}
         number={12}
         now={now}
@@ -137,20 +214,20 @@ describe("the panel for a ticket that needs a person", () => {
 });
 
 // A check is trusted once it is seen to fail on a planted violation: the panel left out, the
-// output left out, the reply not sent.
+// output left out, the answer sent not the one recommended, the reply not sent.
 describe("the checks on the panel fail when it is planted wrong", () => {
   const shows = async (overrides: Parameters<typeof fakeClient>[0]) => {
-      const { unmount } = render(<TicketDetailPage client={fakeClient(overrides)} repository={repository} number={12} now={now} />);
-      await screen.findByRole("region", { name: "Runs" });
-      await new Promise((r) => setTimeout(r, 30));
-      const found = document.querySelector(".needs-panel");
-      unmount();
-      return found !== null;
+    const { unmount } = render(<TicketDetailPage client={fakeClient(overrides)} repository={repository} number={12} now={now} />);
+    await screen.findByRole("region", { name: "Runs" });
+    await new Promise((r) => setTimeout(r, 30));
+    const found = document.querySelector(".needs-panel");
+    unmount();
+    return found !== null;
   };
 
-  it("sees no panel when the ticket's row says it needs nothing, though a failure was planted in the detail", async () => {
+  it("sees no panel when the ticket says it needs nothing, though a failure was planted in what the page was given", async () => {
     expect(await shows({ ...failedClient })).toBe(true);
-    expect(await shows({ ...failedClient, tickets: async () => [{ ...failing, needs: null }] })).toBe(false);
+    expect(await shows({ ...failedClient, ticket: async () => ({ ...failedDetail, needs: null }) })).toBe(false);
   });
 
   it("sees the output only when the API gives it", async () => {
@@ -168,16 +245,28 @@ describe("the checks on the panel fail when it is planted wrong", () => {
     expect(await outputShown({ ...failedGate, output: "" })).toBe(false);
   });
 
-  it("sees whether a reply was sent", async () => {
-    const sent = async (reply: Client["reply"] & ReturnType<typeof vi.fn>) => {
-      const user = userEvent.setup();
-      const { unmount } = render(<TicketDetailPage client={fakeClient({ question: async () => question, reply })} repository={repository} number={12} now={now} />);
-      await user.type(await screen.findByRole("textbox", { name: "Your answer" }), "x");
-      await user.click(screen.getByRole("button", { name: "Send answer" }));
-      await screen.findByRole("status");
-      unmount();
-      return reply.mock.calls.length > 0;
-    };
-    expect(await sent(vi.fn<Client["reply"]>(async () => replied))).toBe(true);
+  // What the reply was given when the person pressed the button, or null when it was never called.
+  const sentWhenPressed = async (asked: Question, button: string) => {
+    const reply = vi.fn<Client["reply"]>(async () => replied);
+    const user = userEvent.setup();
+    const { unmount } = render(<TicketDetailPage client={fakeClient({ question: async () => asked, reply })} repository={repository} number={12} now={now} />);
+    await user.click(await screen.findByRole("button", { name: button }));
+    await screen.findByRole("region", { name: "Runs" });
+    await new Promise((r) => setTimeout(r, 30));
+    unmount();
+    return reply.mock.calls.length === 0 ? null : reply.mock.calls[0]![2];
+  };
+
+  it("sees whether the answer sent is the recommended one", async () => {
+    expect(await sentWhenPressed(question, "Send this answer")).toBe(question.recommended);
+    // Planted: another text recommended, and what is sent is that one and not the first.
+    const other = { ...question, recommended: "Use SQLite." };
+    expect(await sentWhenPressed(other, "Send this answer")).not.toBe(question.recommended);
+    expect(await sentWhenPressed(other, "Send this answer")).toBe("Use SQLite.");
+  });
+
+  it("sees whether a reply was sent at all: editing first sends nothing", async () => {
+    expect(await sentWhenPressed(question, "Send this answer")).not.toBeNull();
+    expect(await sentWhenPressed(question, "Edit it first")).toBeNull();
   });
 });

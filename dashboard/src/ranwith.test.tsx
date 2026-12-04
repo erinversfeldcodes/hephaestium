@@ -19,7 +19,7 @@ const ranUnder = (tag: string | null, build: string | null, skills?: string[]): 
 });
 
 function run(id: string, kind: string, provenance: Provenance, over: Partial<Run> = {}): Run {
-  return { id, kind, state: "completed", approvedBy: "octocat", createdAt: "2026-11-19T09:00:00Z", startedAt: "2026-11-19T09:01:00Z", finishedAt: "2026-11-19T09:30:00Z", trigger: null, pushed: null, spend: noSpend, provenance, ...over };
+  return { id, kind, state: "completed", approvedBy: "octocat", createdAt: "2026-11-19T09:00:00Z", startedAt: "2026-11-19T09:01:00Z", finishedAt: "2026-11-19T09:30:00Z", trigger: null, pushed: null, branch: null, failedGate: null, spend: noSpend, provenance, ...over };
 }
 
 const same = [

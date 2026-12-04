@@ -331,7 +331,7 @@ describe("the board", () => {
     workloads: 3,
     latest: at("failed", 120),
     runs: runs("failed"),
-    needs: { kind: "failure" as const, step: "format-rust", runs: 3 },
+    needs: { kind: "failure" as const, step: "format-rust", runs: 3, reason: null },
   };
   const shipped = {
     ...summary,

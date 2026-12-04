@@ -62,6 +62,8 @@ describe("the API client", () => {
       question: "Which database?",
       asked_at: "2026-11-20T11:00:00Z",
       earlier_answer: "Use Postgres.",
+      about: "Guards survive a restart",
+      recommended: "Postgres, because the rest of the state is there.",
     };
 
     it("is the one waiting for this ticket, read from the list of questions", async () => {
@@ -75,8 +77,18 @@ describe("the API client", () => {
         question: "Which database?",
         askedAt: "2026-11-20T11:00:00Z",
         earlierAnswer: "Use Postgres.",
+        about: "Guards survive a restart",
+        recommended: "Postgres, because the rest of the state is there.",
       });
       expect(vi.mocked(fetcher).mock.calls[0]?.[0]).toBe("/api/questions");
+    });
+
+    it("has no requirement it is about and no recommended answer when the API says neither", async () => {
+      const { about: _about, recommended: _recommended, ...bare } = row;
+      const [read] = await createClient(respond(200, { questions: [{ ...bare, about: null, recommended: null }] })).questions();
+      expect(read).toMatchObject({ about: null, recommended: null });
+      const [absent] = await createClient(respond(200, { questions: [bare] })).questions();
+      expect(absent).toMatchObject({ about: null, recommended: null });
     });
 
     it("is null when none waits for the ticket, and not mixed up with another repository's", async () => {
@@ -288,14 +300,38 @@ describe("the API client", () => {
             finishedAt: null,
             trigger: null,
             pushed: null,
+            branch: null,
+            failedGate: null,
             spend: { usd: 0, tokens: 0, tokensByKind: { input: 0, output: 0, cacheCreation: 0, cacheRead: 0 }, running: false },
             provenance: { controlPlane: { known: false }, executor: { known: false } },
           },
         ],
+        needs: null,
         spend: { totals: { usd: 2 }, byKind: { implementation: { usd: 2 } }, workloads: 1 },
       });
       expect(JSON.stringify(ticket)).not.toContain("something an agent said");
       expect(vi.mocked(fetcher).mock.calls[0]?.[0]).toBe("/api/tickets/o/r/3");
+    });
+
+    it("reads what the ticket needs of a person, why a run failed, and the branch a run pushed", async () => {
+      const failed = { ...body.workloads[0], state: "failed", failed_gate: "format-rust", branch: { name: "heph/3-fix", url: "https://github.com/o/r/tree/heph/3-fix" } };
+      const ticket = await createClient(
+        respond(200, { ...body, workloads: [failed], needs: { kind: "failure", step: "format-rust", runs: 3, reason: "the format-rust gate failed" } }),
+      ).ticket("o/r", 3);
+
+      expect(ticket?.needs).toEqual({ kind: "failure", step: "format-rust", runs: 3, reason: "the format-rust gate failed" });
+      expect(ticket?.workloads[0]?.failedGate).toBe("format-rust");
+      expect(ticket?.workloads[0]?.branch).toEqual({ name: "heph/3-fix", url: "https://github.com/o/r/tree/heph/3-fix" });
+    });
+
+    it("reads each kind of need from a ticket as the board's row does, and a failure with no reason", async () => {
+      const needs = async (value: unknown) => (await createClient(respond(200, { ...body, needs: value })).ticket("o/r", 3))?.needs;
+      expect(await needs({ kind: "question", text: "Which?" })).toEqual({ kind: "question", text: "Which?" });
+      expect(await needs({ kind: "cancelled" })).toEqual({ kind: "cancelled" });
+      expect(await needs({ kind: "verdict", verdict: "owed", holding: ["a day of soak"] })).toEqual({ kind: "verdict", verdict: "owed", holding: ["a day of soak"] });
+      expect(await needs({ kind: "failure", step: "build", runs: 1, reason: null })).toEqual({ kind: "failure", step: "build", runs: 1, reason: null });
+      expect(await needs(null)).toBeNull();
+      await expect(needs({ kind: "rain" })).rejects.toBeInstanceOf(ApiError);
     });
 
     it("is null when the API has no such ticket", async () => {
@@ -420,14 +456,14 @@ describe("reading what a ticket needs from the ticket list", () => {
       respond({
         tickets: [
           { ...row, needs: { kind: "question", text: "Which?" }, runs: [], spend_usd: 0 },
-          { ...row, number: 4, needs: { kind: "failure", step: "format-rust", runs: 3 }, runs: [{ kind: "implementation", state: "failed", lens: null, at: "2026-11-20T10:00:00Z", failed_gate: "format-rust" }], spend_usd: 6.1 },
+          { ...row, number: 4, needs: { kind: "failure", step: "format-rust", runs: 3, reason: "the format-rust gate failed" }, runs: [{ kind: "implementation", state: "failed", lens: null, at: "2026-11-20T10:00:00Z", failed_gate: "format-rust" }], spend_usd: 6.1 },
           { ...row, number: 5, needs: null, runs: [], spend_usd: 0 },
         ],
       }),
     ).tickets();
 
     expect(tickets[0]?.needs).toEqual({ kind: "question", text: "Which?" });
-    expect(tickets[1]?.needs).toEqual({ kind: "failure", step: "format-rust", runs: 3 });
+    expect(tickets[1]?.needs).toEqual({ kind: "failure", step: "format-rust", runs: 3, reason: "the format-rust gate failed" });
     expect(tickets[1]?.runs[0]?.failedGate).toBe("format-rust");
     expect(tickets[1]?.spendUsd).toBe(6.1);
     expect(tickets[2]?.needs).toBeNull();

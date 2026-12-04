@@ -6,7 +6,7 @@ import { gateHistories, historyWords, lensRows, lensWords } from "./lenses";
 import { TicketDetailPage } from "./views/TicketDetailPage";
 
 function run(id: string, kind: string, state: string, over: Partial<Run> = {}): Run {
-  return { id, kind, state, approvedBy: "octocat", createdAt: `2026-11-19T09:0${id.length}:00Z`, startedAt: null, finishedAt: null, trigger: null, pushed: null, spend: noSpend, provenance: unknownProvenance, ...over };
+  return { id, kind, state, approvedBy: "octocat", createdAt: `2026-11-19T09:0${id.length}:00Z`, startedAt: null, finishedAt: null, trigger: null, pushed: null, branch: null, failedGate: null, spend: noSpend, provenance: unknownProvenance, ...over };
 }
 const lens = (name: string, found: number, resolved: number) => ({ lens: name, reviews: 1, found, resolved, remaining: found - resolved, findings: [] });
 const effort = (...lenses: ReviewEffort["lenses"]): ReviewEffort => ({ localRounds: 0, reviews: 2, revisions: 1, lenses });
