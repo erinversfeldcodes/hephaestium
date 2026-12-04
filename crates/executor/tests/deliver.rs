@@ -104,6 +104,56 @@ fn a_completed_workload_becomes_a_commit_a_branch_and_a_pull_request() {
 }
 
 #[test]
+fn the_pull_request_says_how_big_the_change_is_as_git_counts_it() {
+    // Two files, one of them with several lines, so that the three numbers differ.
+    let (ran, source, base) = run(
+        rig("deliver-size", &manifest(&[])),
+        &agent_script(
+            "printf 'one\\ntwo\\nthree\\n' > web/more.txt; printf 'complete\\n' > .heph-resolution;",
+        ),
+        true,
+        0,
+        &IDENTITY,
+    );
+
+    assert_eq!(ran.code(), 0, "{}", ran.stderr());
+    let events = ran.events();
+    let Some(Kind::PullRequestOpened(pr)) = events[events.len() - 2].kind.as_ref() else {
+        panic!("{:?}", kinds(&events));
+    };
+
+    // What git itself counts on the branch the run pushed, against the commit it started from.
+    let counted = git(&source, &["diff", "--numstat", &base, BRANCH]);
+    let (mut files, mut added, mut deleted) = (0, 0, 0);
+    for line in counted.lines() {
+        let mut parts = line.split('\t');
+        added += parts.next().unwrap().parse::<i32>().unwrap();
+        deleted += parts.next().unwrap().parse::<i32>().unwrap();
+        files += 1;
+    }
+    assert_eq!(
+        (files, added, deleted),
+        (2, 4, 0),
+        "the fixture changed two files"
+    );
+    assert_eq!(
+        (pr.files_changed, pr.lines_added, pr.lines_deleted),
+        (files, added, deleted)
+    );
+
+    let recorded = ran.record().pull_request.expect("a pull request");
+    assert_eq!(
+        (
+            recorded.files_changed,
+            recorded.lines_added,
+            recorded.lines_deleted
+        ),
+        (files, added, deleted),
+        "the run record keeps them"
+    );
+}
+
+#[test]
 fn the_token_reaches_the_pull_request_and_not_the_bootstrap_the_gates_or_the_agent() {
     let rig = {
         let scratch = Scratch::new("deliver-token");

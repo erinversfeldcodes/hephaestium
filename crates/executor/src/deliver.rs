@@ -942,6 +942,53 @@ pub fn check_push(
     })
 }
 
+/// How big a change is.
+#[derive(Debug, PartialEq, Eq)]
+struct Size {
+    files: i32,
+    added: i32,
+    deleted: i32,
+}
+
+/// What `git diff --numstat` says: a line for each file, its lines added and its lines deleted,
+/// or dashes for a file git does not count lines of. Nothing is a size when no file changed or
+/// a line is not one of those, so that an error message is never mistaken for a count.
+fn read_numstat(text: &str) -> Option<Size> {
+    let mut size = Size {
+        files: 0,
+        added: 0,
+        deleted: 0,
+    };
+    for line in text.lines().filter(|line| !line.is_empty()) {
+        let mut parts = line.splitn(3, '\t');
+        let (added, deleted, _path) = (parts.next()?, parts.next()?, parts.next()?);
+        let count = |part: &str| -> Option<i32> {
+            if part == "-" {
+                Some(0)
+            } else {
+                part.parse().ok()
+            }
+        };
+        size.added = size.added.saturating_add(count(added)?);
+        size.deleted = size.deleted.saturating_add(count(deleted)?);
+        size.files += 1;
+    }
+    (size.files > 0).then_some(size)
+}
+
+/// How big the delivered commit's change is against the commit the run started from. A size
+/// that cannot be read is not one: delivering never waits on it.
+fn change_size(workspace: &Path, base_commit: &str) -> Option<Size> {
+    let lines = run(
+        &["git", "diff", "--numstat", base_commit, "HEAD"],
+        workspace,
+        "",
+        "git diff",
+    )
+    .ok()?;
+    read_numstat(&lines.join("\n"))
+}
+
 /// The commit the workspace is at.
 fn head_commit(workspace: &Path) -> Result<String, String> {
     Ok(run(
@@ -1005,6 +1052,7 @@ pub fn push_and_open(
             head_branch: branch,
             nothing_pushed: false,
             commit: pushed,
+            ..Default::default()
         }));
     }
     let message = read_message(workspace)?;
@@ -1036,14 +1084,25 @@ pub fn push_and_open(
             head_branch: branch,
             nothing_pushed: !committed.made.get(),
             commit: pushed,
+            ..Default::default()
         }));
     }
 
     match open_pull_request(workload, workspace, gh, token, &branch, &description, tick) {
-        Ok(opened) => Ok(Delivered::Open(PullRequestOpened {
-            commit: pushed,
-            ..opened
-        })),
+        Ok(opened) => {
+            let base = workload
+                .repository
+                .as_ref()
+                .map_or("", |repository| repository.base_commit.as_str());
+            let size = change_size(workspace, base);
+            Ok(Delivered::Open(PullRequestOpened {
+                commit: pushed,
+                files_changed: size.as_ref().map_or(0, |size| size.files),
+                lines_added: size.as_ref().map_or(0, |size| size.added),
+                lines_deleted: size.as_ref().map_or(0, |size| size.deleted),
+                ..opened
+            }))
+        }
         // The work is on the host and only the pull request is missing, so what it takes to
         // open one is kept either way.
         Err(why) => {
@@ -1494,6 +1553,7 @@ fn opened_from(lines: &[String], branch: &str) -> Result<PullRequestOpened, Stri
         head_branch: branch.to_owned(),
         nothing_pushed: false,
         commit: String::new(),
+        ..Default::default()
     })
 }
 
@@ -1732,7 +1792,26 @@ fn rfc3339(seconds: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Go, Tick, current_description, host_said};
+    use super::{Go, Size, Tick, current_description, host_said, read_numstat};
+
+    #[test]
+    fn numstat_is_counted_as_files_and_lines_and_a_binary_file_is_a_file_with_no_lines() {
+        let text = "3\t1\tsrc/a.rs\n10\t0\tdocs/b.md\n-\t-\tlogo.png\n";
+        assert_eq!(
+            read_numstat(text),
+            Some(Size {
+                files: 3,
+                added: 13,
+                deleted: 1
+            })
+        );
+    }
+
+    #[test]
+    fn nothing_changed_or_a_line_that_is_not_numstat_is_not_a_size() {
+        assert_eq!(read_numstat(""), None);
+        assert_eq!(read_numstat("fatal: bad revision\n"), None);
+    }
 
     #[test]
     fn what_the_host_said_has_the_token_taken_out_and_is_capped() {

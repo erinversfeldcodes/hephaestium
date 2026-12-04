@@ -189,6 +189,15 @@ message PullRequestOpened {
   // The commit the delivery put on the branch: the branch's head when the run was done. Empty
   // when nothing was pushed, and for a record written before it existed.
   string commit = 5;
+  // How big the change is, read by the executor from the delivered commit against the commit
+  // the run started from (`git diff --numstat`): the files the commit touches and the lines it
+  // adds and deletes (a binary file counts as a file and no lines). Only a run that opened the
+  // pull request says them; a revision's would be only what it added to a branch that already
+  // had the change, so it says none. Zero files means not known: a record written before they
+  // existed, a revision, or a commit that could not be read. A reader never fills one in.
+  int32 files_changed = 6;
+  int32 lines_added = 7;
+  int32 lines_deleted = 8;
 }
 
 // The workload is over. It is the last event, and there is one.
