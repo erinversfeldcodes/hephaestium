@@ -10,7 +10,8 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use contracts::v1alpha1::{
-    AgentRuntime, Approval, Budget, CostUnit, Limits, Repository, Ticket, Workload, agent_runtime,
+    AgentRuntime, Approval, Budget, CostUnit, Limits, Repository, Review, Ticket, Workload,
+    agent_runtime,
 };
 use pbjson_types::{Duration, Timestamp};
 use serde_json::Value;
@@ -242,12 +243,8 @@ pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, C
         ));
     }
 
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| CouldNotBuild(format!("the clock is before 1970: {e}")))?;
-    let workload = Workload {
-        id: uuid4()?,
-        ticket: Some(Ticket {
+    let workload = assemble(Assembly {
+        ticket: Ticket {
             number: request.ticket,
             title: text(&issue, "title"),
             body: text(&issue, "body"),
@@ -257,41 +254,78 @@ pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, C
             sub_issues_completed: count(&issue, "sub_issues_summary", "completed"),
             blocked_by,
             key: String::new(),
-        }),
-        repository: Some(Repository {
+        },
+        repository: Repository {
             owner: owner.to_owned(),
             name: name.to_owned(),
             base_branch: branch,
             base_commit: tip,
             ..Repository::default()
-        }),
+        },
+        model: request.model,
+        timeout_seconds: request.timeout_seconds,
+        budget_usd: request.budget_usd,
+        approver,
+        approved_at: request.approved_at,
+        review: None,
+    })?;
+    Ok(Built { workload, warnings })
+}
+
+/// What a workload is made from, however the ticket and the commit were found.
+pub struct Assembly<'a> {
+    pub ticket: Ticket,
+    pub repository: Repository,
+    pub model: &'a str,
+    pub timeout_seconds: u64,
+    pub budget_usd: f64,
+    pub approver: String,
+    pub approved_at: Option<Timestamp>,
+    /// Set for a workload that is a review of the commit, under one lens.
+    pub review: Option<Review>,
+}
+
+/// Put a workload together: the runtime, its limits and who approved it, around the ticket and the
+/// commit to start from.
+///
+/// # Errors
+///
+/// Returns why an id could not be made or the clock is wrong.
+pub fn assemble(parts: Assembly<'_>) -> Result<Workload, CouldNotBuild> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| CouldNotBuild(format!("the clock is before 1970: {e}")))?;
+    Ok(Workload {
+        id: uuid4()?,
+        ticket: Some(parts.ticket),
+        repository: Some(parts.repository),
         runtime: Some(AgentRuntime {
             kind: agent_runtime::Kind::ClaudeCode as i32,
             provider: agent_runtime::Provider::AnthropicSubscription as i32,
-            model: request.model.to_owned(),
+            model: parts.model.to_owned(),
             connection: String::new(),
         }),
         limits: Some(Limits {
             timeout: Some(Duration {
-                seconds: i64::try_from(request.timeout_seconds).unwrap_or(i64::MAX),
+                seconds: i64::try_from(parts.timeout_seconds).unwrap_or(i64::MAX),
                 nanos: 0,
             }),
             budget: Some(Budget {
                 unit: CostUnit::Usd as i32,
-                amount: request.budget_usd,
+                amount: parts.budget_usd,
             }),
         }),
         goal_documents: Vec::new(),
         approval: Some(Approval {
-            approved_by: approver,
-            approved_at: Some(request.approved_at.unwrap_or(Timestamp {
+            approved_by: parts.approver,
+            approved_at: Some(parts.approved_at.unwrap_or(Timestamp {
                 seconds: i64::try_from(now.as_secs()).unwrap_or(i64::MAX),
                 nanos: 0,
             })),
         }),
         // A workload built from a ticket alone is never a revision.
         revision: None,
-        review: None,
+        review: parts.review,
         completeness: None,
         gap: None,
         judged_after_merge: false,
@@ -310,8 +344,7 @@ pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, C
         reach: None,
         branch: String::new(),
         known_causes: Vec::new(),
-    };
-    Ok(Built { workload, warnings })
+    })
 }
 
 /// A random version 4 UUID, from the system's source of randomness.

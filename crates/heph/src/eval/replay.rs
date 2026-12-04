@@ -1,0 +1,453 @@
+//! The replay: each entry of a frozen corpus through each arm, repeated, inside a budget.
+//!
+//! An arm names what is different about one way of running: the executor (a release of
+//! Hephaestium), the model, or one skill. Every run is made in a directory of its own under the
+//! suite's output directory, with no delivery, so nothing is pushed and nothing is opened.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Instant;
+
+use contracts::v1alpha1::{Repository, Review, Ticket};
+use serde_json::Value;
+
+use super::corpus::{self, Entry, Start};
+use super::results::{self, ArmUsed, Results, RunResult};
+use crate::workload;
+
+/// One way of running.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arm {
+    pub name: String,
+    pub executor: Option<PathBuf>,
+    /// A label for the release the executor is, kept in the results.
+    pub release: Option<String>,
+    pub model: Option<String>,
+    /// One skill: its name and the file whose text replaces it.
+    pub skill: Option<(String, PathBuf)>,
+}
+
+impl Arm {
+    /// Read `NAME=key=value,key=value`.
+    ///
+    /// # Errors
+    ///
+    /// Returns what is wrong with it.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let (name, rest) = text.split_once('=').unwrap_or((text, ""));
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return Err(format!(
+                "arm name '{name}' must be letters, digits, - and _"
+            ));
+        }
+        let mut arm = Self {
+            name: name.to_owned(),
+            executor: None,
+            release: None,
+            model: None,
+            skill: None,
+        };
+        for part in rest.split(',').filter(|p| !p.is_empty()) {
+            let (key, value) = part
+                .split_once('=')
+                .ok_or_else(|| format!("arm {name}: '{part}' is not key=value"))?;
+            match key {
+                "executor" => arm.executor = Some(PathBuf::from(value)),
+                "release" => arm.release = Some(value.to_owned()),
+                "model" => arm.model = Some(value.to_owned()),
+                "skill" => {
+                    let (skill, file) = value
+                        .split_once('=')
+                        .ok_or_else(|| format!("arm {name}: skill is skill=NAME=FILE"))?;
+                    arm.skill = Some((skill.to_owned(), PathBuf::from(file)));
+                }
+                other => {
+                    return Err(format!(
+                        "arm {name}: unknown key {other} (executor, release, model, skill)"
+                    ));
+                }
+            }
+        }
+        Ok(arm)
+    }
+
+    /// What the arm varies, as three comparable parts: the release, the model and the skill.
+    fn factors(&self) -> [String; 3] {
+        [
+            format!("{:?}{:?}", self.executor, self.release),
+            format!("{:?}", self.model),
+            format!("{:?}", self.skill),
+        ]
+    }
+}
+
+/// Arms to be compared differ in one thing at most, so that a difference has one cause. Two arms
+/// that differ in nothing are allowed: they measure how much a run varies on its own.
+///
+/// # Errors
+///
+/// Returns the arm that differs from the first in more than one thing.
+pub fn check_arms(arms: &[Arm]) -> Result<(), String> {
+    let mut names = std::collections::BTreeSet::new();
+    for arm in arms {
+        if !names.insert(&arm.name) {
+            return Err(format!("arm {} is named twice", arm.name));
+        }
+    }
+    let Some(first) = arms.first() else {
+        return Err("give at least one --arm".to_owned());
+    };
+    for arm in &arms[1..] {
+        let differing = first
+            .factors()
+            .iter()
+            .zip(arm.factors())
+            .filter(|(a, b)| **a != *b)
+            .count();
+        if differing > 1 {
+            return Err(format!(
+                "arms {} and {} differ in {differing} things; arms differ in one thing (the release, the model or one skill) so that a difference has one cause",
+                first.name, arm.name
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// What a replay was asked to do.
+pub struct Options {
+    pub corpus: PathBuf,
+    pub arms: Vec<Arm>,
+    pub repeat: u32,
+    pub budget_usd: f64,
+    pub run_budget_usd: f64,
+    pub out: PathBuf,
+    pub model: String,
+    pub timeout_seconds: u64,
+    pub only: Vec<String>,
+    pub agent_command: Option<String>,
+    pub agent_env: Vec<String>,
+}
+
+struct Prepared<'a> {
+    entry: &'a Entry,
+    /// The start of each arm, in the arm order.
+    starts: Vec<Start>,
+    lens_document: String,
+}
+
+fn prepare<'a>(
+    options: &Options,
+    entries: &[&'a Entry],
+    scratch: &Path,
+) -> Result<Vec<Prepared<'a>>, String> {
+    let mut prepared = Vec::new();
+    for entry in entries {
+        let start = corpus::materialise(&options.corpus, entry, scratch)?;
+        let mut starts = Vec::new();
+        for arm in &options.arms {
+            starts.push(match &arm.skill {
+                Some((name, file)) => {
+                    let text = std::fs::read_to_string(file)
+                        .map_err(|e| format!("{}: {e}", file.display()))?;
+                    corpus::with_skill(&start, name, &text, scratch)?
+                }
+                None => start.clone(),
+            });
+        }
+        let lens_document = match &entry.lens_document {
+            Some(file) => std::fs::read_to_string(options.corpus.join(file))
+                .map_err(|e| format!("{file}: {e}"))?,
+            None => String::new(),
+        };
+        prepared.push(Prepared {
+            entry,
+            starts,
+            lens_document,
+        });
+    }
+    Ok(prepared)
+}
+
+fn workload_for(
+    entry: &Entry,
+    start: &Start,
+    model: &str,
+    options: &Options,
+    lens_document: &str,
+) -> Result<Value, String> {
+    let (owner, name) = entry.repository.split_once('/').unwrap_or_default();
+    let review = (entry.kind == "review").then(|| Review {
+        pull_request_number: 0,
+        pull_request_url: String::new(),
+        lens: entry.lens.clone().unwrap_or_default(),
+        lens_document: lens_document.to_owned(),
+        earlier_findings: Vec::new(),
+    });
+    let workload = workload::assemble(workload::Assembly {
+        ticket: Ticket {
+            number: 1,
+            title: entry.title.clone(),
+            body: entry.body.clone(),
+            url: entry.ticket_url.clone().unwrap_or_default(),
+            ..Ticket::default()
+        },
+        repository: Repository {
+            owner: owner.to_owned(),
+            name: name.to_owned(),
+            base_branch: "main".to_owned(),
+            base_commit: start.commit.clone(),
+            ..Repository::default()
+        },
+        model,
+        timeout_seconds: options.timeout_seconds,
+        budget_usd: options.run_budget_usd,
+        approver: "heph-eval".to_owned(),
+        approved_at: None,
+        review,
+    })
+    .map_err(|e| e.to_string())?;
+    serde_json::to_value(&workload).map_err(|e| e.to_string())
+}
+
+/// Where the Claude Code token is offered from, as `heph run` does it. No GitHub token is
+/// offered: nothing is delivered.
+fn claude_token_file() -> Vec<(String, PathBuf)> {
+    let name = "CLAUDE_CODE_OAUTH_TOKEN";
+    if crate::run::environment(name).is_some()
+        || crate::run::environment(&format!("{name}_FILE")).is_some()
+    {
+        return Vec::new();
+    }
+    crate::run::config_dir()
+        .map(|dir| dir.join("claude-token"))
+        .filter(|path| path.is_file())
+        .map(|path| vec![(format!("{name}_FILE"), path)])
+        .unwrap_or_default()
+}
+
+struct Plan<'a> {
+    options: &'a Options,
+    executor_beside: Option<PathBuf>,
+}
+
+impl Plan<'_> {
+    fn executor(&self, arm: &Arm) -> PathBuf {
+        crate::run::executor_path(arm.executor.as_deref(), self.executor_beside.as_deref())
+    }
+
+    fn run_one(
+        &self,
+        prepared: &Prepared<'_>,
+        arm_index: usize,
+        repeat: u32,
+    ) -> Result<RunResult, String> {
+        let arm = &self.options.arms[arm_index];
+        let entry = prepared.entry;
+        let start = &prepared.starts[arm_index];
+        let directory = self
+            .options
+            .out
+            .join("runs")
+            .join(&arm.name)
+            .join(&entry.id)
+            .join(repeat.to_string());
+        std::fs::create_dir_all(&directory).map_err(|e| format!("{}: {e}", directory.display()))?;
+        let model = arm.model.as_deref().unwrap_or(&self.options.model);
+        let workload = workload_for(entry, start, model, self.options, &prepared.lens_document)?;
+        let workload_file = directory.join("workload.json");
+        let text = serde_json::to_string_pretty(&workload).map_err(|e| e.to_string())?;
+        std::fs::write(&workload_file, text + "\n").map_err(|e| e.to_string())?;
+        let record = directory.join("record.json");
+        let work = directory.join("work");
+        let mut command = Command::new(self.executor(arm));
+        command
+            .args(["run", "--workload"])
+            .arg(&workload_file)
+            .arg("--work-dir")
+            .arg(&work)
+            .arg("--record")
+            .arg(&record)
+            .arg("--source")
+            .arg(&start.source);
+        if let Some(agent) = &self.options.agent_command {
+            command.args(["--agent-command", agent]);
+        }
+        for name in &self.options.agent_env {
+            command.args(["--agent-env", name]);
+        }
+        command
+            .envs(claude_token_file())
+            .env_remove("HEPH_GITHUB_TOKEN")
+            .env_remove("HEPH_GITHUB_TOKEN_FILE")
+            .env_remove(crate::run_database::URL_VARIABLE)
+            .stdin(Stdio::null())
+            .stdout(
+                std::fs::File::create(directory.join("events.jsonl")).map_err(|e| e.to_string())?,
+            )
+            .stderr(
+                std::fs::File::create(directory.join("executor.log")).map_err(|e| e.to_string())?,
+            );
+        let started = Instant::now();
+        let status = command.status();
+        let wall = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let _ = std::fs::remove_dir_all(&work);
+        Ok(self.result(arm, entry, repeat, &directory, status, wall))
+    }
+
+    fn result(
+        &self,
+        arm: &Arm,
+        entry: &Entry,
+        repeat: u32,
+        directory: &Path,
+        status: std::io::Result<std::process::ExitStatus>,
+        wall: u64,
+    ) -> RunResult {
+        let record = std::fs::read_to_string(directory.join("record.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        let base = RunResult {
+            entry: entry.id.clone(),
+            arm: arm.name.clone(),
+            repeat,
+            outcome: "executor_error".to_owned(),
+            delivered: false,
+            expected_outcome: entry.expected_outcome.clone(),
+            cost_usd: None,
+            cost_source: None,
+            duration_ms: wall,
+            reason: String::new(),
+            findings: Vec::new(),
+            directory: directory
+                .strip_prefix(&self.options.out)
+                .unwrap_or(directory)
+                .to_string_lossy()
+                .into_owned(),
+        };
+        let exited_well = status.as_ref().is_ok_and(|s| s.code() == Some(0));
+        let Some(record) = record.filter(|_| exited_well) else {
+            let log = std::fs::read_to_string(directory.join("executor.log")).unwrap_or_default();
+            let why = status.map_or_else(
+                |e| e.to_string(),
+                |s| format!("the executor exited with {s}"),
+            );
+            let tail: Vec<&str> = log.lines().rev().take(4).collect();
+            return RunResult {
+                reason: format!(
+                    "{why}: {}",
+                    tail.into_iter().rev().collect::<Vec<_>>().join(" / ")
+                ),
+                ..base
+            };
+        };
+        let kept = results::from_record(&record);
+        RunResult {
+            delivered: kept.outcome == "completed",
+            outcome: kept.outcome,
+            cost_usd: kept.cost_usd,
+            cost_source: kept.cost_source,
+            duration_ms: kept.duration_ms.unwrap_or(wall),
+            reason: kept.reason,
+            findings: kept.findings,
+            ..base
+        }
+    }
+}
+
+/// Run the suite.
+///
+/// # Errors
+///
+/// Returns why the corpus was refused or a run could not be set up.
+pub fn run(options: &Options) -> Result<Results, String> {
+    check_arms(&options.arms)?;
+    let checked = corpus::check(&options.corpus)?;
+    let entries: Vec<&Entry> = checked
+        .corpus
+        .entry
+        .iter()
+        .filter(|e| options.only.is_empty() || options.only.contains(&e.id))
+        .collect();
+    if entries.is_empty() {
+        return Err("the corpus has no entry to replay".to_owned());
+    }
+    std::fs::create_dir_all(&options.out).map_err(|e| format!("{}: {e}", options.out.display()))?;
+    let prepared = prepare(options, &entries, &options.out.join("starts"))?;
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let plan = Plan {
+        options,
+        executor_beside: beside,
+    };
+    let arms = options.arms.len();
+    let planned = prepared.len() * arms * options.repeat as usize;
+    let mut results = Results {
+        schema_version: 0,
+        corpus: checked.corpus.name.clone(),
+        corpus_sha256: checked.frozen.corpus_sha256.clone(),
+        frozen_sha256: checked.frozen_file_sha256.clone(),
+        frozen_on: checked.frozen.frozen_on.clone(),
+        arms: options
+            .arms
+            .iter()
+            .map(|a| used(a, &options.model))
+            .collect(),
+        repeat: options.repeat,
+        budget_usd: options.budget_usd,
+        run_budget_usd: options.run_budget_usd,
+        spent_usd: 0.0,
+        planned_runs: planned,
+        completed_runs: 0,
+        stopped_by_budget: false,
+        runs_charged_their_cap: 0,
+        runs: Vec::new(),
+    };
+    'suite: for repeat in 1..=options.repeat {
+        for (n, entry) in prepared.iter().enumerate() {
+            // The arm that goes first is rotated, so that none is always first.
+            for k in 0..arms {
+                let arm_index = (k + n + repeat as usize) % arms;
+                if results.spent_usd + options.run_budget_usd > options.budget_usd + 1e-9 {
+                    results.stopped_by_budget = true;
+                    break 'suite;
+                }
+                let result = plan.run_one(entry, arm_index, repeat)?;
+                results.spent_usd += result.cost_usd.unwrap_or_else(|| {
+                    results.runs_charged_their_cap += 1;
+                    options.run_budget_usd
+                });
+                results.runs.push(result);
+                results.completed_runs += 1;
+            }
+        }
+    }
+    let text = serde_json::to_string_pretty(&results).map_err(|e| e.to_string())?;
+    let file = options.out.join("results.json");
+    std::fs::write(&file, text + "\n").map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(results)
+}
+
+fn used(arm: &Arm, default_model: &str) -> ArmUsed {
+    ArmUsed {
+        name: arm.name.clone(),
+        executor: arm
+            .executor
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
+        release: arm.release.clone(),
+        model: arm
+            .model
+            .clone()
+            .unwrap_or_else(|| default_model.to_owned()),
+        skill: arm
+            .skill
+            .as_ref()
+            .map(|(name, file)| format!("{name}={}", file.display())),
+    }
+}

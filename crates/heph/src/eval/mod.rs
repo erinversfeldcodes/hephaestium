@@ -5,6 +5,8 @@ pub mod args;
 pub mod corpus;
 pub mod hash;
 pub mod history;
+pub mod replay;
+pub mod results;
 pub mod verify;
 
 use std::path::Path;
@@ -24,6 +26,10 @@ heph eval corpus build --repo PATH --before YYYY-MM-DD --repository OWNER/NAME -
 heph eval corpus verify DIR --repo PATH [--scratch DIR] [--id ID]... [--timeout-seconds N]
 heph eval corpus freeze DIR [--on YYYY-MM-DD]
 heph eval corpus check DIR
+heph eval replay --corpus DIR --arm NAME=executor=PATH,release=TAG,model=NAME,skill=NAME=FILE
+                 [--arm ...] --budget-usd X --out DIR [--repeat N] [--run-budget-usd X]
+                 [--model NAME] [--timeout-seconds N] [--only ID]...
+                 [--agent-command JSON] [--agent-env NAME]...
 ";
 
 fn usage_error(message: &str) -> ExitCode {
@@ -44,6 +50,7 @@ pub fn run(arguments: &[&str]) -> ExitCode {
         ["corpus", "verify", rest @ ..] => corpus_verify(rest),
         ["corpus", "freeze", rest @ ..] => corpus_freeze(rest),
         ["corpus", "check", rest @ ..] => corpus_check(rest),
+        ["replay", rest @ ..] => replay_command(rest),
         _ => usage_error("expected 'corpus build|verify|freeze|check'"),
     }
 }
@@ -220,4 +227,101 @@ fn corpus_check(arguments: &[&str]) -> ExitCode {
             ExitCode::from(FAILED)
         }
     }
+}
+
+fn replay_command(arguments: &[&str]) -> ExitCode {
+    let valued = [
+        "corpus",
+        "arm",
+        "repeat",
+        "budget-usd",
+        "run-budget-usd",
+        "out",
+        "model",
+        "timeout-seconds",
+        "only",
+        "agent-command",
+        "agent-env",
+    ];
+    let parsed = match Parsed::read(arguments, &valued, &[]) {
+        Ok(parsed) => parsed,
+        Err(message) => return usage_error(&message),
+    };
+    let options = match replay_options(&parsed) {
+        Ok(options) => options,
+        Err(message) => return usage_error(&message),
+    };
+    match replay::run(&options) {
+        Ok(results) => {
+            say_replay(&results, &options);
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("heph: eval: {message}");
+            ExitCode::from(FAILED)
+        }
+    }
+}
+
+fn replay_options(parsed: &Parsed) -> Result<replay::Options, String> {
+    let arms = parsed
+        .all("arm")
+        .iter()
+        .map(|text| replay::Arm::parse(text))
+        .collect::<Result<Vec<_>, _>>()?;
+    replay::check_arms(&arms)?;
+    let money = |name: &str, default: Option<f64>| -> Result<f64, String> {
+        parsed
+            .number::<f64>(name)?
+            .or(default)
+            .filter(|amount| amount.is_finite() && *amount > 0.0)
+            .ok_or_else(|| format!("--{name} is a positive number of dollars"))
+    };
+    Ok(replay::Options {
+        corpus: parsed.required("corpus")?.into(),
+        arms,
+        repeat: parsed.number("repeat")?.filter(|n| *n > 0).unwrap_or(1),
+        budget_usd: money("budget-usd", None)?,
+        run_budget_usd: money("run-budget-usd", Some(1.0))?,
+        out: parsed.required("out")?.into(),
+        model: parsed
+            .one("model")
+            .unwrap_or(crate::workload::DEFAULT_MODEL)
+            .to_owned(),
+        timeout_seconds: parsed
+            .number("timeout-seconds")?
+            .unwrap_or(crate::workload::DEFAULT_TIMEOUT_SECONDS),
+        only: parsed.all("only").to_vec(),
+        agent_command: parsed.one("agent-command").map(str::to_owned),
+        agent_env: parsed.all("agent-env").to_vec(),
+    })
+}
+
+fn say_replay(results: &results::Results, options: &replay::Options) {
+    if results.stopped_by_budget {
+        println!(
+            "stopped: the next run could take the suite past its budget of ${:.2}",
+            results.budget_usd
+        );
+    }
+    println!(
+        "spent ${:.3} of ${:.2}; {} of {} runs done{}; each run was held to ${:.2}",
+        results.spent_usd,
+        results.budget_usd,
+        results.completed_runs,
+        results.planned_runs,
+        if results.stopped_by_budget {
+            ", so the suite is incomplete"
+        } else {
+            ""
+        },
+        results.run_budget_usd
+    );
+    if results.runs_charged_their_cap > 0 {
+        println!(
+            "{} runs gave no cost in their record and were charged their whole cap",
+            results.runs_charged_their_cap
+        );
+    }
+    println!("results: {}", options.out.join("results.json").display());
 }
