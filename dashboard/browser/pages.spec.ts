@@ -18,6 +18,9 @@ for (const route of pages) {
         });
 
         test("each control is used from the keyboard as its kind is", async ({ page }) => {
+          // Each control is tried on a page opened afresh, so the cost is the page's controls times
+          // its load: the board takes about half the default thirty seconds on a fast machine.
+          test.setTimeout(120_000);
           const shown = await prepare(page, origin, theme);
           const clicks = await watchClicks(page);
           await checkActivation(page, clicks, () => shown.open(route.path, route.ready), () => shown.answers.quiet());
