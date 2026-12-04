@@ -19,6 +19,7 @@ pub mod redact;
 pub mod review;
 pub mod run;
 pub mod secrets;
+pub mod stack;
 pub mod stream;
 pub mod timing;
 pub mod toolenv;

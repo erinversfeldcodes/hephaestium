@@ -36,6 +36,43 @@ pub struct Manifest {
     pub bootstrap: Vec<BootstrapStep>,
     /// How the repository names the branch a ticket's work goes on.
     pub branch: Option<BranchConvention>,
+    /// A stack a run can start, reach, drive with one journey and stop, to prove a change by
+    /// using it. Absent means the repository has none.
+    pub stack: Option<Stack>,
+}
+
+/// A stack a repository can run to prove a change by using it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Stack {
+    /// Starts it, and returns once it is started.
+    pub start: Vec<String>,
+    /// Exits zero once the stack can be reached.
+    pub ready: Vec<String>,
+    /// How long the stack has, once started, to be reached.
+    pub ready_timeout_seconds: u64,
+    /// Stops it and removes what it left.
+    pub stop: Vec<String>,
+    /// How long `start` and `stop` may each run.
+    pub timeout_seconds: u64,
+    /// The services the machine running it must be able to provide.
+    #[serde(default)]
+    pub services: Vec<String>,
+    /// The environment variables it needs, by name.
+    #[serde(default)]
+    pub requires: BTreeMap<String, Requirement>,
+    /// The one journey a run completes through it.
+    pub journey: Journey,
+}
+
+/// The journey a run completes through a stack.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Journey {
+    /// The program and its arguments.
+    pub run: Vec<String>,
+    /// How long it may run.
+    pub timeout_seconds: u64,
+    /// Globs for the files it leaves as proof of what it did.
+    pub evidence: Vec<String>,
 }
 
 /// The repository's own way of naming a ticket's branch.

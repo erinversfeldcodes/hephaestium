@@ -1,0 +1,379 @@
+//! A repository's stack, started to prove a change by using it (#496).
+//!
+//! The manifest says how a stack is started, reached and stopped, what it needs, and one journey
+//! through it that leaves evidence. A run starts it, waits for it to be reached, runs the
+//! journey, keeps the evidence the journey left (each file's name, size and hash), and stops it,
+//! whatever happened, so that nothing is left running. It is a gate called `stack`: it is judged
+//! with the others, and its report says what was started, reached, driven and stopped.
+//!
+//! Every command is bounded by the time the manifest gives it and by what the run has left, runs
+//! in the workspace under the repository's toolchain, and has the environment a gate has, with
+//! the variables the stack declares it needs and no setting of the worker's own. Evidence the
+//! journey leaves in the workspace is the repository's to keep out of the change (it belongs in
+//! `.gitignore`). A stack the machine cannot run (a service it does not provide, a variable
+//! that is not set) is not started, and the gate is skipped and says why.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use globset::{GlobBuilder, GlobSetBuilder};
+use heph::gate::{self, GateResult};
+use heph::manifest::{Manifest, Stack};
+use heph::process::{Ended, Tail, Tick, execute_with_tail};
+use serde_json::{Value, json};
+
+/// The name the gate has in the events and the record.
+pub const GATE: &str = "stack";
+
+/// The most evidence files kept, and the largest one hashed.
+const MOST_FILES: usize = 200;
+const LARGEST_HASHED: u64 = 25 * 1024 * 1024;
+
+/// How long one check that the stack can be reached may take, and how long to wait between them.
+const READY_CHECK: Duration = Duration::from_secs(15);
+const READY_EVERY: Duration = Duration::from_secs(1);
+
+static DEADLINE: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+/// Say when the run's own time is up, so that no command of a stack is given longer than is left.
+/// Said once, when the run begins.
+pub fn set_deadline(deadline: Instant) {
+    let _ = DEADLINE.set(deadline);
+}
+
+/// When the run's time is up, if it was said.
+#[must_use]
+pub fn deadline() -> Option<Instant> {
+    DEADLINE.get().copied()
+}
+
+/// The variable that says which services this machine provides, as a comma-separated list.
+pub const SERVICES_VARIABLE: &str = "HEPH_STACK_SERVICES";
+
+/// How the stack came out.
+pub struct Ran {
+    pub result: GateResult,
+    /// What went wrong, when something did; the result is a failure exactly then.
+    pub failure: Option<String>,
+}
+
+/// The services this machine provides.
+#[must_use]
+pub fn provided() -> Vec<String> {
+    std::env::var(SERVICES_VARIABLE)
+        .unwrap_or_default()
+        .split(',')
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// Start the stack, reach it, run the journey, keep its evidence and stop the stack.
+///
+/// `deadline` is when the run's own time is up: no command is given longer than is left.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each says one separate thing: what to run, where, what it may be given, what the machine provides, how long is left, and where its output and its heartbeat go"
+)]
+pub fn run(
+    manifest: &Manifest,
+    stack: &Stack,
+    workspace: &Path,
+    lookup: impl Fn(&str) -> Option<String>,
+    services: &[String],
+    deadline: Option<Instant>,
+    printed: &Tail,
+    mut tick: Tick<'_>,
+) -> Ran {
+    let began = Instant::now();
+    let wrap = |command: &[String]| gate::wrap(manifest, command, &lookup);
+    let start = wrap(&stack.start);
+
+    if let Some(reason) = cannot_run(stack, services, &lookup) {
+        return left_unrun(start, reason);
+    }
+    // What the stack declares it needs is given to it by name, and to nothing else of the run.
+    let environment: Vec<(String, String)> = stack
+        .requires
+        .keys()
+        .filter_map(|variable| lookup(variable).map(|value| (variable.clone(), value)))
+        .collect();
+
+    let mut report = Report::default();
+    let mut failure: Option<String> = None;
+
+    let started = phase(
+        &start,
+        workspace,
+        within(stack.timeout_seconds, deadline),
+        &environment,
+        printed,
+        &mut tick,
+    );
+    report.started = matches!(started, Ended::Exited(0));
+    if report.started {
+        report.reached = reach(
+            &wrap(&stack.ready),
+            workspace,
+            within(stack.ready_timeout_seconds, deadline),
+            &environment,
+            printed,
+            &mut tick,
+        );
+        if report.reached {
+            let journey = phase(
+                &wrap(&stack.journey.run),
+                workspace,
+                within(stack.journey.timeout_seconds, deadline),
+                &environment,
+                printed,
+                &mut tick,
+            );
+            report.journey = Some(journey);
+            report.evidence = evidence(workspace, &stack.journey.evidence);
+            if !matches!(journey, Ended::Exited(0)) {
+                failure = Some(format!("the journey {}", how(journey)));
+            }
+        } else {
+            failure = Some(format!(
+                "the stack was not reached within {} seconds",
+                stack.ready_timeout_seconds
+            ));
+        }
+    } else {
+        failure = Some(format!(
+            "the stack could not be started: it {}",
+            how(started)
+        ));
+    }
+
+    // Whatever happened, and even when the run was told to stop, the stack is stopped.
+    let stopped = phase(
+        &wrap(&stack.stop),
+        workspace,
+        within(stack.timeout_seconds, None),
+        &environment,
+        printed,
+        &mut tick,
+    );
+    report.stopped = matches!(stopped, Ended::Exited(0));
+    if !report.stopped {
+        let said = format!("the stack could not be stopped: it {}", how(stopped));
+        failure = Some(failure.map_or(said.clone(), |earlier| format!("{earlier}; {said}")));
+    }
+
+    let milliseconds = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let mut result = gate::reported(
+        GATE,
+        failure.is_some(),
+        start,
+        milliseconds,
+        report.to_json(failure.as_deref()),
+    );
+    if let Some(Ended::TimedOut) = report.journey.filter(|j| matches!(j, Ended::TimedOut)) {
+        result.exit_code = None;
+    }
+    Ran { result, failure }
+}
+
+/// Why the machine cannot run the stack, when it cannot: a service it does not provide, or a
+/// variable that is not set. What it cannot give is not asked of it.
+fn cannot_run(
+    stack: &Stack,
+    services: &[String],
+    lookup: &impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let lacking: Vec<&str> = stack
+        .services
+        .iter()
+        .map(String::as_str)
+        .filter(|service| !services.iter().any(|provided| provided == service))
+        .collect();
+    if !lacking.is_empty() {
+        let has = if services.is_empty() {
+            "none".to_owned()
+        } else {
+            services.join(", ")
+        };
+        return Some(format!(
+            "this machine does not provide {} (it provides {has})",
+            lacking.join(", ")
+        ));
+    }
+    let missing: Vec<&str> = stack
+        .requires
+        .keys()
+        .map(String::as_str)
+        .filter(|variable| lookup(variable).is_none_or(|value| value.is_empty()))
+        .collect();
+    (!missing.is_empty()).then(|| format!("what it needs is not set: {}", missing.join(", ")))
+}
+
+/// A result for a stack that was not started, and why.
+fn left_unrun(command: Vec<String>, reason: String) -> Ran {
+    Ran {
+        result: gate::skipped_because(GATE, command, reason),
+        failure: None,
+    }
+}
+
+#[derive(Default)]
+struct Report {
+    started: bool,
+    reached: bool,
+    journey: Option<Ended>,
+    stopped: bool,
+    evidence: Vec<Value>,
+}
+
+impl Report {
+    fn to_json(&self, failure: Option<&str>) -> Value {
+        json!({
+            "started": self.started,
+            "reached": self.reached,
+            "journey": self.journey.map(|ended| match ended {
+                Ended::Exited(0) => "passed",
+                Ended::TimedOut => "timed_out",
+                _ => "failed",
+            }),
+            "stopped": self.stopped,
+            "evidence": self.evidence,
+            "failure": failure,
+        })
+    }
+}
+
+/// How a command ended, in words that finish "it ...".
+fn how(ended: Ended) -> String {
+    match ended {
+        Ended::Exited(code) => format!("exited with {code}"),
+        Ended::TimedOut => "ran out of time".to_owned(),
+        Ended::NotRun(_) => "could not be run".to_owned(),
+        Ended::Cancelled => "was cancelled".to_owned(),
+    }
+}
+
+/// How long a command may run: what the manifest gives it, and no longer than the run has left.
+fn within(declared: u64, deadline: Option<Instant>) -> Duration {
+    let declared = Duration::from_secs(declared);
+    deadline.map_or(declared, |deadline| {
+        declared.min(deadline.saturating_duration_since(Instant::now()))
+    })
+}
+
+fn phase(
+    command: &[String],
+    workspace: &Path,
+    timeout: Duration,
+    environment: &[(String, String)],
+    printed: &Tail,
+    tick: &mut Tick<'_>,
+) -> Ended {
+    execute_with_tail(
+        command,
+        workspace,
+        timeout,
+        false,
+        environment,
+        crate::run::say,
+        Some(printed),
+        Some(tick.reborrow()),
+    )
+    .map_or(Ended::NotRun(127), |(ended, _)| ended)
+}
+
+/// Ask whether the stack can be reached, again and again, until it can or the time is up.
+fn reach(
+    ready: &[String],
+    workspace: &Path,
+    allowed: Duration,
+    environment: &[(String, String)],
+    printed: &Tail,
+    tick: &mut Tick<'_>,
+) -> bool {
+    let until = Instant::now() + allowed;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() || heph::process::cancelled() {
+            return false;
+        }
+        let asked = phase(
+            ready,
+            workspace,
+            READY_CHECK.min(left),
+            environment,
+            printed,
+            tick,
+        );
+        if matches!(asked, Ended::Exited(0)) {
+            return true;
+        }
+        if matches!(asked, Ended::Cancelled) {
+            return false;
+        }
+        std::thread::sleep(READY_EVERY.min(until.saturating_duration_since(Instant::now())));
+    }
+}
+
+/// The files the journey left that the manifest says are its evidence: each one's name, size and
+/// hash, in name order, at most [`MOST_FILES`] of them.
+fn evidence(workspace: &Path, patterns: &[String]) -> Vec<Value> {
+    let mut builder = GlobSetBuilder::new();
+    for pattern in patterns {
+        match GlobBuilder::new(pattern).literal_separator(true).build() {
+            Ok(glob) => {
+                builder.add(glob);
+            }
+            Err(_) => return Vec::new(),
+        }
+    }
+    let Ok(set) = builder.build() else {
+        return Vec::new();
+    };
+    let mut found = BTreeSet::new();
+    walk(workspace, workspace, &set, &mut found);
+    found
+        .into_iter()
+        .take(MOST_FILES)
+        .filter_map(|relative| {
+            let path = workspace.join(&relative);
+            let bytes = std::fs::metadata(&path).ok()?.len();
+            let sha256 = if bytes <= LARGEST_HASHED {
+                std::fs::read(&path)
+                    .map(|content| crate::stream::sha256_hex(&content))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            Some(json!({"path": relative, "bytes": bytes, "sha256": sha256}))
+        })
+        .collect()
+}
+
+fn walk(root: &Path, directory: &Path, set: &globset::GlobSet, found: &mut BTreeSet<String>) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path: PathBuf = entry.path();
+        let name = entry.file_name();
+        if name == ".git" || name == "node_modules" {
+            continue;
+        }
+        // A link is not followed: evidence is what the journey wrote inside the workspace.
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            walk(root, &path, set, found);
+        } else if kind.is_file()
+            && let Ok(relative) = path.strip_prefix(root)
+        {
+            let relative = relative.to_string_lossy().replace('\\', "/");
+            if set.is_match(&relative) && found.len() < MOST_FILES * 4 {
+                found.insert(relative);
+            }
+        }
+    }
+}

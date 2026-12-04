@@ -1,0 +1,393 @@
+//! A repository's stack, started to prove a change by using it (#496): started, reached, driven by
+//! one journey, its evidence kept, and stopped whatever happened, inside the time it was given.
+//! The stack is stood in for by scripts that leave marks in a directory; what is shown is the
+//! sequence and the bounds, not that a real stack or browser would behave.
+
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use executor::stack::{self, Ran};
+use heph::manifest::Manifest;
+use heph::process::{Go, Tail, Tick};
+use serde_json::Value;
+
+struct Place(std::path::PathBuf);
+
+impl Place {
+    fn new(name: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let directory = std::env::temp_dir().join(format!(
+            "executor-stack-{name}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("a workspace");
+        Self(directory)
+    }
+
+    fn marks(&self) -> String {
+        std::fs::read_to_string(self.0.join("marks")).unwrap_or_default()
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A manifest whose stack is made of these four commands, each a shell line.
+fn manifest(start: &str, ready: &str, journey: &str, stop: &str, extra: &str) -> Manifest {
+    let text = format!(
+        r#"
+schema_version = 0
+[components.app]
+root = "."
+paths = ["**"]
+
+[stack]
+start = ["sh", "-c", {start:?}]
+ready = ["sh", "-c", {ready:?}]
+ready_timeout_seconds = 3
+stop = ["sh", "-c", {stop:?}]
+timeout_seconds = 5
+{extra}
+
+[stack.journey]
+run = ["sh", "-c", {journey:?}]
+timeout_seconds = 5
+evidence = ["evidence/**"]
+"#
+    );
+    toml::from_str(&text).expect("a manifest this crate can read")
+}
+
+fn happy() -> Manifest {
+    manifest(
+        "echo start >> marks; touch up",
+        "test -f up",
+        "echo journey >> marks; mkdir -p evidence; printf 'a trace' > evidence/trace.txt",
+        "echo stop >> marks; rm -f up",
+        "",
+    )
+}
+
+fn drive(
+    manifest: &Manifest,
+    place: &Place,
+    lookup: impl Fn(&str) -> Option<String>,
+    services: &[&str],
+    deadline: Option<Instant>,
+) -> Ran {
+    let services: Vec<String> = services.iter().map(|s| (*s).to_owned()).collect();
+    let printed = Tail::new(50);
+    let mut beat = || Go::On;
+    stack::run(
+        manifest,
+        manifest.stack.as_ref().expect("a stack"),
+        &place.0,
+        lookup,
+        &services,
+        deadline,
+        &printed,
+        Tick {
+            every: Duration::from_secs(1),
+            call: &mut beat,
+        },
+    )
+}
+
+fn report(ran: &Ran) -> Value {
+    serde_json::to_value(&ran.result).expect("JSON")["report"].clone()
+}
+
+fn outcome(ran: &Ran) -> String {
+    serde_json::to_value(&ran.result).expect("JSON")["outcome"]
+        .as_str()
+        .expect("an outcome")
+        .to_owned()
+}
+
+#[test]
+fn a_stack_is_started_reached_driven_by_its_journey_and_stopped_and_the_evidence_is_kept() {
+    let place = Place::new("happy");
+
+    let ran = drive(&happy(), &place, |_| None, &[], None);
+
+    assert_eq!(outcome(&ran), "passed", "{:?}", ran.failure);
+    assert_eq!(place.marks(), "start\njourney\nstop\n");
+    let report = report(&ran);
+    assert_eq!(report["started"], true);
+    assert_eq!(report["reached"], true);
+    assert_eq!(report["journey"], "passed");
+    assert_eq!(report["stopped"], true);
+    let evidence = report["evidence"].as_array().expect("evidence");
+    assert_eq!(evidence.len(), 1);
+    assert_eq!(evidence[0]["path"], "evidence/trace.txt");
+    assert_eq!(evidence[0]["bytes"], 7);
+    assert_eq!(
+        evidence[0]["sha256"],
+        executor::stream::sha256_hex(b"a trace")
+    );
+    assert!(!place.0.join("up").exists(), "the stack was stopped");
+}
+
+#[test]
+fn a_journey_that_fails_is_a_failure_and_the_stack_is_still_stopped_and_the_evidence_kept() {
+    let place = Place::new("journey-fails");
+    let manifest = manifest(
+        "echo start >> marks; touch up",
+        "test -f up",
+        "mkdir -p evidence; echo seen > evidence/screenshot.txt; exit 1",
+        "echo stop >> marks; rm -f up",
+        "",
+    );
+
+    let ran = drive(&manifest, &place, |_| None, &[], None);
+
+    assert_eq!(outcome(&ran), "failed");
+    assert!(
+        ran.failure
+            .as_deref()
+            .is_some_and(|f| f.contains("journey"))
+    );
+    assert!(place.marks().ends_with("stop\n"), "{}", place.marks());
+    assert_eq!(report(&ran)["journey"], "failed");
+    assert_eq!(
+        report(&ran)["evidence"][0]["path"],
+        "evidence/screenshot.txt",
+        "what the journey left before it failed is the evidence of how"
+    );
+}
+
+#[test]
+fn a_stack_that_is_never_reached_fails_without_a_journey_and_is_stopped() {
+    let place = Place::new("not-reached");
+    let manifest = manifest(
+        "echo start >> marks",
+        "false",
+        "echo journey >> marks",
+        "echo stop >> marks",
+        "",
+    );
+    let began = Instant::now();
+
+    let ran = drive(&manifest, &place, |_| None, &[], None);
+
+    assert_eq!(outcome(&ran), "failed");
+    assert!(
+        ran.failure
+            .as_deref()
+            .is_some_and(|f| f.contains("not reached"))
+    );
+    assert_eq!(place.marks(), "start\nstop\n", "no journey, and a stop");
+    assert!(began.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn a_stack_that_does_not_start_fails_and_the_stop_still_runs_to_clean_up_what_it_left() {
+    let place = Place::new("no-start");
+    let manifest = manifest(
+        "echo start >> marks; exit 3",
+        "true",
+        "echo journey >> marks",
+        "echo stop >> marks",
+        "",
+    );
+
+    let ran = drive(&manifest, &place, |_| None, &[], None);
+
+    assert_eq!(outcome(&ran), "failed");
+    assert_eq!(place.marks(), "start\nstop\n");
+}
+
+#[test]
+fn a_stack_that_cannot_be_stopped_is_a_failure_even_when_the_journey_passed() {
+    let place = Place::new("no-stop");
+    let manifest = manifest("touch up", "test -f up", "true", "exit 1", "");
+
+    let ran = drive(&manifest, &place, |_| None, &[], None);
+
+    assert_eq!(outcome(&ran), "failed");
+    assert!(
+        ran.failure
+            .as_deref()
+            .is_some_and(|f| f.contains("stopped"))
+    );
+    assert_eq!(report(&ran)["stopped"], false);
+}
+
+#[test]
+fn a_journey_that_does_not_end_is_stopped_at_its_time_and_the_stack_is_stopped() {
+    let place = Place::new("slow");
+    let mut manifest = manifest(
+        "touch up",
+        "test -f up",
+        "sleep 30",
+        "echo stop >> marks",
+        "",
+    );
+    manifest
+        .stack
+        .as_mut()
+        .expect("a stack")
+        .journey
+        .timeout_seconds = 1;
+    let began = Instant::now();
+
+    let ran = drive(&manifest, &place, |_| None, &[], None);
+
+    assert_eq!(outcome(&ran), "failed");
+    assert_eq!(report(&ran)["journey"], "timed_out");
+    assert!(began.elapsed() < Duration::from_secs(15));
+    assert_eq!(place.marks(), "stop\n");
+}
+
+#[test]
+fn no_command_is_given_longer_than_the_run_has_left() {
+    let place = Place::new("deadline");
+    // The journey is allowed five seconds, and the run has one.
+    let manifest = manifest(
+        "touch up",
+        "test -f up",
+        "sleep 30",
+        "echo stop >> marks",
+        "",
+    );
+    let began = Instant::now();
+
+    let ran = drive(
+        &manifest,
+        &place,
+        |_| None,
+        &[],
+        Some(Instant::now() + Duration::from_secs(1)),
+    );
+
+    assert_eq!(report(&ran)["journey"], "timed_out");
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(place.marks(), "stop\n", "and it is still stopped");
+}
+
+#[test]
+fn a_service_the_machine_does_not_provide_leaves_the_stack_unstarted_and_says_which() {
+    let place = Place::new("service");
+    let manifest = manifest(
+        "echo start >> marks",
+        "true",
+        "true",
+        "echo stop >> marks",
+        "services = [\"postgres\", \"redis\"]",
+    );
+
+    let ran = drive(&manifest, &place, |_| None, &["redis"], None);
+
+    assert_eq!(outcome(&ran), "skipped");
+    assert!(
+        ran.failure.is_none(),
+        "a machine that cannot run it is not a failed change"
+    );
+    let said = serde_json::to_value(&ran.result).expect("JSON")["reason"].to_string();
+    assert!(
+        said.contains("postgres") && !said.contains("does not provide redis"),
+        "{said}"
+    );
+    assert_eq!(place.marks(), "", "nothing was started or stopped");
+
+    let provided = drive(
+        &manifest,
+        &Place::new("service-ok"),
+        |_| None,
+        &["postgres", "redis"],
+        None,
+    );
+    assert_eq!(outcome(&provided), "passed");
+}
+
+#[test]
+fn a_variable_that_is_not_set_leaves_the_stack_unstarted_and_a_secret_is_given_by_name_only() {
+    let place = Place::new("secret");
+    let extra = "[stack.requires]\nPREVIEW_TOKEN = \"secret\"";
+    // The variable table must sit before [stack.journey], so it is part of `extra` above it.
+    let manifest = manifest(
+        "echo \"token=$PREVIEW_TOKEN\" >> marks",
+        "true",
+        "echo \"seen=$PREVIEW_TOKEN other=${SOMETHING_ELSE:-unset}\" >> marks",
+        "true",
+        extra,
+    );
+
+    let missing = drive(&manifest, &place, |_| None, &[], None);
+    assert_eq!(outcome(&missing), "skipped");
+    assert_eq!(place.marks(), "");
+
+    let given = drive(
+        &manifest,
+        &place,
+        |name| (name == "PREVIEW_TOKEN").then(|| "s3cret".to_owned()),
+        &[],
+        None,
+    );
+    assert_eq!(outcome(&given), "passed", "{:?}", given.failure);
+    assert!(place.marks().contains("token=s3cret"), "{}", place.marks());
+    assert!(place.marks().contains("other=unset"), "{}", place.marks());
+    let said = serde_json::to_string(&given.result).expect("JSON");
+    assert!(
+        !said.contains("s3cret"),
+        "the value is never in the result: {said}"
+    );
+}
+
+#[test]
+fn only_what_the_manifest_names_as_evidence_is_kept_and_not_what_is_outside_the_workspace() {
+    let place = Place::new("evidence");
+    let manifest = manifest(
+        "touch up",
+        "test -f up",
+        "mkdir -p evidence other; echo a > evidence/a.txt; echo b > other/b.txt; echo c > ../outside.txt",
+        "rm -f up",
+        "",
+    );
+
+    let ran = drive(&manifest, &place, |_| None, &[], None);
+
+    let paths: Vec<String> = report(&ran)["evidence"]
+        .as_array()
+        .expect("evidence")
+        .iter()
+        .map(|file| file["path"].as_str().expect("a path").to_owned())
+        .collect();
+    assert_eq!(paths, ["evidence/a.txt"]);
+    let _ = std::fs::remove_file(place.0.join("../outside.txt"));
+}
+
+#[test]
+fn the_toolchain_wrapper_is_put_in_front_of_each_command() {
+    let place = Place::new("wrapper");
+    let mut manifest = happy();
+    manifest.toolchain = Some(
+        toml::from_str(
+            "wrapper = [\"sh\", \"-c\", \"echo wrapped >> marks; exec \\\"$@\\\"\", \"wrap\"]",
+        )
+        .expect("a toolchain"),
+    );
+
+    let ran = drive(&manifest, &place, |_| None, &[], None);
+
+    assert_eq!(outcome(&ran), "passed", "{:?}", ran.failure);
+    assert_eq!(
+        place.marks().matches("wrapped").count(),
+        4,
+        "{}",
+        place.marks()
+    );
+}
+
+#[allow(dead_code)]
+fn _uses(_: &Path) {}

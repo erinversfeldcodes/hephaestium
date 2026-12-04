@@ -111,6 +111,7 @@ pub fn run(
     let spent = Cell::new(0.0_f64);
     // When the run began, so that asking the agent again is held to the time the run has left.
     let started = Instant::now();
+    set_deadline(&workload, started);
     // Which agents the run started and what each spent, when it reads its own change.
     let steps = RefCell::new(Vec::<Step>::new());
     let (outcome, reason) = match begin(options, &workload, &workspace, secrets, &mut stream)? {
@@ -571,6 +572,23 @@ fn finish_failed(
 ) -> Result<(), Refused> {
     let record = stream.finish(workload, Outcome::Failed, reason, executor_version)?;
     write_record(&options.record, &record, redactor)
+}
+
+/// Tell the stack runner when the run's own time is up.
+fn set_deadline(workload: &Workload, started: Instant) {
+    if let Some(timeout) = workload
+        .limits
+        .as_ref()
+        .and_then(|limits| limits.timeout.as_ref())
+    {
+        crate::stack::set_deadline(
+            started
+                + Duration::new(
+                    u64::try_from(timeout.seconds).unwrap_or(0),
+                    u32::try_from(timeout.nanos).unwrap_or(0),
+                ),
+        );
+    }
 }
 
 /// What a run begins with: a workspace made ready for an agent, or how the run ended before there
@@ -2619,6 +2637,14 @@ fn run_gates_untimed<W: Write>(
             }
         }
     }
+    run_stack(
+        manifest,
+        workspace,
+        secrets,
+        heartbeat,
+        stream,
+        (&mut failures, &mut checks),
+    )?;
     if heph::process::cancelled() {
         failures.push("cancelled while the gates ran".to_owned());
     }
@@ -2630,6 +2656,64 @@ fn run_gates_untimed<W: Write>(
             checks,
         })
     })
+}
+
+/// Run the repository's stack as a gate called `stack`, after the others have passed: start it,
+/// reach it, drive its journey, keep the evidence and stop it. A stack that fails is a failed
+/// gate; one the machine cannot run is a skipped gate that says why.
+fn run_stack<W: Write>(
+    manifest: &Manifest,
+    workspace: &Path,
+    secrets: &Secrets,
+    heartbeat: Duration,
+    stream: &mut Stream<'_, W>,
+    (failures, checks): (&mut Vec<String>, &mut Vec<contracts::v1alpha1::FailedCheck>),
+) -> Result<(), Refused> {
+    // A stack is started for a change whose other gates passed, and not for one being stopped.
+    let Some(declared) = manifest.stack.as_ref().filter(|_| failures.is_empty()) else {
+        return Ok(());
+    };
+    if heph::process::cancelled() {
+        return Ok(());
+    }
+    let name = crate::stack::GATE;
+    stream.emit(Kind::GateStarted(GateStarted {
+        name: name.to_owned(),
+    }))?;
+    let printed = heph::process::Tail::new(GATE_TAIL_LINES);
+    let ran = beating(heartbeat, stream, |tick| {
+        crate::stack::run(
+            manifest,
+            declared,
+            workspace,
+            |variable| {
+                secrets
+                    .gate(variable)
+                    .map(str::to_owned)
+                    .or_else(|| environment(variable))
+            },
+            &crate::stack::provided(),
+            crate::stack::deadline(),
+            &printed,
+            tick.reborrow(),
+        )
+    })?;
+    if let Some(reason) = &ran.failure {
+        failures.push(format!("gate {name}: {reason}"));
+        checks.push(failed_gate(name, "failed".to_owned(), gate_tail(&printed)));
+    }
+    let value = serde_json::to_value(&ran.result).map_err(|e| Refused(e.to_string()))?;
+    let result = serde_json::from_value(value).map_err(|e| Refused(e.to_string()))?;
+    let (output, omitted) = printed.last(GATE_RECORD_LINES);
+    stream.emit_gate(
+        GateFinished {
+            name: name.to_owned(),
+            result: Some(result),
+        },
+        output,
+        u32::try_from(omitted).unwrap_or(u32::MAX),
+    )?;
+    Ok(())
 }
 
 /// The files the workspace differs from the base commit by: those changed and

@@ -213,6 +213,7 @@ version = "0.0.0"
 dependencies = [
  "athenaeum",
  "contracts",
+ "globset",
  "heph",
  "jsonschema",
  "pbjson-types",
