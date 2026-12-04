@@ -1,4 +1,4 @@
-import type { SpendDay, TicketSummary } from "./api";
+import type { OverviewDay, TicketSummary } from "./api";
 
 /** How many days the page looks over, and how many it is compared with. */
 export const WINDOW = 14;
@@ -21,23 +21,32 @@ export interface Column {
   readonly today: boolean;
 }
 
-/** One spend, in dollars, for each day: the sum across repositories. A day with none is 0, a column of the minimum height and not a gap. */
-export function columns(perRepository: ReadonlyMap<string, readonly SpendDay[]>, now: number): readonly Column[] {
+/** One spend, in dollars, for each day, all repositories together. A day with none is 0, a column of the minimum height and not a gap. */
+export function columns(days: readonly OverviewDay[], now: number): readonly Column[] {
   const today = dayOf(now);
-  const totals = new Map<string, number>();
-  for (const days of perRepository.values()) for (const { day, totals: spent } of days) totals.set(day, (totals.get(day) ?? 0) + (spent["usd"] ?? 0));
+  const totals = new Map(days.map((d) => [d.day, d.totals["usd"] ?? 0] as const));
   return lastDays(now).map((day) => ({ day, usd: totals.get(day) ?? 0, today: day === today }));
 }
 
 /** What each repository spent over the last days, largest first. */
-export function byRepository(perRepository: ReadonlyMap<string, readonly SpendDay[]>, now: number): readonly { readonly repository: string; readonly usd: number }[] {
+export function byRepository(days: readonly OverviewDay[], now: number): readonly { readonly repository: string; readonly usd: number }[] {
   const window = new Set(lastDays(now));
-  return [...perRepository]
-    .map(([repository, days]) => ({
-      repository,
-      usd: days.filter((d) => window.has(d.day)).reduce((n, d) => n + (d.totals["usd"] ?? 0), 0),
-    }))
+  const spent = new Map<string, number>();
+  for (const day of days.filter((d) => window.has(d.day))) {
+    for (const [repository, totals] of Object.entries(day.byRepository)) spent.set(repository, (spent.get(repository) ?? 0) + (totals["usd"] ?? 0));
+  }
+  return [...spent]
+    .map(([repository, usd]) => ({ repository, usd }))
     .sort((a, b) => b.usd - a.usd || a.repository.localeCompare(b.repository));
+}
+
+/** The share of the last days' spend that went on review, from 0 to 1, or null when nothing was spent. */
+export function reviewShare(days: readonly OverviewDay[], now: number): number | null {
+  const window = new Set(lastDays(now));
+  const inWindow = days.filter((d) => window.has(d.day));
+  const all = inWindow.reduce((n, d) => n + (d.totals["usd"] ?? 0), 0);
+  if (!(all > 0)) return null;
+  return inWindow.reduce((n, d) => n + (d.byKind["review"]?.["usd"] ?? 0), 0) / all;
 }
 
 /** The middle value of some numbers, or null for none. */
@@ -55,6 +64,8 @@ export interface Headline {
   /** The change on the 14 before as a whole percentage, or null when nothing was spent then. */
   readonly change: number | null;
   readonly today: number;
+  /** How many runs ended today, by the UTC date: none when today has no row. */
+  readonly finishedToday: number;
   /** The median spend of a ticket merged in the last 14 days, and how many that is the median of. */
   readonly perTicket: number | null;
   readonly merged: number;
@@ -65,26 +76,24 @@ export interface Headline {
  * today, and what a ticket merged in the last 14 days spent, as the median of what the board
  * says each spent in all.
  */
-export function headline(perRepository: ReadonlyMap<string, readonly SpendDay[]>, tickets: readonly TicketSummary[], now: number): Headline {
+export function headline(days: readonly OverviewDay[], tickets: readonly TicketSummary[], now: number): Headline {
   const recent = new Set(lastDays(now));
   const earlier = new Set(lastDays(now - WINDOW * DAY));
   let last = 0;
   let before = 0;
-  let today = 0;
-  for (const days of perRepository.values()) {
-    for (const { day, totals } of days) {
-      const usd = totals["usd"] ?? 0;
-      if (recent.has(day)) last += usd;
-      if (earlier.has(day)) before += usd;
-      if (day === dayOf(now)) today += usd;
-    }
+  for (const { day, totals } of days) {
+    const usd = totals["usd"] ?? 0;
+    if (recent.has(day)) last += usd;
+    if (earlier.has(day)) before += usd;
   }
+  const todays = days.find((d) => d.day === dayOf(now));
   const mergedRecently = tickets.filter((t) => t.mergedAt !== null && recent.has(dayOf(Date.parse(t.mergedAt))));
   return {
     last,
     before,
     change: before > 0 ? Math.round(((last - before) / before) * 100) : null,
-    today,
+    today: todays?.totals["usd"] ?? 0,
+    finishedToday: todays?.runsFinished ?? 0,
     perTicket: median(mergedRecently.map((t) => t.spendUsd)),
     merged: mergedRecently.length,
   };

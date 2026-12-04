@@ -1,11 +1,11 @@
-import type { Client, SpendDay, TicketSummary } from "../api";
+import type { Client, SpendOverview, TicketSummary } from "../api";
 import { amount, amounts } from "../format";
 import { RankedBars } from "../RankedBars";
 import { TableScroll } from "../TableScroll";
 import { Link } from "../Link";
 import { spendPath } from "../route";
 import { share } from "../spend";
-import { byRepository, changeWords, columns, dayWords, headline, heightOf, WINDOW } from "../spendpage";
+import { byRepository, changeWords, columns, dayWords, headline, heightOf, reviewShare, WINDOW } from "../spendpage";
 import { Tile } from "../Tile";
 import { Shown, useRemote } from "../useRemote";
 
@@ -28,30 +28,30 @@ export function SpendPage({
 }
 
 interface Everything {
-  readonly tickets: readonly TicketSummary[];
-  readonly spent: ReadonlyMap<string, readonly SpendDay[]>;
+  readonly overview: SpendOverview;
+  /** The board's tickets, for what a merged one spent; null when they could not be read. */
+  readonly tickets: readonly TicketSummary[] | null;
 }
 
 /**
- * What is spent across every repository at once. The API answers for one repository at a time, so
- * the repositories are those the tickets are in, each asked for twice the window, to compare the
- * last 14 days with the 14 before.
+ * What is spent across every repository at once, from one answer for twice the window, to compare
+ * the last 14 days with the 14 before. The tickets are read only for what a merged ticket spent,
+ * which the overview does not hold, so the page still shows when they cannot be read.
  */
 function AllRepositories({ client, now }: { readonly client: Client; readonly now: number }) {
   const everything = useRemote<Everything>(async () => {
-    const tickets = await client.tickets();
-    const repositories = [...new Set(tickets.map((ticket) => ticket.repository))].sort();
-    const entries = await Promise.all(repositories.map(async (name) => [name, await client.spendDays(name, 2 * WINDOW)] as const));
-    return { tickets, spent: new Map(entries) };
+    const [overview, tickets] = await Promise.all([client.spendOverview(2 * WINDOW), client.tickets().catch(() => null)]);
+    return { overview, tickets };
   }, [client]);
 
   return (
     <Shown state={everything}>
-      {({ tickets, spent }) => {
-        if (spent.size === 0) return <p>No repository has had a run yet.</p>;
-        const figures = headline(spent, tickets, now);
-        const perDay = columns(spent, now);
-        const perRepository = byRepository(spent, now);
+      {({ overview, tickets }) => {
+        if (overview.days.length === 0) return <p>{`Nothing was spent in any repository in the last ${2 * WINDOW} days.`}</p>;
+        const figures = headline(overview.days, tickets ?? [], now);
+        const reviews = reviewShare(overview.days, now);
+        const perDay = columns(overview.days, now);
+        const perRepository = byRepository(overview.days, now);
         const tallest = Math.max(...perDay.map((c) => c.usd));
         const total = perDay.reduce((n, c) => n + c.usd, 0);
         return (
@@ -62,9 +62,15 @@ function AllRepositories({ client, now }: { readonly client: Client; readonly no
               <Tile name="Today" value={amount("usd", figures.today)} note="spent so far, UTC" />
               <Tile
                 name="Per merged ticket"
-                value={figures.perTicket === null ? "none" : amount("usd", figures.perTicket)}
-                note={figures.merged === 0 ? `none merged in ${WINDOW} days` : `median of ${figures.merged}`}
+                value={tickets === null ? "not read" : figures.perTicket === null ? "none" : amount("usd", figures.perTicket)}
+                note={tickets === null ? "the tickets could not be read" : figures.merged === 0 ? `none merged in ${WINDOW} days` : `median of ${figures.merged}`}
               />
+              <Tile
+                name="Reviews"
+                value={reviews === null ? "-" : `${Math.round(reviews * 100)}%`}
+                note={reviews === null ? `nothing was spent in the last ${WINDOW} days` : `of the last ${WINDOW} days' spend`}
+              />
+              <Tile name="Runs finished today" value={String(figures.finishedToday)} note="UTC date" />
             </div>
 
             <section className="panel" aria-labelledby="per-day-heading">

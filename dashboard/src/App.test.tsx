@@ -112,7 +112,12 @@ describe("the dashboard", () => {
         spend: { totals: { usd: 1 }, by_kind: { implementation: { usd: 1 } }, workloads: 1, parts: null },
       },
       "/api/spend/days?repository=o%2Fr&days=14": { days: [{ day: "2026-11-20", totals: { usd: 1 } }] },
-      "/api/spend/days?repository=o%2Fr&days=28": { days: [{ day: "2026-11-20", totals: { usd: 1 } }] },
+      "/api/spend/overview?days=28": {
+        days: [{ day: new Date().toISOString().slice(0, 10), totals: { usd: 1 }, by_repository: { "o/r": { usd: 1 } }, by_kind: { implementation: { usd: 1 } }, runs_finished: 1 }],
+        repositories: { "o/r": { usd: 1 } },
+        by_kind: { implementation: { usd: 1 } },
+        totals: { usd: 1 },
+      },
     };
     const fetcher = vi.fn<typeof fetch>(async (input) => {
       const body = answers[String(input)];

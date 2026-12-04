@@ -1,4 +1,4 @@
-import type { Client, DeviceToken, Gate, ReviewEffort, Verdict, Question, RunDetail, ReplyResult, Provenance, RunSpend, SpendDay, TicketDetail, TicketSummary } from "./api";
+import type { Client, DeviceToken, Gate, ReviewEffort, Verdict, Question, RunDetail, ReplyResult, Provenance, RunSpend, SpendDay, SpendOverview, TicketDetail, TicketSummary } from "./api";
 
 /** What a run kept before it was recorded what ran it carries. */
 export const unknownProvenance: Provenance = { controlPlane: { known: false }, executor: { known: false } };
@@ -115,6 +115,29 @@ export const days: SpendDay[] = [
   { day: "2026-11-20", totals: { usd: 0.25, tokens: 2000 } },
   { day: "2026-11-19", totals: { usd: 1.25, tokens: 10345 } },
 ];
+
+/** What every repository spent on two days, a fifth of it on review, as the overview says it. */
+export const overview: SpendOverview = {
+  days: [
+    {
+      day: "2026-11-20",
+      totals: { usd: 0.25, tokens: 2000 },
+      byRepository: { "erinversfeldcodes/gazebolang": { usd: 0.25, tokens: 2000 } },
+      byKind: { implementation: { usd: 0.2, tokens: 1600 }, review: { usd: 0.05, tokens: 400 } },
+      runsFinished: 1,
+    },
+    {
+      day: "2026-11-19",
+      totals: { usd: 1.25, tokens: 10345 },
+      byRepository: { "erinversfeldcodes/gazebolang": { usd: 1.25, tokens: 10345 } },
+      byKind: { implementation: { usd: 1, tokens: 8276 }, review: { usd: 0.25, tokens: 2069 } },
+      runsFinished: 2,
+    },
+  ],
+  repositories: { "erinversfeldcodes/gazebolang": { usd: 1.5, tokens: 12345 } },
+  byKind: { implementation: { usd: 1.2, tokens: 9876 }, review: { usd: 0.3, tokens: 2469 } },
+  totals: { usd: 1.5, tokens: 12345 },
+};
 
 export const deviceTokens: DeviceToken[] = [
   {
@@ -278,6 +301,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     schedule: async () => ({ open: 0, limit: 2, inFlight: 0, needsYou: 0 }),
     ticket: async () => detail,
     spendDays: async () => days,
+    spendOverview: async () => overview,
     question: async () => null,
     questions: async () => [],
     workload: async () => runDetail,

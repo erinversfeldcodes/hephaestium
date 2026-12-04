@@ -17,6 +17,11 @@ for (const theme of themes) {
         const columns = page.getByRole("list", { name: "Spend per day, last 14 days" }).getByRole("listitem");
         await expect(columns).toHaveCount(14);
         await expect(columns.last()).toHaveAccessibleName(/^Today, .*: \$21\.40$/);
+        // The reviews' share and the runs that ended today come from the overview, as the page's other figures do.
+        const tiles = page.locator(".tiles");
+        await expect(tiles).toContainText("Reviews");
+        await expect(tiles).toContainText("20%");
+        await expect(tiles).toContainText("Runs finished today3UTC date");
         // A day with no spend is still a column, of the least height.
         const heights = await columns.evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect().height));
         expect(Math.min(...heights)).toBeGreaterThan(0);

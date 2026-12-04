@@ -398,6 +398,60 @@ describe("the API client", () => {
     });
   });
 
+  describe("the spend overview", () => {
+    const wire = {
+      days: [
+        {
+          day: "2026-11-20",
+          totals: { usd: 2.5, tokens: 9 },
+          by_repository: { "o/r": { usd: 0.5 }, "o/s": { usd: 2 } },
+          by_kind: { implementation: { usd: 2.4 }, review: { usd: 0.1 } },
+          runs_finished: 2,
+        },
+      ],
+      repositories: { "o/r": { usd: 0.5 }, "o/s": { usd: 2 } },
+      by_kind: { implementation: { usd: 2.4 }, review: { usd: 0.1 } },
+      totals: { usd: 2.5, tokens: 9 },
+    };
+
+    it("reads every repository's spend by day, repository and kind of step, with the runs that ended, in one request for the days asked", async () => {
+      const fetcher = respond(200, wire);
+
+      expect(await createClient(fetcher).spendOverview(28)).toEqual({
+        days: [
+          {
+            day: "2026-11-20",
+            totals: { usd: 2.5, tokens: 9 },
+            byRepository: { "o/r": { usd: 0.5 }, "o/s": { usd: 2 } },
+            byKind: { implementation: { usd: 2.4 }, review: { usd: 0.1 } },
+            runsFinished: 2,
+          },
+        ],
+        repositories: { "o/r": { usd: 0.5 }, "o/s": { usd: 2 } },
+        byKind: { implementation: { usd: 2.4 }, review: { usd: 0.1 } },
+        totals: { usd: 2.5, tokens: 9 },
+      });
+      expect(vi.mocked(fetcher).mock.calls[0]?.[0]).toBe("/api/spend/overview?days=28");
+      expect(vi.mocked(fetcher).mock.calls[0]?.[1]?.method).toBe("GET");
+    });
+
+    it("reads a window with no spend as nothing", async () => {
+      expect(await createClient(respond(200, { days: [], repositories: {}, by_kind: {}, totals: {} })).spendOverview(28)).toEqual({
+        days: [],
+        repositories: {},
+        byKind: {},
+        totals: {},
+      });
+    });
+
+    it("raises on a total that is not a number, or a day with no count of the runs that ended", async () => {
+      const bad = { ...wire, days: [{ ...wire.days[0], totals: { usd: "2" } }] };
+      await expect(createClient(respond(200, bad)).spendOverview(28)).rejects.toBeInstanceOf(ApiError);
+      const none = { ...wire, days: [{ ...wire.days[0], runs_finished: undefined }] };
+      await expect(createClient(respond(200, none)).spendOverview(28)).rejects.toBeInstanceOf(ApiError);
+    });
+  });
+
   describe("a workload", () => {
     const body = {
       id: "w-2",

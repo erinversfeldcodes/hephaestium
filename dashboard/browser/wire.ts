@@ -13,6 +13,7 @@ import type {
   ReviewEffort,
   LensEffort,
   LensFinding,
+  OverviewDay,
   Provenance,
   Pushed,
   Run,
@@ -20,6 +21,7 @@ import type {
   RunSpend,
   Schedule,
   SpendDay,
+  SpendOverview,
   TicketDetail,
   TicketSummary,
   TrackRun,
@@ -205,6 +207,10 @@ const questionNames: Names<Question> = {
   about: "about",
   recommended: "recommended",
 };
+
+const overviewNames: Names<SpendOverview> = { days: "days", repositories: "repositories", byKind: "by_kind", totals: "totals" };
+
+const overviewDayNames: Names<OverviewDay> = { day: "day", totals: "totals", byRepository: "by_repository", byKind: "by_kind", runsFinished: "runs_finished" };
 
 const gateNames: Names<Gate> = {
   name: "name",
@@ -637,6 +643,36 @@ export function wireReviewEffort(effort: ReviewEffort) {
 
 export function wireDays(spent: readonly SpendDay[]) {
   return { days: spent };
+}
+
+export function wireOverview(overview: SpendOverview) {
+  return { ...onTheWire(overview, overviewNames), days: overview.days.map((d) => onTheWire(d, overviewDayNames)) };
+}
+
+/**
+ * What every repository spent over the last `count` days, counted back from now, as the overview
+ * has it: the same days as `recentDays`, a fifth of each on review, and the runs that ended on each.
+ */
+export function recentOverview(count: number, now = Date.now()): SpendOverview {
+  const repository = "erinversfeldcodes/gazebolang";
+  const days: OverviewDay[] = recentDays(count, now).map((spent, n) => {
+    const dollars = spent.totals["usd"] ?? 0;
+    return {
+      day: spent.day,
+      totals: spent.totals,
+      byRepository: { [repository]: spent.totals },
+      byKind: { implementation: { usd: dollars * 0.8 }, review: { usd: dollars * 0.2 } },
+      runsFinished: n === 0 ? 3 : 1,
+    };
+  });
+  const sum = (pick: (d: OverviewDay) => number) => days.reduce((n, d) => n + pick(d), 0);
+  const usd = sum((d) => d.totals["usd"] ?? 0);
+  return {
+    days,
+    repositories: { [repository]: { usd } },
+    byKind: { implementation: { usd: usd * 0.8 }, review: { usd: usd * 0.2 } },
+    totals: { usd },
+  };
 }
 
 /**

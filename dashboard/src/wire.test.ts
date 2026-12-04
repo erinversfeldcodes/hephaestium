@@ -1,9 +1,10 @@
 import { createClient } from "./api";
-import { runDetail, days, deviceTokens, gates, reviewEffort, verdicts } from "./fixtures";
+import { runDetail, days, deviceTokens, gates, overview, reviewEffort, verdicts } from "./fixtures";
 import {
   wireDays,
   wireFindings,
   wireGates,
+  wireOverview,
   wireQueue,
   wireQuestions,
   wireReviewEffort,
@@ -45,6 +46,7 @@ describe("the browser tests' answers", () => {
     expect(judgedVerdicts.at(-1)!.owed.length).toBeGreaterThan(0);
     expect(await read(`/api/tickets/${repository}/12/review-effort`, wireReviewEffort(reviewEffort)).reviewEffort(repository, 12)).toEqual(reviewEffort);
     expect(await read(`/api/spend/days?repository=${encodeURIComponent(repository)}&days=14`, wireDays(days)).spendDays(repository, 14)).toEqual(days);
+    expect(await read("/api/spend/overview?days=28", wireOverview(overview)).spendOverview(28)).toEqual(overview);
     expect(await read("/api/device-tokens", wireTokens(deviceTokens)).deviceTokens()).toEqual(deviceTokens);
   });
 

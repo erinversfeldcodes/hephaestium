@@ -286,6 +286,26 @@ export interface SpendDay {
   readonly totals: Totals;
 }
 
+/** One day of what every repository spent: in all, by repository and by kind of step, with how many runs ended on it. */
+export interface OverviewDay {
+  /** The UTC date the ledger keeps the spend under: "2026-11-20". */
+  readonly day: string;
+  readonly totals: Totals;
+  readonly byRepository: Readonly<Record<string, Totals>>;
+  /** By the ledger's own kinds of step: implementation, review, revision, completeness and gap. */
+  readonly byKind: Readonly<Record<string, Totals>>;
+  readonly runsFinished: number;
+}
+
+/** What every repository spent over some days, newest day first as the API gives them; only the days that have spend are there. */
+export interface SpendOverview {
+  readonly days: readonly OverviewDay[];
+  /** The same over the whole window: by repository, by kind of step, and in all. */
+  readonly repositories: Readonly<Record<string, Totals>>;
+  readonly byKind: Readonly<Record<string, Totals>>;
+  readonly totals: Totals;
+}
+
 /** One gate a run ran: what it was and what it came to, with the last lines it printed. */
 export interface Gate {
   readonly name: string;
@@ -505,6 +525,8 @@ export interface Client {
   ticket(repository: string, number: number): Promise<TicketDetail | null>;
   /** What a repository spent on each of the last days, newest first. */
   spendDays(repository: string, days: number): Promise<readonly SpendDay[]>;
+  /** What every repository spent over the last days, by day, repository and kind of step, in one answer. */
+  spendOverview(days: number): Promise<SpendOverview>;
   /** The question waiting for a person on a ticket, or null when none is. */
   question(repository: string, number: number): Promise<Question | null>;
   /** Every question waiting for a person, on any ticket. */
@@ -581,6 +603,8 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
 
     spendDays: (repository, days) =>
       read(`/api/spend/days?repository=${encodeURIComponent(repository)}&days=${days}`, parseDays),
+
+    spendOverview: (days) => read(`/api/spend/overview?days=${days}`, parseOverview),
 
     questions: allQuestions,
 
@@ -1177,6 +1201,29 @@ function parseDays(body: unknown): readonly SpendDay[] {
     const day = fields(raw);
     return { day: text(day["day"]), totals: totals(day["totals"]) };
   });
+}
+
+function totalsByName(value: unknown): Readonly<Record<string, Totals>> {
+  return Object.fromEntries(Object.entries(fields(value)).map(([name, spent]) => [name, totals(spent)] as const));
+}
+
+function parseOverview(body: unknown): SpendOverview {
+  const overview = fields(body);
+  return {
+    days: list(overview["days"]).map((raw) => {
+      const day = fields(raw);
+      return {
+        day: text(day["day"]),
+        totals: totals(day["totals"]),
+        byRepository: totalsByName(day["by_repository"]),
+        byKind: totalsByName(day["by_kind"]),
+        runsFinished: count(day["runs_finished"]),
+      };
+    }),
+    repositories: totalsByName(overview["repositories"]),
+    byKind: totalsByName(overview["by_kind"]),
+    totals: totals(overview["totals"]),
+  };
 }
 
 function parseDeviceToken(body: unknown): DeviceToken {
