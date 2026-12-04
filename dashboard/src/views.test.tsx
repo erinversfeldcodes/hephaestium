@@ -6,52 +6,6 @@ import { days, detail, fakeClient, question, replied, summary } from "./fixtures
 import { SpendPage } from "./views/SpendPage";
 import { BoardPage } from "./views/BoardPage";
 import { TicketDetailPage } from "./views/TicketDetailPage";
-import { TicketListPage } from "./views/TicketListPage";
-
-const forever = () => new Promise<never>(() => undefined);
-
-describe("the ticket list", () => {
-  it("lists each ticket with its title, its latest run and how many runs it has had", async () => {
-    render(<TicketListPage client={fakeClient()} />);
-
-    const row = await screen.findByRole("row", { name: /Teach the parser about guards/ });
-    expect(within(row).getByRole("link", { name: "Teach the parser about guards" })).toHaveAttribute(
-      "href",
-      "/tickets/erinversfeldcodes/gazebolang/12",
-    );
-    expect(within(row).getByText("erinversfeldcodes/gazebolang #12")).toBeInTheDocument();
-    expect(within(row).getByText("review")).toBeInTheDocument();
-    expect(within(row).getByText("running")).toBeInTheDocument();
-    expect(within(row).getByText("2")).toBeInTheDocument();
-  });
-
-  it("names a ticket by its number when it has no title", async () => {
-    render(<TicketListPage client={fakeClient({ tickets: async () => [{ ...summary, title: null }] })} />);
-
-    expect(await screen.findByRole("link", { name: "#12" })).toBeInTheDocument();
-  });
-
-  it("says when there are no tickets", async () => {
-    render(<TicketListPage client={fakeClient({ tickets: async () => [] })} />);
-
-    expect(await screen.findByText("No ticket has had a run yet.")).toBeInTheDocument();
-  });
-
-  it("says it is loading, and says so when it fails", async () => {
-    const { unmount } = render(<TicketListPage client={fakeClient({ tickets: forever })} />);
-    expect(screen.getByText("Loading")).toBeInTheDocument();
-    unmount();
-
-    render(<TicketListPage client={fakeClient({ tickets: async () => Promise.reject(new ApiError(500, "x")) })} />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("could not be read");
-  });
-
-  it("offers the sign-in when the session has ended", async () => {
-    render(<TicketListPage client={fakeClient({ tickets: async () => Promise.reject(new ApiError(401, "x")) })} />);
-
-    expect(await screen.findByRole("link", { name: "Sign in with GitHub" })).toHaveAttribute("href", "/auth/login");
-  });
-});
 
 describe("a ticket", () => {
   it("shows its runs with their state and kind, who approved, and what it spent", async () => {
@@ -430,6 +384,16 @@ describe("the board", () => {
     expect(word("Other repo")).toBe("shipped");
     expect(word("Shipped though it failed")).toBe("shipped");
     expect(word("Reviews queued")).toBe("in flight");
+  });
+
+  it("shows the time on the step a ticket in flight is on, and none for one that is not", async () => {
+    const going = { ...inFlight, number: 31, title: "Going one", approvedAt: ago(95) };
+    render(<BoardPage client={fakeClient({ tickets: async () => [going, { ...asking, approvedAt: ago(95) }, { ...inFlight, number: 32, title: "Unknown one", approvedAt: null }] })} />);
+
+    await screen.findByRole("link", { name: "Going one" });
+    expect(row("Going one").querySelector(".stage")).toHaveTextContent("Implementing · 1 h 35 m elapsed");
+    expect(row("Asked one").querySelector(".stage")).not.toHaveTextContent("elapsed");
+    expect(row("Unknown one").querySelector(".stage")).not.toHaveTextContent("elapsed");
   });
 
   it("shows no group with nothing in it", async () => {

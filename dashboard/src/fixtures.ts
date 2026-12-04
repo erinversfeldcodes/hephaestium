@@ -58,6 +58,7 @@ export const detail: TicketDetail = {
     {
       id: "w-2",
       kind: "review",
+      lens: "spec",
       state: "running",
       approvedBy: null,
       createdAt: "2026-11-20T10:00:00Z",
@@ -213,6 +214,8 @@ export const reviewEffort: ReviewEffort = {
   reviews: 3,
   revisions: 1,
   lenses: [
+    // A lens that read the ticket and found nothing.
+    { lens: "system", reviews: 1, found: 0, resolved: 0, remaining: 0, findings: [] },
     {
       lens: "security",
       reviews: 2,

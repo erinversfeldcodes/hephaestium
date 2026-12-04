@@ -17,6 +17,7 @@ import {
   revisedDetail,
   revisedEffort,
   revisedGates,
+  revisedPassedGates,
   revisedTicket,
   goneFinding,
   takenRun,
@@ -146,7 +147,9 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
     if (head === "questions") return route.fulfill(json(wireQuestions(world.questions)));
     if (head === "spend" && a === "days") return route.fulfill(json(wireDays(recentDays(Number(url.searchParams.get("days") ?? "14")))));
     // The ticket page asks for the gates of every one of its runs, so any run answers for them.
-    if (head === "workloads" && a && b === "gates") return route.fulfill(json(wireGates(a === failedRun ? failedGates : a === "r-a" ? revisedGates : gates)));
+    if (head === "workloads" && a && b === "gates") return route.fulfill(json(wireGates(
+            a === failedRun ? failedGates : a === "r-a" ? revisedGates : a === "r-b" || a === "r-e" ? revisedPassedGates : a?.startsWith("r-") ? [] : gates,
+          )));
     if (head === "workloads" && a === "w-2") {
       if (b === undefined) return route.fulfill(json(wireRun(runDetail)));
       if (b === "account") return route.fulfill(json({ account: "Guards now parse.", question: null, diagnosis: null, findings: [] }));

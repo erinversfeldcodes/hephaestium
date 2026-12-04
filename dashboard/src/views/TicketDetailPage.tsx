@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Client, Finding, TicketSummary, FindingOutcome, Gate, ReviewEffort, TicketDetail, Verdict } from "../api";
+import type { Client, Finding, TicketSummary, FindingOutcome, Gate, ReviewEffort, Run, TicketDetail, Verdict } from "../api";
 import { assertNever } from "../never";
 import { ago, amount, when } from "../format";
 import { historyOf, stepKeys } from "../history";
@@ -10,6 +10,7 @@ import { RanPanel } from "./RanPanel";
 import { SpendPanel } from "./SpendPanel";
 import { labelsOf, span, timelineOf } from "../timeline";
 import { CancelRun } from "../CancelRun";
+import { gateHistories, historyWords } from "../lenses";
 import { trackOf, stageWords } from "../track";
 import { ticketState } from "../ticketstate";
 import { TableScroll } from "../TableScroll";
@@ -18,6 +19,7 @@ import { Tile } from "../Tile";
 import { runPath } from "../route";
 import { Shown, useReloadable, useRemote, type Remote } from "../useRemote";
 import { HowItWent } from "./HowItWent";
+import { LensBars } from "./LensBars";
 import { NeedsPanel } from "./NeedsPanel";
 import { VerdictPanel } from "./VerdictPanel";
 
@@ -156,8 +158,9 @@ function gateLine(gates: readonly Gate[]): string {
 }
 
 /** The gates of the latest run that kept any, as chips with a line under them saying what happened. */
-function GatesPanel({ gates }: { readonly gates: ReadonlyMap<string, readonly Gate[]> }) {
+function GatesPanel({ runs, gates }: { readonly runs: readonly Run[]; readonly gates: ReadonlyMap<string, readonly Gate[]> }) {
   const latest = [...gates.values()].filter((kept) => kept.length > 0).at(-1) ?? null;
+  const histories = gateHistories(runs, gates);
   return (
     <section className="panel" aria-labelledby="gates-heading">
       <h3 id="gates-heading">Gates</h3>
@@ -176,6 +179,13 @@ function GatesPanel({ gates }: { readonly gates: ReadonlyMap<string, readonly Ga
             ))}
           </div>
           <p className="small">{gateLine(latest)}</p>
+          <ul className="gate-history" aria-label="Each gate across runs">
+            {histories.map((history) => (
+              <li key={history.name}>
+                <b>{history.name}</b> <span className="small">{historyWords(history)}</span>
+              </li>
+            ))}
+          </ul>
         </>
       )}
     </section>
@@ -491,7 +501,9 @@ function Body({
 
       {history !== null && <HowItWent client={client} history={history} />}
 
-      <GatesPanel gates={gates} />
+      <Shown state={effort}>{(value) => <LensBars effort={value} runs={detail.workloads} />}</Shown>
+
+      <GatesPanel runs={detail.workloads} gates={gates} />
 
       <Shown state={verdicts}>{(all) => <VerdictPanel verdicts={all} now={now} />}</Shown>
 

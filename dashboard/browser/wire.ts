@@ -291,7 +291,8 @@ const finding = (key: string, title: string, over: Partial<Finding> = {}): Findi
 
 export const world: World = {
   tickets: [
-    { ...summary, pullRequest },
+    // Approved a while ago and still going, so that the board has an elapsed time to show.
+    { ...summary, pullRequest, approvedAt: new Date(Date.now() - 95 * 60_000).toISOString() },
     {
       ...summary,
       number: 13,
@@ -395,6 +396,11 @@ export const revisedDetail: TicketDetail = {
     aRun("r-g", "review", "running", 59, null, { spend: spent(0.05, 40_000, true) }),
   ].map((run) => (run.kind === "review" ? { ...run, lens: ["r-c", "r-f"].includes(run.id) ? "security" : "spec" } : run)),
 };
+
+/** The gate of the revisions, which passed. */
+export const revisedPassedGates: Gate[] = [
+  { name: "format-rust", outcome: "passed", reason: null, ciCheck: null, durationMs: 900, exitCode: 0, output: "", omittedLines: 0 },
+];
 
 export const revisedGates: Gate[] = [
   { name: "format-rust", outcome: "failed", reason: null, ciCheck: null, durationMs: 900, exitCode: 1, output: "Diff in crates/executor/src/deliver.rs:412\ncargo fmt --check exited with code 1", omittedLines: 0 },

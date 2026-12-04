@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TicketSummary } from "./api";
-import { grouped, groupOf, lastEvent, needsText, openWords, type GroupId } from "./board";
+import { elapsedWords, grouped, groupOf, lastEvent, needsText, openWords, type GroupId } from "./board";
 import { summary } from "./fixtures";
 
 const now = new Date("2026-11-24T12:00:00Z");
@@ -121,5 +121,32 @@ describe("the count against the limit", () => {
     [{ open: 3, limit: 3, inFlight: 1, needsYou: 2 }, "Open 3/3 (1 in flight, 2 need you)"],
   ])("is said for %j", (schedule, words) => {
     expect(openWords(schedule)).toBe(words);
+  });
+});
+
+describe("how long a ticket has been going", () => {
+  const approved = (minutesAgoApproved: number | null, over: Partial<TicketSummary> = {}) =>
+    ticket({ approvedAt: minutesAgoApproved === null ? null : minutesAgo(minutesAgoApproved), ...over });
+
+  it("is said for a ticket in flight, counted from its approval", () => {
+    expect(elapsedWords(approved(90), now)).toBe("1 h 30 m elapsed");
+    expect(elapsedWords(approved(12), now)).toBe("12 min elapsed");
+  });
+
+  it("is left out when the control plane does not hold when it was approved, or the time is in the future", () => {
+    expect(elapsedWords(approved(null), now)).toBeNull();
+    expect(elapsedWords(approved(-30), now)).toBeNull();
+  });
+
+  it("is left out for a ticket that is not in flight: one that asks something of a person, one that shipped, one abandoned", () => {
+    expect(elapsedWords(approved(90, { needs: { kind: "question", text: "Which?" } }), now)).toBeNull();
+    expect(elapsedWords(approved(90, { pullRequest: pull("merged") }), now)).toBeNull();
+    expect(elapsedWords(approved(90, { pullRequest: pull("closed") }), now)).toBeNull();
+  });
+
+  it("says when a ticket merged, from the time the control plane holds, and not from its last run", () => {
+    const merged = ticket({ pullRequest: pull("merged"), mergedAt: minutesAgo(125) }, "completed", minutesAgo(10));
+    expect(lastEvent(merged, now)).toBe("merged 2 h ago");
+    expect(lastEvent({ ...merged, mergedAt: null }, now)).toBe("merged, last run 10 min ago");
   });
 });

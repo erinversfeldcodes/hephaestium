@@ -143,7 +143,7 @@ describe("the dashboard", () => {
 
     await user.click(await screen.findByRole("link", { name: "Board" }));
 
-    expect(window.location.pathname).toBe("/board");
+    expect(window.location.pathname).toBe("/");
     expect(await screen.findByRole("region", { name: "In flight" })).toBeInTheDocument();
   });
 
@@ -154,6 +154,6 @@ describe("the dashboard", () => {
     await user.click(await screen.findByRole("link", { name: "Board" }));
 
     expect(screen.getByRole("link", { name: "Board" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("link", { name: "Tickets" })).not.toHaveAttribute("aria-current");
+    expect(screen.queryByRole("link", { name: "Tickets" })).toBeNull();
   });
 });

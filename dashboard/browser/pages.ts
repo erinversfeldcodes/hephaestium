@@ -4,7 +4,7 @@ import { answerFromFixtures, type Answers } from "./server";
 export const origin = "http://127.0.0.1:4173";
 
 export const pages = [
-  { name: "board", path: "/board", ready: "Board" },
+  { name: "board", path: "/", ready: "Board" },
   { name: "queue", path: "/queue", ready: "Queue" },
   { name: "ticket", path: "/tickets/erinversfeldcodes/gazebolang/12", ready: "Teach the parser about guards" },
   { name: "run", path: "/runs/w-2", ready: "Finished" },

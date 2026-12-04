@@ -152,7 +152,7 @@ describe("the gates", () => {
   it("shows chips for the gates and a line under them saying what happened", async () => {
     page();
     const panel = await screen.findByRole("region", { name: "Gates" });
-    const chips = await within(panel).findAllByRole("listitem");
+    const chips = within(await within(panel).findByRole("list", { name: "Gates" })).getAllByRole("listitem");
     expect(chips).toHaveLength(2);
     expect(chips[0]).toHaveTextContent("passedformat");
     expect(chips[1]).toHaveTextContent("deferredtest");

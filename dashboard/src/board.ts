@@ -2,6 +2,7 @@ import type { Needs, Schedule, TicketSummary } from "./api";
 import { ago, unsnake } from "./format";
 import { assertNever } from "./never";
 import { ticketState } from "./ticketstate";
+import { span } from "./timeline";
 
 export type GroupId = "needs" | "flight" | "shipped" | "abandoned";
 
@@ -62,6 +63,18 @@ export function grouped(
     .filter((group) => group.tickets.length > 0);
 }
 
+/**
+ * How long a ticket has been going, counted from when a person approved it, while it is in flight:
+ * the time on the step it is on. Null when it is not in flight or the control plane does not hold
+ * when it was approved.
+ */
+export function elapsedWords(ticket: TicketSummary, now: Date): string | null {
+  if (ticketState(ticket) !== "in flight" || ticket.approvedAt === null) return null;
+  const approved = Date.parse(ticket.approvedAt);
+  if (Number.isNaN(approved) || approved > now.getTime()) return null;
+  return `${span(now.getTime() - approved)} elapsed`;
+}
+
 /** A short account of a ticket's last event: "failed 2 h ago after 3 runs". */
 export function lastEvent(ticket: TicketSummary, now: Date): string {
   const when = ago(changedAt(ticket), now.getTime());
@@ -81,7 +94,9 @@ export function lastEvent(ticket: TicketSummary, now: Date): string {
     }
   }
   if (ticket.settledAt !== null) return `closed ${when}`;
-  if (ticket.pullRequest?.state === "merged") return `merged, last run ${when}`;
+  if (ticket.pullRequest?.state === "merged") {
+    return ticket.mergedAt === null ? `merged, last run ${when}` : `merged ${ago(Date.parse(ticket.mergedAt), now.getTime())}`;
+  }
   if (ticket.pullRequest?.state === "closed") return `pull request closed, last run ${when}`;
   if (ticket.latest === null || ticket.latest.state === "queued") return `approved ${when}`;
   return `started ${when}`;

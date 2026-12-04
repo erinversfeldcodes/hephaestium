@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Client, TicketSummary } from "../api";
-import { grouped, lastEvent, needsText, openWords, type GroupId } from "../board";
+import { elapsedWords, grouped, lastEvent, needsText, openWords, type GroupId } from "../board";
 import {
   byStep,
   defaults,
@@ -160,6 +160,7 @@ function Row({ ticket, now }: { readonly ticket: TicketSummary; readonly now: Da
   const track = trackOfTicket(ticket);
   const state = ticketState(ticket);
   const runs = ticket.runs.filter((r) => r.kind !== "review").length;
+  const elapsed = elapsedWords(ticket, now);
   return (
     <div role="row" className="row" data-needs={ticket.needs?.kind}>
       <div role="cell" className="title">
@@ -190,6 +191,7 @@ function Row({ ticket, now }: { readonly ticket: TicketSummary; readonly now: Da
         <div className="stage">
           <b>{track.stage}</b>
           {track.detail !== null && ` · ${track.detail}`}
+          {elapsed !== null && <span className="elapsed">{` · ${elapsed}`}</span>}
         </div>
       </div>
       <div role="cell" className="links">

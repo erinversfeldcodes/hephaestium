@@ -3,7 +3,7 @@ import { parseRoute, runPath, spendPath, ticketPath } from "./route";
 
 describe("the dashboard's routes", () => {
   it("knows each page by its address", () => {
-    expect(parseRoute("/", "")).toEqual({ page: "tickets" });
+    expect(parseRoute("/", "")).toEqual({ page: "board" });
     expect(parseRoute("/tickets/erinversfeldcodes/gazebolang/12", "")).toEqual({
       page: "ticket",
       repository: "erinversfeldcodes/gazebolang",

@@ -8,7 +8,6 @@ import { RunPage } from "./views/RunPage";
 import { SpendPage } from "./views/SpendPage";
 import { TicketDetailPage } from "./views/TicketDetailPage";
 import { WorkersPage } from "./views/WorkersPage";
-import { TicketListPage } from "./views/TicketListPage";
 
 type State =
   | { readonly kind: "loading" }
@@ -57,7 +56,7 @@ export function App({ client }: { readonly client: Client }) {
         <h1>Hephaestium</h1>
         {state.kind === "signed-in" && (
           <nav aria-label="Pages">
-            <Link to="/board" current={route.page === "board"}>Board</Link> <Link to="/queue" current={route.page === "queue"}>Queue</Link> <Link to="/" current={route.page === "tickets" || route.page === "ticket" || route.page === "run"}>Tickets</Link> <Link to={spendPath(null)} current={route.page === "spend"}>Spend</Link>{" "}
+            <Link to="/" current={route.page === "board" || route.page === "ticket" || route.page === "run"}>Board</Link> <Link to="/queue" current={route.page === "queue"}>Queue</Link> <Link to={spendPath(null)} current={route.page === "spend"}>Spend</Link>{" "}
             <Link to="/workers" current={route.page === "workers"}>Workers</Link>
           </nav>
         )}
@@ -81,8 +80,6 @@ export function App({ client }: { readonly client: Client }) {
 
 function Page({ client, route }: { readonly client: Client; readonly route: Route }) {
   switch (route.page) {
-    case "tickets":
-      return <TicketListPage client={client} />;
     case "board":
       return <BoardPage client={client} />;
     case "queue":

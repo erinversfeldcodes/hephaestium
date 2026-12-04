@@ -1,5 +1,4 @@
 export type Route =
-  | { readonly page: "tickets" }
   | { readonly page: "board" }
   | { readonly page: "queue" }
   | { readonly page: "run"; readonly id: string }
@@ -12,7 +11,8 @@ export type Route =
 export function parseRoute(pathname: string, search: string): Route {
   const segments = pathname.split("/").filter((segment) => segment !== "");
 
-  if (segments.length === 0) return { page: "tickets" };
+  // The board is the home page; its own address names it too.
+  if (segments.length === 0) return { page: "board" };
 
   if (segments[0] === "tickets" && segments.length === 4) {
     const [, owner, name, raw] = segments;
