@@ -3,6 +3,7 @@ import { when } from "../format";
 import { TableScroll } from "../TableScroll";
 import { Link } from "../Link";
 import { ticketPath } from "../route";
+import { runWord } from "../runwords";
 import { Shown, useRemote } from "../useRemote";
 
 export function TicketListPage({ client }: { readonly client: Client }) {
@@ -42,7 +43,7 @@ export function TicketListPage({ client }: { readonly client: Client }) {
                     <td>{ticket.latest.kind}</td>
                     <td>
                       <span className="state" data-state={ticket.latest.state}>
-                        {ticket.latest.state}
+                        {runWord(ticket.latest.state).word}
                       </span>
                     </td>
                     <td>{ticket.workloads}</td>

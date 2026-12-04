@@ -408,6 +408,35 @@ describe("the board", () => {
     );
   });
 
+  it("says each row's state in the ticket's words, and a shipped ticket whose last run failed as shipped", async () => {
+    const shippedAfterFailure = {
+      ...shipped,
+      number: 6,
+      title: "Shipped though it failed",
+      settledAt: null,
+      latest: at("failed", 30),
+      runs: [...runs("completed"), { kind: "completeness", state: "failed", lens: null, at: ago(5), failedGate: null, verdict: null }],
+    };
+    const reviewsQueued = {
+      ...inFlight,
+      number: 7,
+      title: "Reviews queued",
+      latest: at("queued", 3),
+      waiting: { since: ago(3), approvedBy: "octocat", noWorker: false },
+      pullRequest: { number: 8, url: "https://example.test/8", state: "open" as const, checks: "pending" as const },
+      runs: [...runs("completed"), { kind: "review", state: "queued", lens: "spec", at: ago(3), failedGate: null, verdict: null }],
+    };
+    render(<BoardPage client={fakeClient({ tickets: async () => [...rows, shippedAfterFailure, reviewsQueued] })} />);
+
+    await screen.findByRole("link", { name: "Moving one" });
+    const word = (name: string) => row(name).querySelector(".where .state")?.textContent;
+    expect(word("Asked one")).toBe("needs you");
+    expect(word("Moving one")).toBe("in flight");
+    expect(word("Other repo")).toBe("shipped");
+    expect(word("Shipped though it failed")).toBe("shipped");
+    expect(word("Reviews queued")).toBe("in flight");
+  });
+
   it("shows no group with nothing in it", async () => {
     render(<BoardPage client={fakeClient({ tickets: async () => [inFlight] })} />);
 

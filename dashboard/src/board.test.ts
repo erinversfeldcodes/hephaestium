@@ -39,10 +39,19 @@ describe("which group a ticket is in", () => {
     expect(groupOf({ ...summary, latest: null, workloads: 0 }, now)).toBe("flight");
   });
 
-  it("puts a merged ticket, a closed one and one that settled this week in Shipped this week", () => {
+  it("puts a merged ticket and one that settled this week in Shipped this week", () => {
     expect(groupOf(ticket({ pullRequest: pull("merged") }, "completed"), now)).toBe("shipped");
-    expect(groupOf(ticket({ pullRequest: pull("closed") }, "completed"), now)).toBe("shipped");
     expect(groupOf(ticket({ settledAt: minutesAgo(60) }, "completed"), now)).toBe("shipped");
+  });
+
+  it("puts a ticket whose pull request was closed without merging in Abandoned this week, and not for longer than a week", () => {
+    expect(groupOf(ticket({ pullRequest: pull("closed") }, "completed"), now)).toBe("abandoned");
+    const old = minutesAgo(8 * 24 * 60);
+    expect(groupOf(ticket({ pullRequest: pull("closed") }, "completed", old), now)).toBeNull();
+  });
+
+  it("puts a shipped ticket whose last run failed in Shipped this week, not under what failed", () => {
+    expect(groupOf(ticket({ pullRequest: pull("merged") }, "failed"), now)).toBe("shipped");
   });
 
   it("leaves off the board a ticket that settled more than a week ago, but not a merged one still to be judged", () => {
@@ -79,6 +88,8 @@ describe("a ticket in words", () => {
     expect(needsText(asking.needs!, 1)).toBe("Asks: “Which database should the guards be stored in?”");
     expect(needsText(failed.needs!, 3)).toBe("Failed: format-rust on all 3 runs. Fix it, or run it again.");
     expect(needsText({ kind: "failure", step: "test", runs: 2 }, 5)).toBe("Failed: test on the last 2 runs. Fix it, or run it again.");
+    expect(needsText({ kind: "failure", step: "test", runs: 1 }, 1)).toBe("Failed: test on its only run. Fix it, or run it again.");
+    expect(needsText({ kind: "failure", step: "test", runs: 1 }, 4)).toBe("Failed: test on the last run. Fix it, or run it again.");
   });
 
   it("gives a short account of the last event", () => {

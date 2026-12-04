@@ -1,7 +1,7 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { PullRequest, Run } from "./api";
-import { detail, fakeClient } from "./fixtures";
+import { detail, fakeClient, summary } from "./fixtures";
 import { TicketDetailPage } from "./views/TicketDetailPage";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
@@ -41,6 +41,16 @@ describe("the ticket page's header", () => {
     expect(within(pr).getByRole("img")).toHaveAccessibleName(`pull request ${state}`);
     // Checks of a pull request that is no longer open say nothing, so its dot carries none.
     expect(within(pr).getByRole("img")).not.toHaveAttribute("data-checks");
+  });
+
+  it("says where the ticket stands in the ticket's words, from the board's row for it and not from its last run", async () => {
+    const failedLast = { ...summary, repository: "o/r", latest: { ...summary.latest!, state: "failed" }, pullRequest: pull("merged"), needs: null };
+    page({
+      ticket: async () => ({ ...detail, pullRequest: pull("merged") }),
+      tickets: async () => [failedLast],
+    });
+    await screen.findByRole("heading", { name: "Teach the parser about guards" });
+    await waitFor(() => expect(document.querySelector(".sub .state")).toHaveTextContent("shipped"));
   });
 
   it("has no pull request link when there is no pull request", async () => {
@@ -155,7 +165,7 @@ describe("the gates", () => {
 });
 
 describe("the runs panel's states and axis", () => {
-  it("words waiting, stopped and timed-out runs, and labels the axis in round minutes", async () => {
+  it("words queued, cancelled and timed-out runs, and labels the axis in round minutes", async () => {
     page({
       ticket: async () => ({
         ...detail,
@@ -164,9 +174,9 @@ describe("the runs panel's states and axis", () => {
     });
     const panel = await screen.findByRole("region", { name: "Runs" });
     const lanes = within(panel).getAllByRole("listitem");
-    expect(lanes[0]).toHaveTextContent("waiting");
-    expect(lanes[1]).toHaveTextContent("40 min · stopped");
-    expect(lanes[2]).toHaveTextContent("20 min · timed out");
+    expect(lanes[0]).toHaveTextContent("queued");
+    expect(lanes[1]).toHaveTextContent("40 min · cancelled");
+    expect(lanes[2]).toHaveTextContent("20 min · failed");
   });
 
   it("labels the axis in round minutes up to what the runs reach", async () => {

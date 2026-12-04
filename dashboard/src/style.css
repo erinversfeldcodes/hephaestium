@@ -312,7 +312,8 @@ pre {
 }
 
 .state[data-state="queued"],
-.state[data-state="waiting"] {
+.state[data-state="waiting"],
+.state[data-state="abandoned"] {
   background: none;
   color: var(--muted);
   box-shadow: inset 0 0 0 1px var(--line);
@@ -320,6 +321,7 @@ pre {
 
 .state[data-state="succeeded"],
 .state[data-state="merged"],
+.state[data-state="shipped"],
 .state[data-state="done"],
 .state[data-state="completed"],
 .state[data-state="passed"] {
@@ -328,6 +330,7 @@ pre {
 }
 
 .state[data-state="blocked"],
+.state[data-state="needs you"],
 .state[data-state="held"] {
   background: var(--warning-soft);
   color: var(--warning);

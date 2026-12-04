@@ -3,7 +3,7 @@ import { grouped, lastEvent, needsText, openWords } from "../board";
 import { Link } from "../Link";
 import { PullRequestLink } from "../PullRequestLink";
 import { ticketPath } from "../route";
-import { trackOf } from "../track";
+import { ticketState, trackOfTicket } from "../ticketstate";
 import { Shown, useRemote } from "../useRemote";
 
 /**
@@ -54,13 +54,19 @@ export function BoardPage({ client }: { readonly client: Client }) {
 }
 
 function Row({ ticket, now }: { readonly ticket: TicketSummary; readonly now: Date }) {
-  const track = trackOf({ workloads: ticket.runs, pullRequest: ticket.pullRequest, settled: ticket.settledAt !== null });
+  const track = trackOfTicket(ticket);
+  const state = ticketState(ticket);
   const runs = ticket.runs.filter((r) => r.kind !== "review").length;
   return (
     <li className="row" data-needs={ticket.needs?.kind}>
       <div className="title">
         <Link to={ticketPath(ticket.repository, ticket.number)}>{ticket.title ?? `#${ticket.number}`}</Link>
-        <span className="where">{`${ticket.repository} #${ticket.number} · ${lastEvent(ticket, now)}`}</span>
+        <span className="where">
+          <span className="state" data-state={state}>
+            {state}
+          </span>
+          {` ${ticket.repository} #${ticket.number} · ${lastEvent(ticket, now)}`}
+        </span>
         {ticket.needs !== null && <span className="ask">{needsText(ticket.needs, runs)}</span>}
         {ticket.held !== null && <span className="small">{ticket.held}</span>}
       </div>

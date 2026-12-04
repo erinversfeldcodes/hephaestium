@@ -3,6 +3,7 @@ import type { Client, RunDetail } from "../api";
 import { when } from "../format";
 import { TableScroll } from "../TableScroll";
 import { Link } from "../Link";
+import { runWord } from "../runwords";
 import { ticketPath } from "../route";
 import { Shown, useRemote } from "../useRemote";
 import { followEvents, type Ending, type Follow, type RunEvent } from "../stream";
@@ -84,7 +85,7 @@ export function RunPage({
       <h2>
         Run: {run.kind}{" "}
         <span className="state" data-state={run.state}>
-          {run.state}
+          {runWord(run.state).word}
         </span>
       </h2>
       <p>

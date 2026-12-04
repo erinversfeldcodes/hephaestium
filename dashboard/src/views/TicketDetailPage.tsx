@@ -1,10 +1,11 @@
 import { useState } from "react";
-import type { AgentText, Client, Finding, FindingOutcome, Gate, ReviewEffort, Run, TicketDetail, Verdict } from "../api";
+import type { AgentText, Client, Finding, TicketSummary, FindingOutcome, Gate, ReviewEffort, Run, TicketDetail, Verdict } from "../api";
 import { assertNever } from "../never";
 import { ago, amount, amounts, when } from "../format";
 import { isActive, runWord } from "../runwords";
 import { span, timelineOf } from "../timeline";
 import { trackOf, stageWords } from "../track";
+import { ticketState } from "../ticketstate";
 import { TableScroll } from "../TableScroll";
 import { Link } from "../Link";
 import { runPath } from "../route";
@@ -256,7 +257,7 @@ function Figures({
   );
 }
 
-function Header({ detail, now }: { readonly detail: TicketDetail; readonly now: number }) {
+function Header({ detail, now, summary }: { readonly detail: TicketDetail; readonly now: number; readonly summary: TicketSummary | undefined }) {
   const first = detail.workloads[0];
   const approver = detail.workloads.find((run) => run.approvedBy !== null)?.approvedBy ?? null;
   const pull = detail.pullRequest;
@@ -267,7 +268,12 @@ function Header({ detail, now }: { readonly detail: TicketDetail; readonly now: 
       <div>
         <h2>{detail.title ?? `Ticket #${detail.number}`}</h2>
         <p className="sub">
-          {`${detail.repository} #${detail.number}`}
+          {summary !== undefined && (
+            <span className="state" data-state={ticketState(summary)}>
+              {ticketState(summary)}
+            </span>
+          )}
+          {` ${detail.repository} #${detail.number}`}
           {approver !== null && ` · approved by ${approver}`}
           {first !== undefined && ` · ${approver === null ? "approved " : ""}${ago(Date.parse(first.createdAt), now)}`}
         </p>
@@ -539,6 +545,9 @@ export function TicketDetailPage({
   const ticket = useRemote(() => client.ticket(repository, number), [client, repository, number]);
   const verdicts = useRemote(() => client.verdicts(repository, number), [client, repository, number]);
   const effort = useRemote(() => client.reviewEffort(repository, number), [client, repository, number]);
+  // The detail does not say what a ticket asks of a person; the board's row for it does.
+  const board = useRemote(() => client.tickets(), [client]);
+  const summary = board.kind === "loaded" ? board.value.find((t) => t.repository === repository && t.number === number) : undefined;
   // A ticket is judged when its latest verdict says every requirement is met.
   const settled = verdicts.kind === "loaded" && verdicts.value.at(-1)?.verdict === "met";
 
@@ -549,7 +558,7 @@ export function TicketDetailPage({
           <p>No run has been made for this ticket.</p>
         ) : (
           <>
-            <Header detail={detail} now={now} />
+            <Header detail={detail} now={now} summary={summary} />
             <WhereItIs detail={detail} settled={settled} />
             <Figures detail={detail} effort={effort} now={now} />
 

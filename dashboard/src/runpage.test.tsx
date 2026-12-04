@@ -162,7 +162,7 @@ describe("a run's page", () => {
 
     await run.emit(event(9, "finished", { outcome: "OUTCOME_COMPLETED" }));
 
-    expect(await screen.findByText("completed")).toBeInTheDocument();
+    expect(await screen.findByText("finished")).toBeInTheDocument();
   });
 
   it("stops following when the page is left", async () => {
