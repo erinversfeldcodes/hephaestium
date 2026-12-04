@@ -6,6 +6,7 @@
     reason = "each test binary uses a different part of what the tests share"
 )]
 
+pub mod eval;
 pub mod github;
 pub mod link;
 

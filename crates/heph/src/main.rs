@@ -257,6 +257,7 @@ fn main() -> ExitCode {
         ["run", rest @ ..] => WorkloadRequest::parse(rest, true)
             .map_or_else(run_usage_error, |request| run_ticket(&request)),
         ["load", rest @ ..] => load::run(rest),
+        ["eval", rest @ ..] => heph::eval::run(rest),
         ["refine", rest @ ..] => heph::refine::run(rest),
         ["worker", rest @ ..] => {
             Worker::parse(rest).map_or_else(worker_usage_error, |request| run_worker(&request))
