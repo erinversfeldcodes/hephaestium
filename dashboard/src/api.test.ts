@@ -944,13 +944,13 @@ describe("what ran a run", () => {
   it("reads the control plane's commit and release and the executor's release, build, skills and lenses", async () => {
     const sha = "b".repeat(40);
     const provenance = await read({
-      control_plane: { known: true, commit: "c0ffee", athenaeum_ref: "v1.0.0" },
-      executor: { known: true, athenaeum_tag: "v0.26.1", athenaeum_commit: "a".repeat(40), commit: sha, skills: ["tdd"], lenses: ["elixir"] },
+      control_plane: { known: true, commit: "c0ffee", commit_time: "2026-12-01T08:00:00Z", athenaeum_ref: "v1.0.0" },
+      executor: { known: true, athenaeum_tag: "v0.26.1", athenaeum_commit: "a".repeat(40), commit: sha, commit_time: "2026-12-02T09:00:00Z", skills: ["tdd"], lenses: ["elixir"] },
     });
 
     expect(provenance).toEqual({
-      controlPlane: { known: true, commit: "c0ffee", athenaeumRef: "v1.0.0" },
-      executor: { known: true, athenaeumTag: "v0.26.1", athenaeumCommit: "a".repeat(40), commit: sha, skills: ["tdd"], lenses: ["elixir"], releaseUrl: null, skillFiles: [] },
+      controlPlane: { known: true, commit: "c0ffee", commitTime: "2026-12-01T08:00:00Z", athenaeumRef: "v1.0.0" },
+      executor: { known: true, athenaeumTag: "v0.26.1", athenaeumCommit: "a".repeat(40), commit: sha, commitTime: "2026-12-02T09:00:00Z", skills: ["tdd"], lenses: ["elixir"], releaseUrl: null, skillFiles: [] },
     });
   });
 
@@ -1001,6 +1001,7 @@ describe("what ran a run", () => {
       athenaeumTag: null,
       athenaeumCommit: null,
       commit: null,
+      commitTime: null,
       skills: [],
       lenses: [],
       releaseUrl: null,

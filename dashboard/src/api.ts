@@ -176,7 +176,13 @@ export interface RunSpend {
 export interface Provenance {
   readonly controlPlane:
     | { readonly known: false }
-    | { readonly known: true; readonly commit: string | null; readonly athenaeumRef: string | null };
+    | {
+        readonly known: true;
+        readonly commit: string | null;
+        /** When the commit it was built from was made, or null where that is not recorded. */
+        readonly commitTime: string | null;
+        readonly athenaeumRef: string | null;
+      };
   readonly executor:
     | { readonly known: false }
     | {
@@ -186,6 +192,8 @@ export interface Provenance {
         readonly athenaeumCommit: string | null;
         /** The commit the executor was built from. */
         readonly commit: string | null;
+        /** When the commit it was built from was made, or null where that is not recorded. */
+        readonly commitTime: string | null;
         /** The name of each skill the run loaded. Empty both for a run that used none and for one kept before skills were recorded. */
         readonly skills: readonly string[];
         readonly lenses: readonly string[];
@@ -959,7 +967,7 @@ function parseProvenance(value: unknown): Provenance {
   const plane = fields(provenance["control_plane"]);
   const executor = fields(provenance["executor"]);
   return {
-    controlPlane: plane["known"] === true ? { known: true, commit: maybeText(plane["commit"]), athenaeumRef: maybeText(plane["athenaeum_ref"]) } : { known: false },
+    controlPlane: plane["known"] === true ? { known: true, commit: maybeText(plane["commit"]), commitTime: maybeText(plane["commit_time"]), athenaeumRef: maybeText(plane["athenaeum_ref"]) } : { known: false },
     executor:
       executor["known"] === true
         ? {
@@ -967,6 +975,7 @@ function parseProvenance(value: unknown): Provenance {
             athenaeumTag: maybeText(executor["athenaeum_tag"]),
             athenaeumCommit: maybeText(executor["athenaeum_commit"]),
             commit: maybeText(executor["commit"]),
+            commitTime: maybeText(executor["commit_time"]),
             skills: list(executor["skills"]).map(text),
             lenses: list(executor["lenses"]).map(text),
             releaseUrl: maybeText(executor["release_url"]),

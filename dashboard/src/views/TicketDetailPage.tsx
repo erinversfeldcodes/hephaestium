@@ -506,7 +506,7 @@ function Body({
 
       <SpendPanel detail={detail} stepOf={stepOf} />
 
-      <RanPanel runs={detail.workloads} />
+      <RanPanel runs={detail.workloads} now={now} />
     </>
   );
 }

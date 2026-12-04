@@ -143,13 +143,14 @@ const runNames: Names<Run> = {
   provenance: "provenance",
 };
 
-const planeNames: Names<Extract<Provenance["controlPlane"], { known: true }>> = { known: "known", commit: "commit", athenaeumRef: "athenaeum_ref" };
+const planeNames: Names<Extract<Provenance["controlPlane"], { known: true }>> = { known: "known", commit: "commit", commitTime: "commit_time", athenaeumRef: "athenaeum_ref" };
 
 const executorNames: Names<Extract<Provenance["executor"], { known: true }>> = {
   known: "known",
   athenaeumTag: "athenaeum_tag",
   athenaeumCommit: "athenaeum_commit",
   commit: "commit",
+  commitTime: "commit_time",
   skills: "skills",
   lenses: "lenses",
   releaseUrl: "release_url",
@@ -372,12 +373,13 @@ export const world: World = {
 export const revisedTicket = 18;
 
 const ran = (tag: string, build: string, skills: string[] = ["baseline"]): Provenance => ({
-  controlPlane: { known: true, commit: build, athenaeumRef: tag },
+  controlPlane: { known: true, commit: build, commitTime: "2026-11-20T08:00:00Z", athenaeumRef: tag },
   executor: {
     known: true,
     athenaeumTag: tag,
     athenaeumCommit: "a".repeat(40),
     commit: build,
+    commitTime: "2026-11-20T08:30:00Z",
     skills,
     lenses: [],
     releaseUrl: `https://github.com/erinversfeldcodes/athenaeum/releases/tag/${tag}`,

@@ -5,20 +5,23 @@ import { detail, fakeClient, noSpend, unknownProvenance } from "./fixtures";
 import { ranWith } from "./ranwith";
 import { TicketDetailPage } from "./views/TicketDetailPage";
 
-const executor = (tag: string | null, build: string | null, skills: string[] = ["baseline"]): Extract<Provenance["executor"], { known: true }> => ({
+const executor = (tag: string | null, build: string | null, skills: string[] = ["baseline"], commitTime: string | null = null): Extract<Provenance["executor"], { known: true }> => ({
   known: true,
   athenaeumTag: tag,
   athenaeumCommit: "a".repeat(40),
   commit: build,
+  commitTime,
   skills,
   lenses: [],
   releaseUrl: tag === null ? null : `https://github.com/erinversfeldcodes/athenaeum/releases/tag/${tag}`,
   skillFiles: [],
 });
-const ranUnder = (tag: string | null, build: string | null, skills?: string[]): Provenance => ({
-  controlPlane: { known: true, commit: "1234567890", athenaeumRef: tag },
-  executor: executor(tag, build, skills),
+const ranUnder = (tag: string | null, build: string | null, skills?: string[], times: { readonly plane?: string | null; readonly executor?: string | null } = {}): Provenance => ({
+  controlPlane: { known: true, commit: "1234567890", commitTime: times.plane ?? null, athenaeumRef: tag },
+  executor: executor(tag, build, skills, times.executor ?? null),
 });
+
+const now = Date.parse("2026-11-19T12:00:00Z");
 
 function run(id: string, kind: string, provenance: Provenance, over: Partial<Run> = {}): Run {
   return { id, kind, state: "completed", approvedBy: "octocat", createdAt: "2026-11-19T09:00:00Z", startedAt: "2026-11-19T09:01:00Z", finishedAt: "2026-11-19T09:30:00Z", trigger: null, pushed: null, branch: null, failedGate: null, worker: null, spend: noSpend, provenance, ...over };
@@ -92,6 +95,15 @@ describe("what ran each step", () => {
     expect(ranWith([run("a", "implementation", unknownProvenance)]).releaseUrl).toBeNull();
   });
 
+  it("gives the time of the commit each latest build was made from, from the run that ran that build", () => {
+    const ran = ranWith([
+      run("a", "implementation", ranUnder("v1", "aaaaaaa", [], { plane: "2026-11-18T10:00:00Z", executor: "2026-11-18T11:00:00Z" })),
+      run("b", "revision", ranUnder("v1", "bbbbbbb", [], { plane: "2026-11-19T10:00:00Z", executor: "2026-11-19T11:00:00Z" })),
+    ]);
+    expect([ran.planeBuildTime, ran.executorBuildTime]).toEqual(["2026-11-19T10:00:00Z", "2026-11-19T11:00:00Z"]);
+    expect(ranWith([run("a", "implementation", ranUnder("v1", "aaaaaaa", []))]).executorBuildTime).toBeNull();
+  });
+
   it("tells a step with no skill recorded from a step that is not known at all", () => {
     const ran = ranWith([run("a", "implementation", ranUnder("v1", "aaaaaaa", [])), run("b", "review", unknownProvenance)]);
     expect(ran.rows.map((r) => r.skills)).toEqual([[], null]);
@@ -108,7 +120,7 @@ describe("what ran each step", () => {
 
 describe("the panel What ran it", () => {
   const page = (workloads: Run[]) =>
-    render(<TicketDetailPage client={fakeClient({ ticket: async () => ({ ...detail, workloads }) })} repository="erinversfeldcodes/gazebolang" number={12} />);
+    render(<TicketDetailPage client={fakeClient({ ticket: async () => ({ ...detail, workloads }) })} repository="erinversfeldcodes/gazebolang" number={12} now={now} />);
 
   it("shows the release and builds at the top, and a row for each step with its skills, lens, release and build", async () => {
     page(same);
@@ -154,12 +166,32 @@ describe("the panel What ran it", () => {
     expect(panel).toHaveTextContent("review offered");
   });
 
+  it("says how long ago the commit of each build was made, with the exact time in a title, in the cell of that build", async () => {
+    page([run("a", "implementation", ranUnder("v1", "aaaaaaa", [], { plane: "2026-11-19T10:00:00Z", executor: "2026-11-18T12:00:00Z" }))]);
+    const panel = await screen.findByRole("region", { name: "What ran it" });
+    const cell = (name: string) => within(panel.querySelector(".vers") as HTMLElement).getByText(name).parentElement as HTMLElement;
+
+    expect(cell("heph control plane")).toHaveTextContent("built from a commit made 2 h ago");
+    expect(within(cell("heph control plane")).getByText(/built from a commit made/)).toHaveAttribute("title", "2026-11-19T10:00:00Z");
+    expect(cell("heph executor")).toHaveTextContent("built from a commit made yesterday");
+    expect(within(cell("heph executor")).getByText(/built from a commit made/)).toHaveAttribute("title", "2026-11-18T12:00:00Z");
+  });
+
+  it("fails the check when one build's time is shown in the other's cell", async () => {
+    page([run("a", "implementation", ranUnder("v1", "aaaaaaa", [], { plane: "2026-11-19T10:00:00Z", executor: "2026-11-18T12:00:00Z" }))]);
+    const panel = await screen.findByRole("region", { name: "What ran it" });
+    const cells = panel.querySelector(".vers") as HTMLElement;
+    const timeIn = (name: string) => within(within(cells).getByText(name).parentElement as HTMLElement).getByText(/built from a commit made/).getAttribute("title");
+    expect(timeIn("heph control plane")).not.toBe(timeIn("heph executor"));
+    expect(timeIn("heph executor")).toBe("2026-11-18T12:00:00Z");
+  });
+
   it("says plainly what is not recorded: the worker of a ticket none ran on, the build time, and the persona", async () => {
     page(same.map((r) => ({ ...r, worker: null })));
     const panel = await screen.findByRole("region", { name: "What ran it" });
     const cells = panel.querySelector(".vers") as HTMLElement;
     expect(cells).toHaveTextContent("worker: not recorded");
-    expect(cells).toHaveTextContent("build time: not recorded");
+    expect(cells).toHaveTextContent("commit time: not recorded");
     expect(within(cells).getByText("Persona").parentElement).toHaveTextContent("not recorded");
     expect(cells).not.toHaveTextContent("worker: unknown");
   });

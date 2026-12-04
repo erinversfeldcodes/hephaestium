@@ -38,6 +38,9 @@ export interface Ran {
   readonly workers: readonly string[];
   readonly planeBuild: string | null;
   readonly executorBuild: string | null;
+  /** When the commit of each of those builds was made, from the latest step that ran it; null where not recorded. */
+  readonly planeBuildTime: string | null;
+  readonly executorBuildTime: string | null;
   /** True when more than one release, or more than one build, ran the ticket. */
   readonly moved: boolean;
 }
@@ -68,6 +71,8 @@ export function ranWith(runs: readonly Run[]): Ran {
       releaseUrl: executor.known ? executor.releaseUrl : null,
       build: executor.known ? short(executor.commit) : null,
       planeBuild: plane.known ? short(plane.commit) : null,
+      buildTime: executor.known ? executor.commitTime : null,
+      planeBuildTime: plane.known ? plane.commitTime : null,
     };
   });
   const releases = distinct(facts.map((f) => f.release));
@@ -117,6 +122,9 @@ export function ranWith(runs: readonly Run[]): Ran {
     workers: distinct(runs.map((run) => run.worker)),
     planeBuild: planeBuilds.at(-1) ?? null,
     executorBuild: latestBuild,
+    // The time belongs to the build shown, so it is read from the latest step that ran that very build.
+    planeBuildTime: [...facts].reverse().find((f) => f.planeBuild !== null && f.planeBuild === (planeBuilds.at(-1) ?? null))?.planeBuildTime ?? null,
+    executorBuildTime: [...facts].reverse().find((f) => f.build !== null && f.build === latestBuild)?.buildTime ?? null,
     moved: releases.length > 1 || builds.length > 1,
   };
 }

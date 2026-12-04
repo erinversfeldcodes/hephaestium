@@ -1,4 +1,5 @@
 import type { Run } from "../api";
+import { ago } from "../format";
 import { ranWith, type RanRow, type RanSkill } from "../ranwith";
 import { TableScroll } from "../TableScroll";
 
@@ -7,9 +8,9 @@ import { TableScroll } from "../TableScroll";
  * each step the skills it loaded, its lens, and the release and build it ran under. A value a run
  * was kept without reads unknown; it is never filled in from what is set today. When the release
  * or build changed while the ticket ran, the line says so and the steps that differ are marked.
- * What the system does not record at all, the persona and the time a build was made, is said so.
+ * What the system does not record at all, the persona, is said so; so is a commit whose time was not kept.
  */
-export function RanPanel({ runs }: { readonly runs: readonly Run[] }) {
+export function RanPanel({ runs, now = Date.now() }: { readonly runs: readonly Run[]; readonly now?: number }) {
   const ran = ranWith(runs);
   return (
     <section className="panel" id="harness" aria-labelledby="harness-heading">
@@ -24,11 +25,12 @@ export function RanPanel({ runs }: { readonly runs: readonly Run[] }) {
           href={ran.releaseUrl}
           note={ran.moved && ran.release !== null ? "the latest of more than one" : ""}
         />
-        <Cell name="heph control plane" value={ran.planeBuild} note="" />
+        <Cell name="heph control plane" value={ran.planeBuild} note="" built={built(ran.planeBuild, ran.planeBuildTime, now)} />
         <Cell
           name="heph executor"
           value={ran.executorBuild}
-          note={`${ran.workers.length === 0 ? "worker: not recorded" : `${ran.workers.length === 1 ? "worker" : "workers"}: ${ran.workers.join(", ")}`} · build time: not recorded`}
+          note={ran.workers.length === 0 ? "worker: not recorded" : `${ran.workers.length === 1 ? "worker" : "workers"}: ${ran.workers.join(", ")}`}
+          built={built(ran.executorBuild, ran.executorBuildTime, now)}
         />
         <Cell name="Persona" value="not recorded" note="the system has no persona to record" />
       </div>
@@ -62,7 +64,26 @@ export function RanPanel({ runs }: { readonly runs: readonly Run[] }) {
   );
 }
 
-function Cell({ name, value, note, href = null }: { readonly name: string; readonly value: string | null; readonly note: string; readonly href?: string | null }) {
+/** When the commit a build was made from was made, for a build that is known: how long ago, with the exact time to hover. */
+function built(build: string | null, time: string | null, now: number): { readonly words: string; readonly exact: string | null } | null {
+  if (build === null) return null;
+  if (time === null || Number.isNaN(Date.parse(time))) return { words: "commit time: not recorded", exact: null };
+  return { words: `built from a commit made ${ago(Date.parse(time), now)}`, exact: time };
+}
+
+function Cell({
+  name,
+  value,
+  note,
+  href = null,
+  built = null,
+}: {
+  readonly name: string;
+  readonly value: string | null;
+  readonly note: string;
+  readonly href?: string | null;
+  readonly built?: { readonly words: string; readonly exact: string | null } | null;
+}) {
   return (
     <div>
       <div className="k">{name}</div>
@@ -76,6 +97,11 @@ function Cell({ name, value, note, href = null }: { readonly name: string; reado
         )}
       </div>
       {note !== "" && <div className="d">{note}</div>}
+      {built !== null && (
+        <div className="d" title={built.exact ?? undefined}>
+          {built.words}
+        </div>
+      )}
     </div>
   );
 }
