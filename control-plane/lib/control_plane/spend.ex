@@ -157,6 +157,51 @@ defmodule ControlPlane.Spend do
     |> Enum.sort_by(& &1.day, {:desc, Date})
   end
 
+  @doc """
+  What every repository spent over the last `days`: each UTC day (newest first) with what each
+  repository and each kind of step spent that day and how many workloads ended that day, and the
+  same for the whole window. Each unit is on its own. A kind is the step's, so reviewing can be
+  told from the rest.
+  """
+  @spec overview(pos_integer(), DateTime.t()) :: map()
+  def overview(days, now \\ DateTime.utc_now()) do
+    since = DateTime.add(now, -days * 86_400, :second)
+    rows = rows(from(e in SpendEntry, where: e.occurred_at >= ^since))
+
+    ended =
+      from(w in ControlPlane.Workload,
+        where: w.finished_at >= ^since,
+        select: w.finished_at
+      )
+      |> Repo.all()
+      |> Enum.frequencies_by(&DateTime.to_date/1)
+
+    by = fn rows, field ->
+      rows
+      |> Enum.group_by(&(Map.get(&1, field) || "unknown"))
+      |> Map.new(fn {name, rows} -> {name, totals(rows)} end)
+    end
+
+    %{
+      days:
+        rows
+        |> Enum.group_by(&DateTime.to_date(&1.occurred_at))
+        |> Enum.map(fn {day, rows} ->
+          %{
+            day: day,
+            totals: totals(rows),
+            by_repository: by.(rows, :repository),
+            by_kind: by.(rows, :kind),
+            runs_finished: Map.get(ended, day, 0)
+          }
+        end)
+        |> Enum.sort_by(& &1.day, {:desc, Date}),
+      repositories: by.(rows, :repository),
+      by_kind: by.(rows, :kind),
+      totals: totals(rows)
+    }
+  end
+
   defp rows(query), do: Repo.all(query)
 
   # Spend by what produced it: the model that answered and the runtime that ran, with what is

@@ -212,6 +212,15 @@ defmodule ControlPlane.Api.Endpoints do
     end
   end
 
+  def spend_overview(conn, _params, _settings, _login) do
+    conn = fetch_query_params(conn)
+
+    case int(conn, "days", 28, 1..366) do
+      {:ok, days} -> json(conn, 200, Spend.overview(days))
+      _ -> bad(conn, "days must be a whole number from 1 to 366")
+    end
+  end
+
   def questions(conn, _params, _settings, _login),
     do: json(conn, 200, %{questions: Read.questions()})
 

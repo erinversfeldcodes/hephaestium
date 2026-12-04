@@ -176,6 +176,7 @@ defmodule ControlPlane.ApiTest do
             "/api/spend/epics/erinversfeldcodes/gazebolang/12",
             "/api/spend/branch?repository=#{@repository}&branch=x",
             "/api/spend/days?repository=#{@repository}",
+            "/api/spend/overview",
             "/api/questions",
             "/api/nothing-here"
           ] do
@@ -1417,6 +1418,11 @@ defmodule ControlPlane.ApiTest do
 
       days = get_as("/api/spend/days?repository=#{@repository}&days=3") |> json()
       assert [%{"totals" => %{"usd" => 0.5}}] = days["days"]
+
+      overview = get_as("/api/spend/overview?days=3") |> json()
+      assert [%{"totals" => %{"usd" => 0.5}}] = overview["days"]
+      assert overview["repositories"][@repository]["usd"] == 0.5
+      assert get_as("/api/spend/overview?days=x").status == 400
 
       assert get_as("/api/spend/branch").status == 400
       assert get_as("/api/spend/days?repository=#{@repository}&days=x").status == 400
