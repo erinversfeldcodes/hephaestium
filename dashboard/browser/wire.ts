@@ -23,6 +23,7 @@ import type {
   TicketSummary,
   TrackRun,
   Verdict,
+  VerdictTrigger,
   Waiting,
 } from "../src/api";
 import {
@@ -400,6 +401,53 @@ export const revisedEffort: ReviewEffort = {
   ],
 };
 
+/** The number of the ticket whose latest verdict has a requirement that is not met, and an earlier verdict. */
+export const judgedTicket = 19;
+
+const requirement = (text: string, status: string, over: Partial<Verdict["requirements"][number]> = {}): Verdict["requirements"][number] => ({
+  status,
+  text,
+  evidenceKind: "test",
+  evidence: "parses_guard_on_function",
+  gap: null,
+  settledBy: "evidence",
+  ...over,
+});
+
+export const judgedVerdicts: Verdict[] = [
+  {
+    workload: "j-1",
+    at: "2026-11-21T10:00:00Z",
+    verdict: "owed",
+    trigger: { kind: "merged", pullRequest: "58" },
+    changes: null,
+    requirements: [
+      requirement("A guard can be declared on a function", "met"),
+      requirement("A missing guard is reported with the line it is on", "not_met", { gap: "No line number anywhere in the error.", evidenceKind: "code", evidence: "parser/guards.rs" }),
+      requirement("Guards are checked in declaration order", "not_met", { gap: "Guards ran in the order of a hash map, which is not stable.", evidenceKind: "code", evidence: "parser/guards.rs:41" }),
+      requirement("Existing parsers are unchanged", "met", { evidenceKind: "observed", evidence: "suite passes on main" }),
+    ],
+  },
+  {
+    workload: "j-2",
+    at: "2026-11-22T10:00:00Z",
+    verdict: "owed",
+    trigger: { kind: "scheduled" },
+    changes: [
+      { text: "A guard can be declared on a function", change: "unchanged_met" },
+      { text: "A missing guard is reported with the line it is on", change: "unchanged_unmet" },
+      { text: "Guards are checked in declaration order", change: "newly_met" },
+      { text: "Existing parsers are unchanged", change: "unchanged_met" },
+    ],
+    requirements: [
+      requirement("A guard can be declared on a function", "met"),
+      requirement("A missing guard is reported with the line it is on", "not_met", { gap: "The error names the function but not the line. Nothing tests the line number.", evidenceKind: "code", evidence: "parser/guards.rs:88" }),
+      requirement("Guards are checked in declaration order", "met", { evidence: "guards_run_in_order" }),
+      requirement("Existing parsers are unchanged", "met", { evidenceKind: "observed", evidence: "suite passes on main" }),
+    ],
+  },
+];
+
 /** The detail of the failed ticket: one implementation run, failed at a gate. */
 export const failedDetail: TicketDetail = {
   ...world.detail,
@@ -467,17 +515,23 @@ export function wireGates(gates: readonly Gate[]) {
   return { gates: gates.map((g) => onTheWire(g, gateNames)) };
 }
 
+const verdictTriggerNames: Names<Extract<VerdictTrigger, { kind: "merged" }>> = { kind: "kind", pullRequest: "pullRequest" };
+
 export function wireVerdicts(verdicts: readonly Verdict[]) {
   return {
     verdicts: verdicts.map((v) => ({
       workload: v.workload,
       at: v.at,
+      trigger: v.trigger.kind === "merged" ? onTheWire(v.trigger, verdictTriggerNames) : v.trigger,
+      changes: v.changes,
       verdict: {
         verdict: v.verdict,
         requirements: v.requirements.map((r) => ({
           status: r.status,
           text: r.text,
-          evidence: { kind: r.evidenceKind, detail: r.evidence },
+          gap: r.gap,
+          settled_by: r.settledBy,
+          evidence: { kind: r.evidenceKind, where: r.evidence },
         })),
       },
     })),

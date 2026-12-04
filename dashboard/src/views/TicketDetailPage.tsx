@@ -13,38 +13,7 @@ import { runPath } from "../route";
 import { Shown, useReloadable, useRemote, type Remote } from "../useRemote";
 import { HowItWent } from "./HowItWent";
 import { NeedsPanel } from "./NeedsPanel";
-
-function VerdictHistory({
-  verdicts,
-}: {
-  readonly verdicts: readonly Verdict[];
-}) {
-  if (verdicts.length === 0)
-    return <p>No verdict has been given for this ticket.</p>;
-  return (
-    <ol aria-label="Verdicts">
-      {verdicts.map((verdict) => (
-        <li key={verdict.workload}>
-          <strong>{verdict.verdict}</strong> <small>{when(verdict.at)}</small>
-          <ul>
-            {verdict.requirements.map((requirement, index) => (
-              <li key={index}>
-                {requirement.status}
-                {requirement.text !== null && `: ${requirement.text}`}
-                {requirement.evidenceKind !== null &&
-                  ` (${requirement.evidenceKind}`}
-                {requirement.evidenceKind !== null &&
-                  requirement.evidence !== null &&
-                  `: ${requirement.evidence}`}
-                {requirement.evidenceKind !== null && ")"}
-              </li>
-            ))}
-          </ul>
-        </li>
-      ))}
-    </ol>
-  );
-}
+import { VerdictPanel } from "./VerdictPanel";
 
 /** The rounds of review a ticket has had: those before the push, and each after it that a revision answered. */
 function reviewRounds(effort: ReviewEffort): number {
@@ -466,10 +435,7 @@ function Body({
 
       <GatesPanel gates={gates} />
 
-      <section className="panel" id="verdict" aria-labelledby="verdicts-heading">
-        <h3 id="verdicts-heading">Verdict history</h3>
-        <Shown state={verdicts}>{(all) => <VerdictHistory verdicts={all} />}</Shown>
-      </section>
+      <Shown state={verdicts}>{(all) => <VerdictPanel verdicts={all} now={now} />}</Shown>
 
       <FindingsPanel client={client} repository={detail.repository} number={detail.number} />
 

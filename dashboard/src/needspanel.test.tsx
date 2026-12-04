@@ -48,7 +48,7 @@ describe("the panel for a ticket that needs a person", () => {
     expect(panel).toHaveTextContent("Asked 40 min ago.");
     expect(panel).toHaveTextContent("Which database should the guards be stored in?");
     // Asked by a step that follows a verdict: it says which verdict and links down the page to it.
-    await waitFor(() => expect(panel).toHaveTextContent("The ticket's verdict: 1 of 1 requirements met."));
+    await waitFor(() => expect(panel).toHaveTextContent("The ticket's verdict: 2 of 2 requirements met."));
     expect(within(panel).getByRole("link", { name: "See the verdict" })).toHaveAttribute("href", "#verdict");
     expect(panel).toHaveTextContent("Posted on the issue as you. The next step starts when it lands.");
     const heading = screen.getByRole("heading", { name: "Needs your answer" });

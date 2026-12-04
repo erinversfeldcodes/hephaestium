@@ -4,6 +4,7 @@ import { Copyable } from "../Copyable";
 import { ago, unsnake } from "../format";
 import { isJudgingKind } from "../runwords";
 import { Shown, useRemote } from "../useRemote";
+import { metWords } from "../verdict";
 
 /**
  * What a ticket needs from a person, above everything else on its page: the question a run
@@ -71,12 +72,6 @@ function Shell({ title, why, children }: { readonly title: string; readonly why:
       {children}
     </section>
   );
-}
-
-/** How many of a verdict's requirements are met, in words: "3 of 4 requirements met". */
-export function metWords(verdict: Verdict): string {
-  const met = verdict.requirements.filter((r) => r.status === "met").length;
-  return `${met} of ${verdict.requirements.length} requirements met`;
 }
 
 type Sending =

@@ -752,3 +752,51 @@ describe("what the review effort says of each finding", () => {
     await expect(createClient(respond(200, lens({ ...whole, rounds: undefined }))).reviewEffort("o/r", 1)).rejects.toBeInstanceOf(ApiError);
   });
 });
+
+describe("what prompted each verdict, and what changed since the one before", () => {
+  const verdict = (extra: Record<string, unknown>) => ({
+    workload: "w",
+    at: "2026-12-01T00:00:00Z",
+    trigger: { kind: "scheduled" },
+    changes: null,
+    verdict: { verdict: "owed", requirements: [{ status: "not_met", text: "a", gap: "the line", settled_by: "evidence", evidence: { kind: "code", where: "a.rs:1" } }] },
+    ...extra,
+  });
+  const read = (extra: Record<string, unknown>) => createClient(respond(200, { verdicts: [verdict(extra)] })).verdicts("o/r", 1);
+
+  it.each([
+    [{ kind: "merged", pullRequest: "9" }, { kind: "merged", pullRequest: "9" }],
+    [{ kind: "merged" }, { kind: "merged", pullRequest: null }],
+    [{ kind: "scheduled" }, { kind: "scheduled" }],
+    [{ kind: "reapproved" }, { kind: "reapproved" }],
+    [{ kind: "rolled_up" }, { kind: "rolled_up" }],
+    [{ kind: "unknown" }, { kind: "unknown" }],
+  ])("reads the trigger %j", async (wire, parsed) => {
+    expect((await read({ trigger: wire }))[0]?.trigger).toEqual(parsed);
+  });
+
+  it("refuses a trigger it does not know, or none", async () => {
+    await expect(read({ trigger: { kind: "boredom" } })).rejects.toBeInstanceOf(ApiError);
+    await expect(read({ trigger: null })).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it("reads what changed in each requirement, or none for the first verdict", async () => {
+    expect((await read({}))[0]?.changes).toBeNull();
+    const kinds = ["newly_met", "newly_unmet", "unchanged_met", "unchanged_unmet", "new", "removed"] as const;
+    const changes = kinds.map((change) => ({ text: change, change }));
+    expect((await read({ changes }))[0]?.changes).toEqual(changes);
+    await expect(read({ changes: [{ text: "a", change: "improved" }] })).rejects.toBeInstanceOf(ApiError);
+    await expect(read({ changes: [{ change: "new" }] })).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it("reads the gap and who settles a requirement, and the place of its evidence", async () => {
+    expect((await read({}))[0]?.requirements[0]).toEqual({
+      status: "not_met",
+      text: "a",
+      evidenceKind: "code",
+      evidence: "a.rs:1",
+      gap: "the line",
+      settledBy: "evidence",
+    });
+  });
+});

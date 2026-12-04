@@ -12,6 +12,8 @@ import {
   failedGates,
   failedRun,
   failedTicket,
+  judgedTicket,
+  judgedVerdicts,
   revisedDetail,
   revisedEffort,
   revisedGates,
@@ -129,7 +131,7 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
                 : world.detail;
         return route.fulfill(json(wireTicket(shown)));
       }
-      if (d === "verdicts") return route.fulfill(json(wireVerdicts(verdicts)));
+      if (d === "verdicts") return route.fulfill(json(wireVerdicts(Number(c) === judgedTicket ? judgedVerdicts : verdicts)));
       if (d === "review-effort") return route.fulfill(json(wireReviewEffort(Number(c) === revisedTicket ? revisedEffort : reviewEffort)));
       if (d === "findings") {
         return route.fulfill(json(wireFindings(world.findings.map((f) => (marks.has(f.key) ? { ...f, wrong: marks.get(f.key) ?? null } : f)))));

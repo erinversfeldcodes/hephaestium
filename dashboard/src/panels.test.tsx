@@ -4,19 +4,8 @@ import { ApiError, createClient } from "./api";
 import { fakeClient } from "./fixtures";
 import type { Follow } from "./stream";
 import { RunPage } from "./views/RunPage";
-import { TicketDetailPage } from "./views/TicketDetailPage";
 
 const quiet: Follow = () => new Promise(() => undefined);
-
-function ticketPage(overrides = {}) {
-  render(
-    <TicketDetailPage
-      client={fakeClient(overrides)}
-      repository="erinversfeldcodes/gazebolang"
-      number={12}
-    />,
-  );
-}
 
 describe("a run's gates", () => {
   it("lists each gate with its result and, for a deferred one, the check it was left to", async () => {
@@ -55,30 +44,6 @@ describe("a run's gates", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "could not be read",
     );
-  });
-});
-
-describe("a ticket's verdict history", () => {
-  it("lists each verdict, oldest first, with each requirement's evidence", async () => {
-    ticketPage();
-
-    const list = await screen.findByRole("list", { name: "Verdicts" });
-    const verdicts = within(list)
-      .getAllByRole("listitem", { hidden: false })
-      .filter((li) => li.querySelector("strong"));
-    expect(verdicts).toHaveLength(2);
-    expect(verdicts[0]).toHaveTextContent("not_met");
-    expect(verdicts[0]).toHaveTextContent(
-      "Guards parse (test: no test covers guards)",
-    );
-    expect(verdicts[1]).toHaveTextContent("met");
-  });
-
-  it("says when there is none", async () => {
-    ticketPage({ verdicts: async () => [] });
-    expect(
-      await screen.findByText("No verdict has been given for this ticket."),
-    ).toBeInTheDocument();
   });
 });
 
@@ -129,26 +94,27 @@ describe("the client's reads of the three panels", () => {
     ).rejects.toBeInstanceOf(ApiError);
   });
 
-  it("reads a verdict whose requirements carry evidence", async () => {
-    const body = {
-      verdicts: [
-        {
-          workload: "w",
-          at: null,
-          verdict: {
-            verdict: "met",
-            requirements: [
-              { status: "met", evidence: { kind: "test", detail: "d" } },
-            ],
-          },
-        },
-      ],
-    };
-    const [verdict] = await createClient(respond(body)).verdicts("o/r", 1);
-    expect(verdict?.requirements[0]).toMatchObject({
-      status: "met",
-      evidenceKind: "test",
-      evidence: "d",
+  it("reads a verdict whose requirements carry evidence, where the contract puts it and where it was kept before", async () => {
+    const verdict = (evidence: Record<string, unknown>) => ({
+      workload: "w",
+      at: null,
+      trigger: { kind: "unknown" },
+      changes: null,
+      verdict: {
+        verdict: "met",
+        requirements: [{ status: "met", gap: "", settled_by: "evidence", evidence }],
+      },
     });
+    const [where] = await createClient(respond({ verdicts: [verdict({ kind: "test", where: "a_test" })] })).verdicts("o/r", 1);
+    expect(where?.requirements[0]).toEqual({
+      status: "met",
+      text: null,
+      evidenceKind: "test",
+      evidence: "a_test",
+      gap: null,
+      settledBy: "evidence",
+    });
+    const [detail] = await createClient(respond({ verdicts: [verdict({ kind: "test", detail: "d" })] })).verdicts("o/r", 1);
+    expect(detail?.requirements[0]).toMatchObject({ evidenceKind: "test", evidence: "d" });
   });
 });

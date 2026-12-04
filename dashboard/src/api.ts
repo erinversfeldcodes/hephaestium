@@ -268,17 +268,39 @@ export interface Finding {
   readonly wrong: { readonly by: string; readonly at: string } | null;
 }
 
+/** What prompted a verdict: the merge of a pull request, the schedule, a person approving again, the tickets under an epic being judged, or nothing the control plane recorded. */
+export type VerdictTrigger =
+  | { readonly kind: "merged"; readonly pullRequest: string | null }
+  | { readonly kind: "scheduled" }
+  | { readonly kind: "reapproved" }
+  | { readonly kind: "rolled_up" }
+  | { readonly kind: "unknown" };
+
+const requirementChanges = ["newly_met", "newly_unmet", "unchanged_met", "unchanged_unmet", "new", "removed"] as const;
+/** What changed in one requirement since the verdict before. */
+export type RequirementChange = (typeof requirementChanges)[number];
+
+/** One requirement of a verdict. The text, evidence and gap are the agent's words. */
+export interface Requirement {
+  readonly status: string;
+  readonly text: string | null;
+  readonly evidenceKind: string | null;
+  readonly evidence: string | null;
+  /** What was missing, or what is to be done, when the requirement is not met. */
+  readonly gap: string | null;
+  /** Who or what settles it: the evidence, a person, the passing of time. */
+  readonly settledBy: string | null;
+}
+
 /** One completeness verdict of a ticket, as given. The requirements are the agent's words. */
 export interface Verdict {
   readonly workload: string;
   readonly at: string | null;
   readonly verdict: string;
-  readonly requirements: readonly {
-    readonly status: string;
-    readonly text: string | null;
-    readonly evidenceKind: string | null;
-    readonly evidence: string | null;
-  }[];
+  readonly trigger: VerdictTrigger;
+  /** What changed in each requirement since the verdict before, or null for the first. */
+  readonly changes: readonly { readonly text: string; readonly change: RequirementChange }[] | null;
+  readonly requirements: readonly Requirement[];
 }
 
 /** Where a finding is: a file, and the line when the lens gave one. */
@@ -904,6 +926,14 @@ function parseGates(body: unknown): readonly Gate[] {
   });
 }
 
+const verdictTriggerKinds = ["merged", "scheduled", "reapproved", "rolled_up", "unknown"] as const;
+
+function parseVerdictTrigger(value: unknown): VerdictTrigger {
+  const trigger = fields(value);
+  const kind = oneOf(trigger["kind"], verdictTriggerKinds);
+  return kind === "merged" ? { kind, pullRequest: maybeText(trigger["pullRequest"]) } : { kind };
+}
+
 // A verdict's requirements are the agent's, and a verdict that lacks a field is still shown.
 function parseVerdicts(body: unknown): readonly Verdict[] {
   return list(fields(body)["verdicts"]).map((raw) => {
@@ -916,6 +946,14 @@ function parseVerdicts(body: unknown): readonly Verdict[] {
       workload: text(row["workload"]),
       at: maybeText(row["at"]),
       verdict: text(verdict["verdict"]),
+      trigger: parseVerdictTrigger(row["trigger"]),
+      changes:
+        row["changes"] === null || row["changes"] === undefined
+          ? null
+          : list(row["changes"]).map((raw) => {
+              const change = fields(raw);
+              return { text: text(change["text"]), change: oneOf(change["change"], requirementChanges) };
+            }),
       requirements: requirements.map((item) => {
         const requirement = fields(item);
         const evidence =
@@ -923,6 +961,8 @@ function parseVerdicts(body: unknown): readonly Verdict[] {
           requirement["evidence"] !== null
             ? (requirement["evidence"] as Fields)
             : {};
+        // The contract says where the evidence is as `where`; a verdict kept with `detail` is read as well.
+        const place = typeof evidence["where"] === "string" ? evidence["where"] : evidence["detail"];
         return {
           status: text(requirement["status"]),
           text:
@@ -931,8 +971,9 @@ function parseVerdicts(body: unknown): readonly Verdict[] {
               : null,
           evidenceKind:
             typeof evidence["kind"] === "string" ? evidence["kind"] : null,
-          evidence:
-            typeof evidence["detail"] === "string" ? evidence["detail"] : null,
+          evidence: typeof place === "string" ? place : null,
+          gap: typeof requirement["gap"] === "string" && requirement["gap"] !== "" ? requirement["gap"] : null,
+          settledBy: typeof requirement["settled_by"] === "string" && requirement["settled_by"] !== "" ? requirement["settled_by"] : null,
         };
       }),
     };

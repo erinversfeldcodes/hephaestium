@@ -1,0 +1,178 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import type { Requirement, Verdict } from "./api";
+import { VerdictPanel } from "./views/VerdictPanel";
+
+const now = Date.parse("2026-11-22T10:40:00Z");
+
+const requirement = (text: string, status: string, over: Partial<Requirement> = {}): Requirement => ({
+  status,
+  text,
+  evidenceKind: "test",
+  evidence: `${text.replaceAll(" ", "_")}_passes`,
+  gap: null,
+  settledBy: "evidence",
+  ...over,
+});
+
+const first: Verdict = {
+  workload: "w-1",
+  at: "2026-11-21T10:00:00Z",
+  verdict: "owed",
+  trigger: { kind: "merged", pullRequest: "58" },
+  changes: null,
+  requirements: [
+    requirement("A guard can be declared", "met"),
+    requirement("A missing guard is reported with its line", "not_met", { gap: "No line number anywhere in the error.", evidence: "parser/guards.rs", evidenceKind: "code" }),
+    requirement("Guards are checked in order", "not_met", { gap: "Guards ran in hash order.", evidence: "parser/guards.rs:41", evidenceKind: "code" }),
+    requirement("Existing parsers are unchanged", "met", { evidenceKind: "observed", evidence: "suite passes on main" }),
+  ],
+};
+const second: Verdict = {
+  workload: "w-2",
+  at: "2026-11-22T10:00:00Z",
+  verdict: "owed",
+  trigger: { kind: "scheduled" },
+  changes: [
+    { text: "A guard can be declared", change: "unchanged_met" },
+    { text: "A missing guard is reported with its line", change: "unchanged_unmet" },
+    { text: "Guards are checked in order", change: "newly_met" },
+    { text: "Existing parsers are unchanged", change: "unchanged_met" },
+  ],
+  requirements: [
+    requirement("A guard can be declared", "met"),
+    requirement("A missing guard is reported with its line", "not_met", { gap: "The error names the function but not the line.", evidence: "parser/guards.rs:88", evidenceKind: "code" }),
+    requirement("Guards are checked in order", "met"),
+    requirement("Existing parsers are unchanged", "met", { evidenceKind: "observed", evidence: "suite passes on main" }),
+  ],
+};
+
+const show = (verdicts: readonly Verdict[]) => render(<VerdictPanel verdicts={verdicts} now={now} />);
+
+describe("the verdict, calmly", () => {
+  it("starts with a summary: a segment for each requirement and the count in words", () => {
+    show([first, second]);
+    const panel = screen.getByRole("region", { name: "Verdict" });
+
+    expect(panel).toHaveTextContent("3 of 4 requirements met");
+    expect(panel).toHaveTextContent("Judged 40 min ago, judged again on schedule");
+    const segments = [...panel.querySelector(".vsum .seg")!.querySelectorAll("i")];
+    expect(segments.map((s) => s.getAttribute("data-met"))).toEqual(["true", "false", "true", "true"]);
+  });
+
+  it("has a row for each requirement in the order written, the one not met opened to what was missing and what was looked at", () => {
+    show([first, second]);
+    const rows = [...document.querySelectorAll("#verdict > .rows > .vrow")] as HTMLElement[];
+
+    expect(rows.map((r) => r.querySelector(".req")?.textContent)).toEqual([
+      "A guard can be declared",
+      "A missing guard is reported with its line",
+      "Guards are checked in order",
+      "Existing parsers are unchanged",
+    ]);
+    expect(rows.map((r) => r.getAttribute("data-met"))).toEqual(["true", "false", "true", "true"]);
+    // The row that is met has its evidence at the edge, and no status word.
+    expect(rows[0]).toHaveTextContent("test · A_guard_can_be_declared_passes");
+    expect(rows[0]!.querySelector("dl")).toBeNull();
+    // The one that is not met says what was missing and what was looked at.
+    const unmet = rows[1]!;
+    expect(unmet).toHaveTextContent("not met");
+    expect(within(unmet).getByText("Missing").nextElementSibling).toHaveTextContent("The error names the function but not the line.");
+    expect(within(unmet).getByText("Looked at").nextElementSibling).toHaveTextContent("code · parser/guards.rs:88");
+    expect(unmet.id).toBe("req-2");
+    // Each mark says its meaning to assistive technology.
+    expect(within(rows[0]!).getByRole("img", { name: "met" })).toBeInTheDocument();
+    expect(within(unmet).getByRole("img", { name: "not met" })).toBeInTheDocument();
+  });
+
+  it("tags a requirement that became met since the verdict before as newly met", () => {
+    show([first, second]);
+    expect(document.querySelector("#req-3")).toHaveTextContent("newly met · test");
+    expect(document.querySelector("#req-1")).not.toHaveTextContent("newly");
+  });
+
+  it("says no evidence found for a requirement with none", () => {
+    show([{ ...second, changes: null, requirements: [requirement("Nothing backs it", "not_met", { evidenceKind: null, evidence: null })] }]);
+    expect(within(document.querySelector("#req-1") as HTMLElement).getByText("Looked at").nextElementSibling).toHaveTextContent("no evidence found");
+  });
+
+  it("shows what an owed or cannot-judge requirement waits on, and on whom", () => {
+    show([
+      {
+        ...second,
+        requirements: [
+          requirement("A day of soak", "owed", { gap: "Run the soak test once the deploy is a day old.", settledBy: "a person", evidenceKind: null, evidence: null }),
+          requirement("The goal is a measurement", "cannot_judge", { gap: "Take the measurement.", settledBy: "time" }),
+        ],
+        changes: null,
+      },
+    ]);
+    const [owed, cannot] = [...document.querySelectorAll(".vrow")] as HTMLElement[];
+    expect(owed).toHaveTextContent("owed");
+    expect(within(owed!).getByText("Waits on").nextElementSibling).toHaveTextContent("a person");
+    expect(within(owed!).getByText("Next").nextElementSibling).toHaveTextContent("Run the soak test once the deploy is a day old.");
+    expect(within(cannot!).getByText("Waits on").nextElementSibling).toHaveTextContent("time");
+    expect(cannot).toHaveTextContent("cannot judge");
+  });
+
+  it("folds earlier verdicts under one line, and each opens to its date, its trigger, its count and its rows", async () => {
+    const user = userEvent.setup();
+    show([first, second]);
+
+    const earlier = screen.getByText("Earlier verdicts (1)").closest("details")!;
+    expect(earlier).not.toHaveAttribute("open");
+    await user.click(screen.getByText("Earlier verdicts (1)"));
+    expect(earlier).toHaveAttribute("open");
+
+    const past = earlier.querySelector("details.past")!;
+    expect(past.querySelector("summary")).toHaveTextContent("after PR #58 merged");
+    expect(past.querySelector("summary")).toHaveTextContent("2 of 4 met");
+    expect(past.querySelector("summary .seg")!.querySelectorAll("i")).toHaveLength(4);
+    expect(past).not.toHaveAttribute("open");
+    await user.click(past.querySelector("summary")!);
+    expect(past).toHaveAttribute("open");
+
+    expect(within(past as HTMLElement).getByText("Since then: requirement 3 went from not met to met. Requirement 2 is still not met.")).toBeInTheDocument();
+    const rows = [...past.querySelectorAll(".vrow")] as HTMLElement[];
+    expect(rows).toHaveLength(4);
+    // The same rows as the current verdict, tagged for what became of each, and not repeating the addresses.
+    expect(rows[1]).toHaveTextContent("still not met");
+    expect(rows[2]).toHaveTextContent("met in the latest");
+    expect(rows[2]!.id).toBe("");
+    expect(within(rows[2]!).getByText("Missing").nextElementSibling).toHaveTextContent("Guards ran in hash order.");
+  });
+
+  it("has no folded line for a ticket with one verdict", () => {
+    show([second]);
+    expect(screen.queryByText(/Earlier verdicts/)).toBeNull();
+  });
+
+  it("says a ticket with no verdict is judged after its pull request merges", () => {
+    show([]);
+    expect(screen.getByRole("region", { name: "Verdict" })).toHaveTextContent("A ticket is judged after its pull request merges.");
+  });
+
+  // A check is trusted once it is seen to fail on a planted violation.
+  const tagsTheRightRow = (verdicts: readonly Verdict[]) => {
+    const { unmount } = show(verdicts);
+    const tagged = [...document.querySelectorAll("#verdict > .rows > .vrow")].map((r) => r.textContent?.includes("newly met") ?? false);
+    unmount();
+    return tagged.join();
+  };
+
+  it("fails the check when a change tag is put on the wrong requirement", () => {
+    expect(tagsTheRightRow([first, second])).toBe("false,false,true,false");
+    const wrong = { ...second, changes: second.changes!.map((c) => ({ ...c, change: c.text === "A guard can be declared" ? ("newly_met" as const) : c.change === "newly_met" ? ("unchanged_met" as const) : c.change })) };
+    expect(tagsTheRightRow([first, wrong])).not.toBe("false,false,true,false");
+  });
+
+  it("fails the check when the row that is not met is not opened", () => {
+    const opened = () => document.querySelector(".vrow[data-met='false'] dl") !== null;
+    const { unmount } = show([first, second]);
+    expect(opened()).toBe(true);
+    unmount();
+    show([{ ...second, requirements: second.requirements.map((r) => ({ ...r, status: "met" })) }]);
+    expect(opened()).toBe(false);
+  });
+});

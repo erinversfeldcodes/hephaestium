@@ -31,6 +31,13 @@ async function expectedControls(page: Page): Promise<string[]> {
       // element that is no control but a place the page put focus on by hand is left out when it is out of the order.
       .filter((el) => el.matches(NATIVE) || (el as HTMLElement).tabIndex >= 0)
       .filter((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden")
+      // What lies inside a details that is closed cannot be reached, whatever box the browser keeps for it; the summary that closes it can.
+      .filter((el) => {
+        for (let box = el.closest("details:not([open])"); box !== null; box = box.parentElement?.closest("details:not([open])") ?? null) {
+          if (!(el.tagName === "SUMMARY" && el.parentElement === box)) return false;
+        }
+        return true;
+      })
       .map(label);
   }, [CONTROLS, NATIVE] as const);
 }
@@ -172,7 +179,8 @@ async function focusControl(page: Page, index: number): Promise<"link" | "button
   return page.evaluate(() => {
     const el = document.activeElement as HTMLElement;
     if (el.tagName === "A") return "link";
-    if (el.tagName === "BUTTON") return "button";
+    // A summary opens and closes its details on Enter and on Space, as a button acts.
+    if (el.tagName === "BUTTON" || el.tagName === "SUMMARY") return "button";
     // A scrolling region takes the arrow keys, which the browser provides; it has nothing to activate.
     return el.tagName === "DIV" || el.tagName === "LI" ? "region" : "field";
   });
