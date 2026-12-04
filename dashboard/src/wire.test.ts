@@ -1,5 +1,5 @@
 import { createClient } from "./api";
-import { runDetail, days, deviceTokens, gates, overview, reviewEffort, verdicts } from "./fixtures";
+import { runDetail, days, deviceTokens, gates, overview, reviewEffort, slo, verdicts } from "./fixtures";
 import {
   wireDays,
   wireFindings,
@@ -10,6 +10,7 @@ import {
   wireReviewEffort,
   wireRun,
   wireSchedule,
+  wireSlo,
   wireTicket,
   wireTickets,
   wireTokens,
@@ -41,6 +42,7 @@ describe("the browser tests' answers", () => {
     expect(await read("/api/queue", wireQueue(world.queue)).queue()).toEqual(world.queue);
     expect(await read(`/api/tickets/${repository}/12/findings`, wireFindings(world.findings)).findings(repository, 12)).toEqual(world.findings);
     expect(await read("/api/schedule", wireSchedule(world.schedule)).schedule()).toEqual(world.schedule);
+    expect(await read("/api/slo", wireSlo(slo)).slo(null)).toEqual(slo);
     expect(await read("/api/questions", wireQuestions(world.questions)).questions()).toEqual(world.questions);
     expect(await read("/api/workloads/w-2/gates", wireGates(gates)).gates("w-2")).toEqual(gates);
     expect(await read(`/api/tickets/${repository}/12/verdicts`, wireVerdicts(verdicts)).verdicts(repository, 12)).toEqual(verdicts);

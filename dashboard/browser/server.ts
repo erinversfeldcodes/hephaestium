@@ -34,11 +34,13 @@ import {
   wireReviewEffort,
   wireRun,
   wireSchedule,
+  wireSlo,
   wireTicket,
   wireTickets,
   wireTokens,
   wireVerdicts,
   world,
+  sloWorld,
 } from "./wire";
 
 export interface Answers {
@@ -127,6 +129,7 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
       marks.set(key, wrong ? { by: "octocat", at: "2026-11-24T08:10:00Z" } : null);
       return route.fulfill(json({ marked: true }));
     }
+    if (head === "slo") return route.fulfill(json(wireSlo({ ...sloWorld, windowDays: Number(url.searchParams.get("days") ?? sloWorld.windowDays) })));
     if (head === "schedule") return route.fulfill(json(wireSchedule(world.schedule)));
     if (head === "csrf") return route.fulfill(json({ csrfToken: "csrf-token" }));
     if (head === "tickets" && parts.length === 1) return route.fulfill(json(wireTickets(world.tickets)));

@@ -5,6 +5,7 @@ export type Route =
   | { readonly page: "ticket"; readonly repository: string; readonly number: number }
   | { readonly page: "spend"; readonly repository: string | null }
   | { readonly page: "workers" }
+  | { readonly page: "health"; readonly days: number | null }
   | { readonly page: "not-found" };
 
 /** The page an address names. */
@@ -27,6 +28,13 @@ export function parseRoute(pathname: string, search: string): Route {
   if (segments[0] === "queue" && segments.length === 1) return { page: "queue" };
 
   if (segments[0] === "workers" && segments.length === 1) return { page: "workers" };
+
+  if (segments[0] === "health" && segments.length === 1) {
+    const asked = new URLSearchParams(search).get("days");
+    const days = asked !== null && /^[0-9]+$/.test(asked) ? Number(asked) : null;
+    // A window the control plane would refuse is no window: the page shows its own.
+    return { page: "health", days: days !== null && days >= 1 && days <= 90 ? days : null };
+  }
 
   if (segments[0] === "runs" && segments.length === 2 && /^[A-Za-z0-9_-]+$/.test(segments[1] ?? "")) {
     return { page: "run", id: segments[1] ?? "" };

@@ -36,6 +36,14 @@ defmodule ControlPlane.Soak do
     ~r/run was lost/i
   ]
 
+  @doc "Whether a run's reason says it collided over what runs share."
+  @spec collided?(String.t() | nil) :: boolean()
+  def collided?(reason), do: matches?(reason, @collisions)
+
+  @doc "Whether a run's reason says it was lost."
+  @spec lost?(String.t() | nil) :: boolean()
+  def lost?(reason), do: matches?(reason, @losses)
+
   @doc """
   The report for the runs that started in `[from, to)`, for a test of `slots` slots at once.
   `passes` only when the window is a day, at least `slots` runs were under way at once, and there

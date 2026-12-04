@@ -1784,3 +1784,82 @@ table.ran td.diff {
     gap: 0.5rem;
   }
 }
+
+.indicator {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: 0.375rem;
+  padding: 0.75rem 1rem;
+  margin-top: 1rem;
+}
+
+.indicator[data-status="burnt"] {
+  border-left-color: var(--error);
+}
+
+.indicator[data-status="ok"] {
+  border-left-color: var(--success);
+}
+
+.indicator[data-status="unknown"] {
+  border-left-color: var(--warning);
+}
+
+.indicator h3,
+.indicator h4 {
+  margin: 0;
+}
+
+.indicator h4 {
+  margin-top: 0.75rem;
+  font-size: 0.875rem;
+}
+
+.indicator .verdict {
+  margin: 0.25rem 0 0.5rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.indicator .verdict[data-status="burnt"] {
+  color: var(--error);
+}
+
+.indicator .verdict[data-status="ok"] {
+  color: var(--success);
+}
+
+.indicator dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr);
+  gap: 0.2rem 0.75rem;
+  font-size: 0.8125rem;
+}
+
+.indicator dt {
+  color: var(--muted);
+}
+
+.indicator dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.indicator ul {
+  margin: 0.25rem 0 0;
+  padding-left: 1.25rem;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.indicator details {
+  margin-top: 0.75rem;
+  font-size: 0.8125rem;
+}
+
+.indicator details p {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}

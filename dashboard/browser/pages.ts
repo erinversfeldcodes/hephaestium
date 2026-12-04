@@ -10,6 +10,7 @@ export const pages = [
   { name: "run", path: "/runs/w-2", ready: "Finished" },
   { name: "spend", path: "/spend", ready: "All repositories, last 14 days." },
   { name: "workers", path: "/workers", ready: "Workers" },
+  { name: "health", path: "/health", ready: "Runs delivering" },
 ] as const;
 
 /**

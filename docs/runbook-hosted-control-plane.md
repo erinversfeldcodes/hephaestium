@@ -109,6 +109,7 @@ approves.
    | `HEPH_ATHENAEUM_REF` | the Athenaeum release lenses and skills are read from |
    | `HEPH_SUBAGENTS`, `HEPH_SEARCH`, `HEPH_FETCH_DOMAINS` | what a run's agent may reach beyond its workspace, each off until a person lists the repositories (ADR 0047): subagents, a search of the web, and the hosts a page may be fetched from |
    | `HEPH_INTEGRATION` | repositories whose epics are delivered on an integration branch, `epic/<number>`, with one pull request for the whole epic (ADR 0051); an epic's own label `heph:integration` or `heph:per-child` overrides it |
+   | `HEPH_SLO_NOTICE_REPOSITORY`, `HEPH_SLO_OBJECTIVES` | the service levels (ADR 0053): the one repository, within `HEPH_REPOSITORIES`, where a burnt budget is told as a ticket (off until named), and `key=value,key=value` objectives that replace the defaults one by one |
    | `HEPH_OBSERVE` | the read-only observations of live systems a run may make, named per repository as `owner/name=one+two` (ADR 0048); each is defined, with its own least-privilege identity, on the machine that runs work, in the file `HEPH_OBSERVATIONS_FILE` names |
    | `HEPH_OPEN_LIMIT_MULTIPLIER`, `HEPH_PROVEN_SLOTS` | optional variables: open tickets as a multiple of the slots (1.5), and the most slots a worker is counted at (1) until a soak has passed at more |
    | `HEPH_REVISIONS` | how many revisions a pull request gets |

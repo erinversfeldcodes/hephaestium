@@ -71,6 +71,16 @@ defmodule ControlPlane.Api.Endpoints do
     end
   end
 
+  # `GET /api/slo?days=28`: the indicators over the last `days` days, ending now.
+  def slo(conn, _params, _settings, _login) do
+    with {:ok, days} <- int(conn, "days", ControlPlane.Slo.objectives().window_days, 1..90) do
+      to = DateTime.utc_now()
+      json(conn, 200, ControlPlane.Slo.report(DateTime.add(to, -days * 86_400, :second), to))
+    else
+      _ -> bad(conn, "days is a whole number from 1 to 90")
+    end
+  end
+
   def findings(conn, params, _settings, _login) do
     case ticket_params(params) do
       {:ok, repository, number} ->

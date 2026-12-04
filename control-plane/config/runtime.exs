@@ -405,6 +405,30 @@ reach = [
 if Enum.any?(reach, fn {_, value} -> value not in [[], %{}] end),
   do: config(:control_plane, :reach, reach)
 
+# Where a burnt budget of the service levels is told: one repository, as owner/name. With none
+# named nothing is raised. The objectives are read as `key=value,key=value` and checked when the
+# control plane starts, since the keys and ranges are the service levels' own.
+slo_repository = System.get_env("HEPH_SLO_NOTICE_REPOSITORY", "") |> String.trim()
+slo_objectives = System.get_env("HEPH_SLO_OBJECTIVES", "") |> String.trim()
+
+if slo_repository != "" and
+     not Regex.match?(~r{\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z}, slo_repository),
+   do:
+     raise(
+       "HEPH_SLO_NOTICE_REPOSITORY must be one repository as owner/name, not #{inspect(slo_repository)}"
+     )
+
+slo =
+  Enum.reject(
+    [
+      notice_repository: if(slo_repository != "", do: slo_repository),
+      objectives: if(slo_objectives != "", do: slo_objectives)
+    ],
+    fn {_, value} -> is_nil(value) end
+  )
+
+if slo != [], do: config(:control_plane, :slo, slo)
+
 # How many rounds a run reads its own change under the lenses it needs before it pushes. Zero
 # reads nothing; not set, it is two.
 prepush_rounds =

@@ -43,6 +43,8 @@
 #                     HEPH_SEARCH         repositories whose runs may search the web (none)
 #                     HEPH_FETCH_DOMAINS  hosts a run may fetch a page from, where it may search (none)
 #                     HEPH_OBSERVE        owner/name=one+two: named read-only observations a run may make (none)
+#                     HEPH_SLO_NOTICE_REPOSITORY  the one repository a burnt service-level budget is told in (none: nothing is raised)
+#                     HEPH_SLO_OBJECTIVES key=value,key=value: the objectives of the service levels (the defaults)
 #                   HEPH_REVIEWS, HEPH_COMPLETENESS, HEPH_CLOSURES and HEPH_AUTOMERGE are lists
 #                   of repositories and may name only repositories in HEPH_REPOSITORIES;
 #                   HEPH_REVIEW_APP_KEY is a secret and is never printed;
@@ -127,7 +129,7 @@ case $mode in
     fi
     # A setting that names repositories may name only ones the control plane takes in: any other
     # would be a repository that is reviewed or merged but whose tickets never arrive.
-    for list in HEPH_REVIEWS HEPH_COMPLETENESS HEPH_CLOSURES HEPH_AUTOMERGE HEPH_INTEGRATION HEPH_SUBAGENTS HEPH_SEARCH; do
+    for list in HEPH_REVIEWS HEPH_COMPLETENESS HEPH_CLOSURES HEPH_AUTOMERGE HEPH_INTEGRATION HEPH_SUBAGENTS HEPH_SEARCH HEPH_SLO_NOTICE_REPOSITORY; do
       [[ -n ${!list:-} ]] || continue
       outside=()
       IFS=, read -ra named <<<"${!list}"
@@ -222,7 +224,7 @@ if [[ $mode == production ]]; then
   fi
   for name in HEPH_ATHENAEUM_REF HEPH_REVISIONS HEPH_WORKLOAD_TIMEOUT HEPH_DIAGNOSE HEPH_HARNESS_REPOSITORY HEPH_RERUNS HEPH_REVIEWS HEPH_COMPLETENESS \
     HEPH_CLOSURES HEPH_AUTOMERGE HEPH_OPEN_LIMIT_MULTIPLIER HEPH_PROVEN_SLOTS HEPH_SUBAGENTS HEPH_SEARCH \
-    HEPH_FETCH_DOMAINS HEPH_OBSERVE HEPH_INTEGRATION; do
+    HEPH_FETCH_DOMAINS HEPH_OBSERVE HEPH_INTEGRATION HEPH_SLO_NOTICE_REPOSITORY HEPH_SLO_OBJECTIVES; do
     [[ -z ${!name:-} ]] || secrets+=("${name}=${!name}")
   done
 fi

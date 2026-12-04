@@ -1,4 +1,4 @@
-import type { Client, DeviceToken, Gate, ReviewEffort, Verdict, Question, RunDetail, ReplyResult, Provenance, RunSpend, SpendDay, SpendOverview, TicketDetail, TicketSummary } from "./api";
+import type { Client, DeviceToken, Gate, ReviewEffort, Verdict, Question, RunDetail, ReplyResult, Provenance, RunSpend, SpendDay, SloReport, SpendOverview, TicketDetail, TicketSummary } from "./api";
 
 /** What a run kept before it was recorded what ran it carries. */
 export const unknownProvenance: Provenance = { controlPlane: { known: false }, executor: { known: false } };
@@ -293,6 +293,97 @@ export const reviewEffort: ReviewEffort = {
   ],
 };
 
+
+/** The service levels: one budget burnt with tickets to look at, one burnt by cause, one within budget, one unknown, one within budget in dollars. */
+export const slo: SloReport = {
+  from: "2026-11-07T12:00:00Z",
+  to: "2026-12-05T12:00:00Z",
+  windowDays: 28,
+  minSample: 5,
+  indicators: [
+    {
+      key: "delivery",
+      name: "Runs delivering",
+      measures: "The share of runs that make a change and end for a reason of the work that completed.",
+      objective: "At least 80% of those runs deliver.",
+      cannotKnow: "A run that completed is counted as delivering though its change may later be rejected.",
+      status: "burnt",
+      unknown: null,
+      value: 0.727,
+      sample: 11,
+      sampleUnit: "runs",
+      budget: { allowed: 2.2, used: 3, remaining: -0.8, remainingShare: -0.363636, unit: "runs" },
+      lookAt: ["3 runs timed out"],
+      tickets: [{ repository: "erinversfeldcodes/gazebolang", number: 12, why: "2 runs did not deliver" }],
+      causes: null,
+    },
+    {
+      key: "merge",
+      name: "Approval to merge",
+      measures: "The share of tickets approved in the window that merged within 24 hours.",
+      objective: "At least 80% of those tickets merge within 24 hours.",
+      cannotKnow: "Approval is read from the first run queued.",
+      status: "ok",
+      unknown: null,
+      value: 0.9,
+      sample: 10,
+      sampleUnit: "tickets",
+      budget: { allowed: 2, used: 1, remaining: 1, remainingShare: 0.5, unit: "tickets" },
+      lookAt: [],
+      tickets: [],
+      causes: null,
+    },
+    {
+      key: "waste",
+      name: "Worker time wasted",
+      measures: "The share of the time workers spent on runs that did not end well.",
+      objective: "No more than 35% of worker time is wasted.",
+      cannotKnow: "Time in a run that went on to succeed is counted as not wasted.",
+      status: "burnt",
+      unknown: null,
+      value: 0.4,
+      sample: 8,
+      sampleUnit: "runs",
+      budget: { allowed: 6300, used: 7200, remaining: -900, remainingShare: -0.142857, unit: "seconds" },
+      lookAt: ["the largest cause is timed out: 1.0 hours of 5.0 hours of worker time"],
+      tickets: [],
+      causes: { "timed out": 3600, lost: 1800, failed: 900, cancelled: 900 },
+    },
+    {
+      key: "availability",
+      name: "Control plane availability",
+      measures: "The share of five-minute marks present.",
+      objective: "At least 99% of marks are present.",
+      cannotKnow: "This is seen from inside: a control plane that ran but could not be reached from outside counts as available.",
+      status: "unknown",
+      unknown: "the control plane has been watched for 5 hours in this window and a day is needed to say",
+      value: null,
+      sample: 0,
+      sampleUnit: "marks",
+      budget: null,
+      lookAt: [],
+      tickets: [],
+      causes: null,
+    },
+    {
+      key: "spend",
+      name: "Spend for each ticket delivered",
+      measures: "The dollars in the ledger over the tickets whose pull request merged.",
+      objective: "No more than $10.00 for each ticket delivered.",
+      cannotKnow: "Only dollars are counted.",
+      status: "ok",
+      unknown: null,
+      value: 6.5,
+      sample: 10,
+      sampleUnit: "tickets",
+      budget: { allowed: 100, used: 65, remaining: 35, remainingShare: 0.35, unit: "usd" },
+      lookAt: ["$65.00 was spent over 10 tickets delivered, against $100.00 allowed"],
+      tickets: [],
+      causes: null,
+    },
+  ],
+};
+
 /** A client whose answers are these fixtures, unless a test says otherwise. */
 export function fakeClient(overrides: Partial<Client> = {}): Client {
   return {
@@ -304,6 +395,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     markFinding: async () => ({ ok: true as const, value: null }),
     cancel: async () => ({ ok: true as const, value: { state: "cancelled" as const } }),
     schedule: async () => ({ open: 0, limit: 2, inFlight: 0, needsYou: 0 }),
+    slo: async () => slo,
     ticket: async () => detail,
     spendDays: async () => days,
     spendOverview: async () => overview,

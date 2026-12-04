@@ -20,6 +20,10 @@ import type {
   RunDetail,
   RunSpend,
   Schedule,
+  SloBudget,
+  SloIndicator,
+  SloReport,
+  SloTicket,
   SpendDay,
   SpendOverview,
   TicketDetail,
@@ -34,6 +38,7 @@ import {
   detail,
   noSpend,
   question,
+  slo,
   unknownProvenance,
   summary,
 } from "../src/fixtures";
@@ -617,6 +622,42 @@ export function wireFindings(findings: readonly Finding[]) {
 export function wireSchedule(schedule: Schedule) {
   return onTheWire(schedule, scheduleNames);
 }
+
+const sloNames: Names<SloReport> = { from: "from", to: "to", windowDays: "window_days", minSample: "min_sample", indicators: "indicators" };
+const sloBudgetNames: Names<SloBudget> = { allowed: "allowed", used: "used", remaining: "remaining", remainingShare: "remaining_share", unit: "unit" };
+const sloTicketNames: Names<SloTicket> = { repository: "repository", number: "number", why: "why" };
+const sloIndicatorNames: Names<SloIndicator> = {
+  key: "key",
+  name: "name",
+  measures: "measures",
+  objective: "objective",
+  cannotKnow: "cannot_know",
+  status: "status",
+  unknown: "unknown",
+  value: "value",
+  sample: "sample",
+  sampleUnit: "sample_unit",
+  budget: "budget",
+  lookAt: "look_at",
+  tickets: "tickets",
+  causes: "causes",
+};
+
+export function wireSlo(report: SloReport) {
+  return {
+    ...onTheWire(report, sloNames),
+    indicators: report.indicators.map((i) => ({
+      ...onTheWire(i, sloIndicatorNames),
+      budget: i.budget && onTheWire(i.budget, sloBudgetNames),
+      tickets: i.tickets.map((t) => onTheWire(t, sloTicketNames)),
+      // Only the indicator that divides by cause sends them.
+      ...(i.causes === null ? { causes: undefined } : {}),
+    })),
+  };
+}
+
+/** The service levels the browser tests show. */
+export const sloWorld: SloReport = slo;
 
 export function wireQuestions(questions: readonly Question[]) {
   return { questions: questions.map((q) => onTheWire(q, questionNames)) };

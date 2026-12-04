@@ -3,6 +3,7 @@ import type { Client, Session } from "./api";
 import { Link, NavigateContext } from "./Link";
 import { parseRoute, spendPath, type Route } from "./route";
 import { BoardPage } from "./views/BoardPage";
+import { HealthPage } from "./views/HealthPage";
 import { QueuePage } from "./views/QueuePage";
 import { RunPage } from "./views/RunPage";
 import { SpendPage } from "./views/SpendPage";
@@ -57,7 +58,7 @@ export function App({ client }: { readonly client: Client }) {
         {state.kind === "signed-in" && (
           <nav aria-label="Pages">
             <Link to="/" current={route.page === "board" || route.page === "ticket" || route.page === "run"}>Board</Link> <Link to="/queue" current={route.page === "queue"}>Queue</Link> <Link to={spendPath(null)} current={route.page === "spend"}>Spend</Link>{" "}
-            <Link to="/workers" current={route.page === "workers"}>Workers</Link>
+            <Link to="/health" current={route.page === "health"}>Health</Link> <Link to="/workers" current={route.page === "workers"}>Workers</Link>
           </nav>
         )}
         {state.kind === "signed-in" && (
@@ -92,6 +93,8 @@ function Page({ client, route }: { readonly client: Client; readonly route: Rout
       return <SpendPage client={client} repository={route.repository} />;
     case "workers":
       return <WorkersPage client={client} />;
+    case "health":
+      return <HealthPage client={client} days={route.days} />;
     case "not-found":
       return <p>There is no such page.</p>;
   }

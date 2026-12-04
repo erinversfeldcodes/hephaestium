@@ -12,7 +12,10 @@ defmodule ControlPlane.Schedule do
   @unchanged [
     {"7 * * * *", Jobs.RecheckOwed},
     {"17 * * * *", Jobs.SweepWorkspaces},
-    {"37 * * * *", Jobs.RefreshPullRequests}
+    {"37 * * * *", Jobs.RefreshPullRequests},
+    # The marks that availability is read from are written whether or not anything is waiting.
+    {"*/5 * * * *", Jobs.NoteAlive},
+    {"47 * * * *", Jobs.RaiseSloNotice}
   ]
 
   @poll [

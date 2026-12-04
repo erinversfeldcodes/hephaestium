@@ -526,12 +526,61 @@ export type Written<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly error: string };
 
+/** One ticket an indicator points at, and why. */
+export interface SloTicket {
+  readonly repository: string;
+  readonly number: number;
+  readonly why: string;
+}
+
+/** What an objective allows of the bad thing over the window, and how much of it is used. */
+export interface SloBudget {
+  readonly allowed: number;
+  readonly used: number;
+  readonly remaining: number;
+  /** One while untouched, zero once spent, below zero once burnt. */
+  readonly remainingShare: number;
+  readonly unit: string;
+}
+
+export type SloStatus = "ok" | "burnt" | "unknown";
+
+/** One service-level indicator over the window: what it measures, its objective, and where its budget stands. */
+export interface SloIndicator {
+  readonly key: string;
+  readonly name: string;
+  readonly measures: string;
+  readonly objective: string;
+  readonly cannotKnow: string;
+  readonly status: SloStatus;
+  /** Why no figure is shown, or null when there is one. */
+  readonly unknown: string | null;
+  readonly value: number | null;
+  readonly sample: number;
+  readonly sampleUnit: string;
+  readonly budget: SloBudget | null;
+  readonly lookAt: readonly string[];
+  readonly tickets: readonly SloTicket[];
+  /** Worker seconds wasted, by cause, for the indicator that divides by cause; null for any other. */
+  readonly causes: Totals | null;
+}
+
+export interface SloReport {
+  readonly from: string;
+  readonly to: string;
+  readonly windowDays: number;
+  readonly minSample: number;
+  readonly indicators: readonly SloIndicator[];
+}
+
 export interface Client {
   /** Who is signed in, or null when nobody is. Any other failure raises. */
   session(): Promise<Session | null>;
   /** The tickets that have had runs, the most recently active first. */
   tickets(): Promise<readonly TicketSummary[]>;
   schedule(): Promise<Schedule>;
+  /** The service levels over this many days ending now, or over the control plane's own window when null. */
+  slo(days: number | null): Promise<SloReport>;
   queue(): Promise<readonly QueueEntry[]>;
   /** Move a waiting run. A refusal is an answer, not an error. */
   move(workloadId: string, to: Move): Promise<Written<null>>;
@@ -602,6 +651,7 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
       write(`/api/workloads/${encodeURIComponent(workloadId)}/cancel`, {}, (body) => ({ state: oneOf(fields(body)["state"], ["cancelled", "cancelling"] as const) })),
     move: (workloadId, to) => write(`/api/workloads/${encodeURIComponent(workloadId)}/move`, moveOnTheWire(to), () => null),
     schedule: () => read("/api/schedule", parseSchedule),
+    slo: (days) => read(days === null ? "/api/slo" : `/api/slo?days=${days}`, parseSlo),
 
     async workload(id) {
       const response = await get(`/api/workloads/${encodeURIComponent(id)}`);
@@ -860,6 +910,47 @@ function parseFindings(body: unknown): readonly Finding[] {
       wrong: parseWrong(row["wrong"]),
     };
   });
+}
+
+const sloStatuses = ["ok", "burnt", "unknown"] as const;
+
+function parseSlo(body: unknown): SloReport {
+  const report = fields(body);
+  return {
+    from: text(report["from"]),
+    to: text(report["to"]),
+    windowDays: count(report["window_days"]),
+    minSample: count(report["min_sample"]),
+    indicators: list(report["indicators"]).map((raw) => {
+      const row = fields(raw);
+      const budget = maybeFields(row["budget"]);
+      return {
+        key: text(row["key"]),
+        name: text(row["name"]),
+        measures: text(row["measures"]),
+        objective: text(row["objective"]),
+        cannotKnow: text(row["cannot_know"]),
+        status: oneOf(row["status"], sloStatuses),
+        unknown: maybeText(row["unknown"]),
+        value: maybeCount(row["value"]),
+        sample: count(row["sample"]),
+        sampleUnit: text(row["sample_unit"]),
+        budget: budget && {
+          allowed: count(budget["allowed"]),
+          used: count(budget["used"]),
+          remaining: count(budget["remaining"]),
+          remainingShare: count(budget["remaining_share"]),
+          unit: text(budget["unit"]),
+        },
+        lookAt: list(row["look_at"]).map(text),
+        tickets: list(row["tickets"]).map((t) => {
+          const ticket = fields(t);
+          return { repository: text(ticket["repository"]), number: count(ticket["number"]), why: text(ticket["why"]) };
+        }),
+        causes: row["causes"] === undefined ? null : totals(row["causes"]),
+      };
+    }),
+  };
 }
 
 function parseSchedule(body: unknown): Schedule {

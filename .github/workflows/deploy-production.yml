@@ -61,6 +61,8 @@ jobs:
       HEPH_FETCH_DOMAINS: ${{ vars.HEPH_FETCH_DOMAINS }}
       HEPH_OBSERVE: ${{ vars.HEPH_OBSERVE }}
       HEPH_INTEGRATION: ${{ vars.HEPH_INTEGRATION }}
+      HEPH_SLO_NOTICE_REPOSITORY: ${{ vars.HEPH_SLO_NOTICE_REPOSITORY }}
+      HEPH_SLO_OBJECTIVES: ${{ vars.HEPH_SLO_OBJECTIVES }}
     steps:
       # The commit CI passed on, not whatever main has become since.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

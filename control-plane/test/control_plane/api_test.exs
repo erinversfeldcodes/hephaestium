@@ -1696,6 +1696,30 @@ defmodule ControlPlane.ApiTest do
       assert request(:get, "/api/queue").status == 401
     end
 
+    test "the service levels are read behind the login, over the days asked, and say what they were read over" do
+      assert request(:get, "/api/slo").status == 401
+
+      body = get_as("/api/slo?days=14") |> json()
+
+      assert body["window_days"] == 14
+      assert is_binary(body["from"]) and is_binary(body["to"])
+
+      assert Enum.map(body["indicators"], & &1["key"]) ==
+               ~w(delivery merge waste availability spend)
+
+      # Nothing has run, so each says it cannot say, and why, and shows no figure.
+      assert Enum.all?(
+               body["indicators"],
+               &(&1["status"] == "unknown" and is_binary(&1["unknown"]) and &1["value"] == nil)
+             )
+
+      assert get_as("/api/slo").status == 200
+      assert (get_as("/api/slo") |> json())["window_days"] == 28
+      assert get_as("/api/slo?days=0").status == 400
+      assert get_as("/api/slo?days=91").status == 400
+      assert get_as("/api/slo?days=soon").status == 400
+    end
+
     test "a merged ticket whose verdict is owed needs a person and counts" do
       first = seed_kind(5, %{}, "completed")
       started_at(first)
