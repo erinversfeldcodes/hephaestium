@@ -17,6 +17,7 @@ import {
   world,
   closedPullRequest,
   judgedVerdicts,
+  failedRunDetail,
 } from "../browser/wire";
 
 // The browser tests answer the API from the fixtures through these. A check that the real client
@@ -36,6 +37,7 @@ describe("the browser tests' answers", () => {
     expect(await read("/api/tickets?limit=200", wireTickets(world.tickets)).tickets()).toEqual(world.tickets);
     expect(await read("/api/tickets/" + repository + "/12", wireTicket(world.detail)).ticket(repository, 12)).toEqual(world.detail);
     expect(await read("/api/workloads/w-2", wireRun(runDetail)).workload("w-2")).toEqual(runDetail);
+    expect(await read("/api/workloads/w-9", wireRun(failedRunDetail)).workload("w-9")).toEqual(failedRunDetail);
     expect(await read("/api/queue", wireQueue(world.queue)).queue()).toEqual(world.queue);
     expect(await read(`/api/tickets/${repository}/12/findings`, wireFindings(world.findings)).findings(repository, 12)).toEqual(world.findings);
     expect(await read("/api/schedule", wireSchedule(world.schedule)).schedule()).toEqual(world.schedule);

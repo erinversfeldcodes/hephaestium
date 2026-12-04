@@ -10,6 +10,7 @@ import {
   endedRun,
   eventStream,
   failedDetail,
+  failedRunDetail,
   failedGates,
   failedRun,
   failedTicket,
@@ -155,8 +156,8 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
     if (head === "workloads" && a && b === "gates") return route.fulfill(json(wireGates(
             a === failedRun ? failedGates : a === "r-a" ? revisedGates : a === "r-b" || a === "r-e" ? revisedPassedGates : a?.startsWith("r-") ? [] : gates,
           )));
-    if (head === "workloads" && (a === "w-2" || a === endedRun)) {
-      if (b === undefined) return route.fulfill(json(wireRun(a === endedRun ? { ...runDetail, id: endedRun } : runDetail)));
+    if (head === "workloads" && (a === "w-2" || a === endedRun || a === failedRun)) {
+      if (b === undefined) return route.fulfill(json(wireRun(a === endedRun ? { ...runDetail, id: endedRun } : a === failedRun ? failedRunDetail : runDetail)));
       if (b === "account") return route.fulfill(json({ account: "Guards now parse.", question: null, diagnosis: null, findings: [] }));
       if (b === "events") return route.fulfill({ status: 200, contentType: "text/event-stream", body: eventStream() });
     }

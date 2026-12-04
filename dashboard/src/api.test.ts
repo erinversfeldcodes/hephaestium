@@ -5,6 +5,19 @@ function respond(status: number, body: unknown): typeof fetch {
   return vi.fn(async () => new Response(JSON.stringify(body), { status }));
 }
 
+describe("the API client, reading a run", () => {
+  const body = { id: "w-9", repository: "o/r", ticket_number: 3, kind: "implementation", state: "failed", started_at: null, finished_at: null, did: null };
+
+  it("reads the branch and the failed gate, and null for what the run has none of", async () => {
+    const branch = { name: "heph/3-fix", url: "https://github.com/o/r/tree/heph/3-fix" };
+    const failed = await createClient(respond(200, { ...body, branch, failed_gate: "format-rust" })).workload("w-9");
+    expect(failed).toMatchObject({ branch, failedGate: "format-rust" });
+
+    const bare = await createClient(respond(200, { ...body, branch: null, failed_gate: null })).workload("w-9");
+    expect(bare).toMatchObject({ branch: null, failedGate: null });
+  });
+});
+
 describe("the API client", () => {
   it("reads who is signed in", async () => {
     const client = createClient(respond(200, { login: "octocat" }));
@@ -490,6 +503,8 @@ describe("the API client", () => {
         startedAt: "2026-11-20T10:00:05Z",
         finishedAt: null,
         did: null,
+        branch: null,
+        failedGate: null,
       });
       expect(JSON.stringify(run)).not.toContain("own words");
       expect((await createClient(respond(200, { ...body, did: "Cancelled." })).workload("w-2"))?.did).toBe("Cancelled.");

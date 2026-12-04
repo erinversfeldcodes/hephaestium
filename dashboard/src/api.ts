@@ -270,6 +270,10 @@ export interface RunDetail {
   readonly finishedAt: string | null;
   /** What the run did, in one sentence, or null for a run that has not finished. */
   readonly did: string | null;
+  /** The branch the run pushed, and where the code host shows it, or null for a run that pushed none. */
+  readonly branch: Branch | null;
+  /** The gate the run stopped at, or null when it stopped at none. */
+  readonly failedGate: string | null;
 }
 
 export interface TicketDetail {
@@ -891,6 +895,8 @@ function parseRun(body: unknown): RunDetail {
     startedAt: maybeText(run["started_at"]),
     finishedAt: maybeText(run["finished_at"]),
     did: maybeText(run["did"]),
+    branch: parseBranch(run["branch"]),
+    failedGate: maybeText(run["failed_gate"]),
   };
 }
 

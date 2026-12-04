@@ -197,6 +197,8 @@ const runDetailNames: Names<RunDetail> = {
   startedAt: "started_at",
   finishedAt: "finished_at",
   did: "did",
+  branch: "branch",
+  failedGate: "failed_gate",
 };
 
 const questionNames: Names<Question> = {
@@ -561,6 +563,20 @@ export const failedDetail: TicketDetail = {
       provenance: unknownProvenance,
     },
   ],
+};
+
+/** The page of the failed ticket's run: it stopped at a gate and pushed a branch. */
+export const failedRunDetail: RunDetail = {
+  id: failedRun,
+  repository: "erinversfeldcodes/gazebolang",
+  ticket: failedTicket,
+  kind: "implementation",
+  state: "failed",
+  startedAt: "2026-11-20T07:01:00Z",
+  finishedAt: "2026-11-20T08:00:00Z",
+  did: "Stopped at the format-rust gate.",
+  branch: { name: "heph/14-format", url: "https://github.com/erinversfeldcodes/gazebolang/tree/heph/14-format" },
+  failedGate: failedGateName,
 };
 
 export function wireTickets(tickets: readonly TicketSummary[]) {

@@ -110,6 +110,8 @@ export const runDetail: RunDetail = {
   startedAt: "2026-11-20T10:00:05Z",
   finishedAt: null,
   did: null,
+  branch: null,
+  failedGate: null,
 };
 
 export const replied: ReplyResult = { commented: true, approved: true, error: null };

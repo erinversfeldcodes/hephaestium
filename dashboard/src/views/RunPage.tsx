@@ -97,6 +97,15 @@ export function RunPage({
         Started {when(run.startedAt)}, finished {when(run.finishedAt)}
       </p>
 
+      {run.failedGate !== null && <p>{`Failed at the gate ${run.failedGate}.`}</p>}
+      {run.branch !== null && (
+        <p>
+          <a href={run.branch.url} rel="noreferrer noopener">
+            Open the branch ↗
+          </a>
+        </p>
+      )}
+
       <p role="status">{streamText(stream)}</p>
       {stream.kind === "ended" && stream.how === "signed-out" && (
         <p>

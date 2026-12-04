@@ -42,6 +42,40 @@ describe("a run's page", () => {
     );
   });
 
+  it("says the gate a failed run stopped at and links the branch it pushed, each run its own", async () => {
+    const branch = (n: number) => ({ name: `heph/${n}-fix`, url: `https://github.com/o/r/tree/heph/${n}-fix` });
+    const runs: Record<string, typeof runDetail> = {
+      "w-8": { ...runDetail, id: "w-8", state: "failed", failedGate: "format-rust", branch: branch(8) },
+      "w-9": { ...runDetail, id: "w-9", state: "failed", failedGate: "clippy", branch: branch(9) },
+    };
+    const client = fakeClient({ workload: async (id) => runs[id] ?? null });
+
+    const { unmount } = render(<RunPage client={client} id="w-9" follow={driven().follow} />);
+    expect(await screen.findByText("Failed at the gate clippy.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Open the branch/ })).toHaveAttribute("href", branch(9).url);
+    unmount();
+
+    render(<RunPage client={client} id="w-8" follow={driven().follow} />);
+    expect(await screen.findByText("Failed at the gate format-rust.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Open the branch/ })).toHaveAttribute("href", branch(8).url);
+  });
+
+  it("shows no gate and no branch link for a run that stopped at no gate and pushed no branch", async () => {
+    render(<RunPage client={fakeClient()} id="w-2" follow={driven().follow} />);
+    await screen.findByRole("heading", { name: /review/ });
+
+    expect(screen.queryByText(/Failed at the gate/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Open the branch/ })).not.toBeInTheDocument();
+  });
+
+  it("links the branch of a run that pushed one without saying it failed at a gate", async () => {
+    const pushed = { ...runDetail, state: "completed", branch: { name: "heph/2-x", url: "https://github.com/o/r/tree/heph/2-x" } };
+    render(<RunPage client={fakeClient({ workload: async () => pushed })} id="w-2" follow={driven().follow} />);
+
+    expect(await screen.findByRole("link", { name: /Open the branch/ })).toHaveAttribute("href", pushed.branch.url);
+    expect(screen.queryByText(/Failed at the gate/)).not.toBeInTheDocument();
+  });
+
   it("says there is no such run, and when it cannot be read", async () => {
     const { unmount } = render(
       <RunPage client={fakeClient({ workload: async () => null })} id="x" follow={driven().follow} />,
