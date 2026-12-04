@@ -1019,6 +1019,7 @@ defmodule ControlPlane.ApiTest do
       previous = Application.get_env(:control_plane, :build_commit)
       previous_settle = Application.get_env(:control_plane, :settle)
       Application.put_env(:control_plane, :build_commit, "c0ffee")
+      Application.put_env(:control_plane, :build_commit_time, "2026-12-01T10:00:00+00:00")
       Application.put_env(:control_plane, :settle, athenaeum_ref: "v1.0.0")
 
       on_exit(fn ->
@@ -1041,6 +1042,7 @@ defmodule ControlPlane.ApiTest do
               "athenaeumTag" => tag,
               "athenaeumCommit" => String.duplicate("a", 40),
               "executorCommit" => String.duplicate("b", 40),
+              "executorCommitTime" => "2026-11-30T09:00:00+00:00",
               "skills" => ["tdd"],
               "lenses" => ["elixir"]
             },
@@ -1068,6 +1070,7 @@ defmodule ControlPlane.ApiTest do
       assert served["control_plane"] == %{
                "known" => true,
                "commit" => "c0ffee",
+               "commit_time" => "2026-12-01T10:00:00+00:00",
                "athenaeum_ref" => "v1.0.0"
              }
 
@@ -1076,6 +1079,7 @@ defmodule ControlPlane.ApiTest do
                "athenaeum_tag" => "v0.26.1",
                "athenaeum_commit" => String.duplicate("a", 40),
                "commit" => String.duplicate("b", 40),
+               "commit_time" => "2026-11-30T09:00:00+00:00",
                "skills" => ["tdd"],
                "lenses" => ["elixir"],
                "release_url" =>

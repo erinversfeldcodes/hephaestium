@@ -150,7 +150,7 @@ and the design in [the walking skeleton](../docs/design/walking-skeleton.md).
   When a run listed its agents, the ticket's comment says what the implementation, the reading
   and the fixing each spent, units kept apart.
 - Each workload says what ran it. The control plane keeps, on the workload it makes, the commit
-  its image was built from (`HEPH_BUILD_COMMIT`, set from the `HEPHAESTIUM_COMMIT` build argument)
+  its image was built from (`HEPH_BUILD_COMMIT`, set from the `HEPHAESTIUM_COMMIT` build argument, with when it was made in `HEPH_BUILD_COMMIT_TIME` from `HEPHAESTIUM_COMMIT_TIME`)
   and, for a review, an evaluation or a gap step, the Athenaeum release it read at that moment.
   The executor's run record carries the release it was built with (tag and commit), the commit
   it was built from, the skills it loaded and the lenses it read under. `GET /api/workloads/:id`

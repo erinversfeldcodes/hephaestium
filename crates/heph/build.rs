@@ -17,6 +17,15 @@ fn main() {
         .or_else(|| git_commit(&root))
         .unwrap_or_default();
     println!("cargo:rustc-env=HEPH_BUILD_COMMIT={commit}");
+    // The build context of an image holds no git history, so the time the commit was made is
+    // given beside the commit, and read from the history where there is one.
+    println!("cargo:rerun-if-env-changed=HEPHAESTIUM_COMMIT_TIME");
+    let commit_time = std::env::var("HEPHAESTIUM_COMMIT_TIME")
+        .ok()
+        .filter(|t| !t.is_empty())
+        .or_else(|| git_commit_time(&root))
+        .unwrap_or_default();
+    println!("cargo:rustc-env=HEPH_BUILD_COMMIT_TIME={commit_time}");
     watch_head(&root);
 
     // The lock holds the tag and the commit the tag named when it was resolved, which are the
@@ -41,6 +50,18 @@ fn git_commit(root: &Path) -> Option<String> {
     let text = text.trim();
     (out.status.success() && text.len() == 40 && text.bytes().all(|b| b.is_ascii_hexdigit()))
         .then(|| text.to_owned())
+}
+
+/// When the checked-out commit was made, as RFC 3339.
+fn git_commit_time(root: &Path) -> Option<String> {
+    let out = Command::new("git")
+        .args(["show", "-s", "--format=%cI", "HEAD"])
+        .current_dir(root)
+        .output()
+        .ok()?;
+    let text = String::from_utf8(out.stdout).ok()?;
+    let text = text.trim();
+    (out.status.success() && text.contains('T')).then(|| text.to_owned())
 }
 
 /// Rebuild when the checked-out commit changes.

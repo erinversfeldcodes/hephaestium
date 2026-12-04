@@ -265,6 +265,8 @@ message Provenance {
   repeated string skills = 4;
   // The lens of a review, and each lens a run read its own change under, by name.
   repeated string lenses = 5;
+  // When that commit was made, as RFC 3339. Empty where the build could not tell.
+  string executor_commit_time = 6;
 }
 
 // How a step of the questioning ended, as the executor checked it.

@@ -222,6 +222,11 @@ fn the_record_agrees_with_the_stream() {
         "the release the record names is the one the lock resolved: {provenance:?}"
     );
     assert_eq!(provenance.executor_commit.len(), 40, "{provenance:?}");
+    assert!(
+        provenance.executor_commit_time.len() >= 20
+            && provenance.executor_commit_time.contains('T'),
+        "the time the commit was made, as RFC 3339: {provenance:?}"
+    );
     assert_eq!(
         serde_json::to_value(record.workload.as_ref().expect("the workload")).expect("JSON")["repository"]
             ["baseCommit"],

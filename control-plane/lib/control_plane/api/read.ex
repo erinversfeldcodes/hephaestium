@@ -634,12 +634,13 @@ defmodule ControlPlane.Api.Read do
     %{
       known: true,
       commit: commit,
+      commit_time: blank(kept["controlPlaneCommitTime"]),
       athenaeum_ref: kept["athenaeumRef"]
     }
   end
 
   defp control_plane(%{} = kept) when map_size(kept) > 0,
-    do: %{known: true, commit: nil, athenaeum_ref: kept["athenaeumRef"]}
+    do: %{known: true, commit: nil, commit_time: nil, athenaeum_ref: kept["athenaeumRef"]}
 
   defp control_plane(_), do: %{known: false}
 
@@ -651,6 +652,7 @@ defmodule ControlPlane.Api.Read do
       athenaeum_tag: tag,
       athenaeum_commit: blank(kept["athenaeumCommit"]),
       commit: blank(kept["executorCommit"]),
+      commit_time: blank(kept["executorCommitTime"]),
       skills: kept["skills"] || [],
       lenses: kept["lenses"] || [],
       release_url: tag && "#{@athenaeum}/releases/tag/#{tag}",

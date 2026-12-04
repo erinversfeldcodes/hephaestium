@@ -467,6 +467,12 @@ case System.get_env("HEPH_BUILD_COMMIT", "") do
   commit -> config :control_plane, :build_commit, commit
 end
 
+# When that commit was made, so a person can see how old the build was.
+case System.get_env("HEPH_BUILD_COMMIT_TIME", "") do
+  "" -> :ok
+  time -> config :control_plane, :build_commit_time, time
+end
+
 if settle != [] do
   config :control_plane, :settle, settle
 end

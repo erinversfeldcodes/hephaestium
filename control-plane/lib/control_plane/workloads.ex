@@ -69,6 +69,7 @@ defmodule ControlPlane.Workloads do
   defp provenance(options) do
     %{
       "controlPlaneCommit" => build_commit(),
+      "controlPlaneCommitTime" => Application.get_env(:control_plane, :build_commit_time),
       "athenaeumRef" => options[:athenaeum_ref],
       "ticketReadAt" => iso(options[:ticket_read_at] || DateTime.utc_now()),
       "editToldAt" => options[:edit_told_at] && iso(options[:edit_told_at])

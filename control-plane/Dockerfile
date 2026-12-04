@@ -31,6 +31,8 @@ FROM ${RUST} AS heph
 # given, and `heph` is built with it.
 ARG HEPHAESTIUM_COMMIT=
 ENV HEPHAESTIUM_COMMIT=${HEPHAESTIUM_COMMIT}
+ARG HEPHAESTIUM_COMMIT_TIME=
+ENV HEPHAESTIUM_COMMIT_TIME=${HEPHAESTIUM_COMMIT_TIME}
 WORKDIR /src
 COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
 COPY crates crates
@@ -124,6 +126,8 @@ ENV HEPH_BIN=/usr/local/bin/heph
 # it says its build is unknown.
 ARG HEPHAESTIUM_COMMIT=
 ENV HEPH_BUILD_COMMIT=${HEPHAESTIUM_COMMIT}
+ARG HEPHAESTIUM_COMMIT_TIME=
+ENV HEPH_BUILD_COMMIT_TIME=${HEPHAESTIUM_COMMIT_TIME}
 
 # The release is configured at start from environment variables (see config/runtime.exs);
 # no setting, key or credential is part of the image.

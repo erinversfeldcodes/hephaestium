@@ -36,6 +36,8 @@ pub mod workspaces;
 pub mod build {
     /// The commit the binary was built from; empty where the build could not tell.
     pub const COMMIT: &str = env!("HEPH_BUILD_COMMIT");
+    /// When that commit was made, as RFC 3339; empty where the build could not tell.
+    pub const COMMIT_TIME: &str = env!("HEPH_BUILD_COMMIT_TIME");
     /// The Athenaeum release the binary is linked against, as its tag.
     pub const ATHENAEUM_TAG: &str = env!("HEPH_ATHENAEUM_TAG");
     /// The commit that tag named when the lock resolved it; empty where it is not known.

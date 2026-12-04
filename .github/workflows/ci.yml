@@ -325,7 +325,7 @@ jobs:
       - name: Postgres, for the migrations and the health check
         run: scripts/ci-postgres.sh start "$RUNNER_TEMP/postgres"
       - name: Build the image
-        run: docker build --file control-plane/Dockerfile --build-arg HEPHAESTIUM_COMMIT="$GITHUB_SHA" --tag control-plane:ci .
+        run: docker build --file control-plane/Dockerfile --build-arg HEPHAESTIUM_COMMIT="$GITHUB_SHA" --build-arg HEPHAESTIUM_COMMIT_TIME="$(git show -s --format=%cI HEAD)" --tag control-plane:ci .
       - name: The image carries a heph that runs and builds a workload
         run: control-plane/image-test/check.sh control-plane:ci
       - name: The migrate command brings an empty database to the current schema
