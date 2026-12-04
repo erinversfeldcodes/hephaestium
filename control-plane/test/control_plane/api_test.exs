@@ -1481,6 +1481,78 @@ defmodule ControlPlane.ApiTest do
     end
   end
 
+  describe "the facts a ticket's page and the board are drawn from" do
+    defp approved_at_of(number) do
+      Fixtures.workload() |> get_in(["approval", "approvedAt"]) |> then(fn at -> {number, at} end)
+    end
+
+    defp merged_pull(number, pull, changed_at) do
+      id = seed_kind(number, %{}, "completed")
+
+      Workloads.keep_record(id, %{
+        "pullRequest" => %{"url" => "https://github.com/#{@repository}/pull/#{pull}"}
+      })
+
+      ControlPlane.Repo.insert!(%ControlPlane.PullRequest{
+        repository: @repository,
+        number: pull,
+        url: "https://github.com/#{@repository}/pull/#{pull}",
+        state: "merged",
+        checks: "passing",
+        changed_at: changed_at,
+        refreshed_at: changed_at
+      })
+
+      id
+    end
+
+    test "a review of a ticket's pull request carries the lens it was read under" do
+      review =
+        seed_kind(
+          40,
+          %{"review" => %{"lens" => "security", "pullRequestNumber" => "9"}},
+          "completed"
+        )
+
+      implementation = seed_kind(40, %{}, "completed")
+
+      assert json(get_as("/api/workloads/#{review}"))["lens"] == "security"
+      assert json(get_as("/api/workloads/#{implementation}"))["lens"] == nil
+    end
+
+    test "the ticket says when it was approved and when its pull request merged" do
+      merged_pull(41, 77, ~U[2026-12-02 10:30:00.000000Z])
+
+      {_, approved} = approved_at_of(41)
+      ticket = get_as("/api/tickets/#{@repository}/41") |> json()
+
+      assert ticket["approved_at"] == approved
+      assert ticket["merged_at"] == "2026-12-02T10:30:00.000000Z"
+    end
+
+    test "a ticket whose pull request has not merged has no merge time" do
+      seed_kind(42, %{}, "completed")
+
+      ticket = get_as("/api/tickets/#{@repository}/42") |> json()
+
+      assert ticket["merged_at"] == nil
+      assert is_binary(ticket["approved_at"])
+    end
+
+    test "the board's rows carry the same two times" do
+      merged_pull(43, 78, ~U[2026-12-02 11:00:00.000000Z])
+      seed_kind(44, %{}, "running")
+
+      rows = tickets_by_number()
+      {_, approved} = approved_at_of(43)
+
+      assert rows[43]["approved_at"] == approved
+      assert rows[43]["merged_at"] == "2026-12-02T11:00:00.000000Z"
+      assert rows[44]["merged_at"] == nil
+      assert is_binary(rows[44]["approved_at"])
+    end
+  end
+
   describe "why a revision started, and what a run pushed" do
     defp revision_with(trigger) do
       revision = %{"pullRequestNumber" => "52", "branch" => "heph/12-x", "attempt" => 1}

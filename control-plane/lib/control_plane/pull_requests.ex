@@ -244,7 +244,16 @@ defmodule ControlPlane.PullRequests do
     for {{repository, _} = ticket, number} <- numbered,
         %PullRequest{} = row <- [rows[{repository, number}]],
         into: %{},
-        do: {ticket, %{number: row.number, url: row.url, state: row.state, checks: row.checks}}
+        do:
+          {ticket,
+           %{
+             number: row.number,
+             url: row.url,
+             state: row.state,
+             checks: row.checks,
+             # A merged pull request's checks are not read again, so what changed last is the merge.
+             merged_at: if(row.state == "merged", do: row.changed_at)
+           }}
   end
 
   defp to_integer(number) when is_integer(number), do: number

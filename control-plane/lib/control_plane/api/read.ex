@@ -74,6 +74,7 @@ defmodule ControlPlane.Api.Read do
     spent = spent_usd(keys)
     asked = for q <- questions(), into: %{}, do: {{q.repository, q.ticket}, q.question}
     held = held_of(keys)
+    approved = approved_at_of(keys)
 
     Enum.map(page, fn row ->
       key = {row.repository, row.number}
@@ -83,11 +84,38 @@ defmodule ControlPlane.Api.Read do
       |> Map.delete(:sort_at)
       |> Map.update!(:waiting, &worker_known(&1, connected))
       |> Map.put(:pull_request, pulls[key])
+      |> Map.put(:approved_at, approved[key])
+      |> Map.put(:merged_at, merged_at(pulls[key]))
       |> Map.put(:runs, Enum.map(row_runs, &Map.drop(&1, [:settled])))
       |> Map.put(:spend_usd, Map.get(spent, key, 0.0))
       |> Map.put(:needs, needs(row, asked[key], row_runs, pulls[key]))
       |> Map.put(:held, held[key])
     end)
+  end
+
+  # When the pull request merged, as a time a client can read, or nil while it has not.
+  defp merged_at(%{merged_at: %DateTime{} = at}), do: utc(at)
+  defp merged_at(_), do: nil
+
+  # When each ticket was last approved: a person's approval starts the work and a new one starts
+  # it again, so the latest is the one the elapsed time is counted from.
+  defp approved_at_of([]), do: %{}
+
+  defp approved_at_of(keys) do
+    repositories = keys |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+    numbers = keys |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+    wanted = MapSet.new(keys)
+
+    Repo.all(
+      from w in Workload,
+        where: w.repository in ^repositories and w.ticket_number in ^numbers,
+        group_by: [w.repository, w.ticket_number],
+        select:
+          {w.repository, w.ticket_number,
+           max(fragment("?->'approval'->>'approvedAt'", w.workload))}
+    )
+    |> Enum.filter(fn {repository, number, _} -> MapSet.member?(wanted, {repository, number}) end)
+    |> Map.new(fn {repository, number, at} -> {{repository, number}, at} end)
   end
 
   @doc """
@@ -430,6 +458,7 @@ defmodule ControlPlane.Api.Read do
 
       [first | _] = workloads ->
         spends = ControlPlane.Spend.by_workload(repository, number)
+        pull = PullRequests.for_tickets([{repository, number}])[{repository, number}]
 
         %{
           repository: repository,
@@ -437,7 +466,9 @@ defmodule ControlPlane.Api.Read do
           title: get_in(first.workload, ["ticket", "title"]),
           url: get_in(first.workload, ["ticket", "url"]),
           workloads: Enum.map(workloads, &with_spend(&1, spends)),
-          pull_request: PullRequests.for_tickets([{repository, number}])[{repository, number}],
+          pull_request: pull,
+          approved_at: approved_at_of([{repository, number}])[{repository, number}],
+          merged_at: merged_at(pull),
           spend: ControlPlane.Spend.ticket(repository, number)
         }
     end
@@ -457,6 +488,7 @@ defmodule ControlPlane.Api.Read do
       repository: w.repository,
       ticket_number: w.ticket_number,
       kind: kind(w.workload),
+      lens: get_in(w.workload || %{}, ["review", "lens"]),
       state: w.state,
       reason: w.reason,
       parent_id: w.parent_id,
