@@ -357,7 +357,10 @@ fn pkill_and_killall_are_refused_and_the_agent_is_told_why() {
             "Bash(stress-ng:*)",
             "Bash(while true:*)",
             "Bash(while ::*)",
-            "Bash(until false:*)"
+            "Bash(until false:*)",
+            "Task",
+            "WebSearch",
+            "WebFetch"
         ])
     );
     let _ = std::fs::remove_dir_all(&directory);

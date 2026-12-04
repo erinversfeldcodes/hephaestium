@@ -380,13 +380,24 @@ list = fn name ->
   |> Enum.reject(&(&1 == ""))
 end
 
+# Read-only observations of live systems (ADR 0048): `owner/name=statements+logs, other/repo=page`.
+observe =
+  for entry <- list.("HEPH_OBSERVE"),
+      [repository, names] <- [String.split(entry, "=", parts: 2)],
+      names = names |> String.split("+") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")),
+      names != [],
+      into: %{},
+      do: {String.trim(repository), names}
+
 reach = [
   subagents: list.("HEPH_SUBAGENTS"),
   search: list.("HEPH_SEARCH"),
-  fetch_domains: list.("HEPH_FETCH_DOMAINS")
+  fetch_domains: list.("HEPH_FETCH_DOMAINS"),
+  observe: observe
 ]
 
-if Enum.any?(reach, fn {_, value} -> value != [] end), do: config(:control_plane, :reach, reach)
+if Enum.any?(reach, fn {_, value} -> value not in [[], %{}] end),
+  do: config(:control_plane, :reach, reach)
 
 # How many rounds a run reads its own change under the lenses it needs before it pushes. Zero
 # reads nothing; not set, it is two.

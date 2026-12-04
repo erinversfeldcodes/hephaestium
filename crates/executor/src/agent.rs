@@ -117,6 +117,22 @@ fn write_load_helper(workspace: &Path) -> std::io::Result<()> {
     std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
 }
 
+/// Write the helper an agent runs a named observation of a live system with, when a person allowed
+/// any for this repository and this machine defines them (ADR 0048).
+fn write_observe_helper(workload: &Workload, workspace: &Path) -> std::io::Result<()> {
+    let allowed = workload
+        .reach
+        .as_ref()
+        .map_or(&[][..], |reach| &reach.observe[..]);
+    let file = std::env::var_os(crate::observe::FILE_VARIABLE).map(std::path::PathBuf::from);
+    crate::observe::write_helper(
+        &std::env::current_exe()?,
+        workspace,
+        allowed,
+        file.as_deref(),
+    )
+}
+
 /// The loads the run made, as the helper noted them.
 #[must_use]
 pub fn loads_of(workspace: &Path) -> Vec<Load> {
@@ -376,6 +392,7 @@ fn run_untimed<W: Write>(
         .prepare(workload, workspace)
         .and_then(|()| write_clock(workspace, timeout))
         .and_then(|()| write_load_helper(workspace))
+        .and_then(|()| write_observe_helper(workload, workspace))
     {
         return Ok(End::Failed(format!(
             "the agent could not be prepared: {error}"

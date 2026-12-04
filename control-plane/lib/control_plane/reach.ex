@@ -12,25 +12,35 @@ defmodule ControlPlane.Reach do
   alias ControlPlane.WorkloadKind
 
   @changes ["implementation", "revision"]
+  # A judgement of a ticket may be given the observations, to settle what it owes as seen after a
+  # deploy; it reads, as an agent does, and has neither subagents nor search.
+  @observes @changes ++ ["completeness"]
 
   @doc "Put what was switched on for the repository in the workload, when anything was."
   @spec add(map(), String.t()) :: map()
   def add(workload, repository) do
     settings = Application.get_env(:control_plane, :reach) || []
+    kind = WorkloadKind.of(workload)
+    changes? = kind in @changes
 
-    if WorkloadKind.of(workload) in @changes do
-      subagents = repository in List.wrap(settings[:subagents])
-      search = repository in List.wrap(settings[:search])
+    subagents = changes? and repository in List.wrap(settings[:subagents])
+    search = changes? and repository in List.wrap(settings[:search])
 
-      if subagents or search do
-        Map.put(workload, "reach", %{
-          "subagents" => subagents,
-          "search" => search,
-          "fetchDomains" => if(search, do: List.wrap(settings[:fetch_domains]), else: [])
-        })
-      else
-        workload
-      end
+    observe =
+      if kind in @observes, do: Map.get(settings[:observe] || %{}, repository, []), else: []
+
+    if subagents or search or observe != [] do
+      reach = %{
+        "subagents" => subagents,
+        "search" => search,
+        "fetchDomains" => if(search, do: List.wrap(settings[:fetch_domains]), else: [])
+      }
+
+      Map.put(
+        workload,
+        "reach",
+        if(observe == [], do: reach, else: Map.put(reach, "observe", observe))
+      )
     else
       workload
     end

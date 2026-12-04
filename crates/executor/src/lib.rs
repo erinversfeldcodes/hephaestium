@@ -11,6 +11,7 @@ pub mod deliver;
 pub mod diagnosis;
 pub mod findings;
 pub mod gap;
+pub mod observe;
 pub mod prepush;
 pub mod proof;
 pub mod provenance;

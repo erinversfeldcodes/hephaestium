@@ -86,6 +86,9 @@ message Reach {
   bool search = 2;
   // The hosts a page may be fetched from. Empty means no page is fetched, whatever `search` says.
   repeated string fetch_domains = 3;
+  // The read-only observations of live systems the run may run, by name (ADR 0048). The
+  // machine says what each is; an agent runs one by name and says nothing else.
+  repeated string observe = 4;
 }
 
 // How an earlier attempt at the ticket ended, and why.

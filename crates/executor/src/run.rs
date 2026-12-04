@@ -196,9 +196,23 @@ pub fn run(
     clean_up(&workspace);
     let mut record = stream.finish(&workload, outcome, &reason, executor_version)?;
     record.steps = steps.into_inner();
-    record.loads = agent::loads_of(&workspace);
+    note_what_the_run_left(&mut record, &workspace);
     keep(&mut record, verdict)?;
     write_record(&options.record, &record, &redactor)
+}
+
+/// What the run left beside its workspace that the record says: the loads it made under the
+/// bounded helper, and the observations of live systems it ran.
+fn note_what_the_run_left(record: &mut RunRecord, workspace: &Path) {
+    record.loads = agent::loads_of(workspace);
+    record
+        .reached
+        .extend(crate::observe::made(workspace).into_iter().map(|name| {
+            contracts::v1alpha1::Reached {
+                kind: "observation".to_owned(),
+                target: name,
+            }
+        }));
 }
 
 /// What the call that diagnoses a run is made with.

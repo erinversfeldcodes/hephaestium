@@ -81,9 +81,40 @@ defmodule ControlPlane.ReachTest do
              made(%{"revision" => %{"pullRequestNumber" => "9", "attempt" => 1}})["reach"]
   end
 
+  describe "observations (ADR 0048)" do
+    test "a repository is told the names listed for it, and none it was not listed for" do
+      configure(observe: %{@repo => ["statements", "logs"], @other => ["page"]})
+
+      assert made()["reach"] == %{
+               "subagents" => false,
+               "search" => false,
+               "fetchDomains" => [],
+               "observe" => ["statements", "logs"]
+             }
+    end
+
+    test "a judgement of completeness is given them, and a review is not" do
+      configure(observe: %{@repo => ["statements"]})
+
+      assert %{"observe" => ["statements"]} =
+               made(%{"completeness" => %{"skillDocument" => "x"}})["reach"]
+
+      refute Map.has_key?(
+               made(%{"review" => %{"lens" => "spec", "pullRequestNumber" => "9"}}),
+               "reach"
+             )
+    end
+
+    test "without observations the workload says nothing of them" do
+      configure(subagents: [@repo])
+
+      refute Map.has_key?(made()["reach"], "observe")
+    end
+  end
+
   describe "the settings" do
     defp reach_config(environment) do
-      names = ["HEPH_SUBAGENTS", "HEPH_SEARCH", "HEPH_FETCH_DOMAINS"]
+      names = ["HEPH_SUBAGENTS", "HEPH_SEARCH", "HEPH_FETCH_DOMAINS", "HEPH_OBSERVE"]
       previous = for name <- names, do: {name, System.get_env(name)}
 
       try do
@@ -102,6 +133,12 @@ defmodule ControlPlane.ReachTest do
 
     test "none set is none configured" do
       assert reach_config([]) == nil
+    end
+
+    test "observations are named for each repository, as owner/name=one+two" do
+      config = reach_config([{"HEPH_OBSERVE", " a/b=statements+logs , c/d=page,,e/f="}])
+
+      assert config[:observe] == %{"a/b" => ["statements", "logs"], "c/d" => ["page"]}
     end
 
     test "each is a list, with its spaces and its empty items taken out" do

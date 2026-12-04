@@ -41,6 +41,7 @@
 #                     HEPH_SUBAGENTS      repositories whose runs may start subagents (none)
 #                     HEPH_SEARCH         repositories whose runs may search the web (none)
 #                     HEPH_FETCH_DOMAINS  hosts a run may fetch a page from, where it may search (none)
+#                     HEPH_OBSERVE        owner/name=one+two: named read-only observations a run may make (none)
 #                   HEPH_REVIEWS, HEPH_COMPLETENESS, HEPH_CLOSURES and HEPH_AUTOMERGE are lists
 #                   of repositories and may name only repositories in HEPH_REPOSITORIES;
 #                   HEPH_REVIEW_APP_KEY is a secret and is never printed;
@@ -220,7 +221,7 @@ if [[ $mode == production ]]; then
   fi
   for name in HEPH_ATHENAEUM_REF HEPH_REVISIONS HEPH_WORKLOAD_TIMEOUT HEPH_DIAGNOSE HEPH_HARNESS_REPOSITORY HEPH_RERUNS HEPH_REVIEWS HEPH_COMPLETENESS \
     HEPH_CLOSURES HEPH_AUTOMERGE HEPH_OPEN_LIMIT_MULTIPLIER HEPH_PROVEN_SLOTS HEPH_SUBAGENTS HEPH_SEARCH \
-    HEPH_FETCH_DOMAINS; do
+    HEPH_FETCH_DOMAINS HEPH_OBSERVE; do
     [[ -z ${!name:-} ]] || secrets+=("${name}=${!name}")
   done
 fi

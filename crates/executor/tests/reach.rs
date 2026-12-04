@@ -179,6 +179,7 @@ fn subagents_search_and_named_hosts_are_allowed_when_a_person_switched_them_on()
         subagents: true,
         search: true,
         fetch_domains: vec!["hexdocs.pm".to_owned(), "docs.rs".to_owned()],
+        observe: vec![],
     });
 
     let (allowed, settings) = tools_of(&workload);
@@ -207,6 +208,7 @@ fn search_with_no_host_named_fetches_no_page() {
         subagents: false,
         search: true,
         fetch_domains: vec![],
+        observe: vec![],
     });
 
     let (allowed, settings) = tools_of(&workload);
@@ -224,6 +226,7 @@ fn a_host_that_is_not_a_host_is_not_allowed() {
         subagents: false,
         search: true,
         fetch_domains: vec!["docs.rs) Bash(rm".to_owned(), String::new(), "*".to_owned()],
+        observe: vec![],
     });
 
     let (allowed, _) = tools_of(&workload);
@@ -243,6 +246,7 @@ fn what_is_said_of_reach_is_said_only_where_it_is_switched_on() {
         subagents: true,
         search: true,
         fetch_domains: vec!["docs.rs".to_owned()],
+        observe: vec![],
     });
     let on = ClaudeCode.plan(&workload, std::path::Path::new("/w")).stdin;
 
