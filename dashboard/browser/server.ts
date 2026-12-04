@@ -7,6 +7,7 @@ import { gates, reviewEffort, runDetail, verdicts } from "../src/fixtures";
 import {
   closedPullRequest,
   closedTicket,
+  endedRun,
   eventStream,
   failedDetail,
   failedGates,
@@ -116,6 +117,7 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
     }
     if (head === "workloads" && b === "cancel" && post) {
       // A run an agent is working on is asked to stop; one that has ended cannot be.
+      // The run `endedRun` is shown as running, and the control plane answers that it ended after the page was read.
       return a === "w-2" ? route.fulfill(json({ state: "cancelling" }, 202)) : route.fulfill(json({ error: "the workload has ended already" }, 409));
     }
     if (head === "findings" && a === "mark" && post) {
@@ -153,8 +155,8 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
     if (head === "workloads" && a && b === "gates") return route.fulfill(json(wireGates(
             a === failedRun ? failedGates : a === "r-a" ? revisedGates : a === "r-b" || a === "r-e" ? revisedPassedGates : a?.startsWith("r-") ? [] : gates,
           )));
-    if (head === "workloads" && a === "w-2") {
-      if (b === undefined) return route.fulfill(json(wireRun(runDetail)));
+    if (head === "workloads" && (a === "w-2" || a === endedRun)) {
+      if (b === undefined) return route.fulfill(json(wireRun(a === endedRun ? { ...runDetail, id: endedRun } : runDetail)));
       if (b === "account") return route.fulfill(json({ account: "Guards now parse.", question: null, diagnosis: null, findings: [] }));
       if (b === "events") return route.fulfill({ status: 200, contentType: "text/event-stream", body: eventStream() });
     }

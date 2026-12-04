@@ -275,6 +275,9 @@ export interface World {
 /** The id of the waiting run that a worker has taken, which the control plane refuses to move. */
 export const takenRun = "q-3";
 
+/** The id of the run the page shows as running but that the control plane has already ended, so it refuses to cancel it. */
+export const endedRun = "w-7";
+
 /** The key of the finding that the control plane no longer has, whose mark it refuses. */
 export const goneFinding = "gone";
 
