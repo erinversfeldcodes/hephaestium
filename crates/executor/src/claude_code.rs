@@ -124,6 +124,14 @@ fn config_directory(workspace: &Path) -> PathBuf {
 const EXCERPT_CAP: usize = 8_000;
 const EXCERPTS_CAP: usize = 24_000;
 
+/// The manifest the workspace holds for the workload, or nothing where it cannot be read: a prompt
+/// without what it would have said is better than none.
+fn repository_manifest(workload: &Workload, workspace: &Path) -> Option<heph::manifest::Manifest> {
+    let text =
+        std::fs::read_to_string(workspace.join(crate::workload::manifest_path(workload))).ok()?;
+    heph::manifest::parse(&text).ok()
+}
+
 /// What the agent is told: the ticket, and that the runtime opens the pull
 /// request after its own checks; for a revision, also which checks failed.
 fn prompt(workload: &Workload, workspace: &Path) -> String {
@@ -174,12 +182,14 @@ fn prompt(workload: &Workload, workspace: &Path) -> String {
         question = crate::deliver::at(workspace, crate::deliver::QUESTION_FILE),
         resolution = crate::deliver::at(workspace, crate::deliver::RESOLUTION_FILE),
     );
-    text.push_str(
-        "If the change needs a database migration, make it with `mix ecto.gen.migration`, which stamps the version with the time to the second, and never write or edit a migration's version by hand: agents working at once who each pick a round number pick the same one, and a repeated version stops the migrations from running.\n\n",
-    );
+    // What it is told of the repository comes from the repository's manifest, and nothing in this
+    // file names a folder or a tool of any one repository.
+    let manifest = repository_manifest(workload, workspace);
+    text.push_str(&crate::toolenv::migrations_section(manifest.as_ref()));
     text.push_str(&time_section(workload, workspace));
     text.push_str(&load_section(workspace));
     text.push_str(&crate::toolenv::prompt_section(
+        manifest.as_ref(),
         crate::toolenv::has_database(|name| std::env::var(name).ok()),
     ));
     text.push_str(
@@ -296,7 +306,7 @@ fn time_section(workload: &Workload, workspace: &Path) -> String {
             + seconds
     });
     format!(
-        "You have {minutes} minutes for this run, and it ends at {ends}: then you are stopped, and what you had not finished is lost. Ask how long is left with `sh {clock}`; it also tells you when half and when three quarters of your time have gone, so ask before you start anything long and after each long command. When a quarter is left, stop verifying and deliver what you can, saying in the description what was not run: reviews still judge what you deliver. Run only the tests your change touches, and never a second copy of a suite that is already running. Do not wait on processes by name: `pgrep -f \"mix test\"` waits for every run's tests on this machine, not only yours. Wait only on a process you started and whose id you hold, and never sleep or poll for more than a minute.\n\n",
+        "You have {minutes} minutes for this run, and it ends at {ends}: then you are stopped, and what you had not finished is lost. Ask how long is left with `sh {clock}`; it also tells you when half and when three quarters of your time have gone, so ask before you start anything long and after each long command. When a quarter is left, stop verifying and deliver what you can, saying in the description what was not run: reviews still judge what you deliver. Run only the tests your change touches, and never a second copy of a suite that is already running. Do not wait on processes by name: `pgrep -f` on the name of a test command waits for every run's tests on this machine, not only yours. Wait only on a process you started and whose id you hold, and never sleep or poll for more than a minute.\n\n",
         minutes = seconds.div_ceil(60),
         ends = utc_clock(ends),
         clock = crate::agent::clock_path(workspace).display(),

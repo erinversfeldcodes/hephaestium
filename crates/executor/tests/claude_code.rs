@@ -322,7 +322,6 @@ fn the_started_command_line_holds_no_word_of_the_prompt() {
     );
     for phrase in [
         "Make the reset spec wait for hydration",
-        "mix ecto.gen.migration",
         "No person will answer",
         "pkill",
     ] {
