@@ -550,9 +550,90 @@ defmodule ControlPlane.Api.Read do
       trigger: trigger(w),
       pushed: pushed(w),
       branch: branch(w),
-      failed_gate: failed_gate(w)
+      failed_gate: failed_gate(w),
+      did: did(w)
     }
   end
+
+  # What a run did, in a sentence, said from what its record holds. It is never what the agent
+  # wrote: that is read from its own route, when a person asks for it.
+  defp did(%Workload{state: "cancelled"}), do: "Cancelled."
+
+  defp did(%Workload{state: "failed"} = w) do
+    case failed_gate(w) do
+      nil -> "Failed."
+      gate -> "Stopped at the #{gate} gate."
+    end
+  end
+
+  defp did(%Workload{state: "blocked", record: %{"question" => question}})
+       when is_binary(question) and question != "",
+       do: "Stopped to ask a question."
+
+  defp did(%Workload{state: "completed"} = w) do
+    record = w.record || %{}
+
+    case kind(w.workload) do
+      "review" -> did_review(get_in(w.workload, ["review", "lens"]), record["review"] || %{})
+      "revision" -> did_revision(record)
+      "completeness" -> did_judged(record["completeness"] || %{})
+      "gap" -> "Questioned what the ticket is missing."
+      _ -> did_implementation(record)
+    end
+  end
+
+  defp did(_), do: nil
+
+  defp did_implementation(%{"pullRequest" => %{"number" => number} = pull}) do
+    case pull["commit"] do
+      commit when is_binary(commit) and commit != "" ->
+        "Changed the code, pushed #{short(commit)} and opened pull request ##{number}."
+
+      _ ->
+        "Opened pull request ##{number}."
+    end
+  end
+
+  defp did_implementation(_), do: "Finished without opening a pull request."
+
+  defp did_review(lens, review) do
+    findings = List.wrap(review["findings"])
+    blocking = Enum.count(findings, &(is_map(&1) and &1["blocking"] == true))
+    under = "Read the change under the #{lens} lens"
+
+    case findings do
+      [] -> "#{under} and found nothing."
+      _ -> "#{under}: #{count(length(findings), "finding")}, #{blocking} #{blocks(blocking)}."
+    end
+  end
+
+  defp blocks(1), do: "blocks"
+  defp blocks(_), do: "block"
+
+  defp did_revision(record) do
+    answered = count(length(List.wrap(record["findingAccounts"])), "finding")
+
+    case get_in(record, ["pullRequest", "commit"]) do
+      commit when is_binary(commit) and commit != "" ->
+        "Answered #{answered} and pushed #{short(commit)}."
+
+      _ ->
+        "Answered #{answered}."
+    end
+  end
+
+  defp did_judged(%{"verdict" => verdict} = judged) when is_binary(verdict) do
+    requirements = List.wrap(judged["requirements"])
+    met = Enum.count(requirements, &(is_map(&1) and &1["status"] == "met"))
+
+    "Judged the ticket #{String.replace(verdict, "_", " ")}: #{met} of #{count(length(requirements), "requirement")} met."
+  end
+
+  defp did_judged(_), do: "Judged the ticket."
+
+  defp short(commit), do: String.slice(commit, 0, 7)
+  defp count(1, noun), do: "1 #{noun}"
+  defp count(number, noun), do: "#{number} #{noun}s"
 
   # The first gate that failed or timed out, by name; nil for a run with none.
   defp failed_gate(%Workload{record: %{"gates" => gates}}) when is_list(gates) do
@@ -814,12 +895,19 @@ defmodule ControlPlane.Api.Read do
           do: step
 
     reviewed =
-      for %Workload{workload: %{"review" => %{"lens" => lens}}, record: record} = workload <-
-            workloads,
+      for %Workload{
+            state: "completed",
+            workload: %{"review" => %{"lens" => lens}},
+            record: %{"review" => %{} = review}
+          } = workload <- workloads,
           is_binary(lens),
-          %{"findings" => findings} <- [(record || %{})["review"] || %{}],
-          is_list(findings),
-          do: {lens, %{findings: for(%{} = f <- findings, do: f), url: workload.report_url}}
+          # A review that found nothing writes no findings at all; it is still a round.
+          do:
+            {lens,
+             %{
+               findings: for(%{} = f <- List.wrap(review["findings"]), do: f),
+               url: workload.report_url
+             }}
 
     lenses =
       reviewed

@@ -1136,6 +1136,54 @@ defmodule ControlPlane.ApiTest do
       _ = none
     end
 
+    test "a run says what it did in a sentence, from what its record holds and not from what the agent wrote" do
+      did = fn number, extra, state, record ->
+        id = seed_kind(number, extra, state)
+        :ok = Workloads.keep_record(id, record)
+        [run] = json(get_as("/api/tickets/#{@repository}/#{number}"))["workloads"]
+        run["did"]
+      end
+
+      assert did.(90, %{}, "completed", %{
+               "pullRequest" => %{"number" => "52", "commit" => "abcdef1234567890"}
+             }) == "Changed the code, pushed abcdef1 and opened pull request #52."
+
+      assert did.(91, %{}, "completed", %{}) == "Finished without opening a pull request."
+
+      assert did.(92, %{}, "blocked", %{"question" => "Which one?"}) ==
+               "Stopped to ask a question."
+
+      assert did.(93, %{}, "failed", %{
+               "gates" => [%{"name" => "tests", "result" => %{"outcome" => "failed"}}]
+             }) == "Stopped at the tests gate."
+
+      assert did.(94, %{}, "cancelled", %{}) == "Cancelled."
+
+      assert did.(95, %{"review" => %{"lens" => "security"}}, "completed", %{
+               "review" => %{
+                 "findings" => [%{"title" => "a", "blocking" => true}, %{"title" => "b"}]
+               }
+             }) == "Read the change under the security lens: 2 findings, 1 blocks."
+
+      assert did.(96, %{"review" => %{"lens" => "style"}}, "completed", %{
+               "review" => %{"verdict" => "approved"}
+             }) == "Read the change under the style lens and found nothing."
+
+      assert did.(97, %{"revision" => %{}}, "completed", %{
+               "findingAccounts" => [%{"finding" => "a"}, %{"finding" => "b"}],
+               "pullRequest" => %{"number" => "52", "commit" => "1234567abcdef"}
+             }) == "Answered 2 findings and pushed 1234567."
+
+      assert did.(98, %{"completeness" => %{}}, "completed", %{
+               "completeness" => %{
+                 "verdict" => "owed",
+                 "requirements" => [%{"status" => "met"}, %{"status" => "owed"}]
+               }
+             }) == "Judged the ticket owed: 1 of 2 requirements met."
+
+      assert did.(99, %{}, "running", %{}) == nil
+    end
+
     test "a run kept before it was recorded is shown as unknown" do
       id = Ecto.UUID.generate()
 
@@ -1309,6 +1357,34 @@ defmodule ControlPlane.ApiTest do
       )
 
       assert Enum.map(Workloads.for_ticket(@repository, 22), & &1.id) == Enum.sort(ids)
+    end
+
+    test "a clean review is a round although its record has no findings, and one that did not finish is not" do
+      nit = %{"title" => "naming", "severity" => "low", "blocking" => false}
+
+      raised = seed_kind(33, %{"review" => %{"lens" => "style"}}, "completed")
+
+      :ok =
+        Workloads.keep_record(raised, %{"review" => %{"lens" => "style", "findings" => [nit]}})
+
+      # A review that found nothing says no findings at all: an empty list is not written.
+      clean = seed_kind(33, %{"review" => %{"lens" => "style"}}, "completed")
+
+      :ok =
+        Workloads.keep_record(clean, %{"review" => %{"lens" => "style", "verdict" => "approved"}})
+
+      # A review that failed read nothing: it is not a round.
+      seed_kind(33, %{"review" => %{"lens" => "style"}}, "failed")
+
+      assert %{"lenses" => [style]} =
+               get_as("/api/tickets/#{@repository}/33/review-effort") |> json()
+
+      assert style["reviews"] == 2
+      assert style["resolved"] == 1
+      assert style["remaining"] == 0
+
+      assert [%{"state" => "resolved", "raised_round" => 1, "fixed_round" => 2}] =
+               style["findings"]
     end
 
     test "a ticket's review effort: rounds, and findings by lens, resolved and still there" do
