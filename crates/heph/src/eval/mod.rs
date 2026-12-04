@@ -5,8 +5,11 @@ pub mod args;
 pub mod corpus;
 pub mod hash;
 pub mod history;
+pub mod lens;
 pub mod replay;
+pub mod report;
 pub mod results;
+pub mod stats;
 pub mod verify;
 
 use std::path::Path;
@@ -26,6 +29,7 @@ heph eval corpus build --repo PATH --before YYYY-MM-DD --repository OWNER/NAME -
 heph eval corpus verify DIR --repo PATH [--scratch DIR] [--id ID]... [--timeout-seconds N]
 heph eval corpus freeze DIR [--on YYYY-MM-DD]
 heph eval corpus check DIR
+heph eval report --results FILE [--baseline ARM] [--min-entries N] [--json FILE]
 heph eval replay --corpus DIR --arm NAME=executor=PATH,release=TAG,model=NAME,skill=NAME=FILE
                  [--arm ...] --budget-usd X --out DIR [--repeat N] [--run-budget-usd X]
                  [--model NAME] [--timeout-seconds N] [--only ID]...
@@ -51,6 +55,7 @@ pub fn run(arguments: &[&str]) -> ExitCode {
         ["corpus", "freeze", rest @ ..] => corpus_freeze(rest),
         ["corpus", "check", rest @ ..] => corpus_check(rest),
         ["replay", rest @ ..] => replay_command(rest),
+        ["report", rest @ ..] => report_command(rest),
         _ => usage_error("expected 'corpus build|verify|freeze|check'"),
     }
 }
@@ -324,4 +329,62 @@ fn say_replay(results: &results::Results, options: &replay::Options) {
         );
     }
     println!("results: {}", options.out.join("results.json").display());
+}
+
+fn report_command(arguments: &[&str]) -> ExitCode {
+    let parsed = match Parsed::read(
+        arguments,
+        &["results", "baseline", "min-entries", "json"],
+        &[],
+    ) {
+        Ok(parsed) => parsed,
+        Err(message) => return usage_error(&message),
+    };
+    match report_from(&parsed) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => could_not_run(&message),
+    }
+}
+
+fn report_from(parsed: &Parsed) -> Result<(), String> {
+    let results = results::read(Path::new(parsed.required("results")?))?;
+    let min_entries = parsed
+        .number("min-entries")?
+        .unwrap_or(report::DEFAULT_MIN_ENTRIES);
+    let baseline = match parsed.one("baseline") {
+        Some(name) => name.to_owned(),
+        None => results
+            .arms
+            .first()
+            .map(|a| a.name.clone())
+            .ok_or("the results have no arm")?,
+    };
+    if !results.arms.iter().any(|a| a.name == baseline) {
+        return Err(format!("there is no arm {baseline} in the results"));
+    }
+    let comparisons: Vec<report::Comparison> = results
+        .arms
+        .iter()
+        .filter(|a| a.name != baseline)
+        .map(|a| report::compare(&results, &a.name, &baseline, min_entries))
+        .collect();
+    print!("{}", report::render(&results, &comparisons, min_entries));
+    if let Some(file) = parsed.one("json") {
+        let value = serde_json::json!({
+            "corpus": results.corpus,
+            "suite": {
+                "spent_usd": results.spent_usd,
+                "budget_usd": results.budget_usd,
+                "planned_runs": results.planned_runs,
+                "completed_runs": results.completed_runs,
+                "stopped_by_budget": results.stopped_by_budget,
+            },
+            "min_entries": min_entries,
+            "baseline": baseline,
+            "comparisons": comparisons,
+        });
+        let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
+        std::fs::write(file, text + "\n").map_err(|e| format!("{file}: {e}"))?;
+    }
+    Ok(())
 }

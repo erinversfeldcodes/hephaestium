@@ -50,6 +50,16 @@ pub struct ArmUsed {
     pub skill: Option<String>,
 }
 
+/// An entry, as the suite saw it: what is known of how it ends and what was planted in it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EntryUsed {
+    pub id: String,
+    pub kind: String,
+    pub expected_outcome: String,
+    #[serde(default)]
+    pub planted: Vec<super::corpus::Planted>,
+}
+
 /// A suite's results.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Results {
@@ -60,6 +70,7 @@ pub struct Results {
     pub frozen_sha256: String,
     pub frozen_on: String,
     pub arms: Vec<ArmUsed>,
+    pub entries: Vec<EntryUsed>,
     pub repeat: u32,
     pub budget_usd: f64,
     pub run_budget_usd: f64,

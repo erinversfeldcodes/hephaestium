@@ -135,3 +135,116 @@ pub fn stand_in_executor(directory: &Path, cost: f64, seconds: u32, findings: &s
 pub fn starts(directory: &Path) -> usize {
     std::fs::read_to_string(directory.join("calls.log")).map_or(0, |text| text.lines().count())
 }
+
+/// One run of a hand-made results file.
+pub struct Run {
+    pub entry: String,
+    pub arm: String,
+    pub repeat: u32,
+    pub delivered: bool,
+    pub cost: Option<f64>,
+    pub duration_ms: u64,
+    /// `(blocking, evidence)`.
+    pub findings: Vec<(bool, String)>,
+}
+
+impl Run {
+    pub fn new(
+        entry: &str,
+        arm: &str,
+        repeat: u32,
+        delivered: bool,
+        cost: f64,
+        duration_ms: u64,
+    ) -> Self {
+        Self {
+            entry: entry.to_owned(),
+            arm: arm.to_owned(),
+            repeat,
+            delivered,
+            cost: Some(cost),
+            duration_ms,
+            findings: Vec::new(),
+        }
+    }
+}
+
+/// The defects planted in an entry: a file and perhaps a line.
+pub type Planted = Vec<(String, Option<u32>)>;
+
+/// A results file written by hand. It holds the numbers a test chose, so what it can prove is
+/// what the report and the gate do with numbers, not what a replay produces.
+pub struct Suite {
+    pub entries: Vec<(String, Planted)>,
+    pub arms: Vec<String>,
+    pub runs: Vec<Run>,
+    pub planned: Option<usize>,
+    pub stopped_by_budget: bool,
+    pub frozen_sha256: String,
+}
+
+impl Suite {
+    pub fn new(entries: usize, arms: &[&str]) -> Self {
+        Self {
+            entries: (0..entries)
+                .map(|n| (format!("e{n}"), Vec::new()))
+                .collect(),
+            arms: arms.iter().map(|a| (*a).to_owned()).collect(),
+            runs: Vec::new(),
+            planned: None,
+            stopped_by_budget: false,
+            frozen_sha256: "f".repeat(64),
+        }
+    }
+
+    /// Every entry of every arm for `repeats` repeats, made by `make(entry, arm, repeat)`.
+    pub fn fill(mut self, repeats: u32, make: impl Fn(usize, &str, u32) -> Run) -> Self {
+        for repeat in 1..=repeats {
+            for n in 0..self.entries.len() {
+                for arm in self.arms.clone() {
+                    self.runs.push(make(n, &arm, repeat));
+                }
+            }
+        }
+        self
+    }
+
+    pub fn write(&self, scratch: &Scratch, name: &str) -> PathBuf {
+        use serde_json::json;
+        let runs: Vec<serde_json::Value> = self
+            .runs
+            .iter()
+            .map(|r| {
+                json!({
+                    "entry": r.entry, "arm": r.arm, "repeat": r.repeat,
+                    "outcome": if r.delivered { "completed" } else { "failed" },
+                    "delivered": r.delivered, "expected_outcome": "completed",
+                    "cost_usd": r.cost, "cost_source": r.cost.map(|_| "reported"),
+                    "duration_ms": r.duration_ms, "reason": "",
+                    "findings": r.findings.iter().map(|(blocking, evidence)| json!({
+                        "blocking": blocking, "severity": "P1", "title": "t", "evidence": evidence
+                    })).collect::<Vec<_>>(),
+                    "directory": format!("runs/{}/{}/{}", r.arm, r.entry, r.repeat),
+                })
+            })
+            .collect();
+        let spent: f64 = self.runs.iter().filter_map(|r| r.cost).sum();
+        let value = json!({
+            "schema_version": 0, "corpus": "hand-made", "corpus_sha256": "a".repeat(64),
+            "frozen_sha256": self.frozen_sha256, "frozen_on": "2026-12-04",
+            "arms": self.arms.iter().map(|a| json!({"name": a, "executor": null, "release": null, "model": "sonnet", "skill": null})).collect::<Vec<_>>(),
+            "entries": self.entries.iter().map(|(id, planted)| json!({
+                "id": id, "kind": if planted.is_empty() { "implement" } else { "review" },
+                "expected_outcome": "completed",
+                "planted": planted.iter().map(|(file, line)| json!({"file": file, "line": line})).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+            "repeat": 1, "budget_usd": 100.0, "run_budget_usd": 1.0, "spent_usd": spent,
+            "planned_runs": self.planned.unwrap_or(self.runs.len()),
+            "completed_runs": self.runs.len(),
+            "stopped_by_budget": self.stopped_by_budget,
+            "runs_charged_their_cap": 0,
+            "runs": runs,
+        });
+        scratch.write(name, &serde_json::to_string_pretty(&value).expect("JSON"))
+    }
+}

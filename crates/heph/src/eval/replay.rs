@@ -398,6 +398,15 @@ pub fn run(options: &Options) -> Result<Results, String> {
             .iter()
             .map(|a| used(a, &options.model))
             .collect(),
+        entries: entries
+            .iter()
+            .map(|e| results::EntryUsed {
+                id: e.id.clone(),
+                kind: e.kind.clone(),
+                expected_outcome: e.expected_outcome.clone(),
+                planted: e.planted.clone(),
+            })
+            .collect(),
         repeat: options.repeat,
         budget_usd: options.budget_usd,
         run_budget_usd: options.run_budget_usd,
