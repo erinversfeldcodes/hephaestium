@@ -3,6 +3,7 @@ import type { Client, RunDetail } from "../api";
 import { when } from "../format";
 import { TableScroll } from "../TableScroll";
 import { Link } from "../Link";
+import { CancelRun } from "../CancelRun";
 import { runWord } from "../runwords";
 import { ticketPath } from "../route";
 import { Shown, useRemote } from "../useRemote";
@@ -91,6 +92,7 @@ export function RunPage({
       <p>
         <Link to={ticketPath(run.repository, run.ticket)}>{`${run.repository} #${run.ticket}`}</Link>
       </p>
+      <CancelRun client={client} runId={run.id} state={run.state} label={`${run.kind} run`} onChanged={() => setReads((n) => n + 1)} />
       <p>
         Started {when(run.startedAt)}, finished {when(run.finishedAt)}
       </p>

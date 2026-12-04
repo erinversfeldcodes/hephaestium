@@ -422,6 +422,11 @@ export interface DeviceToken {
   readonly slots: number;
 }
 
+/** What cancelling a run did: it ended at once (it had not been taken), or its worker was asked to stop it and it ends cancelled when the worker says so. */
+export interface Cancelled {
+  readonly state: "cancelled" | "cancelling";
+}
+
 /** A device token just made. `secret` is the only time it can be read. */
 export interface IssuedToken {
   readonly token: DeviceToken;
@@ -464,6 +469,8 @@ export interface Client {
   reviewEffort(repository: string, number: number): Promise<ReviewEffort>;
   /** Every finding the lenses made on a ticket, with whether a person marked it wrong. */
   findings(repository: string, number: number): Promise<readonly Finding[]>;
+  /** Cancel a queued or running run, as the signed-in person. Never raises for a refusal. */
+  cancel(workloadId: string): Promise<Written<Cancelled>>;
   /** Say a finding was wrong, or take that back. Never raises for a refusal. */
   markFinding(workload: string, key: string, wrong: boolean): Promise<Written<null>>;
   /** The signed-in person's device tokens, newest first as the API gives them. */
@@ -501,6 +508,8 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
     queue: () => read("/api/queue", parseQueue),
     findings: (repository, number) => read(`/api/tickets/${repository}/${number}/findings`, parseFindings),
     markFinding: (workload, key, wrong) => write("/api/findings/mark", { workload, key, wrong }, () => null),
+    cancel: (workloadId) =>
+      write(`/api/workloads/${encodeURIComponent(workloadId)}/cancel`, {}, (body) => ({ state: oneOf(fields(body)["state"], ["cancelled", "cancelling"] as const) })),
     move: (workloadId, to) => write(`/api/workloads/${encodeURIComponent(workloadId)}/move`, moveOnTheWire(to), () => null),
     schedule: () => read("/api/schedule", parseSchedule),
 

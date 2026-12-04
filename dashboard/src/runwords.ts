@@ -44,6 +44,13 @@ export function isActive(state: string): boolean {
   return runWord(state).tone === "running";
 }
 
+const cancellable: readonly string[] = ["queued", "preparing", "running", "gating"];
+
+/** Whether a run in this state can be cancelled: it is waiting for a worker, or an agent is working on it. One that has ended, or is only waiting for its pull request, cannot. */
+export function canCancel(state: string): boolean {
+  return cancellable.includes(state);
+}
+
 const judgingKinds: readonly string[] = ["completeness", "gap"];
 
 /** Whether a workload of this kind judges a ticket, as a completeness check or a gap check does. */

@@ -260,6 +260,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     move: async () => ({ ok: true as const, value: null }),
     findings: async () => [],
     markFinding: async () => ({ ok: true as const, value: null }),
+    cancel: async () => ({ ok: true as const, value: { state: "cancelled" as const } }),
     schedule: async () => ({ open: 0, limit: 2, inFlight: 0, needsYou: 0 }),
     ticket: async () => detail,
     spendDays: async () => days,

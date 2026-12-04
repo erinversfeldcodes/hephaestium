@@ -8,7 +8,8 @@ import { compactTokens, ranked, share, spendLines, totalOf } from "../spend";
 import { RankedBars } from "../RankedBars";
 import { RanPanel } from "./RanPanel";
 import { SpendPanel } from "./SpendPanel";
-import { span, timelineOf } from "../timeline";
+import { labelsOf, span, timelineOf } from "../timeline";
+import { CancelRun } from "../CancelRun";
 import { trackOf, stageWords } from "../track";
 import { ticketState } from "../ticketstate";
 import { TableScroll } from "../TableScroll";
@@ -181,7 +182,21 @@ function GatesPanel({ gates }: { readonly gates: ReadonlyMap<string, readonly Ga
   );
 }
 
-function RunsPanel({ detail, now, stepOf }: { readonly detail: TicketDetail; readonly now: number; readonly stepOf: (runId: string) => string | null }) {
+function RunsPanel({
+  client,
+  detail,
+  now,
+  stepOf,
+  changed,
+}: {
+  readonly client: Client;
+  readonly detail: TicketDetail;
+  readonly now: number;
+  readonly stepOf: (runId: string) => string | null;
+  /** Called when something done to a run changes what the page shows of it. */
+  readonly changed: () => void;
+}) {
+  const labels = labelsOf(detail.workloads);
   const { lanes, axis } = timelineOf(detail.workloads, now, detail.pullRequest?.state === "merged");
   const [view, setView] = useState<"time" | "tokens">("time");
   const lines = ranked(spendLines(detail.workloads), "tokens");
@@ -272,6 +287,7 @@ function RunsPanel({ detail, now, stepOf }: { readonly detail: TicketDetail; rea
               <th>Made</th>
               <th>Started</th>
               <th>Finished</th>
+              <th>Action</th>
             </tr>
           </thead>
           <tbody>
@@ -289,6 +305,9 @@ function RunsPanel({ detail, now, stepOf }: { readonly detail: TicketDetail; rea
                 <td>{when(run.createdAt)}</td>
                 <td>{when(run.startedAt)}</td>
                 <td>{when(run.finishedAt)}</td>
+                <td>
+                  <CancelRun client={client} runId={run.id} state={run.state} label={labels.get(run.id) ?? run.kind} onChanged={changed} />
+                </td>
               </tr>
             ))}
           </tbody>
@@ -392,7 +411,7 @@ export function TicketDetailPage({
   /** The time the page measures ages and running runs against. */
   readonly now?: number;
 }) {
-  const ticket = useRemote(() => client.ticket(repository, number), [client, repository, number]);
+  const [ticket, reload] = useReloadable(() => client.ticket(repository, number), [client, repository, number]);
   const verdicts = useRemote(() => client.verdicts(repository, number), [client, repository, number]);
   const effort = useRemote(() => client.reviewEffort(repository, number), [client, repository, number]);
   // The detail does not say what a ticket asks of a person; the board's row for it does.
@@ -405,7 +424,7 @@ export function TicketDetailPage({
         detail === null ? (
           <p>No run has been made for this ticket.</p>
         ) : (
-          <Body client={client} detail={detail} verdicts={verdicts} effort={effort} summary={summary} now={now} />
+          <Body client={client} changed={reload} detail={detail} verdicts={verdicts} effort={effort} summary={summary} now={now} />
         )
       }
     </Shown>
@@ -414,6 +433,7 @@ export function TicketDetailPage({
 
 function Body({
   client,
+  changed,
   detail,
   verdicts,
   effort,
@@ -421,6 +441,7 @@ function Body({
   now,
 }: {
   readonly client: Client;
+  readonly changed: () => void;
   readonly detail: TicketDetail;
   readonly verdicts: Remote<readonly Verdict[]>;
   readonly effort: Remote<ReviewEffort>;
@@ -466,7 +487,7 @@ function Body({
       <WhereItIs detail={detail} settled={settled} />
       <Figures detail={detail} effort={effort} now={now} />
 
-      <RunsPanel detail={detail} now={now} stepOf={stepOf} />
+      <RunsPanel client={client} detail={detail} now={now} stepOf={stepOf} changed={changed} />
 
       {history !== null && <HowItWent client={client} history={history} />}
 

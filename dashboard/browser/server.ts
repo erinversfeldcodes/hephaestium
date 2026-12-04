@@ -111,6 +111,10 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
       queue = next;
       return route.fulfill(json({ moved: true }));
     }
+    if (head === "workloads" && b === "cancel" && post) {
+      // A run an agent is working on is asked to stop; one that has ended cannot be.
+      return a === "w-2" ? route.fulfill(json({ state: "cancelling" }, 202)) : route.fulfill(json({ error: "the workload has ended already" }, 409));
+    }
     if (head === "findings" && a === "mark" && post) {
       const { key, wrong } = request.postDataJSON() as { key: string; wrong: boolean };
       if (key === goneFinding) return route.fulfill(json({ error: "that finding is not on any run of this ticket" }, 404));
