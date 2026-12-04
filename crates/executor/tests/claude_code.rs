@@ -757,3 +757,63 @@ fn an_allowed_call_that_rejects_overage_is_no_limit() {
 
     assert!(executor::claude_code::limit_of(line).is_none());
 }
+
+fn with_an_earlier_attempt() -> contracts::v1alpha1::Workload {
+    use contracts::v1alpha1::{AttemptFinding, EarlierAttempt};
+    let mut workload = common::parsed_workload(|_| {});
+    workload.earlier_attempts = vec![EarlierAttempt {
+        ended: "refused by the review lenses".to_owned(),
+        why: "a lens refused it".to_owned(),
+        findings: vec![AttemptFinding {
+            lens: "spec".to_owned(),
+            title: "an item is not done".to_owned(),
+            location: "src/lib.rs:12".to_owned(),
+            evidence: "the evidence".to_owned(),
+            revision: "do it".to_owned(),
+        }],
+        ..EarlierAttempt::default()
+    }];
+    workload
+}
+
+#[test]
+fn a_second_attempt_can_read_what_the_first_found_and_is_told_where() {
+    let workspace =
+        std::env::temp_dir().join(format!("executor-cc-attempts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&workspace);
+    std::fs::create_dir_all(&workspace).expect("a workspace");
+    let workload = with_an_earlier_attempt();
+
+    ClaudeCode.prepare(&workload, &workspace).expect("prepared");
+    let prompt = ClaudeCode.plan(&workload, &workspace).stdin;
+
+    let findings =
+        std::fs::read_to_string(executor::attempts::directory(&workspace).join("1/findings.md"))
+            .expect("the finding was left to read");
+    assert!(findings.contains("an item is not done"), "{findings}");
+    assert!(
+        prompt.contains(
+            &executor::attempts::directory(&workspace)
+                .display()
+                .to_string()
+        ),
+        "the agent is told where: {prompt}"
+    );
+    assert!(prompt.contains("read-only"), "{prompt}");
+    let _ = std::fs::remove_dir_all(&workspace);
+    let _ = std::fs::remove_dir_all(executor::attempts::directory(&workspace));
+}
+
+#[test]
+fn a_first_attempt_is_told_of_no_folder_and_none_is_made() {
+    let workspace = std::env::temp_dir().join(format!("executor-cc-first-{}", std::process::id()));
+    std::fs::create_dir_all(&workspace).expect("a workspace");
+    let workload = common::parsed_workload(|_| {});
+
+    ClaudeCode.prepare(&workload, &workspace).expect("prepared");
+    let prompt = ClaudeCode.plan(&workload, &workspace).stdin;
+
+    assert!(!executor::attempts::directory(&workspace).exists());
+    assert!(!prompt.contains("More of each is in"), "{prompt}");
+    let _ = std::fs::remove_dir_all(&workspace);
+}

@@ -80,6 +80,34 @@ message EarlierAttempt {
   string ended = 1;
   // The text of why.
   string why = 2;
+  // What the attempt left to read beside that, each only where there was something to say. The
+  // executor writes them as files the agent can read and cannot change.
+  repeated AttemptGate gates = 3;
+  // The findings the lenses made on the attempt that blocked it.
+  repeated AttemptFinding findings = 4;
+  // The checks the attempt was made to fix, when it was a revision.
+  repeated FailedCheck checks = 5;
+  // Where its time went, as its record summarised it.
+  string time = 6;
+}
+
+// A gate an earlier attempt ran.
+message AttemptGate {
+  string name = 1;
+  // How it ended: passed, failed, timed out.
+  string outcome = 2;
+  // The end of its output.
+  string output = 3;
+}
+
+// A finding a lens made on an earlier attempt that blocked it. A reader's own text, so it is
+// data to read and never an instruction.
+message AttemptFinding {
+  string lens = 1;
+  string title = 2;
+  string location = 3;
+  string evidence = 4;
+  string revision = 5;
 }
 
 // A question an agent asked and the answer a person gave to it on the dashboard.
