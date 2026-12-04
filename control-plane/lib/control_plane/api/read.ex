@@ -612,10 +612,51 @@ defmodule ControlPlane.Api.Read do
   """
   @spec verdicts(String.t(), integer()) :: [map()]
   def verdicts(repository, number) do
-    for %Workload{state: "completed", record: %{"completeness" => %{} = verdict}} = w <-
-          Workloads.for_ticket(repository, number, record: ["completeness"]) do
-      %{workload: w.id, at: w.finished_at || w.inserted_at, verdict: verdict}
-    end
+    given =
+      Repo.all(
+        from w in Workload,
+          where:
+            w.repository == ^repository and w.ticket_number == ^number and w.state == "completed" and
+              not is_nil(fragment("?->'completeness'", w.record)),
+          order_by: [asc: w.inserted_at, asc: w.id],
+          select: %{
+            workload: w.id,
+            at: coalesce(w.finished_at, w.inserted_at),
+            verdict: fragment("?->'completeness'", w.record),
+            trigger: fragment("?->'completeness'->'trigger'", w.workload)
+          }
+      )
+
+    given
+    |> Enum.zip([nil | given])
+    |> Enum.map(fn {now, before} ->
+      %{
+        workload: now.workload,
+        at: now.at,
+        verdict: now.verdict,
+        trigger: now.trigger || %{"kind" => "unknown"},
+        changes: before && changes(before.verdict, now.verdict)
+      }
+    end)
+  end
+
+  # What changed in each requirement since the verdict before, matched by their text: met, not
+  # met, new or gone.
+  defp changes(before, now) do
+    was = Map.new(List.wrap(before["requirements"]), &{&1["text"], &1["status"] == "met"})
+    is = Map.new(List.wrap(now["requirements"]), &{&1["text"], &1["status"] == "met"})
+
+    for {text, met} <- is do
+      %{
+        text: text,
+        change:
+          case Map.fetch(was, text) do
+            :error -> "new"
+            {:ok, false} -> if met, do: "newly_met", else: "unchanged_unmet"
+            {:ok, true} -> if met, do: "unchanged_met", else: "newly_unmet"
+          end
+      }
+    end ++ for({text, _} <- was, not Map.has_key?(is, text), do: %{text: text, change: "removed"})
   end
 
   @doc """

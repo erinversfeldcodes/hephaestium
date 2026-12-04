@@ -371,7 +371,11 @@ defmodule ControlPlane.Intake do
   defp act({:evaluate, workload}, repo, issue, approval) do
     :ok = WaitingTickets.clear(repo, issue.key)
 
-    case Evaluations.after_merge(workload, %{login: approval.login, text: approval.text}) do
+    case Evaluations.after_merge(
+           workload,
+           %{login: approval.login, text: approval.text},
+           :reapproved
+         ) do
       {:started, id} -> {:evaluating, id}
       {:skipped, reason} -> {:skipped, reason}
     end

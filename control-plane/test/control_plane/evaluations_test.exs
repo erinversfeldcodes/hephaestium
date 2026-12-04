@@ -70,7 +70,8 @@ defmodule ControlPlane.EvaluationsTest do
 
     assert evaluation.workload["completeness"] == %{
              "skillDocument" => "the ticket-completeness skill",
-             "openItems" => []
+             "openItems" => [],
+             "trigger" => %{"kind" => "merged"}
            }
 
     refute Map.has_key?(evaluation.workload, "revision")
@@ -82,6 +83,28 @@ defmodule ControlPlane.EvaluationsTest do
     assert StandInGitHub.heph_calls(gh) == [
              "workload 12 --repo #{@repo} --approver #{approval["approvedBy"]} --approved-at #{approval["approvedAt"]} --timeout-seconds 3600"
            ]
+  end
+
+  test "the evaluation of a merge says which pull request merged", %{merged: merged} do
+    Workloads.keep_record(merged.id, %{
+      "pullRequest" => %{"url" => "https://github.com/#{@repo}/pull/52"}
+    })
+
+    assert {:started, id} = Evaluations.after_merge(Workloads.get(merged.id))
+
+    assert Workloads.get(id).workload["completeness"]["trigger"] == %{
+             "kind" => "merged",
+             "pullRequest" => "52"
+           }
+  end
+
+  test "the evaluation a person's approval asked for says so", %{merged: merged} do
+    approval = merged.workload["approval"]
+    asked = %{login: approval["approvedBy"], text: "2026-11-21T04:30:00Z"}
+
+    assert {:started, id} = Evaluations.after_merge(merged, asked, :reapproved)
+
+    assert Workloads.get(id).workload["completeness"]["trigger"] == %{"kind" => "reapproved"}
   end
 
   test "nothing is evaluated for a repository that has not opted in", %{merged: merged} do
@@ -369,6 +392,7 @@ defmodule ControlPlane.EvaluationsTest do
 
       again = Enum.find(all_evaluations(), &(&1.id == id))
       assert again.id != first.id
+      assert again.workload["completeness"]["trigger"] == %{"kind" => "scheduled"}
 
       assert again.workload["completeness"]["openItems"] == [
                %{
@@ -604,6 +628,7 @@ defmodule ControlPlane.EvaluationsTest do
 
       assert [evaluation] = epic_evaluations()
       assert evaluation.id == id
+      assert evaluation.workload["completeness"]["trigger"] == %{"kind" => "rolled_up"}
 
       approval = merged.workload["approval"]
 

@@ -251,6 +251,17 @@ message Completeness {
   // Set on a second attempt: why the first attempt's verdict was refused by the completeness
   // contract. It is output to read and not an instruction.
   string refused = 3;
+  // Why this evaluation was made, as the control plane knew when it made it. The executor does
+  // not read it. Absent on one made before it was recorded.
+  CompletenessTrigger trigger = 4;
+}
+
+// What started an evaluation.
+message CompletenessTrigger {
+  // One of `merged`, `scheduled`, `reapproved` and `rolled_up` (an epic whose children are done).
+  string kind = 1;
+  // For `merged`: the number of the pull request that merged, when it is known.
+  string pull_request = 2;
 }
 
 // One step of the conversation that finds what is missing from a ticket that is not

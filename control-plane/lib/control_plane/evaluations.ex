@@ -74,8 +74,25 @@ defmodule ControlPlane.Evaluations do
   to judge: the repository has not opted in, the ticket is already closed, or an
   evaluation of it is already under way.
   """
-  @spec after_merge(%Workload{}, %{login: String.t(), text: String.t()} | nil) :: result()
-  def after_merge(%Workload{} = merged, approval \\ nil), do: start(merged, approval, "")
+  @spec after_merge(
+          %Workload{},
+          %{login: String.t(), text: String.t()} | nil,
+          :merged | :scheduled | :reapproved
+        ) :: result()
+  def after_merge(%Workload{} = merged, approval \\ nil, why \\ :merged),
+    do: start(merged, approval, "", trigger(merged, why))
+
+  # What the evaluation says started it: a merge (and which pull request, where that is known),
+  # the daily judging of what is owed, or a person approving the ticket again.
+  defp trigger(merged, :merged) do
+    case Workloads.pull_request_number(merged) do
+      {:ok, number} -> %{"kind" => "merged", "pullRequest" => number}
+      {:error, _} -> %{"kind" => "merged"}
+    end
+  end
+
+  defp trigger(_merged, why) when why in [:scheduled, :reapproved],
+    do: %{"kind" => Atom.to_string(why)}
 
   # A verdict the contract refused, or left in no usable form, is an evaluation that failed
   # for a fault the agent can correct. These are what the executor says then.
@@ -105,9 +122,15 @@ defmodule ControlPlane.Evaluations do
   """
   @spec retry(%Workload{}) :: result()
   def retry(%Workload{workload: %{"approval" => _}} = failed),
-    do: start(failed, approval(failed), failed.reason || "")
+    do:
+      start(
+        failed,
+        approval(failed),
+        failed.reason || "",
+        failed.workload["completeness"]["trigger"]
+      )
 
-  defp start(%Workload{} = merged, approval, refused) do
+  defp start(%Workload{} = merged, approval, refused, trigger) do
     repository = merged.repository
     number = merged.ticket_number
 
@@ -120,7 +143,7 @@ defmodule ControlPlane.Evaluations do
          {:ok, built} <- Intake.build(repository, number, approval),
          {:ok, record} <-
            Workloads.create(
-             with_evaluation(built, skill, open_items(repository, number), refused),
+             with_evaluation(built, skill, open_items(repository, number), refused, trigger),
              athenaeum_ref: ref
            ),
          {:ok, _job} <- Runner.enqueue(record.id) do
@@ -232,7 +255,14 @@ defmodule ControlPlane.Evaluations do
            Tracker.sub_tickets(repository, number),
          {:ok, approval} <- child_approval(repository, children),
          :ok <- not_judged_since_last_closed(repository, number, children) do
-      [start(%Workload{repository: repository, ticket_number: number}, approval, "")]
+      [
+        start(
+          %Workload{repository: repository, ticket_number: number},
+          approval,
+          "",
+          %{"kind" => "rolled_up"}
+        )
+      ]
     else
       {:error, message} -> [{:skipped, {:github_error, message}}]
       {:skip, :judged} -> []
@@ -279,7 +309,7 @@ defmodule ControlPlane.Evaluations do
       # Only the newest of a ticket's is read in full.
       if (latest && (owed?(latest) or failed?(latest))) and length(evaluations) < 1 + rechecks() and
            waited?(latest, now) and not waiting_on_someone?(latest, now),
-         do: [after_merge(latest)],
+         do: [after_merge(latest, nil, :scheduled)],
          else: []
     end)
   end
@@ -485,8 +515,8 @@ defmodule ControlPlane.Evaluations do
     do: %{login: approval["approvedBy"], text: approval["approvedAt"]}
 
   # `refused` is there only on a second attempt.
-  defp with_evaluation(workload, skill, open_items, refused) do
-    evaluation = %{"skillDocument" => skill, "openItems" => open_items}
+  defp with_evaluation(workload, skill, open_items, refused, trigger) do
+    evaluation = %{"skillDocument" => skill, "openItems" => open_items, "trigger" => trigger}
     evaluation = if refused == "", do: evaluation, else: Map.put(evaluation, "refused", refused)
     Map.put(workload, "completeness", evaluation)
   end

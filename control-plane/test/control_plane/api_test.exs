@@ -1550,6 +1550,91 @@ defmodule ControlPlane.ApiTest do
     end
   end
 
+  describe "what prompted each verdict, and what changed since the one before" do
+    defp requirement(text, status), do: %{"text" => text, "status" => status}
+
+    defp judged(number, trigger, verdict, requirements) do
+      evaluation = if trigger, do: %{"trigger" => trigger}, else: %{}
+      id = seed_kind(number, %{"completeness" => evaluation}, "completed")
+
+      :ok =
+        Workloads.keep_record(id, %{
+          "completeness" => %{"verdict" => verdict, "requirements" => requirements}
+        })
+
+      id
+    end
+
+    defp history(number),
+      do:
+        get_as("/api/tickets/#{@repository}/#{number}/verdicts")
+        |> json()
+        |> Map.get("verdicts")
+
+    test "each trigger is served as it was stored" do
+      judged(30, %{"kind" => "merged", "pullRequest" => "9"}, "owed", [])
+      judged(30, %{"kind" => "scheduled"}, "owed", [])
+      judged(30, %{"kind" => "reapproved"}, "met", [])
+
+      assert history(30) |> Enum.map(& &1["trigger"]) == [
+               %{"kind" => "merged", "pullRequest" => "9"},
+               %{"kind" => "scheduled"},
+               %{"kind" => "reapproved"}
+             ]
+    end
+
+    test "a verdict kept before the trigger was recorded is unknown, not guessed" do
+      judged(31, nil, "met", [])
+
+      assert [%{"trigger" => %{"kind" => "unknown"}}] = history(31)
+    end
+
+    test "the first verdict has no list of what changed" do
+      judged(32, %{"kind" => "merged", "pullRequest" => "9"}, "owed", [requirement("a", "met")])
+
+      assert [%{"changes" => nil}] = history(32)
+    end
+
+    test "each later verdict says, for each requirement, what changed since the one before" do
+      judged(33, %{"kind" => "merged", "pullRequest" => "9"}, "owed", [
+        requirement("becomes met", "not_met"),
+        requirement("becomes unmet", "met"),
+        requirement("stays met", "met"),
+        requirement("stays unmet", "not_met"),
+        requirement("goes away", "met")
+      ])
+
+      judged(33, %{"kind" => "scheduled"}, "owed", [
+        requirement("becomes met", "met"),
+        requirement("becomes unmet", "not_met"),
+        requirement("stays met", "met"),
+        requirement("stays unmet", "not_met"),
+        requirement("is added", "met")
+      ])
+
+      assert [_, %{"changes" => changes}] = history(33)
+
+      assert Map.new(changes, &{&1["text"], &1["change"]}) == %{
+               "becomes met" => "newly_met",
+               "becomes unmet" => "newly_unmet",
+               "stays met" => "unchanged_met",
+               "stays unmet" => "unchanged_unmet",
+               "is added" => "new",
+               "goes away" => "removed"
+             }
+    end
+
+    test "a verdict is compared with the one just before it, and not with the first" do
+      judged(34, %{"kind" => "scheduled"}, "owed", [requirement("a", "not_met")])
+      judged(34, %{"kind" => "scheduled"}, "owed", [requirement("a", "met")])
+      judged(34, %{"kind" => "scheduled"}, "met", [requirement("a", "met")])
+
+      assert [_, second, third] = history(34)
+      assert [%{"change" => "newly_met"}] = second["changes"]
+      assert [%{"change" => "unchanged_met"}] = third["changes"]
+    end
+  end
+
   describe "the stream of a workload's events" do
     setup do
       bandit =
