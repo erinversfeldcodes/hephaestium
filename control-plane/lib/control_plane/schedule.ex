@@ -17,7 +17,7 @@ defmodule ControlPlane.Schedule do
     {"*/5 * * * *", Jobs.NoteAlive},
     {"47 * * * *", Jobs.RaiseSloNotice},
     # Commits have no delivery that wakes it, so it is hourly with webhooks on and off.
-    {"47 * * * *", Jobs.FindLaterFixes}
+    {"57 * * * *", Jobs.FindLaterFixes}
   ]
 
   @poll [
