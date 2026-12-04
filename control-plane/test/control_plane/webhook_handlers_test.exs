@@ -329,7 +329,10 @@ defmodule ControlPlane.WebhookHandlersTest do
       :ok = ControlPlane.Tickets.started(Workloads.get(started))
       state_of(started, "failed")
 
-      Repo.query!("UPDATE ready_removals SET noted_at = now() - interval '1 hour'")
+      # The time is made here and not by the database, whose own clock is the machine's and not UTC.
+      Repo.update_all(ControlPlane.ReadyRemoval,
+        set: [noted_at: DateTime.add(DateTime.utc_now(), -3600, :second)]
+      )
 
       waiting = of_ticket_12()
 
