@@ -44,6 +44,8 @@ defmodule ControlPlane.StandInTracker do
     do: S.ask(:tracker, :tickets_labelled, [p, labels, page])
 
   @impl true
+  def tickets_since(p, l, s), do: S.ask(:tracker, :tickets_since, [p, l, s])
+  @impl true
   def ticket(p, k), do: S.ask(:tracker, :ticket, [p, k])
   @impl true
   def parent(p, k), do: S.ask(:tracker, :parent, [p, k])
@@ -93,6 +95,8 @@ defmodule ControlPlane.StandInCodeHost do
   def change_files(r, n, o), do: S.ask(:code_host, :change_files, [r, n, o])
   @impl true
   def compare(r, f, t), do: S.ask(:code_host, :compare, [r, f, t])
+  @impl true
+  def recent_commits(r, s), do: S.ask(:code_host, :recent_commits, [r, s])
   @impl true
   def comment_on_change(r, n, b), do: S.ask(:code_host, :comment_on_change, [r, n, b])
   @impl true

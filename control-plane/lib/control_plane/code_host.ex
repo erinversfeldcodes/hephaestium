@@ -31,6 +31,23 @@ defmodule ControlPlane.CodeHost do
                  files: [String.t()]
                }}
               | error
+  @doc """
+  The commits on the default branch made since a time, newest first, each with its sha, its
+  whole message, when it was made, who made it (`nil` when the host cannot say, `bot: true` for
+  an account that is an automation) and its parents.
+  """
+  @callback recent_commits(repository, since :: DateTime.t()) ::
+              {:ok,
+               [
+                 %{
+                   sha: String.t(),
+                   message: String.t(),
+                   at: DateTime.t() | nil,
+                   author: %{login: String.t() | nil, bot: boolean()} | nil,
+                   parents: [String.t()]
+                 }
+               ]}
+              | error
   @callback comment_on_change(repository, number :: term(), body :: String.t()) ::
               :ok | {:ok, url :: String.t()} | error
   @callback merge(repository, number :: term(), commit :: String.t()) ::
@@ -74,6 +91,8 @@ defmodule ControlPlane.CodeHost do
     do: call(repository, :change_files, [number, opts])
 
   def compare(repository, from, to), do: call(repository, :compare, [from, to])
+
+  def recent_commits(repository, since), do: call(repository, :recent_commits, [since])
 
   def comment_on_change(repository, number, body),
     do: call(repository, :comment_on_change, [number, body])

@@ -9,7 +9,7 @@ defmodule ControlPlane.GitHub.Tracker do
 
   require Logger
 
-  alias ControlPlane.{GitHub, Ticket, TicketComment, TicketEdit, TicketEvent}
+  alias ControlPlane.{GitHub, Ticket, TicketComment, TicketEdit, TicketEvent, TicketReport}
 
   @edits_query """
   query($owner: String!, $name: String!, $number: Int!) {
@@ -51,6 +51,41 @@ defmodule ControlPlane.GitHub.Tracker do
       {:ok, tickets, length(issues) == @labelled}
     end
   end
+
+  @impl true
+  def tickets_since(project, label, since) do
+    stamp = since |> DateTime.truncate(:second) |> DateTime.to_iso8601()
+
+    with {:ok, issues} <-
+           GitHub.get_all(
+             "repos/#{project}/issues?labels=#{label}&state=all&since=#{stamp}&per_page=100"
+           ) do
+      {:ok,
+       for(
+         issue <- issues,
+         is_nil(issue["pull_request"]),
+         %DateTime{} = created <- [created_at(issue["created_at"])],
+         DateTime.compare(created, since) != :lt,
+         do: %TicketReport{
+           key: issue["number"],
+           title: issue["title"],
+           body: issue["body"],
+           created_at: created
+         }
+       )}
+    end
+  end
+
+  # GitHub's `since` is about when an issue was last updated; a ticket is of the window when it
+  # was made in it.
+  defp created_at(text) when is_binary(text) do
+    case DateTime.from_iso8601(text) do
+      {:ok, at, _} -> at
+      _ -> nil
+    end
+  end
+
+  defp created_at(_), do: nil
 
   defp open_issue?(issue), do: issue["state"] == "open" and is_nil(issue["pull_request"])
 

@@ -19,6 +19,19 @@ defmodule ControlPlane.Ticket do
         }
 end
 
+defmodule ControlPlane.TicketReport do
+  @moduledoc "A ticket as it was written: its key, its title and body, and when it was made."
+
+  defstruct [:key, :title, :body, :created_at]
+
+  @type t :: %__MODULE__{
+          key: term(),
+          title: String.t() | nil,
+          body: String.t() | nil,
+          created_at: DateTime.t() | nil
+        }
+end
+
 defmodule ControlPlane.TicketEvent do
   @moduledoc """
   One thing that happened to a ticket, with who did it and when. `kind` is `:labeled`,

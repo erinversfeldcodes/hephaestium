@@ -15,7 +15,9 @@ defmodule ControlPlane.Schedule do
     {"37 * * * *", Jobs.RefreshPullRequests},
     # The marks that availability is read from are written whether or not anything is waiting.
     {"*/5 * * * *", Jobs.NoteAlive},
-    {"47 * * * *", Jobs.RaiseSloNotice}
+    {"47 * * * *", Jobs.RaiseSloNotice},
+    # Commits have no delivery that wakes it, so it is hourly with webhooks on and off.
+    {"47 * * * *", Jobs.FindLaterFixes}
   ]
 
   @poll [

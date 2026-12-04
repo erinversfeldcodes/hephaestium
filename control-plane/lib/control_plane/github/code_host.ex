@@ -76,6 +76,45 @@ defmodule ControlPlane.GitHub.CodeHost do
   defp parents(commit), do: for(%{"sha" => sha} <- commit["parents"] || [], do: sha)
 
   @impl true
+  def recent_commits(repository, since) do
+    since = since |> DateTime.truncate(:second) |> DateTime.to_iso8601()
+
+    with {:ok, commits} <-
+           GitHub.get_all("repos/#{repository}/commits?since=#{since}&per_page=100") do
+      {:ok,
+       for(
+         %{"sha" => sha, "commit" => %{"message" => message} = commit} = entry <- commits,
+         do: %{
+           sha: sha,
+           message: message,
+           at: time(get_in(commit, ["committer", "date"]) || get_in(commit, ["author", "date"])),
+           author: author(entry),
+           parents: parents(entry)
+         }
+       )}
+    end
+  end
+
+  # The account that made a commit, when GitHub knows which account it is. An automation is
+  # one whose account is of the type `Bot` or whose login ends `[bot]`.
+  defp author(%{"author" => %{"login" => login} = account}) when is_binary(login),
+    do: %{login: login, bot: account["type"] == "Bot" or String.ends_with?(login, "[bot]")}
+
+  defp author(%{"commit" => %{"author" => %{"name" => name}}}) when is_binary(name),
+    do: %{login: nil, bot: String.ends_with?(name, "[bot]")}
+
+  defp author(_), do: nil
+
+  defp time(text) when is_binary(text) do
+    case DateTime.from_iso8601(text) do
+      {:ok, at, _} -> at
+      _ -> nil
+    end
+  end
+
+  defp time(_), do: nil
+
+  @impl true
   def comment_on_change(repository, number, body) do
     case GitHub.write("POST", "repos/#{repository}/issues/#{number}/comments", ["body=" <> body]) do
       {:ok, %{"html_url" => url}} when is_binary(url) -> {:ok, url}
