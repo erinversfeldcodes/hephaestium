@@ -14,7 +14,7 @@ function spent(usd: number, tokens: number, over: Partial<RunSpend> = {}): RunSp
   return { usd, tokens, tokensByKind: { input: tokens * 0.1, output: tokens * 0.05, cacheCreation: tokens * 0.15, cacheRead: tokens * 0.7 }, running: false, ...over };
 }
 function run(id: string, kind: string, from: number, to: number | null, spend: RunSpend, over: Partial<Run> = {}): Run {
-  return { id, kind, state: to === null ? "running" : "completed", approvedBy: "octocat", createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to), trigger: null, pushed: null, branch: null, failedGate: null, worker: null, spend, provenance: unknownProvenance, ...over };
+  return { id, kind, state: to === null ? "running" : "completed", approvedBy: "octocat", createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to), trigger: null, pushed: null, branch: null, failedGate: null, worker: null, did: null, spend, provenance: unknownProvenance, ...over };
 }
 
 // The tokens differ in order from the dollars: the implementation costs the most, the judging has the second most tokens.

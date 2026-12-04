@@ -252,6 +252,8 @@ export interface Run {
   readonly failedGate: string | null;
   /** The name of the device that ran it, or null when no worker is recorded for it. */
   readonly worker: string | null;
+  /** What the run did, in one sentence the control plane says from its record, or null for a run that has not finished. Never what the agent wrote. */
+  readonly did: string | null;
   readonly spend: RunSpend;
   /** What ran it. */
   readonly provenance: Provenance;
@@ -266,6 +268,8 @@ export interface RunDetail {
   readonly state: string;
   readonly startedAt: string | null;
   readonly finishedAt: string | null;
+  /** What the run did, in one sentence, or null for a run that has not finished. */
+  readonly did: string | null;
 }
 
 export interface TicketDetail {
@@ -886,6 +890,7 @@ function parseRun(body: unknown): RunDetail {
     state: text(run["state"]),
     startedAt: maybeText(run["started_at"]),
     finishedAt: maybeText(run["finished_at"]),
+    did: maybeText(run["did"]),
   };
 }
 
@@ -919,6 +924,7 @@ function parseTicket(body: unknown): TicketDetail {
         branch: parseBranch(run["branch"]),
         failedGate: maybeText(run["failed_gate"]),
         worker: maybeText(run["worker"]),
+        did: maybeText(run["did"]),
         spend: parseRunSpend(run["spend"]),
         provenance: parseProvenance(run["provenance"]),
       };

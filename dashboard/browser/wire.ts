@@ -139,6 +139,7 @@ const runNames: Names<Run> = {
   branch: "branch",
   failedGate: "failed_gate",
   worker: "worker",
+  did: "did",
   spend: "spend",
   provenance: "provenance",
 };
@@ -195,6 +196,7 @@ const runDetailNames: Names<RunDetail> = {
   state: "state",
   startedAt: "started_at",
   finishedAt: "finished_at",
+  did: "did",
 };
 
 const questionNames: Names<Question> = {
@@ -411,6 +413,7 @@ const aRun = (id: string, kind: string, state: string, from: number, to: number 
   branch: null,
   failedGate: null,
   worker: "mac-studio",
+  did: state === "running" ? null : "Finished.",
   spend: spent(0.1, 100000),
   provenance: ran("v0.26.1", "8c772bf"),
   ...over,
@@ -550,6 +553,7 @@ export const failedDetail: TicketDetail = {
       branch: { name: "heph/14-format", url: "https://github.com/erinversfeldcodes/gazebolang/tree/heph/14-format" },
       failedGate: failedGateName,
       worker: "mac-studio",
+      did: "Stopped at the format-rust gate.",
       spend: noSpend,
       provenance: unknownProvenance,
     },

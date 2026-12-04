@@ -10,7 +10,7 @@ const at = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
 const now = T0 + 100 * 60_000;
 
 function run(id: string, kind: string, state: string, from: number, to: number | null, over: Partial<Run> = {}): Run {
-  return { id, kind, state, approvedBy: "octocat", createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to), trigger: null, pushed: null, branch: null, failedGate: null, worker: null, spend: noSpend, provenance: unknownProvenance, ...over };
+  return { id, kind, state, approvedBy: "octocat", createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to), trigger: null, pushed: null, branch: null, failedGate: null, worker: null, did: null, spend: noSpend, provenance: unknownProvenance, ...over };
 }
 const sha = (c: string) => c.repeat(40);
 const pushed = (c: string) => ({ sha: sha(c), url: `https://github.com/erinversfeldcodes/gazebolang/commit/${sha(c)}` });
@@ -33,8 +33,8 @@ const finding = (title: string, over: Partial<LensFinding> = {}): LensFinding =>
 // An implementation that failed a gate, a revision for it, one review round of two lenses,
 // a revision for what blocked, and a second round that is still being read.
 const runs: Run[] = [
-  run("a", "implementation", "completed", 0, 34, { pushed: pushed("a"), failedGate: "format-rust", spend: { ...noSpend, usd: 0.62, tokens: 100 } }),
-  run("b", "revision", "completed", 35, 43, { pushed: pushed("b"), trigger: { kind: "gate_failed", gate: "format-rust" } }),
+  run("a", "implementation", "completed", 0, 34, { pushed: pushed("a"), failedGate: "format-rust", did: "Stopped at the format-rust gate.", spend: { ...noSpend, usd: 0.62, tokens: 100 } }),
+  run("b", "revision", "completed", 35, 43, { pushed: pushed("b"), did: "Answered 1 finding and pushed bbbbbbb.", trigger: { kind: "gate_failed", gate: "format-rust" } }),
   run("c", "review", "completed", 44, 50, { lens: "security" }),
   run("d", "review", "completed", 44, 50, { lens: "spec" }),
   run("e", "revision", "completed", 51, 63, { pushed: pushed("c"), trigger: { kind: "review_blocked", lens: "security", findings: 1 } }),
@@ -119,6 +119,34 @@ describe("How it went", () => {
     await user.keyboard(" ");
     expect(first).toHaveAttribute("aria-expanded", "false");
     expect(within(steps).queryByRole("group", { name: "implementation run a" })).toBeNull();
+  });
+
+  describe("what a run did, in a sentence", () => {
+    // The sentence an opened step shows, by the step's own button, or null when it shows none.
+    const didOf = async (button: RegExp, over: Parameters<typeof page>[0] = {}) => {
+      const user = userEvent.setup();
+      const { unmount } = page(over);
+      const steps = within(await panel()).getByRole("list", { name: "Steps" });
+      await user.click(within(steps).getByRole("button", { name: button }));
+      const said = within(steps).getAllByRole("group").flatMap((g) => [...g.querySelectorAll(".did")].map((el) => el.textContent));
+      unmount();
+      return said;
+    };
+
+    it("is shown in the step of the run that did it, under what it did", async () => {
+      expect(await didOf(/^Implemented/)).toEqual(["What it did: Stopped at the format-rust gate."]);
+      expect(await didOf(/^Revision 1/)).toEqual(["What it did: Answered 1 finding and pushed bbbbbbb."]);
+    });
+
+    it("is not shown on the wrong step: each step has its own sentence and not another's", async () => {
+      expect(await didOf(/^Implemented/)).not.toContain("What it did: Answered 1 finding and pushed bbbbbbb.");
+      expect(await didOf(/^Revision 1/)).not.toContain("What it did: Stopped at the format-rust gate.");
+    });
+
+    it("is left out when the run has none, and never guessed", async () => {
+      const bare = runs.map((r) => (r.id === "a" ? { ...r, did: null } : r));
+      expect(await didOf(/^Implemented/, { ticket: async () => ({ ...detail, pullRequest: pull, workloads: bare }) })).toEqual([]);
+    });
   });
 
   it("opens a gate to its output, and says it started the revision", async () => {

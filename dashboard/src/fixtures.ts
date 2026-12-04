@@ -53,6 +53,7 @@ export const detail: TicketDetail = {
       branch: { name: "heph/12-guards", url: "https://github.com/erinversfeldcodes/gazebolang/tree/heph/12-guards" },
       failedGate: null,
       worker: "mac-studio",
+      did: "Changed the code, pushed 882cbda and opened pull request #14.",
       spend: { usd: 1.25, tokens: 10345, tokensByKind: { input: 345, output: 1000, cacheCreation: 2000, cacheRead: 7000 }, running: false },
       provenance: {
         controlPlane: { known: true, commit: "8c772bf", commitTime: "2026-11-18T16:00:00Z", athenaeumRef: "v0.26.1" },
@@ -73,6 +74,7 @@ export const detail: TicketDetail = {
       branch: null,
       failedGate: null,
       worker: null,
+      did: null,
       spend: { usd: 0.25, tokens: 2000, tokensByKind: { input: 100, output: 100, cacheCreation: 300, cacheRead: 1500 }, running: true },
       provenance: {
         controlPlane: { known: true, commit: "8c772bf", commitTime: "2026-11-18T16:00:00Z", athenaeumRef: "v0.26.1" },
@@ -107,6 +109,7 @@ export const runDetail: RunDetail = {
   state: "running",
   startedAt: "2026-11-20T10:00:05Z",
   finishedAt: null,
+  did: null,
 };
 
 export const replied: ReplyResult = { commented: true, approved: true, error: null };

@@ -85,6 +85,7 @@ function Body({ client, body }: { readonly client: Client; readonly body: StepBo
       return (
         <div role="group" id={`run-${body.run.id}`} aria-label={`${body.run.kind} run ${body.run.id}`}>
           <p>{body.sentence}</p>
+          {body.run.did !== null && <p className="did">{`What it did: ${body.run.did}`}</p>}
           {body.run.ticketText ? (
             <p className="small" title={body.run.ticketText}>
               {`ticket text ${body.run.ticketText.slice(0, 7)}`}

@@ -54,6 +54,18 @@ for (const theme of themes) {
         expect(shown.answers.unanswered).toEqual([]);
       });
 
+      test("an opened run says what it did in a sentence, in its own step only, and a run still going says none", async ({ page }) => {
+        const shown = await prepare(page, origin, theme);
+        await shown.open(revised, "A ticket that was revised twice");
+
+        const panel = page.getByRole("region", { name: "How it went" });
+        await panel.getByRole("button", { name: /^Implemented/ }).click();
+        await expect(page.locator("#step-r-a .did")).toHaveText("What it did: Finished.");
+        // The review still being read is open, being going, and has no sentence to give.
+        await expect(page.locator("#step-r-g .did")).toHaveCount(0);
+        expect(shown.answers.unanswered).toEqual([]);
+      });
+
       test("a bar's label in the Runs panel opens the step it names", async ({ page }) => {
         const shown = await prepare(page, origin, theme);
         await shown.open(revised, "A ticket that was revised twice");

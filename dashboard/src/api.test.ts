@@ -303,6 +303,7 @@ describe("the API client", () => {
             branch: null,
             failedGate: null,
             worker: null,
+            did: null,
             spend: { usd: 0, tokens: 0, tokensByKind: { input: 0, output: 0, cacheCreation: 0, cacheRead: 0 }, running: false },
             provenance: { controlPlane: { known: false }, executor: { known: false } },
           },
@@ -333,6 +334,13 @@ describe("the API client", () => {
       expect(await needs({ kind: "failure", step: "build", runs: 1, reason: null })).toEqual({ kind: "failure", step: "build", runs: 1, reason: null });
       expect(await needs(null)).toBeNull();
       await expect(needs({ kind: "rain" })).rejects.toBeInstanceOf(ApiError);
+    });
+
+    it("reads the sentence saying what each run did, or nothing for a run that has not finished", async () => {
+      const ticket = await createClient(
+        respond(200, { ...body, workloads: [{ ...body.workloads[0], did: "Opened pull request #4." }, { ...body.workloads[0], id: "x", did: null }] }),
+      ).ticket("o/r", 3);
+      expect(ticket?.workloads.map((w) => w.did)).toEqual(["Opened pull request #4.", null]);
     });
 
     it("is null when the API has no such ticket", async () => {
@@ -481,8 +489,10 @@ describe("the API client", () => {
         state: "running",
         startedAt: "2026-11-20T10:00:05Z",
         finishedAt: null,
+        did: null,
       });
       expect(JSON.stringify(run)).not.toContain("own words");
+      expect((await createClient(respond(200, { ...body, did: "Cancelled." })).workload("w-2"))?.did).toBe("Cancelled.");
       expect(vi.mocked(fetcher).mock.calls[0]?.[0]).toBe("/api/workloads/w-2");
       expect(vi.mocked(fetcher).mock.calls[0]?.[1]?.method).toBe("GET");
     });
