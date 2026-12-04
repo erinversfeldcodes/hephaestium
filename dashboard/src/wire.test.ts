@@ -1,10 +1,11 @@
 import { createClient } from "./api";
-import { runDetail, days, fleet, fleetThin, deviceTokens, gates, overview, reviewEffort, slo, verdicts } from "./fixtures";
+import { runDetail, days, fleet, fleetThin, deviceTokens, gates, outcomes, overview, reviewEffort, slo, verdicts } from "./fixtures";
 import {
   wireDays,
   wireFindings,
   wireFleet,
   wireGates,
+  wireOutcomes,
   wireOverview,
   wireQueue,
   wireQuestions,
@@ -54,6 +55,7 @@ describe("the browser tests' answers", () => {
     expect(await read(`/api/tickets/${repository}/12/review-effort`, wireReviewEffort(reviewEffort)).reviewEffort(repository, 12)).toEqual(reviewEffort);
     expect(await read(`/api/spend/days?repository=${encodeURIComponent(repository)}&days=14`, wireDays(days)).spendDays(repository, 14)).toEqual(days);
     expect(await read("/api/spend/overview?days=28", wireOverview(overview)).spendOverview(28)).toEqual(overview);
+    expect(await read("/api/outcomes?group=skill&days=28", wireOutcomes(outcomes)).outcomes("skill", 28, { changeSize: null, ticketSize: null })).toEqual(outcomes);
     expect(await read("/api/device-tokens", wireTokens(deviceTokens)).deviceTokens()).toEqual(deviceTokens);
   });
 

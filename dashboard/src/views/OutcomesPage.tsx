@@ -1,0 +1,167 @@
+import { OUTCOME_GROUPS, CHANGE_SIZES, TICKET_SIZES, type ChangeSize, type Client, type OutcomeGroup, type OutcomeReport, type OutcomeRow, type Stat, type TicketSize } from "../api";
+import { Link } from "../Link";
+import { changeWords, dollars, hours, judgedWords, mean, oneDecimal, percent, sample, ticketWords } from "../outcomes";
+import { outcomesPath } from "../route";
+import { TableScroll } from "../TableScroll";
+import { Shown, useRemote } from "../useRemote";
+
+/** How far back the page looks: the tickets first run in these days. */
+export const DAYS = 28;
+
+const GROUP_WORDS: Readonly<Record<OutcomeGroup, string>> = { skill: "Skill", lens: "Lens", release: "Release", model: "Model" };
+
+export function OutcomesPage({
+  client,
+  group,
+  changeSize,
+  ticketSize,
+}: {
+  readonly client: Client;
+  readonly group: OutcomeGroup;
+  readonly changeSize: ChangeSize | null;
+  readonly ticketSize: TicketSize | null;
+}) {
+  const report = useRemote(() => client.outcomes(group, DAYS, { changeSize, ticketSize }), [client, group, changeSize, ticketSize]);
+
+  return (
+    <section aria-labelledby="outcomes-heading">
+      <h2 id="outcomes-heading">Outcomes</h2>
+      <nav aria-label="Compare by">
+        <span>Compare by </span>
+        {OUTCOME_GROUPS.map((each) => (
+          <Choice key={each} label={GROUP_WORDS[each]} to={outcomesPath(each, changeSize, ticketSize)} current={each === group} />
+        ))}
+      </nav>
+      <nav aria-label="Change size">
+        <span>Change size </span>
+        <Choice label="Any" to={outcomesPath(group, null, ticketSize)} current={changeSize === null} />
+        {CHANGE_SIZES.map((size) => (
+          <Choice key={size} label={size} to={outcomesPath(group, size, ticketSize)} current={changeSize === size} />
+        ))}
+      </nav>
+      <nav aria-label="Ticket size">
+        <span>Ticket size </span>
+        <Choice label="Any" to={outcomesPath(group, changeSize, null)} current={ticketSize === null} />
+        {TICKET_SIZES.map((size) => (
+          <Choice key={size} label={size} to={outcomesPath(group, changeSize, size)} current={ticketSize === size} />
+        ))}
+      </nav>
+      <Shown state={report}>{(loaded) => <Report report={loaded} />}</Shown>
+    </section>
+  );
+}
+
+function Choice({ label, to, current }: { readonly label: string; readonly to: string; readonly current: boolean }) {
+  return (
+    <>
+      <Link to={to} current={current}>
+        {label}
+      </Link>{" "}
+    </>
+  );
+}
+
+function bandList(bands: Readonly<Record<string, string>>) {
+  return (
+    <ul>
+      {Object.entries(bands)
+        .filter(([band]) => band !== "measured_by")
+        .map(([band, said]) => (
+          <li key={band}>{`${band}: ${said}`}</li>
+        ))}
+    </ul>
+  );
+}
+
+function Report({ report }: { readonly report: OutcomeReport }) {
+  const narrowed = [report.changeSize && `change size ${report.changeSize}`, report.ticketSize && `ticket size ${report.ticketSize}`].filter(Boolean).join(" and ");
+  if (report.tickets === 0) {
+    return <p>{`No ticket${narrowed ? ` of ${narrowed}` : ""} was first run in the last ${report.days} days.`}</p>;
+  }
+  const rows = [report.all, ...report.groups];
+  return (
+    <>
+      <p className="sub">
+        {`Tickets first run in the last ${report.days} days: ${report.tickets}${narrowed ? `, of ${narrowed}` : ""}. A ticket is counted under each ${report.group} it had, so the rows can add up to more. "unknown" is the tickets that recorded none.`}
+      </p>
+      <section className="panel" aria-labelledby="outcomes-table-heading">
+        <h3 id="outcomes-table-heading">{`By ${report.group}`}</h3>
+        <TableScroll>
+          <table aria-label={`Outcomes by ${report.group}`}>
+            <thead>
+              <tr>
+                <th>{GROUP_WORDS[report.group]}</th>
+                <th className="n">Tickets</th>
+                <th className="n">Delivered</th>
+                <th className="n">Review rounds</th>
+                <th className="n">Rework</th>
+                <th className="n">Cost</th>
+                <th className="n">Time to merge</th>
+                <th className="n">After the merge</th>
+                <th>Change size</th>
+                <th>Ticket size</th>
+                <th>Later fixes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, index) => (
+                <Line key={`${index}-${row.name}`} row={row} all={index === 0} />
+              ))}
+            </tbody>
+          </table>
+        </TableScroll>
+      </section>
+      <section className="panel" aria-labelledby="outcomes-bands-heading">
+        <h3 id="outcomes-bands-heading">What the sizes are</h3>
+        <p className="sub">{`Change size is ${report.bands.change["measured_by"] ?? ""}.`}</p>
+        {bandList(report.bands.change)}
+        <p className="sub">{`Ticket size is ${report.bands.ticket["measured_by"] ?? ""}.`}</p>
+        {bandList(report.bands.ticket)}
+        <p className="sub">{`Later fixes are ${report.laterFixes.replaceAll("_", " ")} yet: that column is held for what was fixed after a merge.`}</p>
+      </section>
+    </>
+  );
+}
+
+function Line({ row, all }: { readonly row: OutcomeRow; readonly all: boolean }) {
+  const { delivery } = row;
+  return (
+    <tr>
+      <th scope="row">{all ? "All tickets" : row.name}</th>
+      <td className="n">{row.tickets}</td>
+      <td className="n">
+        {percent(delivery.rate)}
+        <Note>{`${delivery.delivered} delivered, ${delivery.notDelivered} not, ${delivery.open} open`}</Note>
+      </td>
+      <Measure stat={row.reviewRounds} format={oneDecimal} />
+      <Measure stat={row.rework} format={oneDecimal} />
+      <Measure stat={row.costUsd} format={dollars} />
+      <Measure stat={row.hoursToMerge} format={hours} />
+      <td className="n">
+        {percent(row.postMerge.rate)}
+        <Note>{`met; ${judgedWords(row)}`}</Note>
+      </td>
+      <td>{changeWords(row)}</td>
+      <td>{ticketWords(row)}</td>
+      <td>not measured</td>
+    </tr>
+  );
+}
+
+function Measure({ stat, format }: { readonly stat: Stat; readonly format: (value: number) => string }) {
+  return (
+    <td className="n">
+      {mean(stat, format)}
+      <Note>{sample(stat)}</Note>
+    </td>
+  );
+}
+
+function Note({ children }: { readonly children: string }) {
+  return (
+    <>
+      <br />
+      <small className="sub">{children}</small>
+    </>
+  );
+}

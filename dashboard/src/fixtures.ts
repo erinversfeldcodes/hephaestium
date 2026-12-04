@@ -1,4 +1,4 @@
-import type { Client, DeviceToken, Gate, ReviewEffort, Verdict, Question, RunDetail, ReplyResult, Provenance, RunSpend, SpendDay, FleetReport, SloReport, SpendOverview, TicketDetail, TicketSummary } from "./api";
+import type { Client, DeviceToken, Gate, OutcomeReport, OutcomeRow, ReviewEffort, Stat, Verdict, Question, RunDetail, ReplyResult, Provenance, RunSpend, SpendDay, FleetReport, SloReport, SpendOverview, TicketDetail, TicketSummary } from "./api";
 
 /** What a run kept before it was recorded what ran it carries. */
 export const unknownProvenance: Provenance = { controlPlane: { known: false }, executor: { known: false } };
@@ -502,6 +502,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     ticket: async () => detail,
     spendDays: async () => days,
     spendOverview: async () => overview,
+    outcomes: async () => outcomes,
     question: async () => null,
     questions: async () => [],
     workload: async () => runDetail,
@@ -522,3 +523,58 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     ...overrides,
   };
 }
+
+const stat = (known: number, unknown: number, mean: number | null, median: number | null): Stat => ({ known, unknown, mean, median });
+
+const outcomeRow = (name: string, tickets: number, rest: Partial<OutcomeRow> = {}): OutcomeRow => ({
+  name,
+  tickets,
+  delivery: { delivered: 8, notDelivered: 2, open: tickets - 10, rate: 0.8 },
+  reviewRounds: stat(tickets - 3, 3, 1.5, 1),
+  rework: stat(tickets, 0, 0.4, 0),
+  costUsd: stat(tickets - 1, 1, 3.25, 2.8),
+  hoursToMerge: stat(8, tickets - 8, 5.5, 4.1),
+  postMerge: { met: 6, notMet: 1, owed: 0, other: 0, unjudged: 1, rate: 0.857 },
+  changeSizes: { small: 5, medium: 4, large: 1, unknown: tickets - 10 },
+  ticketSizes: { small: 6, medium: 3, large: 0, epic: 1, unknown: tickets - 10 },
+  laterFixes: null,
+  ...rest,
+});
+
+/** How work came out by skill: a skill with a sample, one with nothing known of its cost, and the tickets that recorded none. */
+export const outcomes: OutcomeReport = {
+  group: "skill",
+  days: 28,
+  tickets: 21,
+  changeSize: null,
+  ticketSize: null,
+  bands: {
+    change: {
+      measured_by: "lines added plus lines deleted, of the pull request as first opened",
+      small: "fewer than 100 lines",
+      medium: "100 to 499 lines",
+      large: "500 lines or more",
+      unknown: "no size was recorded",
+    },
+    ticket: {
+      measured_by: "characters in the ticket's body as it was approved",
+      small: "fewer than 1000 characters",
+      medium: "1000 to 3999 characters",
+      large: "4000 characters or more",
+      epic: "the tracker records sub-issues under it, whatever its length",
+      unknown: "the body was not recorded",
+    },
+  },
+  all: outcomeRow("all", 21, { changeSizes: { small: 8, medium: 5, large: 2, unknown: 6 }, ticketSizes: { small: 9, medium: 6, large: 1, epic: 2, unknown: 3 } }),
+  groups: [
+    outcomeRow("tdd", 14),
+    outcomeRow("refactor", 5, {
+      delivery: { delivered: 0, notDelivered: 0, open: 5, rate: null },
+      costUsd: stat(0, 5, null, null),
+      hoursToMerge: stat(0, 5, null, null),
+      postMerge: { met: 0, notMet: 0, owed: 0, other: 0, unjudged: 0, rate: null },
+    }),
+    outcomeRow("unknown", 3),
+  ],
+  laterFixes: "not_measured",
+};

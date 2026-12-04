@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Client, Session } from "./api";
 import { Link, NavigateContext } from "./Link";
-import { labellingPath, parseRoute, spendPath, type Route } from "./route";
+import { labellingPath, outcomesPath, parseRoute, spendPath, type Route } from "./route";
 import { BoardPage } from "./views/BoardPage";
 import { FleetPage } from "./views/FleetPage";
 import { HealthPage } from "./views/HealthPage";
 import { LabellingPage } from "./views/LabellingPage";
+import { OutcomesPage } from "./views/OutcomesPage";
 import { QueuePage } from "./views/QueuePage";
 import { RunPage } from "./views/RunPage";
 import { SpendPage } from "./views/SpendPage";
@@ -60,7 +61,7 @@ export function App({ client }: { readonly client: Client }) {
         {state.kind === "signed-in" && (
           <nav aria-label="Pages">
             <Link to="/" current={route.page === "board" || route.page === "ticket" || route.page === "run"}>Board</Link> <Link to="/queue" current={route.page === "queue"}>Queue</Link> <Link to={spendPath(null)} current={route.page === "spend"}>Spend</Link>{" "}
-            <Link to="/health" current={route.page === "health"}>Health</Link> <Link to="/fleet" current={route.page === "fleet"}>Fleet</Link> <Link to="/workers" current={route.page === "workers"}>Workers</Link>
+            <Link to="/health" current={route.page === "health"}>Health</Link> <Link to="/fleet" current={route.page === "fleet"}>Fleet</Link> <Link to={outcomesPath("skill", null, null)} current={route.page === "outcomes"}>Outcomes</Link>{" "}
             <Link to="/workers" current={route.page === "workers"}>Workers</Link> <Link to={labellingPath(null)} current={route.page === "labelling"}>Labelling</Link>
           </nav>
         )}
@@ -102,6 +103,8 @@ function Page({ client, route }: { readonly client: Client; readonly route: Rout
       return <HealthPage client={client} days={route.days} />;
     case "labelling":
       return <LabellingPage client={client} repository={route.repository} />;
+    case "outcomes":
+      return <OutcomesPage client={client} group={route.group} changeSize={route.changeSize} ticketSize={route.ticketSize} />;
     case "not-found":
       return <p>There is no such page.</p>;
   }

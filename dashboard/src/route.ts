@@ -1,3 +1,5 @@
+import { CHANGE_SIZES, OUTCOME_GROUPS, TICKET_SIZES, type ChangeSize, type OutcomeGroup, type TicketSize } from "./api";
+
 export type Route =
   | { readonly page: "board" }
   | { readonly page: "queue" }
@@ -8,6 +10,7 @@ export type Route =
   | { readonly page: "health"; readonly days: number | null }
   | { readonly page: "fleet"; readonly slots: number | null }
   | { readonly page: "labelling"; readonly repository: string | null }
+  | { readonly page: "outcomes"; readonly group: OutcomeGroup; readonly changeSize: ChangeSize | null; readonly ticketSize: TicketSize | null }
   | { readonly page: "not-found" };
 
 /** The page an address names. */
@@ -49,6 +52,17 @@ export function parseRoute(pathname: string, search: string): Route {
     return { page: "labelling", repository: new URLSearchParams(search).get("repository") };
   }
 
+  // What the address does not say, or says wrongly, is what the page starts from: by skill, every size.
+  if (segments[0] === "outcomes" && segments.length === 1) {
+    const asked = new URLSearchParams(search);
+    return {
+      page: "outcomes",
+      group: OUTCOME_GROUPS.find((group) => group === asked.get("group")) ?? "skill",
+      changeSize: CHANGE_SIZES.find((size) => size === asked.get("change")) ?? null,
+      ticketSize: TICKET_SIZES.find((size) => size === asked.get("ticket")) ?? null,
+    };
+  }
+
   if (segments[0] === "runs" && segments.length === 2 && /^[A-Za-z0-9_-]+$/.test(segments[1] ?? "")) {
     return { page: "run", id: segments[1] ?? "" };
   }
@@ -70,6 +84,14 @@ export function spendPath(repository: string | null): string {
 
 export function fleetPath(slots: number | null): string {
   return slots === null ? "/fleet" : `/fleet?slots=${slots}`;
+}
+
+/** The outcomes page for a grouping and, where narrowed, one change size and one ticket size. */
+export function outcomesPath(group: OutcomeGroup, changeSize: ChangeSize | null, ticketSize: TicketSize | null): string {
+  const asked = new URLSearchParams({ group });
+  if (changeSize !== null) asked.set("change", changeSize);
+  if (ticketSize !== null) asked.set("ticket", ticketSize);
+  return `/outcomes?${asked.toString()}`;
 }
 
 export function runPath(id: string): string {

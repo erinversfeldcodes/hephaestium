@@ -20,7 +20,10 @@ import type {
   ReviewEffort,
   LensEffort,
   LensFinding,
+  OutcomeReport,
+  OutcomeRow,
   OverviewDay,
+  PostMerge,
   Provenance,
   Pushed,
   Run,
@@ -33,6 +36,7 @@ import type {
   SloTicket,
   SpendDay,
   SpendOverview,
+  Stat,
   TicketDetail,
   TicketSummary,
   TrackRun,
@@ -799,6 +803,55 @@ export function wireReviewEffort(effort: ReviewEffort) {
     revisions: effort.revisions,
     lenses: effort.lenses.map((lens) => ({ ...onTheWire(lens, lensNames), findings: lens.findings.map((f) => onTheWire(f, lensFindingNames)) })),
   };
+}
+
+const statNames: Names<Stat> = { known: "known", unknown: "unknown", mean: "mean", median: "median" };
+const deliveryNames: Names<OutcomeRow["delivery"]> = { delivered: "delivered", notDelivered: "not_delivered", open: "open", rate: "rate" };
+const postMergeNames: Names<PostMerge> = { met: "met", notMet: "not_met", owed: "owed", other: "other", unjudged: "unjudged", rate: "rate" };
+const outcomeRowNames: Names<OutcomeRow> = {
+  name: "name",
+  tickets: "tickets",
+  delivery: "delivery",
+  reviewRounds: "review_rounds",
+  rework: "rework",
+  costUsd: "cost_usd",
+  hoursToMerge: "hours_to_merge",
+  postMerge: "post_merge",
+  changeSizes: "change_sizes",
+  ticketSizes: "ticket_sizes",
+  laterFixes: "later_fixes",
+};
+
+function wireOutcomeRow(row: OutcomeRow) {
+  return {
+    ...onTheWire(row, outcomeRowNames),
+    delivery: onTheWire(row.delivery, deliveryNames),
+    review_rounds: onTheWire(row.reviewRounds, statNames),
+    rework: onTheWire(row.rework, statNames),
+    cost_usd: onTheWire(row.costUsd, statNames),
+    hours_to_merge: onTheWire(row.hoursToMerge, statNames),
+    post_merge: onTheWire(row.postMerge, postMergeNames),
+  };
+}
+
+/** The outcomes report as the API writes it: the filters together, the later fixes as a status. */
+export function wireOutcomes(report: OutcomeReport) {
+  return {
+    group: report.group,
+    days: report.days,
+    tickets: report.tickets,
+    filters: { change_size: report.changeSize, ticket_size: report.ticketSize },
+    bands: report.bands,
+    all: wireOutcomeRow(report.all),
+    groups: report.groups.map(wireOutcomeRow),
+    later_fixes: { status: report.laterFixes },
+  };
+}
+
+/** What narrowing the fixture report to one change size or ticket size leaves: some of its tickets, said in the same shape. */
+export function narrowedOutcomes(report: OutcomeReport, group: OutcomeReport["group"], changeSize: OutcomeReport["changeSize"], ticketSize: OutcomeReport["ticketSize"]): OutcomeReport {
+  const narrowed = changeSize !== null || ticketSize !== null;
+  return { ...report, group, changeSize, ticketSize, tickets: narrowed ? 4 : report.tickets, groups: narrowed ? report.groups.slice(0, 1).map((row) => ({ ...row, tickets: 4 })) : report.groups };
 }
 
 export function wireDays(spent: readonly SpendDay[]) {

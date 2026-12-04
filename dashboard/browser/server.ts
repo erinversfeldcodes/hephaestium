@@ -3,7 +3,7 @@
 // recorded, and a test fails on it, so a page cannot quietly show an error where data belongs.
 import type { Page, Route } from "@playwright/test";
 import type { DeviceToken, Finding, QueueEntry } from "../src/api";
-import { gates, reviewEffort, runDetail, verdicts } from "../src/fixtures";
+import { gates, outcomes, reviewEffort, runDetail, verdicts } from "../src/fixtures";
 import {
   closedPullRequest,
   closedTicket,
@@ -27,10 +27,12 @@ import {
   wireCalibration,
   wireLabelQueue,
   takenRun,
+  narrowedOutcomes,
   recentDays,
   recentOverview,
   wireDays,
   wireGates,
+  wireOutcomes,
   wireOverview,
   wireQuestions,
   wireFindings,
@@ -171,6 +173,13 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
       if (d === "reply" && post) return route.fulfill(json({ commented: true, approved: true }));
     }
     if (head === "questions") return route.fulfill(json(wireQuestions(world.questions)));
+    if (head === "outcomes") {
+      const asked = url.searchParams;
+      const group = (["skill", "lens", "release", "model"] as const).find((each) => each === asked.get("group")) ?? "skill";
+      const change = (["small", "medium", "large", "unknown"] as const).find((each) => each === asked.get("change_size")) ?? null;
+      const ticket = (["small", "medium", "large", "epic", "unknown"] as const).find((each) => each === asked.get("ticket_size")) ?? null;
+      return route.fulfill(json(wireOutcomes(narrowedOutcomes(outcomes, group, change, ticket))));
+    }
     if (head === "spend" && a === "overview") return route.fulfill(json(wireOverview(recentOverview(Number(url.searchParams.get("days") ?? "28")))));
     if (head === "spend" && a === "days") return route.fulfill(json(wireDays(recentDays(Number(url.searchParams.get("days") ?? "14")))));
     // The ticket page asks for the gates of every one of its runs, so any run answers for them.

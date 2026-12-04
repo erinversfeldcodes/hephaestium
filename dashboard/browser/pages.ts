@@ -9,6 +9,7 @@ export const pages = [
   { name: "ticket", path: "/tickets/erinversfeldcodes/gazebolang/12", ready: "Teach the parser about guards" },
   { name: "run", path: "/runs/w-2", ready: "Finished" },
   { name: "spend", path: "/spend", ready: "All repositories, last 14 days." },
+  { name: "outcomes", path: "/outcomes", ready: "Tickets first run in the last 28 days" },
   { name: "workers", path: "/workers", ready: "Workers" },
   { name: "health", path: "/health", ready: "Runs delivering" },
   { name: "fleet", path: "/fleet", ready: "Where it binds" },

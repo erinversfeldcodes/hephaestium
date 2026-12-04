@@ -389,6 +389,80 @@ export interface SpendOverview {
   readonly totals: Totals;
 }
 
+/** What a measure came to for the tickets it is known for, and how many it is not known for. */
+export interface Stat {
+  readonly known: number;
+  readonly unknown: number;
+  readonly mean: number | null;
+  readonly median: number | null;
+}
+
+/** How the tickets of a group came out of the judgement after their pull request merged. */
+export interface PostMerge {
+  readonly met: number;
+  readonly notMet: number;
+  readonly owed: number;
+  readonly other: number;
+  readonly unjudged: number;
+  /** Met over every judgement made, or null when none was. */
+  readonly rate: number | null;
+}
+
+export interface OutcomeRow {
+  readonly name: string;
+  /** The sample: how many tickets are in the group. */
+  readonly tickets: number;
+  readonly delivery: {
+    readonly delivered: number;
+    readonly notDelivered: number;
+    readonly open: number;
+    /** Delivered over what was decided, or null when nothing was. */
+    readonly rate: number | null;
+  };
+  readonly reviewRounds: Stat;
+  readonly rework: Stat;
+  readonly costUsd: Stat;
+  readonly hoursToMerge: Stat;
+  readonly postMerge: PostMerge;
+  readonly changeSizes: Readonly<Record<ChangeSize, number>>;
+  readonly ticketSizes: Readonly<Record<TicketSize, number>>;
+  /** What was fixed after the merge: not measured yet, so always null. */
+  readonly laterFixes: null;
+}
+
+export const OUTCOME_GROUPS = ["skill", "lens", "release", "model"] as const;
+export type OutcomeGroup = (typeof OUTCOME_GROUPS)[number];
+export const CHANGE_SIZES = ["small", "medium", "large", "unknown"] as const;
+export type ChangeSize = (typeof CHANGE_SIZES)[number];
+export const TICKET_SIZES = ["small", "medium", "large", "epic", "unknown"] as const;
+export type TicketSize = (typeof TICKET_SIZES)[number];
+
+/** What the bands of a size are, in words the control plane gives, so that the page states what it was told. */
+export interface Bands {
+  readonly change: Readonly<Record<string, string>>;
+  readonly ticket: Readonly<Record<string, string>>;
+}
+
+export interface OutcomeReport {
+  readonly group: OutcomeGroup;
+  readonly days: number;
+  /** The distinct tickets in the report: a ticket is under each skill, lens or model it had, so the groups may add up to more. */
+  readonly tickets: number;
+  readonly changeSize: ChangeSize | null;
+  readonly ticketSize: TicketSize | null;
+  readonly bands: Bands;
+  readonly all: OutcomeRow;
+  readonly groups: readonly OutcomeRow[];
+  /** Where what was fixed after a merge goes: its status says it is not measured. */
+  readonly laterFixes: string;
+}
+
+/** What a report is narrowed to, so that like is compared with like. */
+export interface OutcomeFilters {
+  readonly changeSize: ChangeSize | null;
+  readonly ticketSize: TicketSize | null;
+}
+
 /** One gate a run ran: what it was and what it came to, with the last lines it printed. */
 export interface Gate {
   readonly name: string;
@@ -760,6 +834,8 @@ export interface Client {
   spendDays(repository: string, days: number): Promise<readonly SpendDay[]>;
   /** What every repository spent over the last days, by day, repository and kind of step, in one answer. */
   spendOverview(days: number): Promise<SpendOverview>;
+  /** How work came out, grouped by skill, lens, release or model, for the tickets first run in the last days. */
+  outcomes(group: OutcomeGroup, days: number, filters: OutcomeFilters): Promise<OutcomeReport>;
   /** The question waiting for a person on a ticket, or null when none is. */
   question(repository: string, number: number): Promise<Question | null>;
   /** Every question waiting for a person, on any ticket. */
@@ -849,6 +925,13 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
       read(`/api/spend/days?repository=${encodeURIComponent(repository)}&days=${days}`, parseDays),
 
     spendOverview: (days) => read(`/api/spend/overview?days=${days}`, parseOverview),
+
+    outcomes: (group, days, filters) => {
+      const asked = new URLSearchParams({ group, days: String(days) });
+      if (filters.changeSize !== null) asked.set("change_size", filters.changeSize);
+      if (filters.ticketSize !== null) asked.set("ticket_size", filters.ticketSize);
+      return read(`/api/outcomes?${asked.toString()}`, parseOutcomes);
+    },
 
     questions: allQuestions,
 
@@ -1690,6 +1773,73 @@ function parseOverview(body: unknown): SpendOverview {
     repositories: totalsByName(overview["repositories"]),
     byKind: totalsByName(overview["by_kind"]),
     totals: totals(overview["totals"]),
+  };
+}
+
+function parseStat(value: unknown): Stat {
+  const stat = fields(value);
+  return {
+    known: count(stat["known"]),
+    unknown: count(stat["unknown"]),
+    mean: maybeNumber(stat["mean"]),
+    median: maybeNumber(stat["median"]),
+  };
+}
+
+function bandCounts<T extends string>(value: unknown, bands: readonly T[]): Readonly<Record<T, number>> {
+  const found = fields(value);
+  return Object.fromEntries(bands.map((band) => [band, count(found[band])])) as Record<T, number>;
+}
+
+function parseOutcomeRow(value: unknown): OutcomeRow {
+  const row = fields(value);
+  const delivery = fields(row["delivery"]);
+  const merged = fields(row["post_merge"]);
+  return {
+    name: text(row["name"]),
+    tickets: count(row["tickets"]),
+    delivery: {
+      delivered: count(delivery["delivered"]),
+      notDelivered: count(delivery["not_delivered"]),
+      open: count(delivery["open"]),
+      rate: maybeNumber(delivery["rate"]),
+    },
+    reviewRounds: parseStat(row["review_rounds"]),
+    rework: parseStat(row["rework"]),
+    costUsd: parseStat(row["cost_usd"]),
+    hoursToMerge: parseStat(row["hours_to_merge"]),
+    postMerge: {
+      met: count(merged["met"]),
+      notMet: count(merged["not_met"]),
+      owed: count(merged["owed"]),
+      other: count(merged["other"]),
+      unjudged: count(merged["unjudged"]),
+      rate: maybeNumber(merged["rate"]),
+    },
+    changeSizes: bandCounts(row["change_sizes"], CHANGE_SIZES),
+    ticketSizes: bandCounts(row["ticket_sizes"], TICKET_SIZES),
+    laterFixes: null,
+  };
+}
+
+function words(value: unknown): Readonly<Record<string, string>> {
+  return Object.fromEntries(Object.entries(fields(value)).map(([band, said]) => [band, text(said)] as const));
+}
+
+function parseOutcomes(body: unknown): OutcomeReport {
+  const report = fields(body);
+  const filters = fields(report["filters"]);
+  const bands = fields(report["bands"]);
+  return {
+    group: oneOf(report["group"], OUTCOME_GROUPS),
+    days: count(report["days"]),
+    tickets: count(report["tickets"]),
+    changeSize: maybeOneOf(filters["change_size"], CHANGE_SIZES),
+    ticketSize: maybeOneOf(filters["ticket_size"], TICKET_SIZES),
+    bands: { change: words(bands["change"]), ticket: words(bands["ticket"]) },
+    all: parseOutcomeRow(report["all"]),
+    groups: list(report["groups"]).map(parseOutcomeRow),
+    laterFixes: text(fields(report["later_fixes"])["status"]),
   };
 }
 
