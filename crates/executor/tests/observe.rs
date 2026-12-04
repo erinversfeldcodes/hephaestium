@@ -300,7 +300,7 @@ fn a_run_with_no_observation_allowed_has_no_helper_and_no_word_of_one_in_its_pro
 fn a_run_with_one_allowed_is_told_its_name_and_that_what_it_prints_is_data() {
     use executor::adapter::Adapter;
     let machine = machine(
-        "prompt",
+        "prompt-allowed",
         "[observations.statements]\nrun = [\"echo\", \"x\"]\n",
     );
     let workspace = machine.directory.join("work");
