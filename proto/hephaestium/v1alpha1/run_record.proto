@@ -122,6 +122,25 @@ message RunRecord {
   // What the run looked up outside its workspace, in the order it did: each search and each page,
   // each cut to 300 characters. Empty for a run that was allowed neither.
   repeated Reached reached = 36;
+
+  // For a run that was asked for it: whether each skill it loaded or was given was followed,
+  // and the words of the run that show it. A model's reading of a summary: a finding to be
+  // checked against a person's labels, never a fact.
+  repeated SkillJudgement skill_judgements = 37;
+}
+
+// Whether one skill was followed in a run, as one short call of the runtime read the run.
+message SkillJudgement {
+  // The skill, as it is named in the run's `skills`.
+  string name = 1;
+  // How the agent came to have it, as `skills` says: `loaded` or `given`.
+  string use = 2;
+  // `followed`, `not_followed` or `unknown`. Unknown is what is said when the run's summary
+  // does not show either way, and it is never turned into one of the others.
+  string verdict = 3;
+  // A quotation from the summary of the run that supports the verdict, cut to 300 characters.
+  // Empty where the verdict is unknown.
+  string evidence = 4;
 }
 
 // One thing a run looked up outside its workspace.
@@ -315,6 +334,8 @@ message Step {
     KIND_REVISION = 3;
     // The short call that says what stopped a run that failed or timed out.
     KIND_DIAGNOSIS = 4;
+    // The short call that says whether one skill the run had was followed.
+    KIND_SKILL_JUDGEMENT = 5;
   }
   Kind kind = 1;
   // For a review: the lens it read under. Empty otherwise.

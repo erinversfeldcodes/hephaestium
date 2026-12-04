@@ -14,7 +14,9 @@ use contracts::v1alpha1::{
     CostTotal, Event, Finished, GateFinished, GateRun, PullRequestOpened, PushedBranch, RunRecord,
     SkillLoaded, TokenBreakdown, ToolCall, Workload,
 };
-use contracts::v1alpha1::{Diagnosis, FindingAccount, PrepushFinding, TestProof, prepush_finding};
+use contracts::v1alpha1::{
+    Diagnosis, FindingAccount, PrepushFinding, SkillJudgement, TestProof, prepush_finding,
+};
 use contracts::v1alpha1::{Reach, Reached};
 use pbjson_types::Timestamp;
 
@@ -115,6 +117,10 @@ pub struct Stream<'a, W: Write> {
     proofs: Vec<TestProof>,
     untested: bool,
     diagnosis: Option<Diagnosis>,
+    /// What the agent said and each tool it called, in order, each cut short, for the call that
+    /// judges whether a skill was followed. The oldest are let go past `SUMMARY_LINES`.
+    summary: Vec<String>,
+    skill_judgements: Vec<SkillJudgement>,
     /// The usage limit that refused a request of this run, if one did.
     limit: Option<Limit>,
     /// What the run was allowed to reach beyond its workspace, and what it did.
@@ -122,6 +128,9 @@ pub struct Stream<'a, W: Write> {
     subagents_started: i32,
     reached: Vec<Reached>,
 }
+
+/// How many lines of what the run did and said are kept for judging its skills.
+const SUMMARY_LINES: usize = 400;
 
 /// The most of a query or an address that is kept.
 const REACHED_CHARS: usize = 300;
@@ -158,6 +167,8 @@ impl<'a, W: Write> Stream<'a, W> {
             proofs: Vec::new(),
             untested: false,
             diagnosis: None,
+            summary: Vec::new(),
+            skill_judgements: Vec::new(),
         }
     }
 
@@ -216,6 +227,42 @@ impl<'a, W: Write> Stream<'a, W> {
     /// What stopped the run.
     pub fn keep_diagnosis(&mut self, diagnosis: Diagnosis) {
         self.diagnosis = Some(diagnosis);
+    }
+
+    /// Keep what the call that judges a skill said of it.
+    pub fn keep_skill_judgement(&mut self, judgement: SkillJudgement) {
+        self.skill_judgements.push(judgement);
+    }
+
+    /// The skills the agent had, each once for each way it came to have it.
+    #[must_use]
+    pub fn skills(&self) -> &[SkillLoaded] {
+        &self.skills
+    }
+
+    /// What the agent said and each tool it called, in order, as lines of text.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        self.summary.join("\n")
+    }
+
+    fn note_for_summary(&mut self, kind: &Kind) {
+        let line = match kind {
+            Kind::AgentMessage(said) => crate::skill_judgement::line("Agent said", &said.text),
+            Kind::ToolCall(call) => {
+                let input = call
+                    .input
+                    .as_ref()
+                    .and_then(|input| serde_json::to_string(input).ok())
+                    .unwrap_or_default();
+                crate::skill_judgement::line("Tool call", &format!("{} {input}", call.name))
+            }
+            _ => return,
+        };
+        self.summary.push(line);
+        if self.summary.len() > SUMMARY_LINES {
+            self.summary.remove(0);
+        }
     }
 
     /// What the revision says of each blocking finding it was started by.
@@ -404,6 +451,7 @@ impl<'a, W: Write> Stream<'a, W> {
         if let Kind::ToolCall(call) = &kind {
             self.note_reach(call);
         }
+        self.note_for_summary(&kind);
         match &kind {
             Kind::ModelAnswered(answered) if answered.model == self.answering => return Ok(()),
             Kind::ModelAnswered(answered) => {
@@ -570,6 +618,7 @@ impl<'a, W: Write> Stream<'a, W> {
             subagents_started: self.subagents_started,
             reached: self.reached,
             diagnosis: self.diagnosis,
+            skill_judgements: self.skill_judgements,
             ticket_sha256: ticket_sha256(workload),
         })
     }

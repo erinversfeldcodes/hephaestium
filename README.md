@@ -388,6 +388,7 @@ a setting that stays off until it is named, so a repository chooses how far it g
 | `HEPH_ATHENAEUM_REF` | The Athenaeum release lenses and skills are read from | none |
 | `HEPH_COMPLETENESS` | The repositories whose merged tickets are judged | none |
 | `HEPH_CLOSURES` | The repositories where Hephaestium closes a ticket itself when its verdict is met on observed or tested evidence, nothing needs a person and it is not an epic (they must also be in `HEPH_COMPLETENESS`) | none |
+| `HEPH_SKILL_JUDGEMENT` | The repositories whose runs have each skill they loaded or were given judged, after the run, as followed or not followed with a quotation, by one short paid call for each skill | none |
 | `HEPH_CALIBRATION_GATE`, `HEPH_CALIBRATION_MIN_AGREEMENT`, `HEPH_CALIBRATION_MIN_SAMPLE` | The repositories where a model judge whose agreement with a person's labels is below its threshold cannot block or approve alone, the share of labels it must agree with, and how many labels it needs before it can be below that | none, 0.8, 20 |
 | `HEPH_COMPLETENESS_INTERVAL_HOURS`, `HEPH_COMPLETENESS_RECHECKS` | How long to wait before judging an owed or failed ticket again, and how many more times | 24, 7 |
 

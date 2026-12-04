@@ -409,6 +409,7 @@ const ran = (tag: string, build: string, skills: string[] = ["baseline"]): Prove
       sha256: `${n}f00dfeed`.repeat(8),
       use: "loaded" as const,
       url: `https://github.com/erinversfeldcodes/athenaeum/blob/${tag}/skills/${name}/SKILL.md`,
+      judgement: n === 0 ? { verdict: "followed" as const, evidence: "I wrote the failing test first." } : null,
     })),
   },
 });

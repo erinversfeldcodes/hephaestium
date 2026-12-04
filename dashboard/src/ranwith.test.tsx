@@ -71,16 +71,16 @@ describe("what ran each step", () => {
 
   it("names the skills a step was given with the short hash of each, how it was used, and where its text is", () => {
     const files: Extract<Provenance["executor"], { known: true }>["skillFiles"] = [
-      { name: "tdd", sha256: "f00dfeed".repeat(8), use: "loaded", url: "https://github.com/o/athenaeum/blob/v1/skills/tdd/SKILL.md" },
-      { name: "review", sha256: null, use: "offered", url: null },
+      { name: "tdd", sha256: "f00dfeed".repeat(8), use: "loaded", url: "https://github.com/o/athenaeum/blob/v1/skills/tdd/SKILL.md", judgement: null },
+      { name: "review", sha256: null, use: "offered", url: null, judgement: null },
     ];
     const provenance: Provenance = { ...ranUnder("v1", "aaaaaaa", ["tdd", "baseline"]), executor: { ...executor("v1", "aaaaaaa", ["tdd", "baseline"]), skillFiles: files } };
     const [row] = ranWith([run("a", "implementation", provenance)]).rows;
     // The files first, then a skill only the run's own list names, which has no hash or page to say.
     expect(row!.skills).toEqual([
-      { name: "tdd", hash: "f00dfee", use: "loaded", url: "https://github.com/o/athenaeum/blob/v1/skills/tdd/SKILL.md" },
-      { name: "review", hash: null, use: "offered", url: null },
-      { name: "baseline", hash: null, use: null, url: null },
+      { name: "tdd", hash: "f00dfee", use: "loaded", url: "https://github.com/o/athenaeum/blob/v1/skills/tdd/SKILL.md", judgement: null },
+      { name: "review", hash: null, use: "offered", url: null, judgement: null },
+      { name: "baseline", hash: null, use: null, url: null, judgement: null },
     ]);
   });
 
@@ -151,8 +151,8 @@ describe("the panel What ran it", () => {
 
   it("shows each skill as a chip that links to its text, with the short hash and how it was used", async () => {
     const files = [
-      { name: "tdd", sha256: "f00dfeed".repeat(8), use: "loaded" as const, url: "https://github.com/o/athenaeum/blob/v1/skills/tdd/SKILL.md" },
-      { name: "review", sha256: null, use: "offered" as const, url: null },
+      { name: "tdd", sha256: "f00dfeed".repeat(8), use: "loaded" as const, url: "https://github.com/o/athenaeum/blob/v1/skills/tdd/SKILL.md", judgement: null },
+      { name: "review", sha256: null, use: "offered" as const, url: null, judgement: null },
     ];
     const provenance: Provenance = { ...ranUnder("v1", "aaaaaaa", ["tdd", "review"]), executor: { ...executor("v1", "aaaaaaa", ["tdd", "review"]), skillFiles: files } };
     page([run("a", "implementation", provenance)]);
@@ -164,6 +164,23 @@ describe("the panel What ran it", () => {
     // A skill with no page is a chip that is not a link, and says only what it knows.
     expect(within(panel).queryByRole("link", { name: /^review/ })).toBeNull();
     expect(panel).toHaveTextContent("review offered");
+  });
+
+  it("says beside a skill what a model judged of whether it was followed, with the words it rests on, and nothing beside one that was not judged", async () => {
+    const files = [
+      { name: "tdd", sha256: "f00dfeed".repeat(8), use: "loaded" as const, url: null, judgement: { verdict: "followed" as const, evidence: "I wrote the failing test first." } },
+      { name: "scope", sha256: null, use: "given" as const, url: null, judgement: { verdict: "not_followed" as const, evidence: "Tool call: Bash" } },
+      { name: "baseline", sha256: null, use: "loaded" as const, url: null, judgement: { verdict: "unknown" as const, evidence: null } },
+      { name: "review", sha256: null, use: "loaded" as const, url: null, judgement: null },
+    ];
+    const provenance: Provenance = { ...ranUnder("v1", "aaaaaaa", ["tdd"]), executor: { ...executor("v1", "aaaaaaa", ["tdd"]), skillFiles: files } };
+    page([run("a", "implementation", provenance)]);
+    const panel = await screen.findByRole("region", { name: "What ran it" });
+
+    expect(panel).toHaveTextContent("A model judged it followed: \u201cI wrote the failing test first.\u201d.");
+    expect(panel).toHaveTextContent("A model judged it not followed: \u201cTool call: Bash\u201d.");
+    expect(panel).toHaveTextContent("A model judged it neither way. ");
+    expect(panel.textContent?.match(/A model judged it/g)).toHaveLength(3);
   });
 
   it("says how long ago the commit of each build was made, with the exact time in a title, in the cell of that build", async () => {

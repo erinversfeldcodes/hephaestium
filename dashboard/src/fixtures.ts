@@ -57,7 +57,7 @@ export const detail: TicketDetail = {
       spend: { usd: 1.25, tokens: 10345, tokensByKind: { input: 345, output: 1000, cacheCreation: 2000, cacheRead: 7000 }, running: false },
       provenance: {
         controlPlane: { known: true, commit: "8c772bf", commitTime: "2026-11-18T16:00:00Z", athenaeumRef: "v0.26.1" },
-        executor: { known: true, athenaeumTag: "v0.26.1", athenaeumCommit: "a".repeat(40), commit: "8c772bf", commitTime: "2026-11-18T17:00:00Z", skills: ["baseline"], lenses: [], releaseUrl: "https://github.com/erinversfeldcodes/athenaeum/releases/tag/v0.26.1", skillFiles: [{ name: "baseline", sha256: "f00dfeed".repeat(8), use: "loaded", url: "https://github.com/erinversfeldcodes/athenaeum/blob/v0.26.1/skills/baseline/SKILL.md" }] },
+        executor: { known: true, athenaeumTag: "v0.26.1", athenaeumCommit: "a".repeat(40), commit: "8c772bf", commitTime: "2026-11-18T17:00:00Z", skills: ["baseline"], lenses: [], releaseUrl: "https://github.com/erinversfeldcodes/athenaeum/releases/tag/v0.26.1", skillFiles: [{ name: "baseline", sha256: "f00dfeed".repeat(8), use: "loaded", url: "https://github.com/erinversfeldcodes/athenaeum/blob/v0.26.1/skills/baseline/SKILL.md", judgement: null }] },
       },
     },
     {

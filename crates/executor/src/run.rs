@@ -33,8 +33,10 @@ use crate::proof;
 use crate::redact::Redactor;
 use crate::review;
 use crate::secrets::{self, Secrets};
+use crate::skill_judgement;
 use crate::stream::{Phase, Spent, Stream};
 use crate::{findings, toolenv, transcript, workload};
+use contracts::v1alpha1::skill_loaded;
 use contracts::v1alpha1::{Budget, CostUnit};
 use heph::caches;
 
@@ -195,6 +197,7 @@ pub fn run(
         secrets,
     };
     diagnose_if_asked(&with, outcome, &reason, &steps, &mut stream)?;
+    judge_skills_if_asked(&with, outcome, &steps, &mut stream)?;
     clean_up(&workspace);
     let mut record = stream.finish(&workload, outcome, &reason, executor_version)?;
     record.steps = steps.into_inner();
@@ -319,6 +322,132 @@ fn diagnose<W: Write>(
     });
     if let Some(found) = diagnosis::read(&answer) {
         stream.keep_diagnosis(found);
+    }
+    Ok(())
+}
+
+/// Judge each skill the agent loaded or was given, for a run that asked for it and ended having
+/// done its work or failed at it. A run that only reads, one the usage limit stopped, and one
+/// that was cancelled are not judged: the first has no change to follow a skill in, the second
+/// has nothing to ask with, and the third was told to stop.
+fn judge_skills_if_asked<W: Write>(
+    with: &Diagnosing<'_>,
+    outcome: Outcome,
+    steps: &RefCell<Vec<Step>>,
+    stream: &mut Stream<'_, W>,
+) -> Result<(), Refused> {
+    if !with.workload.judge_skills
+        || !matches!(
+            outcome,
+            Outcome::Completed | Outcome::Failed | Outcome::TimedOut
+        )
+        || with.workload.reads_only()
+        || stream.met_limit()
+    {
+        return Ok(());
+    }
+    // One skill is one judgement, whichever of the ways it came to the agent: given beats loaded.
+    let mut had: Vec<(String, String)> = Vec::new();
+    for skill in stream.skills() {
+        let used = match skill_loaded::Use::try_from(skill.r#use) {
+            Ok(skill_loaded::Use::Loaded) => "loaded",
+            Ok(skill_loaded::Use::Given) => "given",
+            // What was only offered was not used, and so cannot be followed.
+            _ => continue,
+        };
+        match had.iter_mut().find(|(name, _)| *name == skill.name) {
+            Some(known) if used == "given" => used.clone_into(&mut known.1),
+            Some(_) => {}
+            None => had.push((skill.name.clone(), used.to_owned())),
+        }
+    }
+    had.truncate(skill_judgement::MOST_SKILLS);
+    for (name, used) in had {
+        judge_skill(with, &name, &used, steps, stream)?;
+    }
+    Ok(())
+}
+
+/// Ask the runtime whether one skill was followed, in one short call that is a step of its
+/// own. A skill whose text cannot be read is unknown, with no call. A call that fails leaves
+/// the skill unjudged, and says so.
+fn judge_skill<W: Write>(
+    with: &Diagnosing<'_>,
+    name: &str,
+    used: &str,
+    steps: &RefCell<Vec<Step>>,
+    stream: &mut Stream<'_, W>,
+) -> Result<(), Refused> {
+    let file = with
+        .workspace
+        .join(".athenaeum/skills")
+        .join(name)
+        .join("SKILL.md");
+    // A name is a directory name and never a path.
+    let text = if name.contains('/') || name.contains("..") {
+        None
+    } else {
+        std::fs::read_to_string(&file).ok()
+    };
+    let Some(text) = text else {
+        stream.keep_skill_judgement(skill_judgement::unread(name, used));
+        return Ok(());
+    };
+    let mut asked = with.workload.clone();
+    let limits = asked.limits.get_or_insert_with(Default::default);
+    limits.timeout = Some(pbjson_types::Duration {
+        seconds: skill_judgement::TIMEOUT_SECONDS,
+        nanos: 0,
+    });
+    limits.budget = Some(Budget {
+        unit: CostUnit::Usd as i32,
+        amount: skill_judgement::BUDGET_USD,
+    });
+    let summary = stream.summary();
+    let prompt = skill_judgement::prompt(name, &text, &summary);
+    if let Err(error) = with.adapter.prepare(&asked, with.workspace) {
+        say(&format!("the skill {name} was not judged: {error}"));
+        return Ok(());
+    }
+    let plan = with.adapter.answer_plan(&asked, with.workspace, &prompt);
+    let before = stream.costs().clone();
+    let answered = beating(with.options.heartbeat, stream, |tick| {
+        agent::answer(with.adapter, &asked, &plan, with.secrets, tick)
+    })?;
+    let (answer, costs, models) = match answered {
+        Ok(answered) => answered,
+        Err(why) => {
+            say(&format!("the skill {name} was not judged: {why}"));
+            return Ok(());
+        }
+    };
+    if steps.borrow().is_empty() && !before.is_empty() {
+        steps.borrow_mut().push(Step {
+            kind: StepKind::Implementation as i32,
+            lens: String::new(),
+            round: 0,
+            verdict: String::new(),
+            costs: spent_between(&BTreeMap::new(), &before),
+            models: stream.step_models(),
+        });
+    }
+    for cost in costs {
+        stream.emit(Kind::Cost(cost))?;
+    }
+    let now = stream.costs().clone();
+    steps.borrow_mut().push(Step {
+        kind: StepKind::SkillJudgement as i32,
+        lens: String::new(),
+        round: 0,
+        verdict: String::new(),
+        costs: spent_between(&before, &now),
+        models,
+    });
+    match skill_judgement::read(name, used, &answer, &summary) {
+        Some(judgement) => stream.keep_skill_judgement(judgement),
+        None => say(&format!(
+            "the skill {name} was not judged: the answer was not the object asked for"
+        )),
     }
     Ok(())
 }

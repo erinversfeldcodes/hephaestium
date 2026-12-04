@@ -24,6 +24,7 @@ defmodule ControlPlane.Workloads do
       )
       when is_binary(owner) and is_binary(name) do
     workload = ControlPlane.Reach.add(workload, "#{owner}/#{name}")
+    workload = ControlPlane.SkillJudgements.ask(workload, "#{owner}/#{name}")
 
     with {:ok, id} <- Ecto.UUID.cast(id),
          {:ok, number} <- ticket_number(workload) do

@@ -304,6 +304,8 @@ pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, C
         // The control plane asks for a diagnosis; a run started by hand is read by the person
         // who started it.
         diagnose: false,
+        // The control plane asks for skills to be judged, for the repositories a person named.
+        judge_skills: false,
         restart: 0,
         reach: None,
         branch: String::new(),

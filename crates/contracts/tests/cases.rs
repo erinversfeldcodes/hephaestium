@@ -232,3 +232,22 @@ fn a_runs_diagnosis_survives_a_round_trip() {
         serde_json::from_str(&serde_json::to_string(&record).expect("written")).expect("read");
     assert_eq!(again, record);
 }
+
+#[test]
+fn a_runs_skill_judgements_survive_a_round_trip() {
+    let case = cases_root().join("RunRecord/valid/completed-with-skill-judgements.json");
+    let record: RunRecord =
+        serde_json::from_str(&fs::read_to_string(case).expect("a case")).expect("a record");
+    assert!(record.workload.as_ref().expect("a workload").judge_skills);
+    assert_eq!(record.skill_judgements.len(), 2);
+    assert_eq!(record.skill_judgements[0].verdict, "followed");
+    assert_eq!(
+        record.skill_judgements[0].evidence,
+        "I wrote the failing test first."
+    );
+    assert_eq!(record.skill_judgements[1].evidence, "");
+
+    let again: RunRecord =
+        serde_json::from_str(&serde_json::to_string(&record).expect("written")).expect("read");
+    assert_eq!(again, record);
+}

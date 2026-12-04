@@ -471,6 +471,12 @@ settle =
       [] -> []
       repositories -> [completeness: repositories]
     end ++
+    case System.get_env("HEPH_SKILL_JUDGEMENT", "")
+         |> String.split(",", trim: true)
+         |> Enum.map(&String.trim/1) do
+      [] -> []
+      repositories -> [skill_judgement: repositories]
+    end ++
     case System.get_env("HEPH_CALIBRATION_GATE", "")
          |> String.split(",", trim: true)
          |> Enum.map(&String.trim/1) do

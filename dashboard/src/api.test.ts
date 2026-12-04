@@ -981,9 +981,9 @@ describe("what ran a run", () => {
 
   it("reads the release page, the worker that ran it, and each skill with its hash, how it was used and where its text is", async () => {
     const files = [
-      { name: "tdd", sha256: "f00dfeed".repeat(8), use: "loaded", url: "https://github.com/o/athenaeum/blob/v0.26.1/skills/tdd/SKILL.md" },
+      { name: "tdd", sha256: "f00dfeed".repeat(8), use: "loaded", url: "https://github.com/o/athenaeum/blob/v0.26.1/skills/tdd/SKILL.md", judgement: { verdict: "followed", evidence: "I wrote the test first." } },
       { name: "baseline", sha256: null, use: null, url: null },
-      { name: "odd", sha256: "ab", use: "reticulated", url: null },
+      { name: "odd", sha256: "ab", use: "reticulated", url: null, judgement: null },
     ];
     const ticket = await createClient(
       respond(200, {
@@ -1012,9 +1012,9 @@ describe("what ran a run", () => {
       known: true,
       releaseUrl: "https://github.com/o/athenaeum/releases/tag/v0.26.1",
       skillFiles: [
-        { name: "tdd", sha256: "f00dfeed".repeat(8), use: "loaded", url: "https://github.com/o/athenaeum/blob/v0.26.1/skills/tdd/SKILL.md" },
-        { name: "baseline", sha256: null, use: null, url: null },
-        { name: "odd", sha256: "ab", use: null, url: null },
+        { name: "tdd", sha256: "f00dfeed".repeat(8), use: "loaded", url: "https://github.com/o/athenaeum/blob/v0.26.1/skills/tdd/SKILL.md", judgement: { verdict: "followed", evidence: "I wrote the test first." } },
+        { name: "baseline", sha256: null, use: null, url: null, judgement: null },
+        { name: "odd", sha256: "ab", use: null, url: null, judgement: null },
       ],
     });
   });

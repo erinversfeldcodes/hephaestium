@@ -1,4 +1,4 @@
-import type { Run, SkillUse } from "./api";
+import type { Run, SkillJudgement, SkillUse } from "./api";
 import { labelsOf } from "./timeline";
 
 /** A skill a step was given: its name, the short hash of its text, how it was used, and where its text is. What is not recorded is null. */
@@ -7,6 +7,8 @@ export interface RanSkill {
   readonly hash: string | null;
   readonly use: SkillUse | null;
   readonly url: string | null;
+  /** What a model judged of whether the step followed the skill; null where it was not judged. */
+  readonly judgement: SkillJudgement | null;
 }
 
 /** One step of a ticket and what ran it. A value the run was kept without is null, and is shown as unknown, never filled in from what is set today. */
@@ -49,9 +51,9 @@ const short = (commit: string | null): string | null => (commit === null || comm
 
 /** The skills of a step: those it was given as files first, with what is known of each, then any the run's own list names that no file does. */
 function skillsOf(executor: Extract<Run["provenance"]["executor"], { known: true }>): readonly RanSkill[] {
-  const files = executor.skillFiles.map((file): RanSkill => ({ name: file.name, hash: short(file.sha256), use: file.use, url: file.url }));
+  const files = executor.skillFiles.map((file): RanSkill => ({ name: file.name, hash: short(file.sha256), use: file.use, url: file.url, judgement: file.judgement }));
   const named = new Set(files.map((file) => file.name));
-  const rest = executor.skills.filter((name) => !named.has(name)).map((name): RanSkill => ({ name, hash: null, use: null, url: null }));
+  const rest = executor.skills.filter((name) => !named.has(name)).map((name): RanSkill => ({ name, hash: null, use: null, url: null, judgement: null }));
   return [...files, ...rest];
 }
 

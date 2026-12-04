@@ -125,14 +125,26 @@ function Skill({ skill }: { readonly skill: RanSkill }) {
       {known !== "" && <small>{` ${known}`}</small>}
     </>
   );
-  return skill.url === null ? (
-    <span className="sk">{inside}</span>
-  ) : (
-    <a className="sk" href={skill.url} rel="noreferrer noopener">
-      {inside}
-    </a>
+  const chip =
+    skill.url === null ? (
+      <span className="sk">{inside}</span>
+    ) : (
+      <a className="sk" href={skill.url} rel="noreferrer noopener">
+        {inside}
+      </a>
+    );
+  return (
+    <>
+      {chip}
+      {skill.judgement !== null && (
+        <span className="small">{` A model judged it ${verdictWords[skill.judgement.verdict]}${skill.judgement.evidence === null ? "" : `: \u201c${skill.judgement.evidence}\u201d`}. `}</span>
+      )}
+    </>
   );
 }
+
+/** What each verdict of the judge is called; the judge reads a summary of the run, so its word is a reading to check, not a fact. */
+const verdictWords = { followed: "followed", not_followed: "not followed", unknown: "neither way" } as const;
 
 function Version({ value, differs }: { readonly value: string | null; readonly differs: boolean }) {
   if (value === null) return <td className="m small">unknown</td>;

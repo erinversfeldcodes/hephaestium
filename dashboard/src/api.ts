@@ -269,6 +269,18 @@ export interface SkillFile {
   readonly sha256: string | null;
   readonly use: SkillUse | null;
   readonly url: string | null;
+  /** What a model judged of whether the run followed the skill, a reading to be checked; null where the run was not judged. */
+  readonly judgement: SkillJudgement | null;
+}
+
+const skillVerdicts = ["followed", "not_followed", "unknown"] as const;
+/** Whether a skill was followed, as the judge said. */
+export type SkillVerdict = (typeof skillVerdicts)[number];
+
+/** The judge's word on one skill of a run, with the quotation of the run it rests on. */
+export interface SkillJudgement {
+  readonly verdict: SkillVerdict;
+  readonly evidence: string | null;
 }
 
 /** The branch a run pushed, and where the code host shows it. */
@@ -1423,7 +1435,14 @@ function parseSkillFile(value: unknown): SkillFile {
   const file = fields(value);
   // A use this reader does not know is not guessed at: it reads as not recorded.
   const use = skillUses.find((known) => known === file["use"]);
-  return { name: text(file["name"]), sha256: maybeText(file["sha256"]), use: use ?? null, url: maybeText(file["url"]) };
+  const judged = maybeFields(file["judgement"]);
+  return {
+    name: text(file["name"]),
+    sha256: maybeText(file["sha256"]),
+    use: use ?? null,
+    url: maybeText(file["url"]),
+    judgement: judged === null ? null : { verdict: oneOf(judged["verdict"], skillVerdicts), evidence: maybeText(judged["evidence"]) },
+  };
 }
 
 function parseRunSpend(value: unknown): RunSpend {

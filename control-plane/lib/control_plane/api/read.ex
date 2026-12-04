@@ -738,7 +738,8 @@ defmodule ControlPlane.Api.Read do
       skills: kept["skills"] || [],
       lenses: kept["lenses"] || [],
       release_url: tag && "#{@athenaeum}/releases/tag/#{tag}",
-      skill_files: skill_files(record["skills"], tag)
+      skill_files:
+        skill_files(record["skills"], tag, ControlPlane.SkillJudgements.of_record(record))
     }
   end
 
@@ -746,7 +747,7 @@ defmodule ControlPlane.Api.Read do
 
   # The skills the run loaded, each with its hash, how the agent came to have it, and where its
   # text is at the release the run was built with (nil when the release is not known).
-  defp skill_files(skills, tag) when is_list(skills) do
+  defp skill_files(skills, tag, judged) when is_list(skills) do
     for %{"name" => name} = skill <- skills do
       %{
         name: name,
@@ -758,12 +759,15 @@ defmodule ControlPlane.Api.Read do
           |> String.downcase()
           |> blank(),
         url:
-          tag && "#{@athenaeum}/blob/#{tag}/#{blank(skill["path"]) || "skills/#{name}/SKILL.md"}"
+          tag && "#{@athenaeum}/blob/#{tag}/#{blank(skill["path"]) || "skills/#{name}/SKILL.md"}",
+        # What one short call of the runtime judged of whether the run followed the skill, a
+        # reading of a summary to be checked and not a fact; nil where the run was not judged.
+        judgement: judged[name]
       }
     end
   end
 
-  defp skill_files(_, _), do: []
+  defp skill_files(_, _, _), do: []
 
   defp blank(""), do: nil
   defp blank(value), do: value

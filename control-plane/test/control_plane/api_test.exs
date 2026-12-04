@@ -1098,7 +1098,8 @@ defmodule ControlPlane.ApiTest do
                    "sha256" => "f00d",
                    "use" => "loaded",
                    "url" =>
-                     "https://github.com/erinversfeldcodes/athenaeum/blob/v0.26.1/skills/tdd/SKILL.md"
+                     "https://github.com/erinversfeldcodes/athenaeum/blob/v0.26.1/skills/tdd/SKILL.md",
+                   "judgement" => nil
                  }
                ]
              }

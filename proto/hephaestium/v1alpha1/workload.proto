@@ -78,6 +78,9 @@ message Workload {
   // The branch the work goes on, which the executor works out from the repository's manifest
   // before the agent starts and sets on its own copy. Anything given here is overwritten.
   string branch = 21;
+  // Set when each skill the run loaded or was given is to be judged after the run ends, by one
+  // short call of the runtime per skill: was it followed. Absent: no skill is judged.
+  bool judge_skills = 22;
 }
 
 // What a run's agent may reach beyond its workspace, each only where a person switched it on for
