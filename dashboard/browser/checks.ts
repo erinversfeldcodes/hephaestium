@@ -152,7 +152,7 @@ export async function checkActivation(page: Page, clicks: () => number, open: ()
       const before = clicks();
       const where = page.url();
       await page.keyboard.press(key);
-      // A press is answered in milliseconds (the slowest whole test took 9.7s for dozens of presses),
+      // A press is answered in milliseconds (a press is fast; it is opening the page afresh for each control that takes the time),
       // so 2s is a wide margin; past it the control is reported as not activated.
       const deadline = Date.now() + 2000;
       while (clicks() === before && Date.now() < deadline) await page.waitForTimeout(25);
