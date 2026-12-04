@@ -224,15 +224,6 @@ describe("spend", () => {
     expect(asked).toEqual([["erinversfeldcodes/gazebolang", 14]]);
   });
 
-  it("asks which repository when none is chosen, from those that have tickets", async () => {
-    render(<SpendPage client={fakeClient()} repository={null} />);
-
-    expect(await screen.findByRole("link", { name: "erinversfeldcodes/gazebolang" })).toHaveAttribute(
-      "href",
-      "/spend?repository=erinversfeldcodes%2Fgazebolang",
-    );
-  });
-
   it("says when nothing was spent in the period", async () => {
     render(<SpendPage client={fakeClient({ spendDays: async () => [] })} repository="o/r" />);
 

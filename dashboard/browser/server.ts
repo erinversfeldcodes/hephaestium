@@ -3,7 +3,7 @@
 // recorded, and a test fails on it, so a page cannot quietly show an error where data belongs.
 import type { Page, Route } from "@playwright/test";
 import type { DeviceToken, Finding, QueueEntry } from "../src/api";
-import { days, gates, reviewEffort, runDetail, verdicts } from "../src/fixtures";
+import { gates, reviewEffort, runDetail, verdicts } from "../src/fixtures";
 import {
   closedPullRequest,
   closedTicket,
@@ -20,6 +20,7 @@ import {
   revisedTicket,
   goneFinding,
   takenRun,
+  recentDays,
   wireDays,
   wireGates,
   wireQuestions,
@@ -139,7 +140,7 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
       if (d === "reply" && post) return route.fulfill(json({ commented: true, approved: true }));
     }
     if (head === "questions") return route.fulfill(json(wireQuestions(world.questions)));
-    if (head === "spend" && a === "days") return route.fulfill(json(wireDays(days)));
+    if (head === "spend" && a === "days") return route.fulfill(json(wireDays(recentDays(Number(url.searchParams.get("days") ?? "14")))));
     // The ticket page asks for the gates of every one of its runs, so any run answers for them.
     if (head === "workloads" && a && b === "gates") return route.fulfill(json(wireGates(a === failedRun ? failedGates : a === "r-a" ? revisedGates : gates)));
     if (head === "workloads" && a === "w-2") {

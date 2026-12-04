@@ -580,6 +580,17 @@ export function wireDays(spent: readonly SpendDay[]) {
   return { days: spent };
 }
 
+/**
+ * What the repository spent over the last `count` days, counted back from now: the page reads the
+ * days around today, so days written as dates would leave its chart empty on every day but one.
+ * Every third day has none, so that the chart shows a day with no spend.
+ */
+export function recentDays(count: number, now = Date.now()): SpendDay[] {
+  return Array.from({ length: count }, (_, n) => n)
+    .filter((n) => n % 3 !== 2)
+    .map((n) => ({ day: new Date(now - n * 86_400_000).toISOString().slice(0, 10), totals: { usd: n === 0 ? 21.4 : 1 + ((n * 7) % 9), tokens: 1000 * (n + 1) } }));
+}
+
 export function wireTokens(tokens: readonly DeviceToken[]) {
   return { tokens };
 }

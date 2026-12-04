@@ -112,6 +112,7 @@ describe("the dashboard", () => {
         spend: { totals: { usd: 1 }, by_kind: { implementation: { usd: 1 } }, workloads: 1, parts: null },
       },
       "/api/spend/days?repository=o%2Fr&days=14": { days: [{ day: "2026-11-20", totals: { usd: 1 } }] },
+      "/api/spend/days?repository=o%2Fr&days=28": { days: [{ day: "2026-11-20", totals: { usd: 1 } }] },
     };
     const fetcher = vi.fn<typeof fetch>(async (input) => {
       const body = answers[String(input)];
@@ -125,7 +126,7 @@ describe("the dashboard", () => {
     await user.click(await screen.findByRole("link", { name: "T" }));
     await screen.findByRole("region", { name: "Where the spend went" });
     await user.click(screen.getByRole("link", { name: "Spend" }));
-    await user.click(await screen.findByRole("link", { name: "o/r" }));
+    await user.click((await screen.findAllByRole("link", { name: "o/r" }))[0]!);
     await screen.findByRole("row", { name: /2026-11-20/ });
 
     await waitFor(() => expect(fetcher.mock.calls.length).toBeGreaterThanOrEqual(5));

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import type { Client, Finding, TicketSummary, FindingOutcome, Gate, ReviewEffort, TicketDetail, Verdict } from "../api";
 import { assertNever } from "../never";
 import { ago, amount, when } from "../format";
@@ -13,6 +13,7 @@ import { trackOf, stageWords } from "../track";
 import { ticketState } from "../ticketstate";
 import { TableScroll } from "../TableScroll";
 import { Link } from "../Link";
+import { Tile } from "../Tile";
 import { runPath } from "../route";
 import { Shown, useReloadable, useRemote, type Remote } from "../useRemote";
 import { HowItWent } from "./HowItWent";
@@ -22,16 +23,6 @@ import { VerdictPanel } from "./VerdictPanel";
 /** The rounds of review a ticket has had: those before the push, and each after it that a revision answered. */
 function reviewRounds(effort: ReviewEffort): number {
   return effort.localRounds + (effort.reviews > 0 ? effort.revisions + 1 : 0);
-}
-
-function Tile({ name, value, note }: { readonly name: string; readonly value: ReactNode; readonly note: string }) {
-  return (
-    <div className="tile">
-      <div className="k">{name}</div>
-      <div className="v">{value}</div>
-      <div className="d">{note}</div>
-    </div>
-  );
 }
 
 function Figures({

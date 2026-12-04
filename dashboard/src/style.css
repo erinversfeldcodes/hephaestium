@@ -1508,3 +1508,83 @@ table.ran td.diff {
   background: var(--raised);
   font: 0.75rem ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
+
+/* The spend page: a column for each day, today's in the accent and the rest in its soft tint. */
+.cols {
+  display: grid;
+  grid-template-columns: repeat(14, 1fr);
+  gap: 2px;
+  align-items: end;
+  height: 9rem;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+  border-bottom: 1px solid var(--line);
+}
+
+.col {
+  position: relative;
+  max-width: 24px;
+  width: 100%;
+  justify-self: center;
+  background: var(--accent-soft);
+  border-radius: 4px 4px 0 0;
+  min-height: 2px;
+}
+
+.col.today {
+  background: var(--accent);
+}
+
+.col:hover,
+.col:focus {
+  background: var(--accent);
+}
+
+.col .tip {
+  display: none;
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--raised);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 0.375rem;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.75rem;
+  white-space: nowrap;
+  z-index: 2;
+}
+
+.col:hover .tip,
+.col:focus .tip {
+  display: block;
+}
+
+/* A tip at either end stays inside the chart rather than past the edge of the screen. */
+.col:nth-child(-n + 3) .tip {
+  left: 0;
+  transform: none;
+}
+
+.col:nth-last-child(-n + 3) .tip {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+.xlab {
+  display: grid;
+  grid-template-columns: repeat(14, 1fr);
+  gap: 2px;
+  font-size: 0.6875rem;
+  color: var(--muted);
+  text-align: center;
+  margin-top: 0.25rem;
+}
+
+.xlab .today {
+  color: var(--fg);
+  font-weight: 600;
+}
