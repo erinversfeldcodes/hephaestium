@@ -1,5 +1,17 @@
+import { useState } from "react";
 import type { Client, TicketSummary } from "../api";
-import { grouped, lastEvent, needsText, openWords } from "../board";
+import { grouped, lastEvent, needsText, openWords, type GroupId } from "../board";
+import {
+  byStep,
+  defaults,
+  pressed,
+  readPreferences,
+  sortTickets,
+  writePreferences,
+  type Preferences,
+  type Section,
+  type SortKey,
+} from "../boardview";
 import { Link } from "../Link";
 import { PullRequestLink } from "../PullRequestLink";
 import { ticketPath } from "../route";
@@ -8,13 +20,24 @@ import { Shown, useRemote } from "../useRemote";
 
 /**
  * The tickets as rows grouped by what they ask of a person: those that need one, those in
- * flight and those that shipped this week. Each row says what it needs, so a person need not
- * open it, and draws where the ticket is on a six-step track. A group with nothing in it is
- * not shown.
+ * flight, those that shipped this week and those abandoned this week. Each row says what it
+ * needs, so a person need not open it, and draws where the ticket is on a six-step track. A
+ * section with nothing in it is not shown. A section rolls up from its heading; its columns sort
+ * both ways, and its rows can be grouped by the step each ticket is on. What a person chose is
+ * kept in the browser, and a browser that refuses to keep it still shows the board.
  */
 export function BoardPage({ client }: { readonly client: Client }) {
   const tickets = useRemote(() => client.tickets(), [client]);
   const schedule = useRemote(() => client.schedule(), [client]);
+  const [preferences, setPreferences] = useState<Preferences>(() => readPreferences());
+
+  function change(id: GroupId, section: Partial<Section>) {
+    setPreferences((now) => {
+      const next = { ...now, [id]: { ...(now[id] ?? defaults[id]), ...section } };
+      writePreferences(next);
+      return next;
+    });
+  }
 
   return (
     <section aria-labelledby="board-heading">
@@ -25,25 +48,23 @@ export function BoardPage({ client }: { readonly client: Client }) {
           if (rows.length === 0) return <p>No ticket is waiting or has had a run yet.</p>;
           const now = new Date();
           const shown = grouped(rows, now);
-          if (shown.length === 0) return <p>Nothing needs you, is in flight or shipped this week.</p>;
+          if (shown.length === 0) return <p>Nothing needs you, is in flight, shipped or abandoned this week.</p>;
           return (
             <>
               <p className="small">
-                What needs you, what is moving, and what shipped this week, across {new Set(rows.map((t) => t.repository)).size}{" "}
+                What needs you, what is moving, what shipped this week and what was abandoned, across {new Set(rows.map((t) => t.repository)).size}{" "}
                 {new Set(rows.map((t) => t.repository)).size === 1 ? "repository" : "repositories"}.
               </p>
               {shown.map((group) => (
-                <section key={group.id} aria-labelledby={`group-${group.id}`} className="group">
-                  <div className="group-head">
-                    <h3 id={`group-${group.id}`}>{group.title}</h3>
-                    <span className="count">{group.tickets.length}</span>
-                  </div>
-                  <ul className="rows">
-                    {group.tickets.map((ticket) => (
-                      <Row key={`${ticket.repository}#${ticket.number}`} ticket={ticket} now={now} />
-                    ))}
-                  </ul>
-                </section>
+                <Group
+                  key={group.id}
+                  id={group.id}
+                  title={group.title}
+                  tickets={group.tickets}
+                  section={preferences[group.id] ?? defaults[group.id]}
+                  change={(section) => change(group.id, section)}
+                  now={now}
+                />
               ))}
             </>
           );
@@ -53,13 +74,95 @@ export function BoardPage({ client }: { readonly client: Client }) {
   );
 }
 
+const columns: readonly { readonly key: SortKey; readonly label: string; readonly className: string }[] = [
+  { key: "ticket", label: "Ticket", className: "c-ticket" },
+  { key: "changed", label: "Last change", className: "c-changed" },
+  { key: "step", label: "Step", className: "c-step" },
+  { key: "pr", label: "Pull request", className: "c-pr" },
+  { key: "spend", label: "Spend", className: "c-spend" },
+];
+
+function Group({
+  id,
+  title,
+  tickets,
+  section,
+  change,
+  now,
+}: {
+  readonly id: GroupId;
+  readonly title: string;
+  readonly tickets: readonly TicketSummary[];
+  readonly section: Section;
+  readonly change: (section: Partial<Section>) => void;
+  readonly now: Date;
+}) {
+  const { folded, sort, grouped: byStepOn } = section;
+  return (
+    <section aria-labelledby={`group-${id}`} className="group">
+      <div className="group-head">
+        <h3 id={`group-${id}`}>
+          <button type="button" className="fold" aria-expanded={!folded} aria-controls={`rows-${id}`} onClick={() => change({ folded: !folded })}>
+            <span aria-hidden="true">{folded ? "▸" : "▾"}</span> {title}
+          </button>
+        </h3>
+        <span className="count">{tickets.length}</span>
+      </div>
+      <div id={`rows-${id}`} role="table" aria-label={title} hidden={folded}>
+        <div role="row" className="rowhead">
+          {columns.map((column) => (
+            <div
+              key={column.key}
+              role="columnheader"
+              className={column.className}
+              aria-sort={sort.by === column.key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
+            >
+              <button type="button" onClick={() => change({ sort: pressed(sort, column.key) })}>
+                {column.label}
+                <span aria-hidden="true">{sort.by === column.key ? (sort.dir === "asc" ? " ↑" : " ↓") : ""}</span>
+              </button>
+              {column.key === "step" && (
+                <button type="button" className="group-toggle" aria-pressed={byStepOn} onClick={() => change({ grouped: !byStepOn })}>
+                  Group by step
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+        {byStepOn ? (
+          byStep(tickets, sort).map((step) => (
+            <div key={step.step} role="rowgroup" className="step-group">
+              <div role="row" className="step-head">
+                <div role="rowheader">
+                  {step.name} <span className="count">{step.tickets.length}</span>
+                </div>
+              </div>
+              <div className="rows">
+                {step.tickets.map((ticket) => (
+                  <Row key={`${ticket.repository}#${ticket.number}`} ticket={ticket} now={now} />
+                ))}
+              </div>
+            </div>
+          ))
+        ) : (
+          <div role="rowgroup" className="rows">
+            {sortTickets(tickets, sort).map((ticket) => (
+              <Row key={`${ticket.repository}#${ticket.number}`} ticket={ticket} now={now} />
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function Row({ ticket, now }: { readonly ticket: TicketSummary; readonly now: Date }) {
   const track = trackOfTicket(ticket);
   const state = ticketState(ticket);
   const runs = ticket.runs.filter((r) => r.kind !== "review").length;
   return (
-    <li className="row" data-needs={ticket.needs?.kind}>
-      <div className="title">
+    <div role="row" className="row" data-needs={ticket.needs?.kind}>
+      <div role="cell" className="title">
         <Link to={ticketPath(ticket.repository, ticket.number)}>{ticket.title ?? `#${ticket.number}`}</Link>
         <span className="where">
           <span className="state" data-state={state}>
@@ -70,7 +173,7 @@ function Row({ ticket, now }: { readonly ticket: TicketSummary; readonly now: Da
         {ticket.needs !== null && <span className="ask">{needsText(ticket.needs, runs)}</span>}
         {ticket.held !== null && <span className="small">{ticket.held}</span>}
       </div>
-      <div>
+      <div role="cell">
         <ol className="track" aria-label="Steps">
           {track.steps.map((step) => (
             <li
@@ -89,13 +192,13 @@ function Row({ ticket, now }: { readonly ticket: TicketSummary; readonly now: Da
           {track.detail !== null && ` · ${track.detail}`}
         </div>
       </div>
-      <div className="links">
+      <div role="cell" className="links">
         {ticket.pullRequest === null ? <span className="small">no PR yet</span> : <PullRequestLink pullRequest={ticket.pullRequest} />}
       </div>
-      <div className="num">
+      <div role="cell" className="num">
         {`$${ticket.spendUsd.toFixed(2)}`}
         <small>{ticket.workloads === 0 ? "no run yet" : `${ticket.workloads} ${ticket.workloads === 1 ? "run" : "runs"}`}</small>
       </div>
-    </li>
+    </div>
   );
 }

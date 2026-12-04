@@ -37,9 +37,22 @@ export interface Opened {
   open(path: string, ready: string): Promise<void>;
 }
 
-/** Sets the page up to be shown from the fixtures, in a theme. */
-export async function prepare(page: Page, origin: string, theme: Theme): Promise<Opened> {
+/**
+ * Sets the page up to be shown from the fixtures, in a theme. What the page keeps in the browser is
+ * cleared each time a page is loaded, so that one control's effect is not found on the next page
+ * opened; a test of what is kept asks to keep it.
+ */
+export async function prepare(page: Page, origin: string, theme: Theme, options: { readonly keepStorage?: boolean } = {}): Promise<Opened> {
   const answers = await answerFromFixtures(page, origin);
+  if (options.keepStorage !== true) {
+    await page.addInitScript(() => {
+      try {
+        window.localStorage.clear();
+      } catch {
+        // A browser that refuses its storage has nothing to clear.
+      }
+    });
+  }
   await page.emulateMedia({ colorScheme: theme.scheme, reducedMotion: "reduce" });
   if (theme.setting !== null) {
     const setting = theme.setting;

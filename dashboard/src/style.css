@@ -1588,3 +1588,119 @@ table.ran td.diff {
   color: var(--fg);
   font-weight: 600;
 }
+
+/* A heading that is hidden is gone, whatever display the class gives its element. */
+[hidden] {
+  display: none !important;
+}
+
+/* A section of the board rolls up from its heading, and its columns sort from theirs. */
+.group-head h3 {
+  font-size: inherit;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.group-head h3 button {
+  border: 0;
+  padding: 0.1rem 0.25rem;
+  background: none;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.group-head h3 button:hover:not(:disabled) {
+  background: none;
+  color: var(--accent-text);
+}
+
+.rowhead {
+  display: grid;
+  grid-template-columns: minmax(0, 2.4fr) minmax(11rem, 1.3fr) minmax(0, 1.5fr) 5.5rem;
+  gap: 1rem;
+  align-items: center;
+  padding: 0 0.85rem 0.25rem;
+}
+
+.rowhead [role="columnheader"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.rowhead .c-ticket {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.rowhead .c-changed {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: end;
+}
+
+.rowhead .c-step {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.rowhead .c-pr {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.rowhead .c-spend {
+  grid-column: 4;
+  grid-row: 1;
+  justify-content: flex-end;
+}
+
+.rowhead button {
+  border: 0;
+  padding: 0.1rem 0.2rem;
+  background: none;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.rowhead button:hover:not(:disabled) {
+  background: none;
+  color: var(--accent-text);
+}
+
+.rowhead button[aria-pressed="true"] {
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+
+.step-head {
+  padding: 0.5rem 0.25rem 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.step-group + .step-group {
+  margin-top: 0.5rem;
+}
+
+.step-group .rows {
+  margin: 0;
+}
+
+@media (max-width: 40rem) {
+  .rowhead {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.5rem;
+    padding: 0 0.25rem 0.25rem;
+  }
+}

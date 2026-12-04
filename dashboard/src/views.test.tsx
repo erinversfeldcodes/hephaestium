@@ -389,7 +389,7 @@ describe("the board", () => {
     pullRequest: { number: 9, url: "https://example.test/9", state: "merged" as const, checks: "passing" as const },
   };
   const rows = [inFlight, asking, broken, shipped];
-  const row = (name: string) => screen.getByRole("link", { name }).closest("li") as HTMLElement;
+  const row = (name: string) => screen.getByRole("link", { name }).closest('[role="row"]') as HTMLElement;
 
   it("groups rows by what they ask of a person, and shows no group that is empty", async () => {
     render(<BoardPage client={fakeClient({ tickets: async () => rows })} />);
