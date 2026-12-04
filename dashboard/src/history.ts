@@ -86,7 +86,25 @@ export function placeWords(place: Place | null): string | null {
   return place.line === null ? place.path : `${place.path}:${place.line}`;
 }
 
-const failedGate = (gate: Gate) => ["failed", "timed out", "timed_out"].includes(gate.outcome ?? "");
+/**
+ * The gate a run stopped at, from the run itself. What the gate printed is added when the gates
+ * were read; a run whose gates were not read still names its gate, with no output.
+ */
+function gateOf(run: Run, kept: readonly Gate[]): Gate | undefined {
+  if (run.failedGate === null) return undefined;
+  return (
+    kept.find((gate) => gate.name === run.failedGate) ?? {
+      name: run.failedGate,
+      outcome: "failed",
+      reason: null,
+      ciCheck: null,
+      durationMs: null,
+      exitCode: null,
+      output: null,
+      omittedLines: 0,
+    }
+  );
+}
 
 function list(words: readonly string[]): string {
   if (words.length <= 1) return words.join("");
@@ -263,8 +281,7 @@ export function historyOf(input: HistoryInput): History {
       continue;
     }
 
-    const kept = gates.get(run.id) ?? [];
-    const gate = kept.find(failedGate);
+    const gate = gateOf(run, gates.get(run.id) ?? []);
     if (run.kind === "revision") {
       revisions += 1;
       revisionAt.push({ index: steps.length, number: revisions });

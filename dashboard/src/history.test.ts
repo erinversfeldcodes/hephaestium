@@ -54,7 +54,7 @@ const effort: ReviewEffort = {
 
 // An implementation that failed a gate, a revision for it, a review round of three lenses, a revision for what blocked, and a second round still being read.
 const runs: Run[] = [
-  run("a", "implementation", "completed", 0, 34, { pushed: pushed("882cbda1"), spend: spend(0.62) }),
+  run("a", "implementation", "completed", 0, 34, { pushed: pushed("882cbda1"), spend: spend(0.62), failedGate: "format-rust" }),
   run("b", "revision", "completed", 35, 43, { pushed: pushed("e930f1a2"), spend: spend(0.11), trigger: { kind: "gate_failed", gate: "format-rust" } }),
   run("c", "review", "completed", 44, 50, { lens: "security" }),
   run("d", "review", "completed", 44, 50, { lens: "spec" }),
@@ -192,6 +192,31 @@ describe("a review round's findings", () => {
     const body = historyOf(input({ effort: null })).steps[3]!;
     expect(body.body).toMatchObject({ kind: "review", findings: null });
     expect(body.facts).toEqual(["security, spec and system"]);
+  });
+});
+
+describe("the gate a run failed at comes from the run, not from reading its gates", () => {
+  it("is a step of its own though no run's gates were read, and its output is then not known", () => {
+    const history = historyOf(input({ gates: new Map() }));
+    const step = history.steps.find((s) => s.title === "Gate failed: format-rust");
+    expect(step).toBeDefined();
+    expect(step!.body).toMatchObject({ kind: "gate", gate: { name: "format-rust", output: null }, startsRevision: true });
+  });
+
+  it("is opened to the output of the gate of that name when the gates were read", () => {
+    const step = historyOf(input()).steps.find((s) => s.title === "Gate failed: format-rust");
+    expect(step!.body).toMatchObject({ gate: { name: "format-rust", output: "format-rust output" } });
+  });
+
+  it("is not made from a gate that failed in the reading when the run says it stopped at none", () => {
+    const history = historyOf(input({ runs: [{ ...runs[0]!, failedGate: null }, ...runs.slice(1)] }));
+    expect(history.steps.map((s) => s.title)).not.toContain("Gate failed: format-rust");
+    expect(history.steps[0]!.body).toMatchObject({ sentence: "The run finished and pushed commit 882cbda." });
+  });
+
+  it("says in the run's own sentence where it failed", () => {
+    const history = historyOf(input({ runs: [run("a", "implementation", "failed", 0, 34, { failedGate: "test" })], gates: new Map(), pullRequest: null }));
+    expect(history.steps[0]!.body).toMatchObject({ sentence: "The run failed at the gate test." });
   });
 });
 

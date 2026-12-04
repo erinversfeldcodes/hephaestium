@@ -42,6 +42,18 @@ for (const theme of themes) {
         expect(shown.answers.unanswered).toEqual([]);
       });
 
+      test("the gate a run failed at is a step of its own, from the run, and opens to what the gate printed", async ({ page }) => {
+        const shown = await prepare(page, origin, theme);
+        await shown.open(revised, "A ticket that was revised twice");
+
+        const gate = page.getByRole("region", { name: "How it went" }).getByRole("button", { name: /^Gate failed: format-rust/ });
+        await gate.focus();
+        await page.keyboard.press("Enter");
+        await expect(gate).toHaveAttribute("aria-expanded", "true");
+        await expect(page.getByLabel("Output of format-rust").first()).toContainText("cargo fmt --check exited with code 1");
+        expect(shown.answers.unanswered).toEqual([]);
+      });
+
       test("a bar's label in the Runs panel opens the step it names", async ({ page }) => {
         const shown = await prepare(page, origin, theme);
         await shown.open(revised, "A ticket that was revised twice");

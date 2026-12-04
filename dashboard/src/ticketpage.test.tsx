@@ -57,6 +57,13 @@ describe("the ticket page's header", () => {
     expect(document.querySelector(".sub .state")).toHaveTextContent("needs you");
   });
 
+  it("says in where it is that the newest run failed at a gate, from the run", async () => {
+    const stopped = { ...run("a", "implementation", "failed", 0, 30), failedGate: "format-rust" };
+    page({ verdicts: async () => [], ticket: async () => ({ ...detail, workloads: [stopped] }) });
+    const where = await screen.findByRole("region", { name: "Where it is" });
+    expect(where).toHaveTextContent("Failed at gates, format-rust");
+  });
+
   it("has no pull request link when there is no pull request", async () => {
     page();
     await screen.findByRole("link", { name: /On GitHub/ });

@@ -33,7 +33,7 @@ const finding = (title: string, over: Partial<LensFinding> = {}): LensFinding =>
 // An implementation that failed a gate, a revision for it, one review round of two lenses,
 // a revision for what blocked, and a second round that is still being read.
 const runs: Run[] = [
-  run("a", "implementation", "completed", 0, 34, { pushed: pushed("a"), spend: { ...noSpend, usd: 0.62, tokens: 100 } }),
+  run("a", "implementation", "completed", 0, 34, { pushed: pushed("a"), failedGate: "format-rust", spend: { ...noSpend, usd: 0.62, tokens: 100 } }),
   run("b", "revision", "completed", 35, 43, { pushed: pushed("b"), trigger: { kind: "gate_failed", gate: "format-rust" } }),
   run("c", "review", "completed", 44, 50, { lens: "security" }),
   run("d", "review", "completed", 44, 50, { lens: "spec" }),
@@ -128,6 +128,22 @@ describe("How it went", () => {
     await user.click(within(steps).getByRole("button", { name: /^Gate failed: format-rust/ }));
 
     expect(within(steps).getByLabelText("Output of format-rust")).toHaveTextContent("cargo fmt --check exited with code 1");
+    expect(steps).toHaveTextContent("Hephaestium started a revision because of this.");
+  });
+
+  it("lists the steps, with the gate that failed, before any gate has been read", async () => {
+    page({ gates: () => new Promise(() => {}) });
+    const steps = within(await panel()).getByRole("list", { name: "Steps" });
+    expect(within(steps).getByRole("button", { name: /^Gate failed: format-rust/ })).toBeInTheDocument();
+  });
+
+  it("still has the gate that failed when the gates could not be read, and says its output was not kept", async () => {
+    const user = userEvent.setup();
+    page({ gates: async () => Promise.reject(new Error("unreachable")) });
+    const steps = within(await panel()).getByRole("list", { name: "Steps" });
+    await user.click(within(steps).getByRole("button", { name: /^Gate failed: format-rust/ }));
+
+    expect(steps).toHaveTextContent("The gate's output was not kept.");
     expect(steps).toHaveTextContent("Hephaestium started a revision because of this.");
   });
 

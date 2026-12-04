@@ -467,21 +467,18 @@ function Body({
   const settled = verdicts.kind === "loaded" && verdicts.value.at(-1)?.verdict === "met";
   const track = trackOf({ workloads: detail.workloads, pullRequest: detail.pullRequest, settled });
   const gates = kept.kind === "loaded" ? kept.value : new Map<string, readonly Gate[]>();
-  const history =
-    kept.kind === "loaded"
-      ? historyOf({
-          runs: detail.workloads,
-          gates,
-          effort: effort.kind === "loaded" ? effort.value : null,
-          pullRequest: detail.pullRequest,
-          mergedAt: detail.mergedAt,
-          track,
-          now,
-        })
-      : null;
+  // The steps do not wait for the gates: which gate a run stopped at is the run's own, and the gates add what each printed.
+  const history = historyOf({
+    runs: detail.workloads,
+    gates,
+    effort: effort.kind === "loaded" ? effort.value : null,
+    pullRequest: detail.pullRequest,
+    mergedAt: detail.mergedAt,
+    track,
+    now,
+  });
   const keys = stepKeys(detail.workloads);
-  // A bar links to its step only once the steps are shown, which waits for the gates.
-  const stepOf = (runId: string) => (history === null ? null : (keys.get(runId) ?? null));
+  const stepOf = (runId: string) => keys.get(runId) ?? null;
 
   return (
     <>
@@ -497,7 +494,7 @@ function Body({
 
       <RunsPanel client={client} detail={detail} now={now} stepOf={stepOf} changed={changed} />
 
-      {history !== null && <HowItWent client={client} history={history} />}
+      <HowItWent client={client} history={history} />
 
       <Shown state={effort}>{(value) => <LensBars effort={value} runs={detail.workloads} />}</Shown>
 

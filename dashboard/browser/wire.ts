@@ -397,7 +397,7 @@ export const revisedDetail: TicketDetail = {
   title: "A ticket that was revised twice",
   pullRequest: { number: 326, url: "https://github.com/erinversfeldcodes/gazebolang/pull/326", state: "open", checks: "pending" },
   workloads: [
-    aRun("r-a", "implementation", "completed", 0, 34, { pushed: commit("a"), spend: spent(0.62, 1_300_000), provenance: ran("v0.26.0", "8c772bf") }),
+    aRun("r-a", "implementation", "completed", 0, 34, { pushed: commit("a"), failedGate: "format-rust", spend: spent(0.62, 1_300_000), provenance: ran("v0.26.0", "8c772bf") }),
     aRun("r-b", "revision", "completed", 35, 43, { pushed: commit("b"), trigger: { kind: "gate_failed", gate: "format-rust" }, spend: spent(0.11, 250_000) }),
     aRun("r-c", "review", "completed", 44, 50, { trigger: null }),
     aRun("r-d", "review", "completed", 44, 50),
