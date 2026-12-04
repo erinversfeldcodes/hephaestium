@@ -13,6 +13,7 @@ import type {
   ReviewEffort,
   LensEffort,
   LensFinding,
+  Provenance,
   Pushed,
   Run,
   RunDetail,
@@ -31,6 +32,7 @@ import {
   detail,
   noSpend,
   question,
+  unknownProvenance,
   summary,
 } from "../src/fixtures";
 
@@ -132,7 +134,27 @@ const runNames: Names<Run> = {
   trigger: "trigger",
   pushed: "pushed",
   spend: "spend",
+  provenance: "provenance",
 };
+
+const planeNames: Names<Extract<Provenance["controlPlane"], { known: true }>> = { known: "known", commit: "commit", athenaeumRef: "athenaeum_ref" };
+
+const executorNames: Names<Extract<Provenance["executor"], { known: true }>> = {
+  known: "known",
+  athenaeumTag: "athenaeum_tag",
+  athenaeumCommit: "athenaeum_commit",
+  commit: "commit",
+  skills: "skills",
+  lenses: "lenses",
+};
+
+/** What the API writes of what ran a run: the known parts under their wire names, an unknown one as `known: false` alone. */
+function wireProvenance(p: Provenance) {
+  return {
+    control_plane: p.controlPlane.known ? onTheWire(p.controlPlane, planeNames) : { known: false },
+    executor: p.executor.known ? onTheWire(p.executor, executorNames) : { known: false },
+  };
+}
 
 const runSpendNames: Names<RunSpend> = { usd: "usd", tokens: "tokens", tokensByKind: "tokens_by_kind", running: "running" };
 
@@ -331,6 +353,10 @@ export const world: World = {
 /** The number of the ticket that was revised twice, with two rounds of review: the longest story the page tells. */
 export const revisedTicket = 18;
 
+const ran = (tag: string, build: string, skills: string[] = ["baseline"]): Provenance => ({
+  controlPlane: { known: true, commit: build, athenaeumRef: tag },
+  executor: { known: true, athenaeumTag: tag, athenaeumCommit: "a".repeat(40), commit: build, skills, lenses: [] },
+});
 const spent = (usd: number, tokens: number, running = false): Run["spend"] => ({
   usd,
   tokens,
@@ -349,6 +375,7 @@ const aRun = (id: string, kind: string, state: string, from: number, to: number 
   trigger: null,
   pushed: null,
   spend: spent(0.1, 100000),
+  provenance: ran("v0.26.1", "8c772bf"),
   ...over,
 });
 
@@ -359,7 +386,7 @@ export const revisedDetail: TicketDetail = {
   title: "A ticket that was revised twice",
   pullRequest: { number: 326, url: "https://github.com/erinversfeldcodes/gazebolang/pull/326", state: "open", checks: "pending" },
   workloads: [
-    aRun("r-a", "implementation", "completed", 0, 34, { pushed: commit("a"), spend: spent(0.62, 1_300_000) }),
+    aRun("r-a", "implementation", "completed", 0, 34, { pushed: commit("a"), spend: spent(0.62, 1_300_000), provenance: ran("v0.26.0", "8c772bf") }),
     aRun("r-b", "revision", "completed", 35, 43, { pushed: commit("b"), trigger: { kind: "gate_failed", gate: "format-rust" }, spend: spent(0.11, 250_000) }),
     aRun("r-c", "review", "completed", 44, 50, { trigger: null }),
     aRun("r-d", "review", "completed", 44, 50),
@@ -465,6 +492,7 @@ export const failedDetail: TicketDetail = {
       trigger: null,
       pushed: null,
       spend: noSpend,
+      provenance: unknownProvenance,
     },
   ],
 };
@@ -485,6 +513,7 @@ export function wireTicket(t: TicketDetail) {
     workloads: t.workloads.map((w) => ({
       ...onTheWire(w, runNames),
       pushed: w.pushed && onTheWire(w.pushed, pushedNames),
+      provenance: wireProvenance(w.provenance),
       spend: { ...onTheWire(w.spend, runSpendNames), tokens_by_kind: onTheWire(w.spend.tokensByKind, kindNames) },
     })),
     spend: onTheWire(t.spend, spendNames),

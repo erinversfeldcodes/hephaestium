@@ -256,6 +256,7 @@ describe("the API client", () => {
           settled_at: null,
           created_at: "2026-11-20T09:00:00Z",
           spend: { usd: 0, tokens: 0, tokens_by_kind: { input: 0, output: 0, cache_creation: 0, cache_read: 0 }, running: false },
+          provenance: { control_plane: { known: false }, executor: { known: false } },
         },
       ],
       approved_at: "2026-11-20T08:59:00Z",
@@ -288,6 +289,7 @@ describe("the API client", () => {
             trigger: null,
             pushed: null,
             spend: { usd: 0, tokens: 0, tokensByKind: { input: 0, output: 0, cacheCreation: 0, cacheRead: 0 }, running: false },
+            provenance: { controlPlane: { known: false }, executor: { known: false } },
           },
         ],
         spend: { totals: { usd: 2 }, byKind: { implementation: { usd: 2 } }, workloads: 1 },
@@ -437,7 +439,7 @@ describe("the ticket's text each run was given", () => {
   // Read from the body as the control plane writes it, so that a field renamed on either side
   // is noticed here.
   it("is read from the run's ticket_sha256", async () => {
-    const run = { id: "a", kind: "implementation", state: "completed", approved_by: "o", created_at: "2026-12-01T00:00:00Z", started_at: null, finished_at: null, spend: { usd: 0, tokens: 0, tokens_by_kind: { input: 0, output: 0, cache_creation: 0, cache_read: 0 }, running: false } };
+    const run = { id: "a", kind: "implementation", state: "completed", approved_by: "o", created_at: "2026-12-01T00:00:00Z", started_at: null, finished_at: null, spend: { usd: 0, tokens: 0, tokens_by_kind: { input: 0, output: 0, cache_creation: 0, cache_read: 0 }, running: false }, provenance: { control_plane: { known: false }, executor: { known: false } }, };
     const body = {
       repository: "o/r",
       number: 12,
@@ -647,6 +649,7 @@ describe("why a revision started, and what a run pushed", () => {
     started_at: null,
     finished_at: null,
     spend: { usd: 0.11, tokens: 250000, tokens_by_kind: { input: 1, output: 2, cache_creation: 3, cache_read: 4 }, running: true },
+    provenance: { control_plane: { known: false }, executor: { known: false } },
   };
   const ticketWith = (workload: Record<string, unknown>) => ({
     repository: "o/r",
@@ -798,5 +801,52 @@ describe("what prompted each verdict, and what changed since the one before", ()
       gap: "the line",
       settledBy: "evidence",
     });
+  });
+});
+
+describe("what ran a run", () => {
+  const run = {
+    id: "a",
+    kind: "implementation",
+    state: "completed",
+    approved_by: "o",
+    created_at: "2026-12-01T00:00:00Z",
+    started_at: null,
+    finished_at: null,
+    spend: { usd: 0, tokens: 0, tokens_by_kind: { input: 0, output: 0, cache_creation: 0, cache_read: 0 }, running: false },
+  };
+  const read = async (provenance: unknown) =>
+    (await createClient(respond(200, { repository: "o/r", number: 1, title: null, url: null, pull_request: null, workloads: [{ ...run, provenance }], spend: { totals: {}, by_kind: {}, workloads: 0 } })).ticket("o/r", 1))!
+      .workloads[0]!.provenance;
+
+  it("reads the control plane's commit and release and the executor's release, build, skills and lenses", async () => {
+    const sha = "b".repeat(40);
+    const provenance = await read({
+      control_plane: { known: true, commit: "c0ffee", athenaeum_ref: "v1.0.0" },
+      executor: { known: true, athenaeum_tag: "v0.26.1", athenaeum_commit: "a".repeat(40), commit: sha, skills: ["tdd"], lenses: ["elixir"] },
+    });
+
+    expect(provenance).toEqual({
+      controlPlane: { known: true, commit: "c0ffee", athenaeumRef: "v1.0.0" },
+      executor: { known: true, athenaeumTag: "v0.26.1", athenaeumCommit: "a".repeat(40), commit: sha, skills: ["tdd"], lenses: ["elixir"] },
+    });
+  });
+
+  it("reads a part kept without it as not known, and what a known part lacks as nothing", async () => {
+    expect(await read({ control_plane: { known: false }, executor: { known: false } })).toEqual({ controlPlane: { known: false }, executor: { known: false } });
+    expect((await read({ control_plane: { known: true }, executor: { known: true, skills: [], lenses: [] } })).executor).toEqual({
+      known: true,
+      athenaeumTag: null,
+      athenaeumCommit: null,
+      commit: null,
+      skills: [],
+      lenses: [],
+    });
+  });
+
+  it("refuses a run without it", async () => {
+    await expect(read(undefined)).rejects.toBeInstanceOf(ApiError);
+    await expect(read({ control_plane: { known: false } })).rejects.toBeInstanceOf(ApiError);
+    await expect(read({ control_plane: { known: false }, executor: { known: true, skills: "tdd", lenses: [] } })).rejects.toBeInstanceOf(ApiError);
   });
 });

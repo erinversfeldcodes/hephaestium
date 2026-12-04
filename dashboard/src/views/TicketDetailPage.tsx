@@ -6,6 +6,7 @@ import { historyOf, stepKeys } from "../history";
 import { isActive, runWord } from "../runwords";
 import { compactTokens, ranked, share, spendLines, totalOf } from "../spend";
 import { RankedBars } from "../RankedBars";
+import { RanPanel } from "./RanPanel";
 import { SpendPanel } from "./SpendPanel";
 import { span, timelineOf } from "../timeline";
 import { trackOf, stageWords } from "../track";
@@ -485,6 +486,8 @@ function Body({
       <FindingsPanel client={client} repository={detail.repository} number={detail.number} />
 
       <SpendPanel detail={detail} stepOf={stepOf} />
+
+      <RanPanel runs={detail.workloads} />
     </>
   );
 }

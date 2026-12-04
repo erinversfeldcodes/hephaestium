@@ -2,14 +2,14 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { Client, Gate, Run, TicketSummary, Verdict } from "./api";
-import { detail, fakeClient, noSpend, question, replied, summary, verdicts } from "./fixtures";
+import { detail, fakeClient, noSpend, question, replied, summary, unknownProvenance, verdicts } from "./fixtures";
 import { TicketDetailPage } from "./views/TicketDetailPage";
 
 const now = Date.parse("2026-11-20T11:40:00Z");
 const repository = "erinversfeldcodes/gazebolang";
 
 function run(id: string, kind: string, state: string): Run {
-  return { id, kind, state, approvedBy: "octocat", createdAt: "2026-11-19T09:00:00Z", startedAt: "2026-11-19T09:01:00Z", finishedAt: "2026-11-19T09:30:00Z", trigger: null, pushed: null, spend: noSpend };
+  return { id, kind, state, approvedBy: "octocat", createdAt: "2026-11-19T09:00:00Z", startedAt: "2026-11-19T09:01:00Z", finishedAt: "2026-11-19T09:30:00Z", trigger: null, pushed: null, spend: noSpend, provenance: unknownProvenance };
 }
 
 const failedGate: Gate = {

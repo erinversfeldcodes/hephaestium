@@ -106,6 +106,7 @@ describe("the dashboard", () => {
             settled_at: null,
             created_at: "2026-11-20T10:00:00Z",
             spend: { usd: 0, tokens: 0, tokens_by_kind: { input: 0, output: 0, cache_creation: 0, cache_read: 0 }, running: false },
+            provenance: { control_plane: { known: false }, executor: { known: false } },
           },
         ],
         spend: { totals: { usd: 1 }, by_kind: { implementation: { usd: 1 } }, workloads: 1, parts: null },

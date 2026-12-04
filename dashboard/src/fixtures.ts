@@ -1,4 +1,7 @@
-import type { Client, DeviceToken, Gate, ReviewEffort, Verdict, Question, RunDetail, ReplyResult, RunSpend, SpendDay, TicketDetail, TicketSummary } from "./api";
+import type { Client, DeviceToken, Gate, ReviewEffort, Verdict, Question, RunDetail, ReplyResult, Provenance, RunSpend, SpendDay, TicketDetail, TicketSummary } from "./api";
+
+/** What a run kept before it was recorded what ran it carries. */
+export const unknownProvenance: Provenance = { controlPlane: { known: false }, executor: { known: false } };
 
 /** What a run that spent nothing carries: zeros, so that a reader never has to test for absence. */
 export const noSpend: RunSpend = {
@@ -47,6 +50,10 @@ export const detail: TicketDetail = {
       trigger: null,
       pushed: { sha: "882cbda4f0e1d2c3b4a5968778695a4b3c2d1e0f", url: "https://github.com/erinversfeldcodes/gazebolang/commit/882cbda4f0e1d2c3b4a5968778695a4b3c2d1e0f" },
       spend: { usd: 1.25, tokens: 10345, tokensByKind: { input: 345, output: 1000, cacheCreation: 2000, cacheRead: 7000 }, running: false },
+      provenance: {
+        controlPlane: { known: true, commit: "8c772bf", athenaeumRef: "v0.26.1" },
+        executor: { known: true, athenaeumTag: "v0.26.1", athenaeumCommit: "a".repeat(40), commit: "8c772bf", skills: ["baseline"], lenses: [] },
+      },
     },
     {
       id: "w-2",
@@ -59,6 +66,10 @@ export const detail: TicketDetail = {
       trigger: null,
       pushed: null,
       spend: { usd: 0.25, tokens: 2000, tokensByKind: { input: 100, output: 100, cacheCreation: 300, cacheRead: 1500 }, running: true },
+      provenance: {
+        controlPlane: { known: true, commit: "8c772bf", athenaeumRef: "v0.26.1" },
+        executor: { known: true, athenaeumTag: "v0.26.1", athenaeumCommit: "a".repeat(40), commit: "8c772bf", skills: ["review"], lenses: ["security"] },
+      },
     },
   ],
   spend: {

@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { PullRequest, Run } from "./api";
-import { detail, fakeClient, noSpend, summary } from "./fixtures";
+import { detail, fakeClient, noSpend, summary, unknownProvenance } from "./fixtures";
 import { TicketDetailPage } from "./views/TicketDetailPage";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
@@ -15,7 +15,7 @@ const pull = (state: PullRequest["state"], checks: PullRequest["checks"] = "pass
   checks,
 });
 function run(id: string, kind: string, state: string, from: number, to: number | null): Run {
-  return { id, kind, state, approvedBy: "octocat", createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to), trigger: null, pushed: null, spend: noSpend };
+  return { id, kind, state, approvedBy: "octocat", createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to), trigger: null, pushed: null, spend: noSpend, provenance: unknownProvenance };
 }
 
 function page(overrides: Parameters<typeof fakeClient>[0] = {}) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Gate, LensFinding, PullRequest, ReviewEffort, Run, Trigger } from "./api";
-import { noSpend } from "./fixtures";
+import { noSpend, unknownProvenance } from "./fixtures";
 import { historyOf, nextOf, placeWords, triggerWords, type HistoryInput } from "./history";
 import { trackOf } from "./track";
 
@@ -9,7 +9,7 @@ const at = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
 const now = T0 + 120 * 60_000;
 
 function run(id: string, kind: string, state: string, from: number, to: number | null, over: Partial<Run> = {}): Run {
-  return { id, kind, state, approvedBy: "octocat", createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to), trigger: null, pushed: null, spend: noSpend, ...over };
+  return { id, kind, state, approvedBy: "octocat", createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to), trigger: null, pushed: null, spend: noSpend, provenance: unknownProvenance, ...over };
 }
 const spend = (usd: number): Run["spend"] => ({ ...noSpend, usd, tokens: 1000 });
 const pushed = (sha: string) => ({ sha, url: `https://github.com/o/r/commit/${sha}` });

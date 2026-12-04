@@ -172,6 +172,26 @@ export interface RunSpend {
   readonly running: boolean;
 }
 
+/** What ran a run's agent: the control plane that made the run and the executor that ran it. A part the run was kept without is not known, and is never filled in from what is set today. */
+export interface Provenance {
+  readonly controlPlane:
+    | { readonly known: false }
+    | { readonly known: true; readonly commit: string | null; readonly athenaeumRef: string | null };
+  readonly executor:
+    | { readonly known: false }
+    | {
+        readonly known: true;
+        /** The Athenaeum release the executor was built with, as its tag. */
+        readonly athenaeumTag: string | null;
+        readonly athenaeumCommit: string | null;
+        /** The commit the executor was built from. */
+        readonly commit: string | null;
+        /** The name of each skill the run loaded. Empty both for a run that used none and for one kept before skills were recorded. */
+        readonly skills: readonly string[];
+        readonly lenses: readonly string[];
+      };
+}
+
 /** The commit a run put on its branch, and where the code host shows it. */
 export interface Pushed {
   readonly sha: string;
@@ -197,6 +217,8 @@ export interface Run {
   /** The commit the run pushed, or null for a run that pushed none. */
   readonly pushed: Pushed | null;
   readonly spend: RunSpend;
+  /** What ran it. */
+  readonly provenance: Provenance;
 }
 
 /** One run, as the run's page shows it. Its `reason` is not here: see the note at the top. */
@@ -800,6 +822,7 @@ function parseTicket(body: unknown): TicketDetail {
         trigger: parseTrigger(run["trigger"]),
         pushed: parsePushed(run["pushed"]),
         spend: parseRunSpend(run["spend"]),
+        provenance: parseProvenance(run["provenance"]),
       };
     }),
     spend: {
@@ -834,6 +857,26 @@ function parseTrigger(value: unknown): Trigger | null {
 function parsePushed(value: unknown): Pushed | null {
   const pushed = maybeFields(value);
   return pushed && { sha: text(pushed["sha"]), url: text(pushed["url"]) };
+}
+
+function parseProvenance(value: unknown): Provenance {
+  const provenance = fields(value);
+  const plane = fields(provenance["control_plane"]);
+  const executor = fields(provenance["executor"]);
+  return {
+    controlPlane: plane["known"] === true ? { known: true, commit: maybeText(plane["commit"]), athenaeumRef: maybeText(plane["athenaeum_ref"]) } : { known: false },
+    executor:
+      executor["known"] === true
+        ? {
+            known: true,
+            athenaeumTag: maybeText(executor["athenaeum_tag"]),
+            athenaeumCommit: maybeText(executor["athenaeum_commit"]),
+            commit: maybeText(executor["commit"]),
+            skills: list(executor["skills"]).map(text),
+            lenses: list(executor["lenses"]).map(text),
+          }
+        : { known: false },
+  };
 }
 
 function parseRunSpend(value: unknown): RunSpend {
