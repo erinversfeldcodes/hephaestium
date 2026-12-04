@@ -345,6 +345,45 @@ defmodule ControlPlane.Workloads do
     query |> select_parts(parts) |> Repo.all()
   end
 
+  @doc """
+  The workloads made in a window, oldest first, a page at a time: those made from `from` up to
+  but not including `to`, and after `position` (a made-at time and an id) where one is given,
+  which is itself included when `inclusive` is true. Ordered by made-at time and id, so that
+  going on from the last one seen reads each workload once.
+  """
+  @spec between(
+          DateTime.t(),
+          DateTime.t(),
+          {DateTime.t(), Ecto.UUID.t()} | nil,
+          boolean(),
+          pos_integer(),
+          parts()
+        ) :: [%Workload{}]
+  def between(from, to, position, inclusive, limit, parts) do
+    query =
+      from w in Workload,
+        where: w.inserted_at >= ^from and w.inserted_at < ^to,
+        order_by: [w.inserted_at, w.id],
+        limit: ^limit
+
+    query
+    |> after_position(position, inclusive)
+    |> select_parts(parts)
+    |> Repo.all()
+  end
+
+  defp after_position(query, nil, _inclusive), do: query
+
+  defp after_position(query, {at, id}, true) do
+    from w in query,
+      where: fragment("(?, ?) >= (?, ?)", w.inserted_at, w.id, ^at, type(^id, :binary_id))
+  end
+
+  defp after_position(query, {at, id}, false) do
+    from w in query,
+      where: fragment("(?, ?) > (?, ?)", w.inserted_at, w.id, ^at, type(^id, :binary_id))
+  end
+
   # Choose which parts of the two documents a listing selects. The documents are large and a pass
   # reads many workloads, so each call names what it reads: `:all`, or `workload:`, `present:`
   # and `record:`, each a list of top-level keys. A `present:` key of the workload is kept as an

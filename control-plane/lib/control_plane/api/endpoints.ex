@@ -284,6 +284,35 @@ defmodule ControlPlane.Api.Endpoints do
     end
   end
 
+  # `GET /api/export?table=runs&format=csv&days=1`: one table of the record, joinable with the
+  # others, as CSV or JSON. What the agent wrote is in it only when `include=agent_text` asks,
+  # and a page that stopped at the row cap says where to go on, in the body and in a header.
+  def export(conn, _params, _settings, _login) do
+    conn = fetch_query_params(conn)
+
+    case ControlPlane.Export.request(conn.query_params) do
+      {:ok, request} ->
+        page = ControlPlane.Export.page(request)
+        conn = if page.next, do: put_resp_header(conn, "x-next-cursor", page.next), else: conn
+        exported(conn, request, page)
+
+      {:error, message} ->
+        bad(conn, message)
+    end
+  end
+
+  defp exported(conn, %{format: :json}, page),
+    do: json(conn, 200, %{page | columns: Enum.map(page.columns, &Atom.to_string/1)})
+
+  defp exported(conn, request, page) do
+    name = "heph-#{page.table}-#{Date.to_iso8601(DateTime.to_date(request.from))}.csv"
+
+    conn
+    |> put_resp_content_type("text/csv")
+    |> put_resp_header("content-disposition", ~s(attachment; filename="#{name}"))
+    |> send_resp(200, ControlPlane.Export.csv(page))
+  end
+
   def questions(conn, _params, _settings, _login),
     do: json(conn, 200, %{questions: Read.questions()})
 
