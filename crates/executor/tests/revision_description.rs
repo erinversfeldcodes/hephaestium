@@ -125,10 +125,12 @@ fn a_revision_whose_description_differs_from_the_current_one_updates_it_and_says
     );
     assert!(gh_edited(&ran));
     let record = ran.record();
+    let opened = record.pull_request.expect("a pull request");
     assert!(
-        record.pull_request.expect("a pull request").nothing_pushed,
+        opened.nothing_pushed,
         "the record says no commit was pushed"
     );
+    assert_eq!(opened.commit, "", "and so it names none");
 }
 
 /// An agent that counts its starts and does the `n`th of these on the `n`th.

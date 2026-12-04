@@ -102,6 +102,11 @@ fn a_revision_is_pushed_to_the_pull_requests_branch_and_opens_no_pull_request() 
     assert_eq!(pr.number, 52);
     assert_eq!(pr.head_branch, PR_BRANCH);
     assert_eq!(
+        pr.commit,
+        git(&source, &["rev-parse", PR_BRANCH]),
+        "the commit the run pushed, which is the branch's head now"
+    );
+    assert_eq!(
         ran.record()
             .pull_request
             .as_ref()

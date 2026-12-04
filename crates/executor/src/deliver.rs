@@ -609,15 +609,7 @@ fn base_only(workload: &Workload, workspace: &Path) -> Result<Option<Kind>, Stri
         .as_ref()
         .expect("checked when read")
         .base_commit;
-    let head = run(
-        &["git", "rev-parse", "HEAD"],
-        workspace,
-        "",
-        "git rev-parse",
-    )?
-    .join("")
-    .trim()
-    .to_owned();
+    let head = head_commit(workspace)?;
     Ok(Some(if head == *began_at {
         Kind::NothingToBringIn
     } else {
@@ -861,6 +853,19 @@ pub fn check_push(
     })
 }
 
+/// The commit the workspace is at.
+fn head_commit(workspace: &Path) -> Result<String, String> {
+    Ok(run(
+        &["git", "rev-parse", "HEAD"],
+        workspace,
+        "",
+        "git rev-parse",
+    )?
+    .join("")
+    .trim()
+    .to_owned())
+}
+
 /// Push a commit that was made locally, and open the pull request, or for a revision update
 /// the one that exists.
 ///
@@ -882,6 +887,12 @@ pub fn push_and_open(
     tick: &mut Tick<'_>,
 ) -> Result<Delivered, String> {
     let branch = committed.branch.clone();
+    // What the push puts on the branch, which is what the run says it delivered.
+    let pushed = if committed.made.get() {
+        head_commit(workspace)?
+    } else {
+        String::new()
+    };
 
     if committed.made.get() {
         // Only a revision goes on a branch that is already the pull request's, and so one that
@@ -904,6 +915,7 @@ pub fn push_and_open(
             number: revision.pull_request_number,
             head_branch: branch,
             nothing_pushed: false,
+            commit: pushed,
         }));
     }
     let message = read_message(workspace)?;
@@ -934,11 +946,15 @@ pub fn push_and_open(
             number: revision.pull_request_number,
             head_branch: branch,
             nothing_pushed: !committed.made.get(),
+            commit: pushed,
         }));
     }
 
     match open_pull_request(workload, workspace, gh, token, &branch, &description, tick) {
-        Ok(opened) => Ok(Delivered::Open(opened)),
+        Ok(opened) => Ok(Delivered::Open(PullRequestOpened {
+            commit: pushed,
+            ..opened
+        })),
         // The work is on the host and only the pull request is missing, so what it takes to
         // open one is kept either way.
         Err(why) => {
@@ -1388,6 +1404,7 @@ fn opened_from(lines: &[String], branch: &str) -> Result<PullRequestOpened, Stri
         number,
         head_branch: branch.to_owned(),
         nothing_pushed: false,
+        commit: String::new(),
     })
 }
 

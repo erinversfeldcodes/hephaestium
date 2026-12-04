@@ -41,6 +41,11 @@ fn a_completed_workload_becomes_a_commit_a_branch_and_a_pull_request() {
     assert_eq!(pr.number, 77);
     assert_eq!(pr.head_branch, BRANCH);
     assert_eq!(
+        pr.commit,
+        git(&source, &["rev-parse", BRANCH]),
+        "the commit the run pushed"
+    );
+    assert_eq!(
         ran.record()
             .pull_request
             .as_ref()
