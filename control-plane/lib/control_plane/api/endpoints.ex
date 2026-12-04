@@ -137,6 +137,40 @@ defmodule ControlPlane.Api.Endpoints do
     end
   end
 
+  # `GET /api/labels/queue?repository=`: the next thing a judge said that nobody has labelled,
+  # and how many are labelled and how many are left.
+  def label_queue(conn, _params, _settings, _login) do
+    conn = fetch_query_params(conn)
+    json(conn, 200, ControlPlane.Labelling.next(optional_repository(conn)))
+  end
+
+  # `GET /api/calibration?repository=`: how far each judge agrees with a person's labels.
+  def calibration(conn, _params, _settings, _login) do
+    conn = fetch_query_params(conn)
+    json(conn, 200, ControlPlane.Calibration.report(optional_repository(conn)))
+  end
+
+  defp optional_repository(conn) do
+    case conn.query_params["repository"] do
+      repository when is_binary(repository) and repository != "" -> repository
+      _ -> nil
+    end
+  end
+
+  # A label is a few bytes: what kind of thing, which one, and the person's call on it.
+  def label(conn, _params, _settings, login) do
+    with {:ok, %{"kind" => kind, "id" => id, "call" => call}, conn}
+         when is_binary(kind) and is_binary(id) and is_binary(call) <- sent(conn) do
+      case ControlPlane.Labelling.label(kind, id, call, login) do
+        :ok -> json(conn, 200, %{labelled: true})
+        {:error, :unknown} -> not_found(conn)
+        {:error, :bad_call} -> bad(conn, "a call is pass or fail")
+      end
+    else
+      _ -> bad(conn, "a label names a kind and a thing, and says pass or fail")
+    end
+  end
+
   def ticket(conn, params, _settings, _login) do
     with {:ok, repository, number} <- ticket_params(params),
          %{} = ticket <- Read.ticket(repository, number) do

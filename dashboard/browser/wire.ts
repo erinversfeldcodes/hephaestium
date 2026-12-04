@@ -4,7 +4,9 @@
 // proves the round trip, and each function here is typed against the client's own types, so a
 // field one side adds or renames is a compile error and not a drifted answer.
 import type {
+  Calibration,
   DeviceToken,
+  LabelItem,
   Finding,
   FleetCut,
   FleetError,
@@ -858,4 +860,115 @@ export function eventStream(): string {
   return events
     .map((e, i) => `id: ${i + 1}\ndata: ${JSON.stringify({ sequence: i + 1, time: "2026-11-20T10:00:06Z", ...e })}\n\n`)
     .join("");
+}
+
+/** Two things a judge said that nobody has labelled, in the order the queue offers them. */
+export const labelItems: readonly LabelItem[] = [
+  {
+    kind: "finding",
+    id: "w-4:1f2e3d4c",
+    judge: "rust",
+    judgeCall: "fail",
+    repository: "erinversfeldcodes/gazebolang",
+    ticket: 12,
+    model: "claude-opus-4",
+    version: "v0.30.0",
+    summary: "An unwrap on a value that can be absent",
+    details: [
+      { label: "Severity", text: "P1" },
+      { label: "Where", text: "src/parser.rs:42" },
+      { label: "Evidence", text: "the guard's input is read from the ticket, which can be empty" },
+    ],
+  },
+  {
+    kind: "requirement_verdict",
+    id: "w-12:0",
+    judge: "completeness",
+    judgeCall: "pass",
+    repository: "erinversfeldcodes/gazebolang",
+    ticket: 15,
+    model: "claude-opus-4",
+    version: "v0.30.0",
+    summary: "The spec waits for hydration before it clicks Sign in",
+    details: [
+      { label: "The verdict says", text: "met" },
+      { label: "Evidence", text: "test: e2e/tests/account.spec.ts" },
+    ],
+  },
+];
+
+/** The queue as the API writes it, with this many things labelled so far. */
+export function wireLabelQueue(labelled: number) {
+  const item = labelItems[labelled];
+  return {
+    item:
+      item === undefined
+        ? null
+        : {
+            kind: item.kind,
+            id: item.id,
+            judge: item.judge,
+            judge_call: item.judgeCall,
+            repository: item.repository,
+            ticket: item.ticket,
+            model: item.model,
+            version: item.version,
+            shown: { summary: item.summary, details: item.details },
+          },
+    labelled,
+    remaining: labelItems.length - labelled,
+  };
+}
+
+/** What the labels so far say of two judges: one below its threshold, one with too few labels to say. */
+export const calibrationFixture: Calibration = {
+  minAgreement: 0.8,
+  minSample: 20,
+  judges: [
+    {
+      judge: "rust",
+      n: 25,
+      agreement: 0.64,
+      falsePass: 0.04,
+      falseFail: 0.32,
+      enough: true,
+      belowThreshold: true,
+      byVersion: [
+        { model: "claude-opus-4", version: "v0.29.0", n: 20, agreement: 0.6, falsePass: 0.05, falseFail: 0.35, enough: true, belowThreshold: true },
+        { model: "claude-opus-4", version: "v0.30.0", n: 5, agreement: 0.8, falsePass: 0, falseFail: 0.2, enough: false, belowThreshold: false },
+      ],
+      flip: { inputs: 6, flipped: 2, rate: 2 / 6 },
+    },
+    {
+      judge: "completeness",
+      n: 3,
+      agreement: 1,
+      falsePass: 0,
+      falseFail: 0,
+      enough: false,
+      belowThreshold: false,
+      byVersion: [{ model: "claude-opus-4", version: "v0.30.0", n: 3, agreement: 1, falsePass: 0, falseFail: 0, enough: false, belowThreshold: false }],
+      flip: { inputs: 0, flipped: 0, rate: null },
+    },
+  ],
+};
+
+export function wireCalibration(c: Calibration) {
+  const agreement = (a: Calibration["judges"][number]) => ({
+    n: a.n,
+    agreement: a.agreement,
+    false_pass: a.falsePass,
+    false_fail: a.falseFail,
+    enough: a.enough,
+    below_threshold: a.belowThreshold,
+  });
+  return {
+    thresholds: { min_agreement: c.minAgreement, min_sample: c.minSample },
+    judges: c.judges.map((j) => ({
+      ...agreement(j),
+      judge: j.judge,
+      by_version: j.byVersion.map((v) => ({ ...agreement({ ...j, ...v }), model: v.model, version: v.version })),
+      flip: j.flip,
+    })),
+  };
 }

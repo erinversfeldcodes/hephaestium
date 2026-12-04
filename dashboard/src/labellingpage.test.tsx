@@ -1,0 +1,217 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { createClient, type Calibration, type LabelItem, type LabelQueue } from "./api";
+import { fakeClient } from "./fixtures";
+import { labellingPath, parseRoute } from "./route";
+import { LabellingPage } from "./views/LabellingPage";
+
+const finding: LabelItem = {
+  kind: "finding",
+  id: "w-1:abc",
+  judge: "rust",
+  judgeCall: "fail",
+  repository: "o/r",
+  ticket: 12,
+  model: "claude-opus-4",
+  version: "v1",
+  summary: "An unwrap on a value that can be absent",
+  details: [
+    { label: "Severity", text: "P1" },
+    { label: "Where", text: "src/a.rs:4" },
+  ],
+};
+const requirement: LabelItem = { ...finding, kind: "requirement_verdict", id: "w-2:0", judge: "completeness", judgeCall: "pass", summary: "It waits for hydration", details: [] };
+
+const queued = (item: LabelItem | null, labelled = 0, remaining = 1): LabelQueue => ({ item, labelled, remaining });
+
+const none: Calibration = { judges: [], minAgreement: 0.8, minSample: 20 };
+const agreement = { n: 25, agreement: 0.64, falsePass: 0.04, falseFail: 0.32, enough: true, belowThreshold: true };
+const measured: Calibration = {
+  ...none,
+  judges: [
+    {
+      ...agreement,
+      judge: "rust",
+      byVersion: [{ ...agreement, model: "claude-opus-4", version: "v1" }],
+      flip: { inputs: 6, flipped: 2, rate: 1 / 3 },
+    },
+    {
+      judge: "spec",
+      n: 3,
+      agreement: 1,
+      falsePass: 0,
+      falseFail: 0,
+      enough: false,
+      belowThreshold: false,
+      byVersion: [],
+      flip: { inputs: 0, flipped: 0, rate: null },
+    },
+  ],
+};
+
+describe("the labelling page", () => {
+  it("asks what each kind of thing asks, says what the judge said, and shows the thing and where it came from", async () => {
+    render(<LabellingPage client={fakeClient({ labelQueue: async () => queued(finding, 4, 9) })} repository={null} />);
+
+    expect(await screen.findByRole("heading", { name: "Is this finding right?" })).toBeVisible();
+    expect(screen.getByText("The rust lens raised this finding.")).toBeVisible();
+    expect(screen.getByText("An unwrap on a value that can be absent")).toBeVisible();
+    expect(screen.getByText("src/a.rs:4")).toBeVisible();
+    expect(screen.getByText("4 labelled, 9 left to label.")).toBeVisible();
+    expect(screen.getByRole("link", { name: "o/r#12" })).toHaveAttribute("href", "/tickets/o/r/12");
+    expect(screen.getByText("claude-opus-4, release v1")).toBeVisible();
+  });
+
+  it("labels a finding as right with a fail and as wrong with a pass", async () => {
+    const label = vi.fn(async () => ({ ok: true as const, value: null }));
+    const user = userEvent.setup();
+    render(<LabellingPage client={fakeClient({ labelQueue: async () => queued(finding), label })} repository={null} />);
+
+    await user.click(await screen.findByRole("button", { name: "Right, it is a problem" }));
+    expect(label).toHaveBeenLastCalledWith("finding", "w-1:abc", "fail");
+    await user.click(await screen.findByRole("button", { name: "Wrong, it is not a problem" }));
+    expect(label).toHaveBeenLastCalledWith("finding", "w-1:abc", "pass");
+  });
+
+  it("labels a requirement as met with a pass and as not met with a fail", async () => {
+    const label = vi.fn(async () => ({ ok: true as const, value: null }));
+    const user = userEvent.setup();
+    render(<LabellingPage client={fakeClient({ labelQueue: async () => queued(requirement), label })} repository={null} />);
+
+    expect(await screen.findByRole("heading", { name: "Is this requirement met?" })).toBeVisible();
+    expect(screen.getByText("The completeness judge says it is met.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /^Met$/ }));
+    expect(label).toHaveBeenLastCalledWith("requirement_verdict", "w-2:0", "pass");
+    await user.click(await screen.findByRole("button", { name: "Not met" }));
+    expect(label).toHaveBeenLastCalledWith("requirement_verdict", "w-2:0", "fail");
+  });
+
+  it("reads the next thing after a label and puts the keyboard on its first decision", async () => {
+    let labelled = 0;
+    const user = userEvent.setup();
+    const client = fakeClient({
+      labelQueue: async () => (labelled === 0 ? queued(finding, 0, 2) : queued(requirement, 1, 1)),
+      label: async () => {
+        labelled += 1;
+        return { ok: true as const, value: null };
+      },
+    });
+    render(<LabellingPage client={client} repository={null} />);
+
+    await user.click(await screen.findByRole("button", { name: "Right, it is a problem" }));
+
+    expect(await screen.findByRole("heading", { name: "Is this requirement met?" })).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("Labelled.");
+    expect(screen.getByRole("button", { name: "Not met" })).toHaveFocus();
+  });
+
+  it("says in the control plane's words when a label was refused, and offers the same thing again", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      labelQueue: async () => queued(finding),
+      label: async () => ({ ok: false as const, error: "that is not on offer" }),
+    });
+    render(<LabellingPage client={client} repository={null} />);
+
+    await user.click(await screen.findByRole("button", { name: "Right, it is a problem" }));
+
+    expect(await screen.findByText("Not labelled: that is not on offer")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Is this finding right?" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Right, it is a problem" })).toBeEnabled();
+  });
+
+  it("says when nothing is left, and offers no decision", async () => {
+    render(<LabellingPage client={fakeClient({ labelQueue: async () => queued(null, 7, 0) })} repository={null} />);
+
+    expect(await screen.findByRole("heading", { name: "Nothing left to label" })).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("says each judge's sample with its shares, again for each model and release, flags one below its threshold and says how many more labels one needs", async () => {
+    render(<LabellingPage client={fakeClient({ calibration: async () => measured })} repository={null} />);
+
+    const table = await screen.findByRole("table");
+    const rust = within(table).getByRole("row", { name: /^rust 25 64% 4% 32%/ });
+    expect(rust).toHaveTextContent("33% of 6");
+    expect(rust).toHaveTextContent("Below 80%");
+    expect(within(table).getByRole("row", { name: /rust: claude-opus-4, release v1/ })).toHaveTextContent("25");
+    const spec = within(table).getByRole("row", { name: /^spec 3 100%/ });
+    expect(spec).toHaveTextContent("no input judged twice");
+    expect(spec).toHaveTextContent("Needs 17 more labels");
+  });
+
+  it("says no judge has been labelled when none has", async () => {
+    render(<LabellingPage client={fakeClient({ calibration: async () => none })} repository={null} />);
+    expect(await screen.findByText("No judge has been labelled yet.")).toBeVisible();
+  });
+
+  it("asks for one repository when it is given one, and links back to all", async () => {
+    const labelQueue = vi.fn(async () => queued(null, 0, 0));
+    render(<LabellingPage client={fakeClient({ labelQueue })} repository="o/r" />);
+
+    await screen.findByText("Nothing left to label");
+    expect(labelQueue).toHaveBeenCalledWith("o/r");
+    expect(screen.getByRole("link", { name: "All repositories" })).toHaveAttribute("href", "/labelling");
+  });
+});
+
+describe("the labelling address", () => {
+  it("names the page, with the repository it was asked for", () => {
+    expect(parseRoute("/labelling", "")).toEqual({ page: "labelling", repository: null });
+    expect(parseRoute("/labelling", "?repository=o%2Fr")).toEqual({ page: "labelling", repository: "o/r" });
+    expect(labellingPath("o/r")).toBe("/labelling?repository=o%2Fr");
+    expect(labellingPath(null)).toBe("/labelling");
+    expect(parseRoute("/labelling/x", "")).toEqual({ page: "not-found" });
+  });
+});
+
+describe("the API client, reading and writing labels", () => {
+  const respond = (status: number, body: unknown) => vi.fn(async () => new Response(JSON.stringify(body), { status }));
+
+  it("reads the next thing to label, and null when there is none", async () => {
+    const wire = {
+      item: { kind: "finding", id: "w-1:abc", judge: "rust", judge_call: "fail", repository: "o/r", ticket: 12, model: "m", version: null, shown: { summary: "s", details: [{ label: "Where", text: "a.rs" }] } },
+      labelled: 2,
+      remaining: 3,
+    };
+    const queue = await createClient(respond(200, wire)).labelQueue("o/r");
+    expect(queue).toEqual({ item: { ...finding, model: "m", version: null, summary: "s", details: [{ label: "Where", text: "a.rs" }] }, labelled: 2, remaining: 3 });
+
+    expect((await createClient(respond(200, { item: null, labelled: 1, remaining: 0 })).labelQueue(null)).item).toBeNull();
+  });
+
+  it("asks for one repository by name, and for all by none", async () => {
+    const fetcher = respond(200, { item: null, labelled: 0, remaining: 0 });
+    await createClient(fetcher).labelQueue("o/r");
+    await createClient(fetcher).labelQueue(null);
+    expect(fetcher.mock.calls.map((call) => (call as unknown as [string])[0])).toEqual(["/api/labels/queue?repository=o%2Fr", "/api/labels/queue"]);
+  });
+
+  it("reads the calibration of each judge", async () => {
+    const wire = {
+      thresholds: { min_agreement: 0.8, min_sample: 20 },
+      judges: [
+        {
+          judge: "rust",
+          n: 25,
+          agreement: 0.64,
+          false_pass: 0.04,
+          false_fail: 0.32,
+          enough: true,
+          below_threshold: true,
+          by_version: [{ model: "m", version: "v1", n: 25, agreement: 0.64, false_pass: 0.04, false_fail: 0.32, enough: true, below_threshold: true }],
+          flip: { inputs: 0, flipped: 0, rate: null },
+        },
+      ],
+    };
+    const calibration = await createClient(respond(200, wire)).calibration(null);
+    expect(calibration.minSample).toBe(20);
+    expect(calibration.judges[0]).toMatchObject({ judge: "rust", n: 25, belowThreshold: true, flip: { rate: null } });
+    expect(calibration.judges[0]?.byVersion[0]).toMatchObject({ model: "m", version: "v1", falseFail: 0.32 });
+  });
+
+  it("takes an answer that is not in the shape promised as a failure", async () => {
+    await expect(createClient(respond(200, { item: { kind: "nonsense" }, labelled: 0, remaining: 0 })).labelQueue(null)).rejects.toThrow();
+  });
+});

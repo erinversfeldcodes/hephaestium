@@ -159,12 +159,13 @@ defmodule ControlPlane.Tickets do
        when is_map(verdict) do
     closing =
       Evaluations.closing?(workload.repository) and not Evaluations.epic?(workload) and
-        Evaluations.closes?(verdict)
+        Evaluations.may_close?(workload, verdict)
 
     # The reason is on the ticket before it is closed, so a closure is never without one.
     held = [
       epic: Evaluations.epic?(workload),
       enabled: Evaluations.closing?(workload.repository),
+      uncalibrated: Evaluations.uncalibrated?(workload),
       link: Dashboard.ticket_link(workload.repository, workload.ticket_number)
     ]
 

@@ -63,6 +63,9 @@ jobs:
       HEPH_INTEGRATION: ${{ vars.HEPH_INTEGRATION }}
       HEPH_SLO_NOTICE_REPOSITORY: ${{ vars.HEPH_SLO_NOTICE_REPOSITORY }}
       HEPH_SLO_OBJECTIVES: ${{ vars.HEPH_SLO_OBJECTIVES }}
+      HEPH_CALIBRATION_GATE: ${{ vars.HEPH_CALIBRATION_GATE }}
+      HEPH_CALIBRATION_MIN_AGREEMENT: ${{ vars.HEPH_CALIBRATION_MIN_AGREEMENT }}
+      HEPH_CALIBRATION_MIN_SAMPLE: ${{ vars.HEPH_CALIBRATION_MIN_SAMPLE }}
     steps:
       # The commit CI passed on, not whatever main has become since.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

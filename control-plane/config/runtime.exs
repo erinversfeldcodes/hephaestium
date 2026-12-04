@@ -471,6 +471,38 @@ settle =
       [] -> []
       repositories -> [completeness: repositories]
     end ++
+    case System.get_env("HEPH_CALIBRATION_GATE", "")
+         |> String.split(",", trim: true)
+         |> Enum.map(&String.trim/1) do
+      [] -> []
+      repositories -> [calibration_gate: repositories]
+    end ++
+    case System.get_env("HEPH_CALIBRATION_MIN_AGREEMENT", "") |> String.trim() do
+      "" ->
+        []
+
+      text ->
+        case Float.parse(text) do
+          {share, ""} when share > 0 and share <= 1 ->
+            [calibration_min_agreement: share]
+
+          _ ->
+            raise "HEPH_CALIBRATION_MIN_AGREEMENT must be a share above 0 and at most 1, not #{inspect(text)}"
+        end
+    end ++
+    case System.get_env("HEPH_CALIBRATION_MIN_SAMPLE", "") |> String.trim() do
+      "" ->
+        []
+
+      text ->
+        case Integer.parse(text) do
+          {count, ""} when count >= 1 ->
+            [calibration_min_sample: count]
+
+          _ ->
+            raise "HEPH_CALIBRATION_MIN_SAMPLE must be a whole number of labels, at least 1, not #{inspect(text)}"
+        end
+    end ++
     case System.get_env("HEPH_CLOSURES", "")
          |> String.split(",", trim: true)
          |> Enum.map(&String.trim/1) do

@@ -193,6 +193,19 @@ defmodule ControlPlane.Findings do
   """
   @spec precision(String.t()) :: %{String.t() => map()}
   def precision(repository) do
+    repository
+    |> all()
+    |> Enum.group_by(& &1.lens)
+    |> Map.new(fn {lens, findings} -> {lens, counts(findings)} end)
+    |> Map.reject(fn {_lens, counts} -> counts.raised == 0 end)
+  end
+
+  @doc """
+  Every finding the lenses made in a repository, each as `of_ticket/2` gives it, with the
+  workload that holds it.
+  """
+  @spec all(String.t()) :: [map()]
+  def all(repository) do
     workloads =
       Workloads.with_findings(repository,
         workload: ["review"],
@@ -203,10 +216,9 @@ defmodule ControlPlane.Findings do
 
     workloads
     |> Enum.group_by(& &1.ticket_number)
-    |> Enum.flat_map(fn {_ticket, of_the_ticket} -> found(of_the_ticket, marks) end)
-    |> Enum.group_by(& &1.lens)
-    |> Map.new(fn {lens, findings} -> {lens, counts(findings)} end)
-    |> Map.reject(fn {_lens, counts} -> counts.raised == 0 end)
+    |> Enum.flat_map(fn {ticket, of_the_ticket} ->
+      for finding <- found(of_the_ticket, marks), do: Map.put(finding, :ticket, ticket)
+    end)
   end
 
   defp counts(findings) do

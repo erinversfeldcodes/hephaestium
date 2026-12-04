@@ -12,6 +12,7 @@ export const pages = [
   { name: "workers", path: "/workers", ready: "Workers" },
   { name: "health", path: "/health", ready: "Runs delivering" },
   { name: "fleet", path: "/fleet", ready: "Where it binds" },
+  { name: "labelling", path: "/labelling", ready: "Is this finding right?" },
 ] as const;
 
 /**

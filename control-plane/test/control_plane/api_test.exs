@@ -354,10 +354,11 @@ defmodule ControlPlane.ApiTest do
     @cancel ["api", "workloads", ":id", "cancel"]
     @move ["api", "workloads", ":id", "move"]
     @mark ["api", "findings", "mark"]
+    @label ["api", "labels"]
 
     test "is refused with 405 on every route and on a route that does not exist" do
       paths =
-        for route <- Router.routes(), route.path not in [@reply, @cancel, @move, @mark] do
+        for route <- Router.routes(), route.path not in [@reply, @cancel, @move, @mark, @label] do
           route.path
           |> Enum.map(&if(String.starts_with?(&1, ":"), do: "1", else: &1))
           |> then(&("/" <> Enum.join(&1, "/")))
@@ -377,13 +378,19 @@ defmodule ControlPlane.ApiTest do
   end
 
   describe "with the executor link off" do
-    test "the reply, the cancel, the move and the mark of a finding are the only writes the API has" do
+    test "the reply, the cancel, the move, the mark of a finding and the label of a judgement are the only writes the API has" do
       assert Router.write_routes()
              |> Enum.reject(& &1[:link])
              |> Enum.reject(& &1[:webhooks])
              |> Enum.map(& &1.path)
              |> Enum.sort() ==
-               [["api", "tickets", ":owner", ":name", ":number", "reply"], @cancel, @move, @mark]
+               [
+                 ["api", "tickets", ":owner", ":name", ":number", "reply"],
+                 @cancel,
+                 @move,
+                 @mark,
+                 @label
+               ]
                |> Enum.sort()
 
       assert request(:put, "/api/tickets/o/r/1/reply", cookie: cookie_for("octocat")).status ==
@@ -400,6 +407,7 @@ defmodule ControlPlane.ApiTest do
       {"POST", ["api", "workloads", ":id", "cancel"]},
       {"POST", ["api", "workloads", ":id", "move"]},
       {"POST", ["api", "findings", "mark"]},
+      {"POST", ["api", "labels"]},
       {"POST", ["api", "tickets", ":owner", ":name", ":number", "reply"]},
       {"POST", ["api", "device-tokens", ":id", "revoke"]},
       {"POST", ["worker", "claim"]},

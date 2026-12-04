@@ -18,7 +18,7 @@ defmodule ControlPlane.Reviews do
 
   import Ecto.Query
 
-  alias ControlPlane.{CodeHost, Finding, Programs, Repo, Workload, Workloads}
+  alias ControlPlane.{Calibration, CodeHost, Finding, Programs, Repo, Workload, Workloads}
 
   @athenaeum "erinversfeldcodes/athenaeum"
 
@@ -67,7 +67,10 @@ defmodule ControlPlane.Reviews do
       approval (its run did not end well, it left no verdict, or it has no text);
     * `{:pending, lenses}`: a review is still to end;
     * `{:approved, lines}`: every lens that blocks approved, and the lines say what
-      each lens said, and what no lens looked at.
+      each lens said, and what no lens looked at;
+    * `{:person_must_approve, lines}`: nothing blocks, but a lens that could be trusted to
+      approve alone is below its calibration threshold (where the repository names it), so
+      its approval is advisory and a person decides.
 
   A lens whose own text says `blocking: false` is advisory: it is waited for and
   reported, and what it says never stops the change. A verdict for another commit is
@@ -78,6 +81,7 @@ defmodule ControlPlane.Reviews do
           | {:blocked, [{String.t(), String.t()}]}
           | {:pending, [String.t()]}
           | {:approved, [String.t()]}
+          | {:person_must_approve, [String.t()]}
   def assess(%Workload{} = workload, number, sha, asked) do
     found = reviews_at(workload.repository, number, sha)
 
@@ -112,11 +116,13 @@ defmodule ControlPlane.Reviews do
         )
 
     pending = for {pack, {_, :pending}} <- all, do: pack
+    uncalibrated = for {pack, {:uncalibrated, _}} <- all, do: pack
 
     cond do
       revise != [] -> {:revise, revise}
       blocked != [] -> {:blocked, blocked}
       pending != [] -> {:pending, pending}
+      uncalibrated != [] -> {:person_must_approve, summary(all, asked)}
       true -> {:approved, summary(all, asked)}
     end
   end
@@ -161,7 +167,14 @@ defmodule ControlPlane.Reviews do
     do: {:blocking, {:could_not, "its review was never asked for"}}
 
   defp lens_state(%Workload{} = review, pack, sha) do
-    kind = if blocks?(review), do: :blocking, else: :advisory
+    kind =
+      cond do
+        not blocks?(review) -> :advisory
+        # A lens whose judgements a person's labels show to be wrong too often cannot block, and
+        # cannot approve alone: it is read as advisory and the approval is left to a person.
+        uncalibrated?(review, pack) -> :uncalibrated
+        true -> :blocking
+      end
 
     outcome =
       cond do
@@ -183,6 +196,11 @@ defmodule ControlPlane.Reviews do
       end
 
     {kind, outcome}
+  end
+
+  defp uncalibrated?(%Workload{} = review, pack) do
+    %{model: model, version: version} = Calibration.made_under(review)
+    Calibration.uncalibrated?(review.repository, pack, model, version)
   end
 
   defp reason(reason) when reason in [nil, ""], do: ""
@@ -220,10 +238,14 @@ defmodule ControlPlane.Reviews do
   defp said(:advisory, {:said, verdict}),
     do: "#{verdict["verdict"]} (advisory, so it did not block)"
 
+  defp said(:uncalibrated, {:said, verdict}),
+    do:
+      "#{verdict["verdict"]} (below its calibration threshold, so it is advisory and a person must approve)"
+
   defp said(kind, {:could_not, why}),
     do:
       "no verdict, #{why}" <>
-        if(kind == :advisory, do: " (advisory, so it did not block)", else: "")
+        if(kind in [:advisory, :uncalibrated], do: " (advisory, so it did not block)", else: "")
 
   defp said(_kind, :pending), do: "still running"
 

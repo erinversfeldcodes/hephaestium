@@ -237,7 +237,7 @@ defmodule ControlPlane.Api.Read do
     latest =
       repository
       |> Workloads.for_ticket(number,
-        workload: ["ticket"],
+        workload: ["ticket", "runtime"],
         present: ["completeness"],
         record: ["completeness"]
       )
@@ -248,7 +248,8 @@ defmodule ControlPlane.Api.Read do
       %Workload{record: %{"completeness" => verdict}} = workload when is_map(verdict) ->
         ControlPlane.CompletenessComment.holding(verdict,
           epic: ControlPlane.Evaluations.epic?(workload),
-          enabled: ControlPlane.Evaluations.closing?(repository)
+          enabled: ControlPlane.Evaluations.closing?(repository),
+          uncalibrated: ControlPlane.Evaluations.uncalibrated?(workload)
         )
 
       _ ->

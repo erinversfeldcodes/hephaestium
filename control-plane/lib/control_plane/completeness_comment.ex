@@ -201,6 +201,13 @@ defmodule ControlPlane.CompletenessComment do
     )
     |> Kernel.++(unsettled)
     |> Kernel.++(
+      if Keyword.get(opts, :uncalibrated, false),
+        do: [
+          "the judge of completeness is below its calibration threshold, so a person decides whether to close it"
+        ],
+        else: []
+    )
+    |> Kernel.++(
       if Keyword.get(opts, :enabled, true),
         do: [],
         else: ["closing on evidence is not switched on for this repository"]

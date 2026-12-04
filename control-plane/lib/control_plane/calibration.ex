@@ -1,0 +1,230 @@
+defmodule ControlPlane.Calibration do
+  @moduledoc """
+  How far a model judge can be trusted, measured against a person's labels.
+
+  A judge is a lens (named by the lens) or the completeness evaluation (`completeness`). Each
+  label holds the judge's call and the person's, both `pass` or `fail`. Over the labelled sample
+  of a judge:
+
+    * agreement is the share where the two calls are the same;
+    * a false pass is the share where the judge said `pass` and the person `fail`;
+    * a false fail is the share where the judge said `fail` and the person `pass`.
+
+  All three are shares of the whole sample, and every figure is reported with the sample size,
+  because a figure from a few labels says little. They are reported for each judge and again for
+  each model and release it was made under, since a change of either makes the earlier labels no
+  proof of the new one.
+
+  The same input judged more than once is a measure of its own that needs no person: the share of
+  such inputs that the judge did not call the same each time (its flip rate). An input is a lens
+  reading one pull request at one commit, or an evaluation of one ticket at one commit of the
+  default branch.
+
+  A judge is below its threshold when its sample is at least the minimum and its agreement is
+  under the minimum agreement. A repository may name (`HEPH_CALIBRATION_GATE`) that a judge below
+  its threshold, for the model and release it is judging under, can neither block nor approve alone.
+  """
+
+  import Ecto.Query
+  import ControlPlane.WorkloadKind.Query
+
+  alias ControlPlane.{JudgeLabel, Repo, Workload}
+
+  @min_agreement 0.8
+  @min_sample 20
+
+  @doc "The minimum agreement and the minimum sample, as set or by default."
+  @spec thresholds() :: %{min_agreement: float(), min_sample: pos_integer()}
+  def thresholds do
+    settings = settings()
+
+    %{
+      min_agreement: settings[:calibration_min_agreement] || @min_agreement,
+      min_sample: settings[:calibration_min_sample] || @min_sample
+    }
+  end
+
+  @doc "Whether this repository holds a judge below its threshold to be advisory."
+  @spec gated?(String.t()) :: boolean()
+  def gated?(repository), do: repository in (settings()[:calibration_gate] || [])
+
+  @doc """
+  What a workload was judged under: the model it ran and the Athenaeum release its text was read
+  from, as it was when the workload was made.
+  """
+  @spec made_under(%Workload{}) :: %{model: String.t() | nil, version: String.t() | nil}
+  def made_under(%Workload{} = workload) do
+    %{
+      model: get_in(workload.workload || %{}, ["runtime", "model"]),
+      version: (workload.provenance || %{})["athenaeumRef"]
+    }
+  end
+
+  @doc """
+  Whether the judge, under this model and release, may not block or approve alone: the
+  repository has the gate on and the judge's sample under them is large enough and agrees with a
+  person too little.
+  """
+  @spec uncalibrated?(String.t(), String.t(), String.t() | nil, String.t() | nil) :: boolean()
+  def uncalibrated?(repository, judge, model, version) do
+    gated?(repository) and
+      case measure(repository, judge, model, version) do
+        %{below_threshold: below} -> below
+        nil -> false
+      end
+  end
+
+  defp measure(repository, judge, model, version) do
+    rows =
+      Repo.all(
+        from l in JudgeLabel,
+          where:
+            l.repository == ^repository and l.judge == ^judge and
+              l.model == ^(model || "") and l.version == ^(version || ""),
+          select: {l.judge_call, l.person_call}
+      )
+
+    if rows == [], do: nil, else: figures(rows)
+  end
+
+  @doc """
+  What each judge's labels say, for a repository or for all, with the same for each model and
+  release, and the flip rate of the inputs judged more than once.
+  """
+  @spec report(String.t() | nil) :: map()
+  def report(repository \\ nil) do
+    labels =
+      Repo.all(
+        from l in JudgeLabel,
+          where: ^in_repository(repository),
+          select: %{
+            judge: l.judge,
+            judge_call: l.judge_call,
+            person_call: l.person_call,
+            model: l.model,
+            version: l.version
+          }
+      )
+
+    flips = flips(repository)
+    by_judge = Enum.group_by(labels, & &1.judge)
+
+    judges =
+      (Map.keys(by_judge) ++ Map.keys(flips))
+      |> Enum.uniq()
+      |> Enum.sort()
+      |> Enum.map(fn judge ->
+        rows = Map.get(by_judge, judge, [])
+
+        judge_figures(judge, rows)
+        |> Map.put(:by_version, versions(rows))
+        |> Map.put(:flip, Map.get(flips, judge, %{inputs: 0, flipped: 0, rate: nil}))
+      end)
+
+    %{judges: judges, thresholds: thresholds()}
+  end
+
+  defp in_repository(nil), do: dynamic(true)
+  defp in_repository(repository), do: dynamic([l], l.repository == ^repository)
+
+  defp judge_figures(judge, rows),
+    do: Map.put(figures(Enum.map(rows, &{&1.judge_call, &1.person_call})), :judge, judge)
+
+  defp versions(rows) do
+    rows
+    |> Enum.group_by(&{&1.model, &1.version})
+    |> Enum.sort()
+    |> Enum.map(fn {{model, version}, group} ->
+      figures(Enum.map(group, &{&1.judge_call, &1.person_call}))
+      |> Map.merge(%{model: blank(model), version: blank(version)})
+    end)
+  end
+
+  defp blank(""), do: nil
+  defp blank(value), do: value
+
+  # The figures of a sample of `{judge's call, person's call}`.
+  defp figures(calls) do
+    n = length(calls)
+    false_pass = Enum.count(calls, &(&1 == {"pass", "fail"}))
+    false_fail = Enum.count(calls, &(&1 == {"fail", "pass"}))
+    agreement = if n == 0, do: nil, else: (n - false_pass - false_fail) / n
+    %{min_agreement: min_agreement, min_sample: min_sample} = thresholds()
+
+    %{
+      n: n,
+      agreement: agreement,
+      false_pass: if(n == 0, do: nil, else: false_pass / n),
+      false_fail: if(n == 0, do: nil, else: false_fail / n),
+      enough: n >= min_sample,
+      below_threshold: n >= min_sample and agreement < min_agreement
+    }
+  end
+
+  # Each judge's inputs that were judged more than once, and how many were not called the same
+  # each time. Only the verdicts that were reached count: a judgement that failed said nothing.
+  defp flips(repository) do
+    (reviews(repository) ++ evaluations(repository))
+    |> Enum.group_by(&elem(&1, 0))
+    |> Map.new(fn {judge, rows} ->
+      repeated =
+        rows
+        |> Enum.group_by(&elem(&1, 1), &elem(&1, 2))
+        |> Enum.filter(fn {_input, verdicts} -> length(verdicts) > 1 end)
+
+      flipped = Enum.count(repeated, fn {_input, verdicts} -> length(Enum.uniq(verdicts)) > 1 end)
+
+      {judge,
+       %{
+         inputs: length(repeated),
+         flipped: flipped,
+         rate: if(repeated == [], do: nil, else: flipped / length(repeated))
+       }}
+    end)
+  end
+
+  @flip_rows 2000
+
+  # `{judge, input, verdict}` for each lens reading that reached a verdict.
+  defp reviews(repository) do
+    Repo.all(
+      from w in Workload,
+        where:
+          review?(w.workload) and w.state == "completed" and
+            fragment("?->'review'->>'verdict' IS NOT NULL", w.record),
+        where: ^repo_is(repository),
+        order_by: [desc: w.inserted_at],
+        limit: @flip_rows,
+        select: {
+          fragment("?->'review'->>'lens'", w.workload),
+          {w.repository, fragment("?->'review'->>'pullRequestNumber'", w.workload),
+           fragment("?->'review'->>'lens'", w.workload),
+           fragment("?->'repository'->>'baseCommit'", w.workload)},
+          fragment("?->'review'->>'verdict'", w.record)
+        }
+    )
+  end
+
+  # The same for each evaluation of a ticket that reached a verdict.
+  defp evaluations(repository) do
+    Repo.all(
+      from w in Workload,
+        where:
+          completeness?(w.workload) and w.state == "completed" and
+            fragment("?->'completeness'->>'verdict' IS NOT NULL", w.record),
+        where: ^repo_is(repository),
+        order_by: [desc: w.inserted_at],
+        limit: @flip_rows,
+        select: {
+          "completeness",
+          {w.repository, w.ticket_number, fragment("?->'repository'->>'baseCommit'", w.workload)},
+          fragment("?->'completeness'->>'verdict'", w.record)
+        }
+    )
+  end
+
+  defp repo_is(nil), do: dynamic(true)
+  defp repo_is(repository), do: dynamic([w], w.repository == ^repository)
+
+  defp settings, do: Application.get_env(:control_plane, :settle) || []
+end

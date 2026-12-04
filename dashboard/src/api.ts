@@ -80,6 +80,61 @@ const findingOutcomes = ["fixed", "rejected"] as const;
 /** What a later reading said of a finding. */
 export type FindingOutcome = (typeof findingOutcomes)[number];
 
+const labelKinds = ["finding", "requirement_verdict", "skill_followed"] as const;
+/** What a person may label: a finding a lens raised, a requirement a verdict judged, or whether a skill was followed. */
+export type LabelKind = (typeof labelKinds)[number];
+
+const calls = ["pass", "fail"] as const;
+/** A call on something a judge said: it passes, or it fails. */
+export type Call = (typeof calls)[number];
+
+/** One thing a model judge said, offered to a person to say whether it was right. */
+export interface LabelItem {
+  readonly kind: LabelKind;
+  readonly id: string;
+  /** The lens, or `completeness`, or the skill judgement, that said it. */
+  readonly judge: string;
+  readonly judgeCall: Call;
+  readonly repository: string;
+  readonly ticket: number;
+  readonly model: string | null;
+  readonly version: string | null;
+  readonly summary: string;
+  readonly details: readonly { readonly label: string; readonly text: string }[];
+}
+
+/** The next thing to label, with how many are labelled and how many are left. */
+export interface LabelQueue {
+  readonly item: LabelItem | null;
+  readonly labelled: number;
+  readonly remaining: number;
+}
+
+/** How a judge's calls compare with a person's, over a sample of the stated size. Shares are of the sample; null where there is no sample. */
+export interface Agreement {
+  readonly n: number;
+  readonly agreement: number | null;
+  readonly falsePass: number | null;
+  readonly falseFail: number | null;
+  /** Whether the sample is as large as the setting asks for. */
+  readonly enough: boolean;
+  readonly belowThreshold: boolean;
+}
+
+/** One judge's figures, again for each model and release, and how often the same input was judged differently. */
+export interface JudgeCalibration extends Agreement {
+  readonly judge: string;
+  readonly byVersion: readonly (Agreement & { readonly model: string | null; readonly version: string | null })[];
+  readonly flip: { readonly inputs: number; readonly flipped: number; readonly rate: number | null };
+}
+
+/** Every judge's calibration, and the thresholds that flag one. */
+export interface Calibration {
+  readonly judges: readonly JudgeCalibration[];
+  readonly minAgreement: number;
+  readonly minSample: number;
+}
+
 /** A run not yet given, as the queue lists it. */
 export interface QueueEntry {
   readonly id: string;
@@ -711,6 +766,12 @@ export interface Client {
   findings(repository: string, number: number): Promise<readonly Finding[]>;
   /** Cancel a queued or running run, as the signed-in person. Never raises for a refusal. */
   cancel(workloadId: string): Promise<Written<Cancelled>>;
+  /** The next thing a model judge said that nobody has labelled, for a repository or for all. */
+  labelQueue(repository: string | null): Promise<LabelQueue>;
+  /** Say whether what a judge said was right, as the signed-in person. Never raises for a refusal. */
+  label(kind: LabelKind, id: string, call: Call): Promise<Written<null>>;
+  /** How far each judge agrees with a person's labels, for a repository or for all. */
+  calibration(repository: string | null): Promise<Calibration>;
   /** Say a finding was wrong, or take that back. Never raises for a refusal. */
   markFinding(workload: string, key: string, wrong: boolean): Promise<Written<null>>;
   /** The signed-in person's device tokens, newest first as the API gives them. */
@@ -747,6 +808,9 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
     tickets: () => read("/api/tickets?limit=200", parseTickets),
     queue: () => read("/api/queue", parseQueue),
     findings: (repository, number) => read(`/api/tickets/${repository}/${number}/findings`, parseFindings),
+    labelQueue: (repository) => read(`/api/labels/queue${repositoryQuery(repository)}`, parseLabelQueue),
+    label: (kind, id, call) => write("/api/labels", { kind, id, call }, () => null),
+    calibration: (repository) => read(`/api/calibration${repositoryQuery(repository)}`, parseCalibration),
     markFinding: (workload, key, wrong) => write("/api/findings/mark", { workload, key, wrong }, () => null),
     cancel: (workloadId) =>
       write(`/api/workloads/${encodeURIComponent(workloadId)}/cancel`, {}, (body) => ({ state: oneOf(fields(body)["state"], ["cancelled", "cancelling"] as const) })),
@@ -1149,6 +1213,72 @@ function parseSlo(body: unknown): SloReport {
           return { repository: text(ticket["repository"]), number: count(ticket["number"]), why: text(ticket["why"]) };
         }),
         causes: row["causes"] === undefined ? null : totals(row["causes"]),
+function repositoryQuery(repository: string | null): string {
+  return repository === null ? "" : `?repository=${encodeURIComponent(repository)}`;
+}
+
+function maybeShare(value: unknown): number | null {
+  return value === null || value === undefined ? null : count(value);
+}
+
+function flag(value: unknown): boolean {
+  if (typeof value === "boolean") return value;
+  throw shapeError();
+}
+
+function parseAgreement(raw: unknown): Agreement {
+  const row = fields(raw);
+  return {
+    n: count(row["n"]),
+    agreement: maybeShare(row["agreement"]),
+    falsePass: maybeShare(row["false_pass"]),
+    falseFail: maybeShare(row["false_fail"]),
+    enough: flag(row["enough"]),
+    belowThreshold: flag(row["below_threshold"]),
+  };
+}
+
+function parseLabelQueue(body: unknown): LabelQueue {
+  const row = fields(body);
+  const raw = row["item"];
+  let item: LabelItem | null = null;
+  if (raw !== null && raw !== undefined) {
+    const entry = fields(raw);
+    const shown = fields(entry["shown"]);
+    item = {
+      kind: oneOf(entry["kind"], labelKinds),
+      id: text(entry["id"]),
+      judge: text(entry["judge"]),
+      judgeCall: oneOf(entry["judge_call"], calls),
+      repository: text(entry["repository"]),
+      ticket: count(entry["ticket"]),
+      model: maybeText(entry["model"]),
+      version: maybeText(entry["version"]),
+      summary: text(shown["summary"]),
+      details: list(shown["details"]).map((detail) => ({ label: text(fields(detail)["label"]), text: text(fields(detail)["text"]) })),
+    };
+  }
+  return { item, labelled: count(row["labelled"]), remaining: count(row["remaining"]) };
+}
+
+function parseCalibration(body: unknown): Calibration {
+  const row = fields(body);
+  const thresholds = fields(row["thresholds"]);
+  return {
+    minAgreement: count(thresholds["min_agreement"]),
+    minSample: count(thresholds["min_sample"]),
+    judges: list(row["judges"]).map((raw) => {
+      const judge = fields(raw);
+      const flip = fields(judge["flip"]);
+      return {
+        ...parseAgreement(judge),
+        judge: text(judge["judge"]),
+        byVersion: list(judge["by_version"]).map((version) => ({
+          ...parseAgreement(version),
+          model: maybeText(fields(version)["model"]),
+          version: maybeText(fields(version)["version"]),
+        })),
+        flip: { inputs: count(flip["inputs"]), flipped: count(flip["flipped"]), rate: maybeShare(flip["rate"]) },
       };
     }),
   };

@@ -583,6 +583,15 @@ defmodule ControlPlane.Settle do
     end
   end
 
+  # Nothing blocks, but a lens that is below its calibration threshold says approved: that is
+  # no approval from it alone. The review App is not asked to approve and nothing is merged;
+  # a person reads the lenses' verdicts and approves on the code host.
+  defp reviewed(_workload, _pull, _number, {:person_must_approve, lines}),
+    do:
+      {:waiting,
+       "a lens is below its calibration threshold, so a person must approve:\n" <>
+         Enum.join(lines, "\n")}
+
   defp reviewed(_workload, _pull, _number, {:pending, lenses}),
     do: {:waiting, "waiting for reviews: #{Enum.join(lenses, ", ")}"}
 

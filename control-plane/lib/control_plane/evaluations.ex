@@ -48,6 +48,23 @@ defmodule ControlPlane.Evaluations do
 
   def closes?(_), do: false
 
+  @doc """
+  Whether the evaluation's verdict may close its ticket: it closes it on the evidence (`closes?/1`)
+  and the judge may act alone. A repository that holds a judge below its calibration threshold
+  to be advisory (`HEPH_CALIBRATION_GATE`) leaves the ticket to a person while the completeness
+  judge, under the model and release this evaluation ran under, agrees with a person too little.
+  """
+  @spec may_close?(%Workload{}, map()) :: boolean()
+  def may_close?(%Workload{} = evaluation, verdict),
+    do: closes?(verdict) and not uncalibrated?(evaluation)
+
+  @doc "Whether the completeness judge is below its calibration threshold where this evaluation was made."
+  @spec uncalibrated?(%Workload{}) :: boolean()
+  def uncalibrated?(%Workload{} = evaluation) do
+    %{model: model, version: version} = ControlPlane.Calibration.made_under(evaluation)
+    ControlPlane.Calibration.uncalibrated?(evaluation.repository, "completeness", model, version)
+  end
+
   @doc "Whether a requirement is met on evidence that was observed or tested."
   @spec settled?(map()) :: boolean()
   def settled?(%{

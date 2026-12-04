@@ -22,6 +22,10 @@ import {
   revisedPassedGates,
   revisedTicket,
   goneFinding,
+  calibrationFixture,
+  labelItems,
+  wireCalibration,
+  wireLabelQueue,
   takenRun,
   recentDays,
   recentOverview,
@@ -83,6 +87,8 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
   let queue: QueueEntry[] = [...world.queue];
   // What a person said of each finding: a mark, or null once taken back. A finding not in here is as the fixtures hold it.
   let marks = new Map<string, Finding["wrong"]>();
+  // How many of the things a judge said have been labelled; the queue offers the next.
+  let labelled = 0;
   let lastAsked = Date.now();
 
   await page.route(/.*/, async (route: Route) => {
@@ -102,6 +108,7 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
         tokens = [...world.tokens];
         queue = [...world.queue];
         marks = new Map();
+        labelled = 0;
       }
       return route.continue();
     }
@@ -133,6 +140,14 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
     }
     if (head === "slo") return route.fulfill(json(wireSlo({ ...sloWorld, windowDays: Number(url.searchParams.get("days") ?? sloWorld.windowDays) })));
     if (head === "fleet") return route.fulfill(json(wireFleet(fleetFor(Number(url.searchParams.get("slots") ?? "2")))));
+    if (head === "labels" && a === "queue") return route.fulfill(json(wireLabelQueue(labelled)));
+    if (head === "labels" && a === undefined && post) {
+      const { id, call } = request.postDataJSON() as { id: string; call: string };
+      if (id !== labelItems[labelled]?.id || (call !== "pass" && call !== "fail")) return route.fulfill(json({ error: "that is not on offer" }, 404));
+      labelled += 1;
+      return route.fulfill(json({ labelled: true }));
+    }
+    if (head === "calibration") return route.fulfill(json(wireCalibration(calibrationFixture)));
     if (head === "schedule") return route.fulfill(json(wireSchedule(world.schedule)));
     if (head === "csrf") return route.fulfill(json({ csrfToken: "csrf-token" }));
     if (head === "tickets" && parts.length === 1) return route.fulfill(json(wireTickets(world.tickets)));

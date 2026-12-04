@@ -1912,3 +1912,40 @@ table.ran td.diff {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* What a person labels: one thing at a time, with its two calls under it. */
+.label-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0.375rem;
+  padding: 0.75rem 1rem;
+  max-width: 48rem;
+}
+
+.label-card blockquote {
+  margin: 0.5rem 0;
+  padding-left: 0.75rem;
+  border-left: 3px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.label-card dl {
+  margin: 0.5rem 0;
+}
+
+.label-card dt {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.label-card dd {
+  margin: 0 0 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.label-calls button {
+  margin: 0.25rem 0.5rem 0.25rem 0;
+}
+
+.label-meta {
+  color: var(--muted);
+}

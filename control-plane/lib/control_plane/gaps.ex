@@ -164,7 +164,7 @@ defmodule ControlPlane.Gaps do
            evaluation
        )
        when is_map(verdict),
-       do: Evaluations.closes?(verdict) and not Evaluations.epic?(evaluation)
+       do: Evaluations.may_close?(evaluation, verdict) and not Evaluations.epic?(evaluation)
 
   defp closed_on_evidence?(_), do: false
 
