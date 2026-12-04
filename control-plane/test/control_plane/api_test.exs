@@ -1481,6 +1481,75 @@ defmodule ControlPlane.ApiTest do
     end
   end
 
+  describe "why a revision started, and what a run pushed" do
+    defp revision_with(trigger) do
+      revision = %{"pullRequestNumber" => "52", "branch" => "heph/12-x", "attempt" => 1}
+      revision = if trigger, do: Map.put(revision, "trigger", trigger), else: revision
+      seed_kind(12, %{"revision" => revision}, "completed")
+    end
+
+    defp served(id), do: json(get_as("/api/workloads/#{id}"))
+
+    for {name, trigger} <- [
+          {"gate_failed", %{"kind" => "gate_failed", "gate" => "format-rust"}},
+          {"review_blocked", %{"kind" => "review_blocked", "lens" => "spec", "findings" => 2}},
+          {"checks_failed", %{"kind" => "checks_failed", "checks" => ["rust", "docs"]}},
+          {"base_moved", %{"kind" => "base_moved"}}
+        ] do
+      test "a revision made because of #{name} is served with it" do
+        id = revision_with(unquote(Macro.escape(trigger)))
+
+        assert served(id)["trigger"] == unquote(Macro.escape(trigger))
+      end
+    end
+
+    test "a revision kept before the trigger was recorded is served as unknown, not guessed" do
+      id = revision_with(nil)
+
+      assert served(id)["trigger"] == %{"kind" => "unknown"}
+    end
+
+    test "a run that is not a revision has no trigger" do
+      id = seed_kind(13, %{}, "completed")
+
+      assert served(id)["trigger"] == nil
+    end
+
+    test "a run that pushed carries the commit and its address on the code host" do
+      id = seed_kind(14, %{}, "completed")
+      sha = String.duplicate("a", 40)
+
+      Workloads.keep_record(id, %{
+        "pullRequest" => %{"url" => "https://github.com/#{@repository}/pull/9", "commit" => sha}
+      })
+
+      assert served(id)["pushed"] == %{
+               "sha" => sha,
+               "url" => "https://github.com/#{@repository}/commit/#{sha}"
+             }
+    end
+
+    test "a run that pushed nothing, or kept its record before commits were noted, carries none" do
+      description_only = seed_kind(15, %{}, "completed")
+
+      Workloads.keep_record(description_only, %{
+        "pullRequest" => %{
+          "url" => "https://github.com/#{@repository}/pull/9",
+          "nothingPushed" => true
+        }
+      })
+
+      older = seed_kind(16, %{}, "completed")
+
+      Workloads.keep_record(older, %{
+        "pullRequest" => %{"url" => "https://github.com/#{@repository}/pull/9"}
+      })
+
+      assert served(description_only)["pushed"] == nil
+      assert served(older)["pushed"] == nil
+    end
+  end
+
   describe "the stream of a workload's events" do
     setup do
       bandit =

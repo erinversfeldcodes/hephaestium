@@ -469,9 +469,28 @@ defmodule ControlPlane.Api.Read do
       verdict: get_in(w.record || %{}, ["completeness", "verdict"]),
       provenance: provenance(w),
       agent: agent(w),
-      tests: tests(w)
+      tests: tests(w),
+      trigger: trigger(w),
+      pushed: pushed(w)
     }
   end
+
+  # Why a revision was made: what it was told when it was made. A revision kept before that was
+  # recorded is `unknown`, and is not guessed from what it was told to fix. A run that is not a
+  # revision has none.
+  defp trigger(%Workload{workload: %{"revision" => revision}}) when is_map(revision),
+    do: Map.get(revision, "trigger") || %{"kind" => "unknown"}
+
+  defp trigger(_), do: nil
+
+  # The commit a run put on its branch, and where the code host shows it. A run that pushed
+  # nothing (a revision of the description only) or whose record was kept before the commit was
+  # noted has none.
+  defp pushed(%Workload{repository: repository, record: %{"pullRequest" => %{"commit" => sha}}})
+       when is_binary(sha) and sha != "",
+       do: %{sha: sha, url: "https://github.com/#{repository}/commit/#{sha}"}
+
+  defp pushed(_), do: nil
 
   # What the run's red-first check found: how many tests it proved, which it flags and whether
   # code with tests to run was left without one.

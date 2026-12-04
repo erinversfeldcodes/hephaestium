@@ -340,6 +340,12 @@ defmodule ControlPlane.ReviewApprovalTest do
       # reads the same case, so the two cannot drift apart unnoticed.
       assert names(revision.workload) == names(case_of("revision-for-review-findings"))
 
+      assert revision.workload["revision"]["trigger"] == %{
+               "kind" => "review_blocked",
+               "lens" => "typescript",
+               "findings" => 1
+             }
+
       Repo.update_all(from(w in Workload, where: w.id == ^revision.id),
         set: [
           state: "completed",

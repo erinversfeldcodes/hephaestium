@@ -794,7 +794,14 @@ defmodule ControlPlane.Settle do
         %{"name" => name, "result" => run.conclusion, "excerpt" => excerpt}
       end
 
-    revise(workload, failures, pull, number, &Tickets.revising/4)
+    revise(
+      workload,
+      failures,
+      pull,
+      number,
+      &Tickets.revising/4,
+      %{"trigger" => failing_checks(workload, Enum.map(failures, & &1["name"]))}
+    )
   end
 
   defp act(workload, {:revise_review, findings, pull, number}, _notes) do
@@ -807,7 +814,17 @@ defmodule ControlPlane.Settle do
         }
       end
 
-    revise(workload, failures, pull, number, &Tickets.revising_for_review/4)
+    lenses = findings |> Enum.map(& &1.lens) |> Enum.uniq() |> Enum.sort()
+
+    trigger = %{
+      "kind" => "review_blocked",
+      "lens" => Enum.join(lenses, ", "),
+      "findings" => length(findings)
+    }
+
+    revise(workload, failures, pull, number, &Tickets.revising_for_review/4, %{
+      "trigger" => trigger
+    })
   end
 
   defp act(_workload, :base_updated, _notes), do: :ok
@@ -817,12 +834,27 @@ defmodule ControlPlane.Settle do
       Tickets.revising_for_conflict(workload, moved["overlappingFiles"], attempt, max)
     end
 
-    revise(workload, [], pull, number, tell, %{"baseMoved" => moved})
+    revise(workload, [], pull, number, tell, %{
+      "baseMoved" => moved,
+      "trigger" => %{"kind" => "base_moved"}
+    })
   end
 
   defp act(workload, verdict, notes), do: write(workload, verdict, notes)
 
-  defp revise(workload, failures, pull, number, tell, extra \\ %{}) do
+  # Checks went red. When every one that did is a gate the run itself made (its record names the
+  # gates it ran), the revision is for the gate, which is the first of them; otherwise for the
+  # checks.
+  defp failing_checks(workload, names) do
+    gates =
+      for %{"name" => name} <- List.wrap((workload.record || %{})["gates"]), do: name
+
+    if names != [] and Enum.all?(names, &(&1 in gates)),
+      do: %{"kind" => "gate_failed", "gate" => hd(names), "checks" => names},
+      else: %{"kind" => "checks_failed", "checks" => names}
+  end
+
+  defp revise(workload, failures, pull, number, tell, extra) do
     attempt = attempt(workload) + 1
 
     revision =

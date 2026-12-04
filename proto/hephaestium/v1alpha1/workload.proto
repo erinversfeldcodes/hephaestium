@@ -195,6 +195,24 @@ message Revision {
   // Set when the base branch gained commits since the pull request was opened. The
   // revision's first job is to confirm the change still stands on what came in.
   BaseMoved base_moved = 6;
+  // Why this revision was made, as the control plane knew when it made it. The executor does not
+  // read it; it is kept on the workload so that the ticket's story can be told. Absent on a
+  // revision made before it was recorded.
+  RevisionTrigger trigger = 7;
+}
+
+// What started a revision.
+message RevisionTrigger {
+  // One of `gate_failed`, `review_blocked`, `checks_failed` and `base_moved`.
+  string kind = 1;
+  // For `gate_failed`: the gate that failed, which is the first of those that did.
+  string gate = 2;
+  // For `review_blocked`: the lenses whose findings block, joined by commas.
+  string lens = 3;
+  // For `review_blocked`: how many findings block.
+  int32 findings = 4;
+  // For `gate_failed` and `checks_failed`: the checks that failed.
+  repeated string checks = 5;
 }
 
 // What the base branch gained since a pull request was opened, so the agent can
