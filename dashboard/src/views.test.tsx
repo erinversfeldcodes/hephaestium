@@ -112,6 +112,7 @@ describe("a ticket", () => {
     expect(agentText).not.toHaveBeenCalled();
     expect(screen.queryByText("It is in a.ex.")).not.toBeInTheDocument();
 
+    await userEvent.click(await screen.findByRole("button", { name: /^Implemented/ }));
     const run = screen.getByRole("group", { name: /implementation/ });
     expect(run).toHaveAttribute("id", "run-w-1");
     await userEvent.click(within(run).getByRole("button", { name: "Read what the agent said" }));
@@ -126,6 +127,7 @@ describe("a ticket", () => {
     });
     render(<TicketDetailPage client={client} repository="erinversfeldcodes/gazebolang" number={12} />);
 
+    await userEvent.click(await screen.findByRole("button", { name: /^Implemented/ }));
     const run = await screen.findByRole("group", { name: /implementation/ });
     await userEvent.click(within(run).getByRole("button", { name: "Read what the agent said" }));
 
@@ -149,6 +151,7 @@ describe("a ticket", () => {
     });
     render(<TicketDetailPage client={client} repository="erinversfeldcodes/gazebolang" number={12} />);
 
+    await userEvent.click(await screen.findByRole("button", { name: /^Implemented/ }));
     const run = await screen.findByRole("group", { name: /implementation/ });
     await userEvent.click(within(run).getByRole("button", { name: "Read what the agent said" }));
 
@@ -172,6 +175,7 @@ describe("a ticket", () => {
       />,
     );
 
+    await userEvent.click(await screen.findByRole("button", { name: /^Implemented/ }));
     const run = await screen.findByRole("group", { name: /implementation/ });
     await userEvent.click(within(run).getByRole("button", { name: "Read what the agent said" }));
 
@@ -191,6 +195,7 @@ describe("a ticket", () => {
       />,
     );
 
+    await userEvent.click(await screen.findByRole("button", { name: /^Implemented/ }));
     const run = await screen.findByRole("group", { name: /implementation/ });
     await userEvent.click(within(run).getByRole("button", { name: "Read what the agent said" }));
 

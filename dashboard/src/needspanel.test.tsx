@@ -2,14 +2,14 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { Client, Gate, Run, TicketSummary, Verdict } from "./api";
-import { detail, fakeClient, question, replied, summary, verdicts } from "./fixtures";
+import { detail, fakeClient, noSpend, question, replied, summary, verdicts } from "./fixtures";
 import { TicketDetailPage } from "./views/TicketDetailPage";
 
 const now = Date.parse("2026-11-20T11:40:00Z");
 const repository = "erinversfeldcodes/gazebolang";
 
 function run(id: string, kind: string, state: string): Run {
-  return { id, kind, state, approvedBy: "octocat", createdAt: "2026-11-19T09:00:00Z", startedAt: "2026-11-19T09:01:00Z", finishedAt: "2026-11-19T09:30:00Z" };
+  return { id, kind, state, approvedBy: "octocat", createdAt: "2026-11-19T09:00:00Z", startedAt: "2026-11-19T09:01:00Z", finishedAt: "2026-11-19T09:30:00Z", trigger: null, pushed: null, spend: noSpend };
 }
 
 const failedGate: Gate = {
@@ -95,7 +95,8 @@ describe("the panel for a ticket that needs a person", () => {
 
   it("says when the gate's output was not kept, and names a failure that is not at a gate as a step", async () => {
     page({ ...failedClient, gates: async () => [{ ...failedGate, output: null }] });
-    expect(await screen.findByText("The gate's output was not kept.")).toBeInTheDocument();
+    const panel = await screen.findByRole("region", { name: "Failed at a gate: format-rust" });
+    expect(await within(panel).findByText("The gate's output was not kept.")).toBeInTheDocument();
   });
 
   it("names the step when the run stopped before any gate", async () => {
@@ -105,7 +106,7 @@ describe("the panel for a ticket that needs a person", () => {
     });
     const panel = await screen.findByRole("region", { name: "Failed: the implementation run" });
     expect(panel).toHaveTextContent("The last run of this step failed.");
-    expect(within(panel).getByRole("link", { name: "what the agent said" })).toHaveAttribute("href", "#words");
+    expect(within(panel).getByRole("link", { name: "how it went" })).toHaveAttribute("href", "#history");
   });
 
   it("has no panel for a ticket that needs nothing", async () => {

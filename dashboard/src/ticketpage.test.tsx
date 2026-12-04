@@ -1,7 +1,8 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { PullRequest, Run } from "./api";
-import { detail, fakeClient, summary } from "./fixtures";
+import { detail, fakeClient, noSpend, summary } from "./fixtures";
 import { TicketDetailPage } from "./views/TicketDetailPage";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
@@ -14,7 +15,7 @@ const pull = (state: PullRequest["state"], checks: PullRequest["checks"] = "pass
   checks,
 });
 function run(id: string, kind: string, state: string, from: number, to: number | null): Run {
-  return { id, kind, state, approvedBy: "octocat", createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to) };
+  return { id, kind, state, approvedBy: "octocat", createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to), trigger: null, pushed: null, spend: noSpend };
 }
 
 function page(overrides: Parameters<typeof fakeClient>[0] = {}) {
@@ -209,8 +210,11 @@ describe("which text of the ticket a run was given", () => {
       }),
     });
 
-    expect(await screen.findByRole("group", { name: "implementation run a" })).toHaveTextContent("ticket text aaaaaaa");
+    await userEvent.click(await screen.findByRole("button", { name: /^Implementation failed/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Implemented/ }));
+    expect(screen.getByRole("group", { name: "implementation run a" })).toHaveTextContent("ticket text aaaaaaa");
     expect(screen.getByRole("group", { name: "implementation run b" })).toHaveTextContent("ticket text bbbbbbb");
-    expect(screen.getByRole("group", { name: "review run c" })).not.toHaveTextContent("ticket text");
+    // A review's step is not a run's and names no ticket text.
+    expect(screen.queryByRole("group", { name: "review run c" })).toBeNull();
   });
 });

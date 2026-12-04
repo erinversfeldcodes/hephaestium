@@ -228,7 +228,7 @@ function Failing({
         </>
       ) : (
         <p className="small">
-          What stopped the run is under <a href="#words">what the agent said</a>, read when you ask.
+          What stopped the run is in <a href="#history">how it went</a>, where what the agent said is read when you ask.
         </p>
       )}
       <WhatYouCanDo detail={detail} lead="Or give it another go" />

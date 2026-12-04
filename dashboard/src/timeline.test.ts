@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Run } from "./api";
+import { noSpend } from "./fixtures";
 import { timelineOf } from "./timeline";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const at = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
 
 function run(id: string, kind: string, state: string, from: number, to: number | null): Run {
-  return { id, kind, state, approvedBy: null, createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to) };
+  return { id, kind, state, approvedBy: null, createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to), trigger: null, pushed: null, spend: noSpend };
 }
 
 const now = T0 + 200 * 60_000;

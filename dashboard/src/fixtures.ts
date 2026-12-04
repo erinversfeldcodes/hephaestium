@@ -1,4 +1,12 @@
-import type { Client, DeviceToken, Gate, ReviewEffort, Verdict, Question, RunDetail, ReplyResult, SpendDay, TicketDetail, TicketSummary } from "./api";
+import type { Client, DeviceToken, Gate, ReviewEffort, Verdict, Question, RunDetail, ReplyResult, RunSpend, SpendDay, TicketDetail, TicketSummary } from "./api";
+
+/** What a run that spent nothing carries: zeros, so that a reader never has to test for absence. */
+export const noSpend: RunSpend = {
+  usd: 0,
+  tokens: 0,
+  tokensByKind: { input: 0, output: 0, cacheCreation: 0, cacheRead: 0 },
+  running: false,
+};
 
 export const summary: TicketSummary = {
   repository: "erinversfeldcodes/gazebolang",
@@ -15,6 +23,8 @@ export const summary: TicketSummary = {
   spendUsd: 1.5,
   needs: null,
   held: null,
+  approvedAt: "2026-11-19T08:59:00Z",
+  mergedAt: null,
 };
 
 export const detail: TicketDetail = {
@@ -23,6 +33,8 @@ export const detail: TicketDetail = {
   title: "Teach the parser about guards",
   url: "https://github.com/erinversfeldcodes/gazebolang/issues/12",
   pullRequest: null,
+  approvedAt: "2026-11-19T08:59:00Z",
+  mergedAt: null,
   workloads: [
     {
       id: "w-1",
@@ -32,6 +44,9 @@ export const detail: TicketDetail = {
       createdAt: "2026-11-19T09:00:00Z",
       startedAt: "2026-11-19T09:01:00Z",
       finishedAt: "2026-11-19T09:30:00Z",
+      trigger: null,
+      pushed: { sha: "882cbda4f0e1d2c3b4a5968778695a4b3c2d1e0f", url: "https://github.com/erinversfeldcodes/gazebolang/commit/882cbda4f0e1d2c3b4a5968778695a4b3c2d1e0f" },
+      spend: { usd: 1.25, tokens: 10345, tokensByKind: { input: 345, output: 1000, cacheCreation: 2000, cacheRead: 7000 }, running: false },
     },
     {
       id: "w-2",
@@ -41,6 +56,9 @@ export const detail: TicketDetail = {
       createdAt: "2026-11-20T10:00:00Z",
       startedAt: "2026-11-20T10:00:05Z",
       finishedAt: null,
+      trigger: null,
+      pushed: null,
+      spend: { usd: 0.25, tokens: 2000, tokensByKind: { input: 100, output: 100, cacheCreation: 300, cacheRead: 1500 }, running: true },
     },
   ],
   spend: {
@@ -169,12 +187,26 @@ export const reviewEffort: ReviewEffort = {
           severity: "high",
           blocking: true,
           state: "resolved",
+          location: { path: "lib/a.ex", line: 12 },
+          evidence: "the key is logged",
+          revision: "stop logging it",
+          raisedRound: 1,
+          rounds: [1],
+          fixedRound: 2,
+          commentUrl: "https://github.com/erinversfeldcodes/gazebolang/pull/14#issuecomment-1",
         },
         {
           title: "naming",
           severity: "low",
           blocking: false,
           state: "remaining",
+          location: null,
+          evidence: null,
+          revision: null,
+          raisedRound: 1,
+          rounds: [1, 2],
+          fixedRound: null,
+          commentUrl: "https://github.com/erinversfeldcodes/gazebolang/pull/14#issuecomment-1",
         },
       ],
     },

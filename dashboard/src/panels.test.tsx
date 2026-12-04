@@ -82,41 +82,6 @@ describe("a ticket's verdict history", () => {
   });
 });
 
-describe("a ticket's review effort", () => {
-  it("shows rounds, and for each lens what was found, resolved and still there", async () => {
-    ticketPage();
-
-    const table = await screen.findByRole("table", {
-      name: "Findings by lens",
-    });
-    expect(within(table).getAllByRole("row")[1]).toHaveTextContent(
-      "security2211",
-    );
-    expect(
-      screen.getByText(/2 rounds before the push, 3 reviews and 1 revisions/),
-    ).toBeInTheDocument();
-    const findings = screen.getByRole("list", { name: "security findings" });
-    expect(findings).toHaveTextContent(
-      "leaks a key (blocking, high): resolved",
-    );
-    expect(findings).toHaveTextContent("naming (advisory, low): remaining");
-  });
-
-  it("says when the ticket has not been reviewed", async () => {
-    ticketPage({
-      reviewEffort: async () => ({
-        localRounds: 0,
-        reviews: 0,
-        revisions: 0,
-        lenses: [],
-      }),
-    });
-    expect(
-      await screen.findByText("This ticket has not been reviewed."),
-    ).toBeInTheDocument();
-  });
-});
-
 describe("the client's reads of the three panels", () => {
   const respond = (body: unknown): typeof fetch =>
     vi.fn(async () => new Response(JSON.stringify(body)));

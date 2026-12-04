@@ -987,3 +987,155 @@ code.cmd {
 .needs-panel li a {
   text-decoration: underline;
 }
+
+/* How it went: a rail of steps, each a button that opens in place. */
+ol.tl {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  position: relative;
+}
+
+ol.tl::before {
+  content: "";
+  position: absolute;
+  left: 0.4rem;
+  top: 0.6rem;
+  bottom: 0.6rem;
+  width: 1px;
+  background: var(--line);
+}
+
+ol.tl > li {
+  position: relative;
+  padding: 0.35rem 0 0.35rem 1.6rem;
+}
+
+ol.tl > li > .m {
+  position: absolute;
+  left: 0;
+  top: 0.72rem;
+  width: 0.85rem;
+  height: 0.85rem;
+  border-radius: 50%;
+  background: var(--line);
+  box-shadow: 0 0 0 3px var(--surface);
+}
+
+ol.tl > li > .m[data-mark="ok"] {
+  background: var(--success);
+}
+
+ol.tl > li > .m[data-mark="bad"] {
+  background: var(--error);
+}
+
+ol.tl > li > .m[data-mark="run"] {
+  background: var(--accent);
+}
+
+/* The step to come is plain text, with no marker. */
+ol.tl > li.next {
+  padding-top: 0.2rem;
+}
+
+.step-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 0.6rem;
+  align-items: baseline;
+  width: 100%;
+  padding: 0.1rem 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: none;
+  font-weight: normal;
+  text-align: left;
+  color: var(--fg);
+}
+
+.step-toggle:hover:not(:disabled) {
+  background: none;
+}
+
+.step-toggle .tg {
+  margin-left: auto;
+  font-size: 0.75rem;
+  color: var(--accent-text);
+}
+
+.why-tag {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+ol.tl .body {
+  padding: 0.5rem 0 0.25rem;
+  font-size: 0.8125rem;
+}
+
+ol.tl .body p {
+  margin: 0 0 0.5rem;
+}
+
+.links-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  align-items: baseline;
+}
+
+.fnd-list {
+  list-style: none;
+  margin: 0 0 0.5rem;
+  padding: 0;
+}
+
+.fnd {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr) auto;
+  gap: 0.15rem 0.65rem;
+  padding: 0.45rem 0;
+  border-top: 1px solid var(--line);
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+
+.fnd .sev,
+.fnd .st {
+  font-size: 0.75rem;
+}
+
+.fnd .st {
+  white-space: nowrap;
+}
+
+.fnd .st[data-status="fixed"] {
+  color: var(--success);
+}
+
+.fnd .st[data-status="open"] {
+  color: var(--warning);
+}
+
+.fnd .meta {
+  grid-column: 2 / -1;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+@media (max-width: 40rem) {
+  .fnd {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fnd .meta {
+    grid-column: 1;
+  }
+}
+
+/* A link inside a sentence of a step is told from the text round it by more than its colour. */
+ol.tl .body p a,
+.fnd .meta a {
+  text-decoration: underline;
+}

@@ -11,8 +11,12 @@ import type {
   QueueEntry,
   Question,
   ReviewEffort,
+  LensEffort,
+  LensFinding,
+  Pushed,
   Run,
   RunDetail,
+  RunSpend,
   Schedule,
   SpendDay,
   TicketDetail,
@@ -24,6 +28,7 @@ import type {
 import {
   deviceTokens,
   detail,
+  noSpend,
   question,
   summary,
 } from "../src/fixtures";
@@ -83,6 +88,8 @@ const summaryNames: Names<TicketSummary> = {
   spendUsd: "spend_usd",
   needs: "needs",
   held: "held",
+  approvedAt: "approved_at",
+  mergedAt: "merged_at",
 };
 
 const waitingNames: Names<Waiting> = { since: "since", approvedBy: "approved_by", noWorker: "no_worker" };
@@ -102,6 +109,8 @@ const detailNames: Names<TicketDetail> = {
   title: "title",
   url: "url",
   pullRequest: "pull_request",
+  approvedAt: "approved_at",
+  mergedAt: "merged_at",
   workloads: "workloads",
   spend: "spend",
 };
@@ -119,7 +128,32 @@ const runNames: Names<Run> = {
   lens: "lens",
   ticketText: "ticket_sha256",
   verdict: "verdict",
+  trigger: "trigger",
+  pushed: "pushed",
+  spend: "spend",
 };
+
+const runSpendNames: Names<RunSpend> = { usd: "usd", tokens: "tokens", tokensByKind: "tokens_by_kind", running: "running" };
+
+const kindNames: Names<RunSpend["tokensByKind"]> = { input: "input", output: "output", cacheCreation: "cache_creation", cacheRead: "cache_read" };
+
+const pushedNames: Names<Pushed> = { sha: "sha", url: "url" };
+
+const lensFindingNames: Names<LensFinding> = {
+  title: "title",
+  severity: "severity",
+  blocking: "blocking",
+  state: "state",
+  location: "location",
+  evidence: "evidence",
+  revision: "revision",
+  raisedRound: "raised_round",
+  rounds: "rounds",
+  fixedRound: "fixed_round",
+  commentUrl: "comment_url",
+};
+
+const lensNames: Names<LensEffort> = { lens: "lens", reviews: "reviews", found: "found", resolved: "resolved", remaining: "remaining", findings: "findings" };
 
 const runDetailNames: Names<RunDetail> = {
   id: "id",
@@ -293,6 +327,79 @@ export const world: World = {
   schedule: { open: 3, limit: 3, inFlight: 2, needsYou: 1 },
 };
 
+/** The number of the ticket that was revised twice, with two rounds of review: the longest story the page tells. */
+export const revisedTicket = 18;
+
+const spent = (usd: number, tokens: number, running = false): Run["spend"] => ({
+  usd,
+  tokens,
+  tokensByKind: { input: tokens / 10, output: tokens / 10, cacheCreation: tokens / 10, cacheRead: (tokens * 7) / 10 },
+  running,
+});
+const commit = (c: string): Pushed => ({ sha: c.repeat(40), url: `https://github.com/erinversfeldcodes/gazebolang/commit/${c.repeat(40)}` });
+const aRun = (id: string, kind: string, state: string, from: number, to: number | null, over: Partial<Run> = {}): Run => ({
+  id,
+  kind,
+  state,
+  approvedBy: "octocat",
+  createdAt: `2026-11-20T09:${String(from).padStart(2, "0")}:00Z`,
+  startedAt: `2026-11-20T09:${String(from).padStart(2, "0")}:30Z`,
+  finishedAt: to === null ? null : `2026-11-20T09:${String(to).padStart(2, "0")}:00Z`,
+  trigger: null,
+  pushed: null,
+  spend: spent(0.1, 100000),
+  ...over,
+});
+
+/** The detail of the revised ticket: an implementation that failed a gate, a revision for it, a review round, a revision for what blocked and a round still being read. */
+export const revisedDetail: TicketDetail = {
+  ...world.detail,
+  number: revisedTicket,
+  title: "A ticket that was revised twice",
+  pullRequest: { number: 326, url: "https://github.com/erinversfeldcodes/gazebolang/pull/326", state: "open", checks: "pending" },
+  workloads: [
+    aRun("r-a", "implementation", "completed", 0, 34, { pushed: commit("a"), spend: spent(0.62, 1_300_000) }),
+    aRun("r-b", "revision", "completed", 35, 43, { pushed: commit("b"), trigger: { kind: "gate_failed", gate: "format-rust" }, spend: spent(0.11, 250_000) }),
+    aRun("r-c", "review", "completed", 44, 50, { trigger: null }),
+    aRun("r-d", "review", "completed", 44, 50),
+    aRun("r-e", "revision", "completed", 51, 59, { pushed: commit("c"), trigger: { kind: "review_blocked", lens: "security", findings: 1 }, spend: spent(0.19, 600_000) }),
+    aRun("r-f", "review", "completed", 59, 59),
+    aRun("r-g", "review", "running", 59, null, { spend: spent(0.05, 40_000, true) }),
+  ].map((run) => (run.kind === "review" ? { ...run, lens: ["r-c", "r-f"].includes(run.id) ? "security" : "spec" } : run)),
+};
+
+export const revisedGates: Gate[] = [
+  { name: "format-rust", outcome: "failed", reason: null, ciCheck: null, durationMs: 900, exitCode: 1, output: "Diff in crates/executor/src/deliver.rs:412\ncargo fmt --check exited with code 1", omittedLines: 0 },
+];
+
+export const revisedEffort: ReviewEffort = {
+  localRounds: 0,
+  reviews: 4,
+  revisions: 2,
+  lenses: [
+    {
+      lens: "security",
+      reviews: 2,
+      found: 1,
+      resolved: 1,
+      remaining: 0,
+      findings: [
+        { title: "Two tests reuse the same workload id", severity: "high", blocking: true, state: "resolved", location: { path: "control-plane/test/control_plane/api_test.exs", line: 612 }, evidence: null, revision: null, raisedRound: 1, rounds: [1], fixedRound: 2, commentUrl: "https://github.com/erinversfeldcodes/gazebolang/pull/326#issuecomment-1" },
+      ],
+    },
+    {
+      lens: "spec",
+      reviews: 2,
+      found: 1,
+      resolved: 0,
+      remaining: 1,
+      findings: [
+        { title: "Name the helper for what it orders", severity: "low", blocking: false, state: "remaining", location: null, evidence: null, revision: null, raisedRound: 1, rounds: [1], fixedRound: null, commentUrl: "https://github.com/erinversfeldcodes/gazebolang/pull/326#issuecomment-1" },
+      ],
+    },
+  ],
+};
+
 /** The detail of the failed ticket: one implementation run, failed at a gate. */
 export const failedDetail: TicketDetail = {
   ...world.detail,
@@ -307,6 +414,9 @@ export const failedDetail: TicketDetail = {
       createdAt: "2026-11-20T07:00:00Z",
       startedAt: "2026-11-20T07:01:00Z",
       finishedAt: "2026-11-20T08:00:00Z",
+      trigger: null,
+      pushed: null,
+      spend: noSpend,
     },
   ],
 };
@@ -324,7 +434,11 @@ export function wireTickets(tickets: readonly TicketSummary[]) {
 export function wireTicket(t: TicketDetail) {
   return {
     ...onTheWire(t, detailNames),
-    workloads: t.workloads.map((w) => onTheWire(w, runNames)),
+    workloads: t.workloads.map((w) => ({
+      ...onTheWire(w, runNames),
+      pushed: w.pushed && onTheWire(w.pushed, pushedNames),
+      spend: { ...onTheWire(w.spend, runSpendNames), tokens_by_kind: onTheWire(w.spend.tokensByKind, kindNames) },
+    })),
     spend: onTheWire(t.spend, spendNames),
   };
 }
@@ -375,7 +489,7 @@ export function wireReviewEffort(effort: ReviewEffort) {
     local_rounds: effort.localRounds,
     reviews: effort.reviews,
     revisions: effort.revisions,
-    lenses: effort.lenses,
+    lenses: effort.lenses.map((lens) => ({ ...onTheWire(lens, lensNames), findings: lens.findings.map((f) => onTheWire(f, lensFindingNames)) })),
   };
 }
 

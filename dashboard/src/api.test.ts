@@ -218,6 +218,8 @@ describe("the API client", () => {
         spendUsd: 0,
         needs: null,
         held: null,
+        approvedAt: null,
+        mergedAt: null,
       });
       expect(tickets[1]).toMatchObject({ title: null, settledAt: null });
       expect(vi.mocked(fetcher).mock.calls[0]?.[0]).toBe("/api/tickets?limit=200");
@@ -253,8 +255,11 @@ describe("the API client", () => {
           finished_at: null,
           settled_at: null,
           created_at: "2026-11-20T09:00:00Z",
+          spend: { usd: 0, tokens: 0, tokens_by_kind: { input: 0, output: 0, cache_creation: 0, cache_read: 0 }, running: false },
         },
       ],
+      approved_at: "2026-11-20T08:59:00Z",
+      merged_at: null,
       spend: { totals: { usd: 2 }, by_kind: { implementation: { usd: 2 } }, workloads: 1, parts: null },
     };
 
@@ -269,6 +274,8 @@ describe("the API client", () => {
         title: "A title",
         url: "https://github.com/o/r/issues/3",
         pullRequest: null,
+        approvedAt: "2026-11-20T08:59:00Z",
+        mergedAt: null,
         workloads: [
           {
             id: "w",
@@ -278,6 +285,9 @@ describe("the API client", () => {
             createdAt: "2026-11-20T09:00:00Z",
             startedAt: "2026-11-20T10:00:00Z",
             finishedAt: null,
+            trigger: null,
+            pushed: null,
+            spend: { usd: 0, tokens: 0, tokensByKind: { input: 0, output: 0, cacheCreation: 0, cacheRead: 0 }, running: false },
           },
         ],
         spend: { totals: { usd: 2 }, byKind: { implementation: { usd: 2 } }, workloads: 1 },
@@ -427,7 +437,7 @@ describe("the ticket's text each run was given", () => {
   // Read from the body as the control plane writes it, so that a field renamed on either side
   // is noticed here.
   it("is read from the run's ticket_sha256", async () => {
-    const run = { id: "a", kind: "implementation", state: "completed", approved_by: "o", created_at: "2026-12-01T00:00:00Z", started_at: null, finished_at: null };
+    const run = { id: "a", kind: "implementation", state: "completed", approved_by: "o", created_at: "2026-12-01T00:00:00Z", started_at: null, finished_at: null, spend: { usd: 0, tokens: 0, tokens_by_kind: { input: 0, output: 0, cache_creation: 0, cache_read: 0 }, running: false } };
     const body = {
       repository: "o/r",
       number: 12,
@@ -624,5 +634,121 @@ describe("a ticket's findings", () => {
     const bad = { findings: [{ ...body.findings[1], wrong: { at: "2026-12-01T10:00:00Z" } }] };
 
     await expect(createClient(respond(200, bad)).findings("o/r", 3)).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+describe("why a revision started, and what a run pushed", () => {
+  const run = {
+    id: "a",
+    kind: "revision",
+    state: "completed",
+    approved_by: "o",
+    created_at: "2026-12-01T00:00:00Z",
+    started_at: null,
+    finished_at: null,
+    spend: { usd: 0.11, tokens: 250000, tokens_by_kind: { input: 1, output: 2, cache_creation: 3, cache_read: 4 }, running: true },
+  };
+  const ticketWith = (workload: Record<string, unknown>) => ({
+    repository: "o/r",
+    number: 12,
+    title: "T",
+    url: null,
+    pull_request: null,
+    approved_at: "2026-12-01T00:00:00Z",
+    merged_at: "2026-12-02T10:30:00.000000Z",
+    workloads: [{ ...run, ...workload }],
+    spend: { totals: {}, by_kind: {}, workloads: 0 },
+  });
+  const read = async (workload: Record<string, unknown>) => (await createClient(respond(200, ticketWith(workload))).ticket("o/r", 12))!;
+
+  it.each([
+    [{ kind: "gate_failed", gate: "format-rust" }, { kind: "gate_failed", gate: "format-rust" }],
+    [{ kind: "gate_failed", gate: "format-rust", checks: ["format-rust"] }, { kind: "gate_failed", gate: "format-rust" }],
+    [{ kind: "review_blocked", lens: "spec", findings: 2 }, { kind: "review_blocked", lens: "spec", findings: 2 }],
+    [{ kind: "checks_failed", checks: ["rust", "docs"] }, { kind: "checks_failed", checks: ["rust", "docs"] }],
+    [{ kind: "base_moved" }, { kind: "base_moved" }],
+    [{ kind: "unknown" }, { kind: "unknown" }],
+  ])("reads the trigger %j", async (wire, parsed) => {
+    expect((await read({ trigger: wire })).workloads[0]?.trigger).toEqual(parsed);
+  });
+
+  it("has no trigger for a run that is not a revision", async () => {
+    expect((await read({ trigger: null })).workloads[0]?.trigger).toBeNull();
+  });
+
+  it("refuses a trigger of a kind it does not know, or without what its kind carries", async () => {
+    for (const trigger of [{ kind: "tired" }, { kind: "gate_failed" }, { kind: "review_blocked", lens: "spec" }, { kind: "checks_failed", checks: "rust" }]) {
+      await expect(createClient(respond(200, ticketWith({ trigger }))).ticket("o/r", 12)).rejects.toBeInstanceOf(ApiError);
+    }
+  });
+
+  it("reads the commit a run pushed, or none", async () => {
+    const sha = "a".repeat(40);
+    expect((await read({ pushed: { sha, url: `https://github.com/o/r/commit/${sha}` } })).workloads[0]?.pushed).toEqual({ sha, url: `https://github.com/o/r/commit/${sha}` });
+    expect((await read({ pushed: null })).workloads[0]?.pushed).toBeNull();
+    await expect(createClient(respond(200, ticketWith({ pushed: { sha } }))).ticket("o/r", 12)).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it("reads what each run spent, with its tokens by kind, and whether it goes on", async () => {
+    expect((await read({})).workloads[0]?.spend).toEqual({
+      usd: 0.11,
+      tokens: 250000,
+      tokensByKind: { input: 1, output: 2, cacheCreation: 3, cacheRead: 4 },
+      running: true,
+    });
+    await expect(createClient(respond(200, ticketWith({ spend: { usd: 1 } }))).ticket("o/r", 12)).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it("reads when a person approved the ticket and when it merged, a board row's as well", async () => {
+    const ticket = await read({});
+    expect([ticket.approvedAt, ticket.mergedAt]).toEqual(["2026-12-01T00:00:00Z", "2026-12-02T10:30:00.000000Z"]);
+    const rows = await createClient(
+      respond(200, { tickets: [{ repository: "o/r", number: 1, title: null, workloads: 0, settled_at: null, latest: null, runs: [], spend_usd: 0, needs: null, approved_at: "2026-12-01T00:00:00Z", merged_at: null }] }),
+    ).tickets();
+    expect([rows[0]?.approvedAt, rows[0]?.mergedAt]).toEqual(["2026-12-01T00:00:00Z", null]);
+  });
+});
+
+describe("what the review effort says of each finding", () => {
+  const lens = (finding: Record<string, unknown>) => ({
+    local_rounds: 0,
+    reviews: 2,
+    revisions: 1,
+    lenses: [{ lens: "security", reviews: 2, found: 1, resolved: 1, remaining: 0, findings: [{ title: "leaks a key", severity: "high", blocking: true, state: "resolved", ...finding }] }],
+  });
+  const whole = {
+    location: { path: "lib/a.ex", line: 12 },
+    evidence: "the key is logged",
+    revision: "stop logging it",
+    raised_round: 1,
+    rounds: [1],
+    fixed_round: 2,
+    comment_url: "https://github.test/o/r/pull/9#issuecomment-1",
+  };
+
+  it("reads where it is, what raised it, which rounds made it, the round that fixed it and its comment", async () => {
+    const effort = await createClient(respond(200, lens(whole))).reviewEffort("o/r", 1);
+
+    expect(effort.lenses[0]?.findings[0]).toEqual({
+      title: "leaks a key",
+      severity: "high",
+      blocking: true,
+      state: "resolved",
+      location: { path: "lib/a.ex", line: 12 },
+      evidence: "the key is logged",
+      revision: "stop logging it",
+      raisedRound: 1,
+      rounds: [1],
+      fixedRound: 2,
+      commentUrl: "https://github.test/o/r/pull/9#issuecomment-1",
+    });
+  });
+
+  it("leaves out what the record does not have, and refuses a finding without its rounds", async () => {
+    const bare = { ...whole, location: null, evidence: null, revision: null, fixed_round: null, comment_url: null };
+    const effort = await createClient(respond(200, lens(bare))).reviewEffort("o/r", 1);
+    expect(effort.lenses[0]?.findings[0]).toMatchObject({ location: null, evidence: null, revision: null, fixedRound: null, commentUrl: null });
+
+    await expect(createClient(respond(200, lens({ ...whole, rounds: undefined }))).reviewEffort("o/r", 1)).rejects.toBeInstanceOf(ApiError);
   });
 });

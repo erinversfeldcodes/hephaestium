@@ -58,6 +58,10 @@ export interface TicketSummary {
   readonly needs: Needs | null;
   /** Why its waiting work is not being done, when something holds it. */
   readonly held: string | null;
+  /** When a person last approved the ticket, or null where the control plane does not hold it. */
+  readonly approvedAt: string | null;
+  /** When its pull request merged, or null while it has not. */
+  readonly mergedAt: string | null;
 }
 
 /** What a workload is for, as the control plane names its kinds. */
@@ -146,6 +150,34 @@ export interface Waiting {
   readonly noWorker: boolean;
 }
 
+/** Why a revision was started: what it was told when it was made. `unknown` is a revision kept before that was recorded. */
+export type Trigger =
+  | { readonly kind: "gate_failed"; readonly gate: string }
+  | { readonly kind: "review_blocked"; readonly lens: string; readonly findings: number }
+  | { readonly kind: "checks_failed"; readonly checks: readonly string[] }
+  | { readonly kind: "base_moved" }
+  | { readonly kind: "unknown" };
+
+/** What one run spent. Dollars are not split by kind of token, because the ledger holds no such figure. */
+export interface RunSpend {
+  readonly usd: number;
+  readonly tokens: number;
+  readonly tokensByKind: {
+    readonly input: number;
+    readonly output: number;
+    readonly cacheCreation: number;
+    readonly cacheRead: number;
+  };
+  /** True while the run goes on, in which case the figures are what it has spent so far. */
+  readonly running: boolean;
+}
+
+/** The commit a run put on its branch, and where the code host shows it. */
+export interface Pushed {
+  readonly sha: string;
+  readonly url: string;
+}
+
 export interface Run {
   readonly id: string;
   readonly kind: string;
@@ -160,6 +192,11 @@ export interface Run {
   readonly ticketText?: string | null;
   /** What a judging said, when the control plane says it. */
   readonly verdict?: JudgingVerdict | null;
+  /** Why a revision started, or null for a run that is not a revision. */
+  readonly trigger: Trigger | null;
+  /** The commit the run pushed, or null for a run that pushed none. */
+  readonly pushed: Pushed | null;
+  readonly spend: RunSpend;
 }
 
 /** One run, as the run's page shows it. Its `reason` is not here: see the note at the top. */
@@ -180,6 +217,10 @@ export interface TicketDetail {
   readonly url: string | null;
   /** The ticket's pull request, or null when it has none. */
   readonly pullRequest: PullRequest | null;
+  /** When a person last approved the ticket, or null where the control plane does not hold it. */
+  readonly approvedAt: string | null;
+  /** When its pull request merged, or null while it has not. */
+  readonly mergedAt: string | null;
   readonly workloads: readonly Run[];
   readonly spend: {
     readonly totals: Totals;
@@ -240,12 +281,30 @@ export interface Verdict {
   }[];
 }
 
+/** Where a finding is: a file, and the line when the lens gave one. */
+export interface Place {
+  readonly path: string;
+  readonly line: number | null;
+}
+
 /** One finding a lens made, and whether the lens still makes it. */
 export interface LensFinding {
   readonly title: string;
   readonly severity: string | null;
   readonly blocking: boolean;
   readonly state: "resolved" | "remaining";
+  readonly location: Place | null;
+  readonly evidence: string | null;
+  /** What the lens asked to be changed. */
+  readonly revision: string | null;
+  /** The round of this lens's reviews that first raised it, counted from 1. */
+  readonly raisedRound: number;
+  /** Every round of this lens's reviews that made it. */
+  readonly rounds: readonly number[];
+  /** The round that no longer made it, or null while it is still there. */
+  readonly fixedRound: number | null;
+  /** The comment on the pull request that the review was posted as, or null when it was not posted. */
+  readonly commentUrl: string | null;
 }
 
 /** What a ticket's reviewing came to under one lens. */
@@ -608,6 +667,8 @@ function parseTickets(body: unknown): readonly TicketSummary[] {
       spendUsd: typeof row["spend_usd"] === "number" ? row["spend_usd"] : 0,
       needs: parseNeeds(row["needs"]),
       held: maybeText(row["held"]),
+      approvedAt: maybeText(row["approved_at"]),
+      mergedAt: maybeText(row["merged_at"]),
     };
   });
 }
@@ -699,6 +760,8 @@ function parseTicket(body: unknown): TicketDetail {
     title: maybeText(ticket["title"]),
     url: maybeText(ticket["url"]),
     pullRequest: parsePullRequest(ticket["pull_request"]),
+    approvedAt: maybeText(ticket["approved_at"]),
+    mergedAt: maybeText(ticket["merged_at"]),
     workloads: list(ticket["workloads"]).map((raw) => {
       const run = fields(raw);
       return {
@@ -712,6 +775,9 @@ function parseTicket(body: unknown): TicketDetail {
         ...(run["lens"] === undefined ? {} : { lens: maybeText(run["lens"]) }),
         ...(run["ticket_sha256"] === undefined ? {} : { ticketText: maybeText(run["ticket_sha256"]) }),
         ...(run["verdict"] === undefined ? {} : { verdict: maybeOneOf(run["verdict"], verdictWords) }),
+        trigger: parseTrigger(run["trigger"]),
+        pushed: parsePushed(run["pushed"]),
+        spend: parseRunSpend(run["spend"]),
       };
     }),
     spend: {
@@ -721,6 +787,46 @@ function parseTicket(body: unknown): TicketDetail {
       ),
       workloads: count(spend["workloads"]),
     },
+  };
+}
+
+const triggerKinds = ["gate_failed", "review_blocked", "checks_failed", "base_moved", "unknown"] as const;
+
+function parseTrigger(value: unknown): Trigger | null {
+  const trigger = maybeFields(value);
+  if (trigger === null) return null;
+  switch (oneOf(trigger["kind"], triggerKinds)) {
+    case "gate_failed":
+      return { kind: "gate_failed", gate: text(trigger["gate"]) };
+    case "review_blocked":
+      return { kind: "review_blocked", lens: text(trigger["lens"]), findings: count(trigger["findings"]) };
+    case "checks_failed":
+      return { kind: "checks_failed", checks: list(trigger["checks"]).map(text) };
+    case "base_moved":
+      return { kind: "base_moved" };
+    case "unknown":
+      return { kind: "unknown" };
+  }
+}
+
+function parsePushed(value: unknown): Pushed | null {
+  const pushed = maybeFields(value);
+  return pushed && { sha: text(pushed["sha"]), url: text(pushed["url"]) };
+}
+
+function parseRunSpend(value: unknown): RunSpend {
+  const spend = fields(value);
+  const kinds = fields(spend["tokens_by_kind"]);
+  return {
+    usd: count(spend["usd"]),
+    tokens: count(spend["tokens"]),
+    tokensByKind: {
+      input: count(kinds["input"]),
+      output: count(kinds["output"]),
+      cacheCreation: count(kinds["cache_creation"]),
+      cacheRead: count(kinds["cache_read"]),
+    },
+    running: spend["running"] === true,
   };
 }
 
@@ -833,6 +939,11 @@ function parseVerdicts(body: unknown): readonly Verdict[] {
   });
 }
 
+function parsePlace(value: unknown): Place | null {
+  const place = maybeFields(value);
+  return place && { path: text(place["path"]), line: maybeCount(place["line"]) };
+}
+
 function parseReviewEffort(body: unknown): ReviewEffort {
   const effort = fields(body);
   return {
@@ -856,6 +967,13 @@ function parseReviewEffort(body: unknown): ReviewEffort {
             severity: maybeText(finding["severity"]),
             blocking: finding["blocking"] === true,
             state,
+            location: parsePlace(finding["location"]),
+            evidence: maybeText(finding["evidence"]),
+            revision: maybeText(finding["revision"]),
+            raisedRound: count(finding["raised_round"]),
+            rounds: list(finding["rounds"]).map(count),
+            fixedRound: maybeCount(finding["fixed_round"]),
+            commentUrl: maybeText(finding["comment_url"]),
           };
         }),
       };

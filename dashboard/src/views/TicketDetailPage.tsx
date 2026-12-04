@@ -1,7 +1,8 @@
 import { useState } from "react";
-import type { AgentText, Client, Finding, TicketSummary, FindingOutcome, Gate, ReviewEffort, Run, TicketDetail, Verdict } from "../api";
+import type { Client, Finding, TicketSummary, FindingOutcome, Gate, ReviewEffort, TicketDetail, Verdict } from "../api";
 import { assertNever } from "../never";
 import { ago, amount, amounts, when } from "../format";
+import { historyOf } from "../history";
 import { isActive, runWord } from "../runwords";
 import { span, timelineOf } from "../timeline";
 import { trackOf, stageWords } from "../track";
@@ -10,88 +11,8 @@ import { TableScroll } from "../TableScroll";
 import { Link } from "../Link";
 import { runPath } from "../route";
 import { Shown, useReloadable, useRemote, type Remote } from "../useRemote";
+import { HowItWent } from "./HowItWent";
 import { NeedsPanel } from "./NeedsPanel";
-
-type Words =
-  | { readonly kind: "closed" }
-  | { readonly kind: "loading" }
-  | { readonly kind: "failed" }
-  | { readonly kind: "read"; readonly text: AgentText };
-
-/** One run's words, which are read from the control plane only when a person asks. */
-function RunWords({ client, run }: { readonly client: Client; readonly run: Run }) {
-  const [words, setWords] = useState<Words>({ kind: "closed" });
-
-  function read() {
-    setWords({ kind: "loading" });
-    client.agentText(run.id).then(
-      (text) => setWords({ kind: "read", text }),
-      () => setWords({ kind: "failed" }),
-    );
-  }
-
-  return (
-    <div role="group" id={`run-${run.id}`} aria-label={`${run.kind} run ${run.id}`}>
-      <h4>
-        {run.kind} <small>{when(run.createdAt)}</small>
-        {run.ticketText ? <small title={run.ticketText}> · ticket text {run.ticketText.slice(0, 7)}</small> : null}
-      </h4>
-      {words.kind === "closed" && (
-        <button type="button" onClick={read}>
-          Read what the agent said
-        </button>
-      )}
-      {words.kind === "loading" && <p>Loading</p>}
-      {words.kind === "failed" && <p role="alert">What the agent said could not be read.</p>}
-      {words.kind === "read" && <Said text={words.text} />}
-    </div>
-  );
-}
-
-function Said({ text }: { readonly text: AgentText }) {
-  if (text.account === null && text.question === null && text.diagnosis === null && text.findings.length === 0) {
-    return <p>The agent said nothing in this run.</p>;
-  }
-  return (
-    <>
-      {text.diagnosis !== null && (
-        <>
-          <h5>What stopped the run</h5>
-          <pre className="agent-text">{text.diagnosis}</pre>
-        </>
-      )}
-      {text.findings.length > 0 && (
-        <>
-          <h5>What it says of each finding</h5>
-          <ul aria-label="What it says of each finding">
-            {text.findings.map((account) => (
-              <li key={account.finding}>
-                <strong>{account.finding}</strong>
-                <pre className="agent-text">
-                  {account.cannot !== ""
-                    ? `Cannot be met: ${account.cannot}`
-                    : `Changed: ${account.changed}\nShown by: ${account.evidence}`}
-                </pre>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      {text.question !== null && (
-        <>
-          <h5>The agent's question</h5>
-          <pre className="agent-text">{text.question}</pre>
-        </>
-      )}
-      {text.account !== null && (
-        <>
-          <h5>The agent's account</h5>
-          <pre className="agent-text">{text.account}</pre>
-        </>
-      )}
-    </>
-  );
-}
 
 function VerdictHistory({
   verdicts,
@@ -122,73 +43,6 @@ function VerdictHistory({
         </li>
       ))}
     </ol>
-  );
-}
-
-function ReviewEffortPanel({ effort }: { readonly effort: ReviewEffort }) {
-  if (
-    effort.reviews === 0 &&
-    effort.revisions === 0 &&
-    effort.localRounds === 0 &&
-    effort.lenses.length === 0
-  ) {
-    return <p>This ticket has not been reviewed.</p>;
-  }
-  return (
-    <>
-      <p>
-        {effort.localRounds} rounds before the push, {effort.reviews} reviews
-        and {effort.revisions} revisions after it.
-      </p>
-      <ul className="lens-bars" aria-label="Findings by lens, resolved of found">
-        {effort.lenses.map((lens) => (
-          <li key={lens.lens}>
-            <span>{lens.lens}</span>
-            <i className="bar-small" role="img" aria-label={`${lens.resolved} of ${lens.found} resolved`}>
-              <b style={{ width: `${lens.found === 0 ? 0 : (lens.resolved / lens.found) * 100}%` }} />
-            </i>
-            <span className="small">{lens.resolved}/{lens.found}</span>
-          </li>
-        ))}
-      </ul>
-      <TableScroll>
-<table aria-label="Findings by lens">
-        <thead>
-          <tr>
-            <th>Lens</th>
-            <th>Reviews</th>
-            <th>Found</th>
-            <th>Resolved</th>
-            <th>Still there</th>
-          </tr>
-        </thead>
-        <tbody>
-          {effort.lenses.map((lens) => (
-            <tr key={lens.lens}>
-              <td>{lens.lens}</td>
-              <td>{lens.reviews}</td>
-              <td>{lens.found}</td>
-              <td>{lens.resolved}</td>
-              <td>{lens.remaining}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-</TableScroll>
-      {effort.lenses.map((lens) =>
-        lens.findings.length === 0 ? null : (
-          <ul key={lens.lens} aria-label={`${lens.lens} findings`}>
-            {lens.findings.map((finding, index) => (
-              <li key={index}>
-                {finding.title} ({finding.blocking ? "blocking" : "advisory"}
-                {finding.severity !== null && `, ${finding.severity}`}):{" "}
-                {finding.state}
-              </li>
-            ))}
-          </ul>
-        ),
-      )}
-    </>
   );
 }
 
@@ -337,41 +191,33 @@ function gateLine(gates: readonly Gate[]): string {
 }
 
 /** The gates of the latest run that kept any, as chips with a line under them saying what happened. */
-function GatesPanel({ client, runs }: { readonly client: Client; readonly runs: readonly Run[] }) {
-  const ids = runs.map((run) => run.id).join(",");
-  const kept = useRemote(async () => {
-    const all = await Promise.all(runs.map((run) => client.gates(run.id)));
-    return all.filter((gates) => gates.length > 0).at(-1) ?? null;
-  }, [client, ids]);
+function GatesPanel({ gates }: { readonly gates: ReadonlyMap<string, readonly Gate[]> }) {
+  const latest = [...gates.values()].filter((kept) => kept.length > 0).at(-1) ?? null;
   return (
     <section className="panel" aria-labelledby="gates-heading">
       <h3 id="gates-heading">Gates</h3>
-      <Shown state={kept}>
-        {(gates) =>
-          gates === null ? (
-            <p>No run has kept a gate.</p>
-          ) : (
-            <>
-              <div className="actions" role="list" aria-label="Gates">
-                {gates.map((gate) => (
-                  <span className="chip" role="listitem" key={gate.name}>
-                    <span className="state" data-state={gate.outcome ?? "none"}>
-                      {gate.outcome ?? "-"}
-                    </span>
-                    {gate.name}
-                  </span>
-                ))}
-              </div>
-              <p className="small">{gateLine(gates)}</p>
-            </>
-          )
-        }
-      </Shown>
+      {latest === null ? (
+        <p>No run has kept a gate.</p>
+      ) : (
+        <>
+          <div className="actions" role="list" aria-label="Gates">
+            {latest.map((gate) => (
+              <span className="chip" role="listitem" key={gate.name}>
+                <span className="state" data-state={gate.outcome ?? "none"}>
+                  {gate.outcome ?? "-"}
+                </span>
+                {gate.name}
+              </span>
+            ))}
+          </div>
+          <p className="small">{gateLine(latest)}</p>
+        </>
+      )}
     </section>
   );
 }
 
-function RunsPanel({ detail, now }: { readonly detail: TicketDetail; readonly now: number }) {
+function RunsPanel({ detail, now, stepOf }: { readonly detail: TicketDetail; readonly now: number; readonly stepOf: (runId: string) => string | null }) {
   const { lanes, axis } = timelineOf(detail.workloads, now, detail.pullRequest?.state === "merged");
   return (
     <section className="panel" aria-labelledby="runs-heading">
@@ -381,7 +227,7 @@ function RunsPanel({ detail, now }: { readonly detail: TicketDetail; readonly no
         {lanes.map((lane) => (
           <div className="lane" role="listitem" key={lane.id} data-lane={lane.id}>
             <span className="lbl">
-              <Link to={runPath(lane.id)}>{lane.label}</Link>
+              {stepOf(lane.id) === null ? lane.label : <a href={`#${stepOf(lane.id)}`}>{lane.label}</a>}
             </span>
             <div className="rail">
               {lane.gap !== null && (
@@ -548,8 +394,6 @@ export function TicketDetailPage({
   // The detail does not say what a ticket asks of a person; the board's row for it does.
   const board = useRemote(() => client.tickets(), [client]);
   const summary = board.kind === "loaded" ? board.value.find((t) => t.repository === repository && t.number === number) : undefined;
-  // A ticket is judged when its latest verdict says every requirement is met.
-  const settled = verdicts.kind === "loaded" && verdicts.value.at(-1)?.verdict === "met";
 
   return (
     <Shown state={ticket}>
@@ -557,60 +401,90 @@ export function TicketDetailPage({
         detail === null ? (
           <p>No run has been made for this ticket.</p>
         ) : (
-          <>
-            <Header detail={detail} now={now} summary={summary} />
-            <NeedsPanel
-              client={client}
-              detail={detail}
-              summary={summary}
-              verdict={verdicts.kind === "loaded" ? verdicts.value.at(-1) : undefined}
-              now={now}
-            />
-            <WhereItIs detail={detail} settled={settled} />
-            <Figures detail={detail} effort={effort} now={now} />
-
-            <RunsPanel detail={detail} now={now} />
-
-            <GatesPanel client={client} runs={detail.workloads} />
-
-            <section className="panel" id="words" aria-labelledby="words-heading">
-              <h3 id="words-heading">What the agent said</h3>
-              {detail.workloads.map((run) => (
-                <RunWords key={run.id} client={client} run={run} />
-              ))}
-            </section>
-
-            <section className="panel" id="verdict" aria-labelledby="verdicts-heading">
-              <h3 id="verdicts-heading">Verdict history</h3>
-              <Shown state={verdicts}>
-                {(all) => <VerdictHistory verdicts={all} />}
-              </Shown>
-            </section>
-
-            <section className="panel" aria-labelledby="effort-heading">
-              <h3 id="effort-heading">Review effort</h3>
-              <Shown state={effort}>
-                {(value) => <ReviewEffortPanel effort={value} />}
-              </Shown>
-            </section>
-
-            <FindingsPanel client={client} repository={repository} number={number} />
-
-            <section className="panel" aria-labelledby="spend-heading">
-              <h3 id="spend-heading">Spend</h3>
-              <p className="figure">{amounts(detail.spend.totals)}</p>
-              <dl className="spend">
-                {Object.entries(detail.spend.byKind).map(([kind, totals]) => (
-                  <div key={kind}>
-                    <dt>{kind}</dt>
-                    <dd className="figure">{Object.entries(totals).map(([unit, value]) => amount(unit, value)).join(" and ")}</dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          </>
+          <Body client={client} detail={detail} verdicts={verdicts} effort={effort} summary={summary} now={now} />
         )
       }
     </Shown>
+  );
+}
+
+function Body({
+  client,
+  detail,
+  verdicts,
+  effort,
+  summary,
+  now,
+}: {
+  readonly client: Client;
+  readonly detail: TicketDetail;
+  readonly verdicts: Remote<readonly Verdict[]>;
+  readonly effort: Remote<ReviewEffort>;
+  readonly summary: TicketSummary | undefined;
+  readonly now: number;
+}) {
+  // The gates every run kept, read once for the panels that show them. A run whose gates cannot be read has none.
+  const ids = detail.workloads.map((run) => run.id).join(",");
+  const kept = useRemote(async () => {
+    const all = await Promise.all(detail.workloads.map(async (run) => [run.id, await client.gates(run.id).catch(() => [])] as const));
+    return new Map<string, readonly Gate[]>(all);
+  }, [client, ids]);
+  // A ticket is judged when its latest verdict says every requirement is met.
+  const settled = verdicts.kind === "loaded" && verdicts.value.at(-1)?.verdict === "met";
+  const track = trackOf({ workloads: detail.workloads, pullRequest: detail.pullRequest, settled });
+  const gates = kept.kind === "loaded" ? kept.value : new Map<string, readonly Gate[]>();
+  const history =
+    kept.kind === "loaded"
+      ? historyOf({
+          runs: detail.workloads,
+          gates,
+          effort: effort.kind === "loaded" ? effort.value : null,
+          pullRequest: detail.pullRequest,
+          mergedAt: detail.mergedAt,
+          track,
+          now,
+        })
+      : null;
+  const stepOf = (runId: string) => history?.steps.find((step) => step.runIds.includes(runId))?.key ?? null;
+
+  return (
+    <>
+      <Header detail={detail} now={now} summary={summary} />
+      <NeedsPanel
+        client={client}
+        detail={detail}
+        summary={summary}
+        verdict={verdicts.kind === "loaded" ? verdicts.value.at(-1) : undefined}
+        now={now}
+      />
+      <WhereItIs detail={detail} settled={settled} />
+      <Figures detail={detail} effort={effort} now={now} />
+
+      <RunsPanel detail={detail} now={now} stepOf={stepOf} />
+
+      {history !== null && <HowItWent client={client} history={history} />}
+
+      <GatesPanel gates={gates} />
+
+      <section className="panel" id="verdict" aria-labelledby="verdicts-heading">
+        <h3 id="verdicts-heading">Verdict history</h3>
+        <Shown state={verdicts}>{(all) => <VerdictHistory verdicts={all} />}</Shown>
+      </section>
+
+      <FindingsPanel client={client} repository={detail.repository} number={detail.number} />
+
+      <section className="panel" aria-labelledby="spend-heading">
+        <h3 id="spend-heading">Spend</h3>
+        <p className="figure">{amounts(detail.spend.totals)}</p>
+        <dl className="spend">
+          {Object.entries(detail.spend.byKind).map(([kind, totals]) => (
+            <div key={kind}>
+              <dt>{kind}</dt>
+              <dd className="figure">{Object.entries(totals).map(([unit, value]) => amount(unit, value)).join(" and ")}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+    </>
   );
 }
