@@ -43,6 +43,8 @@ export function parseRoute(pathname: string, search: string): Route {
     const days = asked !== null && /^[0-9]+$/.test(asked) ? Number(asked) : null;
     // A window the control plane would refuse is no window: the page shows its own.
     return { page: "health", days: days !== null && days >= 1 && days <= 90 ? days : null };
+  }
+
   if (segments[0] === "labelling" && segments.length === 1) {
     return { page: "labelling", repository: new URLSearchParams(search).get("repository") };
   }

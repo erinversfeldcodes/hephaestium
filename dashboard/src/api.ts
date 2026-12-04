@@ -1225,6 +1225,11 @@ function parseSlo(body: unknown): SloReport {
           return { repository: text(ticket["repository"]), number: count(ticket["number"]), why: text(ticket["why"]) };
         }),
         causes: row["causes"] === undefined ? null : totals(row["causes"]),
+      };
+    }),
+  };
+}
+
 function repositoryQuery(repository: string | null): string {
   return repository === null ? "" : `?repository=${encodeURIComponent(repository)}`;
 }
