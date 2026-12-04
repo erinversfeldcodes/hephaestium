@@ -132,6 +132,15 @@ Commands:
                          stopped, 2 on a usage error and 3 if it could not go
                          on.
 
+  refine TEXT [--repo OWNER/NAME] [--root PATH] [--agent-command JSON]
+                         Turn a request into a clear ticket by being asked one
+                         question at a time, then shown a proposed ticket with a
+                         Do and a Done-when. The ticket is created as an issue
+                         only if you say yes, and with no label: you give
+                         heph:ready yourself. Needs the project's refine skill
+                         (run heph sync). Exits 0, 2 on a usage error, 3 if it
+                         could not go on.
+
   workload TICKET [--repo OWNER/NAME] [--root PATH] [--model NAME]
                    [--timeout-seconds N] [--budget-usd X]
                    [--approver LOGIN] [--approved-at TIME] [--base-branch NAME]
@@ -248,6 +257,7 @@ fn main() -> ExitCode {
         ["run", rest @ ..] => WorkloadRequest::parse(rest, true)
             .map_or_else(run_usage_error, |request| run_ticket(&request)),
         ["load", rest @ ..] => load::run(rest),
+        ["refine", rest @ ..] => heph::refine::run(rest),
         ["worker", rest @ ..] => {
             Worker::parse(rest).map_or_else(worker_usage_error, |request| run_worker(&request))
         }

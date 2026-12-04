@@ -107,6 +107,19 @@ pub fn write(
     endpoint: &str,
     body: Option<&Value>,
 ) -> Result<Result<(), String>, CouldNotRead> {
+    Ok(write_returning(method, endpoint, body)?.map(|_| ()))
+}
+
+/// As [`write`], and what GitHub answered, as JSON (`null` where it said nothing).
+///
+/// # Errors
+///
+/// Returns why `gh` could not be run at all; a request GitHub refuses is `Ok(Err(message))`.
+pub fn write_returning(
+    method: &str,
+    endpoint: &str,
+    body: Option<&Value>,
+) -> Result<Result<Value, String>, CouldNotRead> {
     use std::io::Write as _;
     use std::process::Stdio;
 
@@ -121,7 +134,7 @@ pub fn write(
         } else {
             Stdio::null()
         })
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| {
@@ -141,7 +154,9 @@ pub fn write(
         .wait_with_output()
         .map_err(|error| CouldNotRead(format!("gh could not be waited for: {error}")))?;
     if output.status.success() {
-        return Ok(Ok(()));
+        return Ok(Ok(
+            serde_json::from_slice(&output.stdout).unwrap_or(Value::Null)
+        ));
     }
     let said = String::from_utf8_lossy(&output.stderr).trim().to_owned();
     Ok(Err(if said.is_empty() {

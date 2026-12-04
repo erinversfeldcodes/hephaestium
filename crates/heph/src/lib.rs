@@ -23,6 +23,7 @@ pub mod lockfile;
 pub mod manifest;
 pub mod process;
 pub mod random;
+pub mod refine;
 pub mod run;
 pub mod run_database;
 pub mod run_lock;
