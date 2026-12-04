@@ -137,8 +137,10 @@ fn the_setup_the_agent_and_the_gates_each_run_in_a_container_with_only_the_work_
         ] {
             assert!(!call.iter().any(|w| w == banned), "{banned}: {line}");
         }
+        // The work directory may itself be under the home (a runner's temporary directory is);
+        // what is asserted is that nothing else of the home is named.
         assert!(
-            !home.is_empty() && !line.contains(&format!("{home}/")),
+            !home.is_empty() && !line.replace(&work, "").contains(&format!("{home}/")),
             "the home is not in it: {line}"
         );
         assert!(line.contains("--cap-drop ALL"), "{line}");
