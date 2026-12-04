@@ -54,6 +54,8 @@ jobs:
       HEPH_COMPLETENESS: ${{ vars.HEPH_COMPLETENESS }}
       HEPH_CLOSURES: ${{ vars.HEPH_CLOSURES }}
       HEPH_AUTOMERGE: ${{ vars.HEPH_AUTOMERGE }}
+      HEPH_OPEN_LIMIT_MULTIPLIER: ${{ vars.HEPH_OPEN_LIMIT_MULTIPLIER }}
+      HEPH_PROVEN_SLOTS: ${{ vars.HEPH_PROVEN_SLOTS }}
     steps:
       # The commit CI passed on, not whatever main has become since.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
