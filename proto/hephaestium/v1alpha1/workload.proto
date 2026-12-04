@@ -75,6 +75,9 @@ message Workload {
   // What a person has switched on for this repository beyond the tools every run has. Absent: all
   // of it is off.
   Reach reach = 20;
+  // The branch the work goes on, which the executor works out from the repository's manifest
+  // before the agent starts and sets on its own copy. Anything given here is overwritten.
+  string branch = 21;
 }
 
 // What a run's agent may reach beyond its workspace, each only where a person switched it on for
@@ -157,6 +160,9 @@ message Ticket {
   int32 sub_issues_completed = 7;
   // The tickets that block this one and are still open, by number.
   repeated int64 blocked_by = 8;
+  // What names the ticket in its tracker, where that is not the number: a Jira key, say. Empty
+  // means the number. It becomes part of a branch name, so it is checked before it does.
+  string key = 9;
 }
 
 // The managed repository, and the exact state of it the workload starts from.

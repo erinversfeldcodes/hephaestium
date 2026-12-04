@@ -34,6 +34,16 @@ pub struct Manifest {
     /// in the order they run.
     #[serde(default)]
     pub bootstrap: Vec<BootstrapStep>,
+    /// How the repository names the branch a ticket's work goes on.
+    pub branch: Option<BranchConvention>,
+}
+
+/// The repository's own way of naming a ticket's branch.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct BranchConvention {
+    /// The name, with `{key}` for the ticket's key and, optionally, `{slug}` for a slug of its
+    /// title. Absent means the reader's default.
+    pub template: Option<String>,
 }
 
 /// One step of preparing a fresh workspace.

@@ -122,6 +122,7 @@ pub fn run(
             // What the agent is told, when the base conflicted with the branch, includes the
             // commits that came in and the files in conflict.
             let workload = with_conflict(&workload, conflict.as_ref());
+            let workload = with_branch(&workload, &manifest);
             // A review or an evaluation is held to changing nothing, so what the
             // workspace is before the agent runs is kept to compare with what it is after.
             let before = match snapshot_if_read_only(&workload, &workspace) {
@@ -712,6 +713,20 @@ fn deliverable(workload: &Workload, workspace: &Path) -> Result<Option<String>, 
     }
 }
 
+/// Refuse, before the agent runs, a ticket whose key or a template whose rendering would not make
+/// a branch. A revision goes on its pull request's branch and is not asked.
+fn check_branch(workload: &Workload, workspace: &Path, manifest: &Manifest) -> Result<(), String> {
+    if workload.revision.is_some() {
+        return Ok(());
+    }
+    let template = manifest
+        .branch
+        .as_ref()
+        .and_then(|branch| branch.template.as_deref());
+    let named = deliver::named_branch(template, workload)?;
+    deliver::check_ref(&named, workspace)
+}
+
 /// The manifest the workspace holds for the workload, or why it cannot be read.
 fn read_manifest(workload: &Workload, workspace: &Path) -> Result<Manifest, String> {
     let file = workspace.join(workload::manifest_path(workload));
@@ -805,6 +820,7 @@ fn prepare<W: Write>(
         .map_err(|e| format!("the event could not be written: {e}"))?;
 
     let manifest = read_manifest(workload, workspace)?;
+    check_branch(workload, workspace, &manifest)?;
     set_up_tools(options, workload, workspace, &manifest, stream)
         .map_err(|e| format!("the event could not be written: {e}"))??;
     Ok((manifest, commit, conflict))
@@ -953,6 +969,24 @@ fn bring_in_base(
 
 /// The workload as the agent is first asked about it: a revision whose branch conflicted with
 /// the base is told what came in and which files are in conflict.
+/// The workload with the branch its work goes on, named from the manifest read before the agent
+/// started: what the agent writes into the workspace afterwards is never read for it. A revision
+/// keeps the branch of its pull request.
+fn with_branch(workload: &Workload, manifest: &Manifest) -> Workload {
+    let mut named = workload.clone();
+    named.branch.clear();
+    if workload.revision.is_none() {
+        let template = manifest
+            .branch
+            .as_ref()
+            .and_then(|branch| branch.template.as_deref());
+        if let Ok(branch) = deliver::named_branch(template, workload) {
+            named.branch = branch;
+        }
+    }
+    named
+}
+
 fn with_conflict(workload: &Workload, conflict: Option<&Merge>) -> Workload {
     let mut told = workload.clone();
     if let (Some(merge), Some(revision)) = (conflict, told.revision.as_mut()) {

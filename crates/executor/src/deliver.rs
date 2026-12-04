@@ -10,6 +10,7 @@
 use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 use contracts::v1alpha1::{PullRequestOpened, PushedBranch, Workload};
@@ -142,10 +143,12 @@ pub fn is_conventional(subject: &str) -> bool {
     TYPES.contains(&kind)
 }
 
-/// The branch a workload's work goes on: `heph/<ticket number>-<slug of the
-/// ticket's title>`.
-#[must_use]
-pub fn branch_for(number: i64, title: &str) -> String {
+/// What a repository gets when its manifest names no template.
+pub const DEFAULT_BRANCH_TEMPLATE: &str = "heph/{key}-{slug}";
+
+/// A slug of a ticket's title: lower-case letters and digits, one hyphen between words, at most
+/// forty characters, and none at its ends.
+fn slug_of(title: &str) -> String {
     let mut slug = String::new();
     for c in title.chars().flat_map(char::to_lowercase) {
         if c.is_ascii_alphanumeric() {
@@ -155,23 +158,109 @@ pub fn branch_for(number: i64, title: &str) -> String {
         }
     }
     let slug: String = slug.trim_matches('-').chars().take(40).collect();
-    let slug = slug.trim_end_matches('-');
-    if slug.is_empty() {
-        format!("heph/{number}")
+    slug.trim_end_matches('-').to_owned()
+}
+
+/// A ticket's key as it may enter a branch name: letters, digits, dots, underscores and
+/// hyphens, starting with a letter or a digit, with no `..`, at most 64 characters. Anything else
+/// (a space, a slash, a `;`) is refused here, before it can reach a ref.
+///
+/// # Errors
+///
+/// Returns why the key is refused.
+pub fn check_key(key: &str) -> Result<(), String> {
+    let plain = !key.is_empty()
+        && key.len() <= 64
+        && key.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        && !key.contains("..");
+    if plain {
+        Ok(())
     } else {
-        format!("heph/{number}-{slug}")
+        Err(format!(
+            "the ticket's key {key:?} cannot be part of a branch name: it may hold letters, digits, dots, underscores and hyphens only, starting with a letter or a digit"
+        ))
     }
 }
 
-/// The branch this workload's work goes on: a revision's is the pull request's own, and any
-/// other is named for its ticket, with the number of the start when it has been started again.
+/// Render a branch template for a ticket's key and title. A title with no letters or digits
+/// leaves no slug, and the separators the slug stood between are dropped with it.
+#[must_use]
+pub fn render_branch(template: &str, key: &str, title: &str) -> String {
+    let slug = slug_of(title);
+    let named = template.replace("{key}", key).replace("{slug}", &slug);
+    if slug.is_empty() && template.contains("{slug}") {
+        named.trim_end_matches(['-', '_', '.', '/']).to_owned()
+    } else {
+        named
+    }
+}
+
+/// The branch this workload's work is named, by the repository's template or by the default:
+/// the key is checked, and the name is not yet known to be one git accepts ([`check_ref`]).
+///
+/// # Errors
+///
+/// Returns why the ticket's key cannot be part of a branch name.
+pub fn named_branch(template: Option<&str>, workload: &Workload) -> Result<String, String> {
+    let ticket = workload.ticket.clone().unwrap_or_default();
+    let key = if ticket.key.is_empty() {
+        ticket.number.to_string()
+    } else {
+        ticket.key.clone()
+    };
+    check_key(&key)?;
+    Ok(render_branch(
+        template.unwrap_or(DEFAULT_BRANCH_TEMPLATE),
+        &key,
+        &ticket.title,
+    ))
+}
+
+/// Whether git accepts the name as a branch.
+///
+/// # Errors
+///
+/// Returns that it does not, or why git could not be asked.
+pub fn check_ref(name: &str, workspace: &Path) -> Result<(), String> {
+    let output = Command::new("git")
+        .args(["check-ref-format", "--branch", name])
+        .current_dir(workspace)
+        .output()
+        .map_err(|e| format!("git could not be asked whether {name} is a branch name: {e}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "the branch the manifest's template gives, {name}, is not a name git accepts"
+        ))
+    }
+}
+
+/// The branch a workload's work goes on by the default convention:
+/// `heph/<ticket number>-<slug of the ticket's title>`.
+#[must_use]
+pub fn branch_for(number: i64, title: &str) -> String {
+    render_branch(DEFAULT_BRANCH_TEMPLATE, &number.to_string(), title)
+}
+
+/// The branch this workload's work goes on: a revision's is the pull request's own, one the
+/// executor named from the manifest before the agent started is that, and any other is named for
+/// its ticket by the default convention. The number of the start is added when the ticket has been
+/// started again.
 #[must_use]
 pub fn branch_of(workload: &Workload) -> String {
     if let Some(revision) = workload.revision.as_ref() {
         return revision.branch.clone();
     }
-    let ticket = workload.ticket.clone().unwrap_or_default();
-    let named = branch_for(ticket.number, &ticket.title);
+    let named = if workload.branch.is_empty() {
+        let ticket = workload.ticket.clone().unwrap_or_default();
+        branch_for(ticket.number, &ticket.title)
+    } else {
+        workload.branch.clone()
+    };
     match workload.restart {
         0 => named,
         again => format!("{named}-restart-{again}"),

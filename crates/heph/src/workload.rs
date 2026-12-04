@@ -256,6 +256,7 @@ pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, C
             sub_issues: count(&issue, "sub_issues_summary", "total"),
             sub_issues_completed: count(&issue, "sub_issues_summary", "completed"),
             blocked_by,
+            key: String::new(),
         }),
         repository: Some(Repository {
             owner: owner.to_owned(),
@@ -305,6 +306,7 @@ pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, C
         diagnose: false,
         restart: 0,
         reach: None,
+        branch: String::new(),
         known_causes: Vec::new(),
     };
     Ok(Built { workload, warnings })
