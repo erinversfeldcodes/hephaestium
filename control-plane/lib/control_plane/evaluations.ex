@@ -15,13 +15,13 @@ defmodule ControlPlane.Evaluations do
   """
 
   import ControlPlane.WorkloadState, only: [is_failed: 1]
-  alias ControlPlane.{CodeHost, Intake, Runner, Tracker, Workload, Workloads}
+  alias ControlPlane.{CodeHost, Integration, Intake, Runner, Tracker, Workload, Workloads}
 
   @athenaeum "erinversfeldcodes/athenaeum"
   @skill "ticket-completeness"
   @active ControlPlane.WorkloadState.active()
 
-  @type result :: {:started, String.t()} | {:skipped, term()}
+  @type result :: {:started, String.t()} | {:assembled, String.t()} | {:skipped, term()}
 
   @doc "Whether this repository's merged tickets are evaluated."
   @spec enabled?(String.t()) :: boolean()
@@ -237,7 +237,7 @@ defmodule ControlPlane.Evaluations do
       {:ok, tickets} ->
         tickets
         |> Enum.filter(&finished_epic?/1)
-        |> Enum.flat_map(&roll_up(repository, &1.key))
+        |> Enum.flat_map(&finish_epic(repository, &1))
 
       {:error, message} ->
         [{:skipped, {:github_error, message}}]
@@ -249,6 +249,30 @@ defmodule ControlPlane.Evaluations do
        do: done == total
 
   defp finished_epic?(_), do: false
+
+  # An epic delivered per child is judged now that its children are done. One delivered on its
+  # integration branch is first carried to the default branch, and judged once that has merged.
+  defp finish_epic(repository, epic) do
+    if Integration.integrated?(repository, epic.labels) do
+      case Integration.stage(repository, epic.key) do
+        :assemble -> assemble(repository, epic.key)
+        :judge -> roll_up(repository, epic.key)
+        _ -> []
+      end
+    else
+      roll_up(repository, epic.key)
+    end
+  end
+
+  defp assemble(repository, number) do
+    with {:ok, children} <- Tracker.sub_tickets(repository, number),
+         {:ok, approval} <- child_approval(repository, children) do
+      [Integration.assemble(repository, number, children, approval)]
+    else
+      {:error, message} -> [{:skipped, {:github_error, message}}]
+      {:skip, reason} -> [{:skipped, reason}]
+    end
+  end
 
   defp roll_up(repository, number) do
     with {:ok, children} <-

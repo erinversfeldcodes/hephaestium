@@ -136,6 +136,7 @@ defmodule ControlPlane.WebhookHandlersTest do
       )
 
       StandInSystems.answer(:tracker, :ticket_edits, {:ok, []})
+      StandInSystems.answer(:tracker, :parent, {:ok, nil})
       StandInSystems.answer(:code_host, :permission, {:ok, :write})
 
       built =
@@ -777,6 +778,7 @@ defmodule ControlPlane.WebhookHandlersTest do
       )
 
       StandInSystems.answer(:tracker, :ensure_labels, :ok)
+      StandInSystems.answer(:tracker, :parent, {:ok, nil})
 
       StandInSystems.answer(
         :tracker,

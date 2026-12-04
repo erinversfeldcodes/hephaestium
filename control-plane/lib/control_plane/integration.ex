@@ -7,7 +7,7 @@ defmodule ControlPlane.Integration do
   `heph:integration` or `heph:per-child`, whatever its repository chose.
   """
 
-  alias ControlPlane.{CodeHost, Tracker}
+  alias ControlPlane.{CodeHost, PullRequests, Tracker, Workload, Workloads}
 
   @on "heph:integration"
   @off "heph:per-child"
@@ -49,6 +49,71 @@ defmodule ControlPlane.Integration do
           {:ok, nil}
       end
     end
+  end
+
+  @doc """
+  Where an integrated epic is in its delivery, once its children have all closed: `:assemble` when
+  no pull request has been made for its branch, `:wait` while the one that was is open, `:judge`
+  when it has merged (only then is what the children built where the judgement looks), and
+  `:stopped` when it was closed without merging, which a person decided and nothing redoes.
+  """
+  @spec stage(String.t(), integer()) :: :assemble | :wait | :judge | :stopped
+  def stage(repository, epic) do
+    case repository |> Workloads.for_ticket(epic) |> Enum.filter(&assembly?/1) do
+      [] ->
+        :assemble
+
+      assemblies ->
+        latest = List.last(assemblies)
+
+        cond do
+          is_nil(latest.settled_at) -> :wait
+          merged?(repository, epic) -> :judge
+          true -> :stopped
+        end
+    end
+  end
+
+  defp assembly?(%Workload{record: %{"assembly" => %{}}}), do: true
+  defp assembly?(_), do: false
+
+  defp merged?(repository, epic),
+    do:
+      match?(
+        %{state: "merged"},
+        PullRequests.for_tickets([{repository, epic}])[{repository, epic}]
+      )
+
+  @doc """
+  Make the delivery of an epic whose children have all closed: a workload that ends with the
+  epic's branch pushed, so that the pull request is opened, checked, reviewed and merged by what
+  does that for every other. It is approved as the work beneath it was.
+  """
+  @spec assemble(String.t(), integer(), [map()], map()) ::
+          {:assembled, Ecto.UUID.t()} | {:skipped, term()}
+  def assemble(repository, epic, children, approval) do
+    with {:ok, built} <- ControlPlane.Intake.build(repository, epic, approval),
+         {:ok, record} <- Workloads.create(built) do
+      title = "Epic ##{epic}: #{get_in(built, ["ticket", "title"])}"
+
+      :ok =
+        Workloads.keep_assembly(record.id, branch(epic), title, body(repository, epic, children))
+
+      {:assembled, record.id}
+    else
+      {:could_not_build, message} -> {:skipped, {:could_not_build, message}}
+      other -> {:skipped, {:unexpected, inspect(other)}}
+    end
+  end
+
+  # The pull request refers to the epic where the epic is to be judged after it merges, because a
+  # merge that closes the ticket would end it before the judgement, which only judges open ones.
+  defp body(repository, epic, children) do
+    refers = if ControlPlane.Evaluations.enabled?(repository), do: "Refs", else: "Closes"
+    listed = Enum.map_join(children, "\n", &"- ##{&1.key}")
+
+    "Carries the work of epic ##{epic} from #{branch(epic)} to the default branch. " <>
+      "Its children, each merged on that branch:\n\n#{listed}\n\n#{refers} ##{epic}"
   end
 
   defp ensure(repository, epic) do

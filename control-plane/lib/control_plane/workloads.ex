@@ -831,6 +831,32 @@ defmodule ControlPlane.Workloads do
   end
 
   @doc """
+  Make a workload the delivery of an epic's integration branch: it ran nothing, and ended with
+  that branch pushed, so the pull request is opened for it as for any workload that pushed. Its
+  record says so, so that a reader can tell it from one an agent made.
+  """
+  @spec keep_assembly(Ecto.UUID.t(), String.t(), String.t(), String.t()) :: :ok
+  def keep_assembly(id, branch, title, body) do
+    now = DateTime.utc_now()
+
+    Repo.update_all(from(w in Workload, where: w.id == ^id),
+      set: [
+        state: "pushed",
+        started_at: now,
+        finished_at: now,
+        updated_at: now,
+        record: %{
+          "outcome" => "OUTCOME_COMPLETED",
+          "assembly" => %{"branch" => branch},
+          "pushedBranch" => %{"branch" => branch, "title" => title, "body" => body}
+        }
+      ]
+    )
+
+    :ok
+  end
+
+  @doc """
   Release the claims a control plane that stopped left on pushed workloads, so the next pass
   opens them. Only a claim last made before `started_at` is released.
   """
