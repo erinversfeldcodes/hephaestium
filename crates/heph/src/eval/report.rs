@@ -64,7 +64,7 @@ fn per_run(results: &Results, run: &RunResult, key: &str) -> Option<Agg> {
         }),
         "cost_usd" => run.cost_usd.and_then(one),
         "duration_s" => one(std::time::Duration::from_millis(run.duration_ms).as_secs_f64()),
-        _ if entry.planted.is_empty() => None,
+        _ if entry.kind != "review" => None,
         other => {
             let score = lens::score(&entry.planted, &run.findings);
             let (num, den) = if other == "lens_precision" {

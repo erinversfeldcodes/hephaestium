@@ -341,6 +341,29 @@ fn a_review_entry_runs_one_lens_and_its_findings_are_kept() {
         &std::fs::read_to_string(scratch.0.join("x/workload-1.json")).unwrap(),
     )
     .unwrap();
+    // The executor reads the pull request's description through `gh`; a replay gives it one that
+    // answers that read with the entry's text.
+    let calls = std::fs::read_to_string(scratch.0.join("x/calls.log")).unwrap();
+    let gh = calls
+        .split("--gh ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .expect("a --gh");
+    let described = std::process::Command::new(gh)
+        .args(["pr", "view", "u", "--json", "body", "--jq", ".body"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&described.stdout),
+        "Look for defects."
+    );
+    assert!(
+        !std::process::Command::new(gh)
+            .args(["pr", "merge"])
+            .status()
+            .unwrap()
+            .success()
+    );
     assert_eq!(workload["review"]["lens"], "rust");
     assert!(
         workload["review"]["lensDocument"]

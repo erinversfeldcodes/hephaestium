@@ -97,6 +97,17 @@ Commands:
                          checkout is on a branch that is not the run's. The
                          earlier record is kept as record.before-resume.json.
 
+  eval corpus build|verify|freeze|check, eval replay, eval report, eval gate
+                         Evaluate the harness: cut a replay corpus from a git
+                         history, run the tests of each entry at its base and
+                         its reference, freeze it with a hash for each entry,
+                         replay it through arms that vary the release, the
+                         model or one skill inside a budget, report the paired
+                         differences with their uncertainty, and gate a release
+                         on them. Nothing is delivered by a replay. See
+                         evals/README.md for the corpus and each command's
+                         options; `heph eval` alone lists them.
+
   worker --control-plane URL [--runs-dir PATH] [--executor PATH]
          [--workloads N] [--keep-runs-hours HOURS] [--min-free-gb GB]
                          Do the work a hosted control plane gives this machine:

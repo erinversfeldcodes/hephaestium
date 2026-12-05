@@ -182,8 +182,10 @@ fn workload_for(
 ) -> Result<Value, String> {
     let (owner, name) = entry.repository.split_once('/').unwrap_or_default();
     let review = (entry.kind == "review").then(|| Review {
-        pull_request_number: 0,
-        pull_request_url: String::new(),
+        // A review is of a pull request; a replayed one is of the starting files, so the number
+        // and address are placeholders that name nothing on GitHub.
+        pull_request_number: 1,
+        pull_request_url: format!("https://github.com/{}/pull/1", entry.repository),
         lens: entry.lens.clone().unwrap_or_default(),
         lens_document: lens_document.to_owned(),
         earlier_findings: Vec::new(),
@@ -230,6 +232,24 @@ fn claude_token_file() -> Vec<(String, PathBuf)> {
         .unwrap_or_default()
 }
 
+/// A review reads the description of the pull request it reviews. A replayed review is of
+/// starting files and there is no pull request, so the `gh` it is given answers that one read with
+/// the entry's text and nothing else.
+fn stand_in_gh(directory: &Path, body: &str) -> Result<PathBuf, String> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let text = directory.join("pull-request-description.txt");
+    std::fs::write(&text, body).map_err(|e| e.to_string())?;
+    let program = directory.join("gh");
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1 $2\" = \"pr view\" ]; then cat '{}'; exit 0; fi\necho \"gh is not available in a replay\" >&2\nexit 1\n",
+        text.display()
+    );
+    std::fs::write(&program, script).map_err(|e| e.to_string())?;
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+        .map_err(|e| e.to_string())?;
+    Ok(program)
+}
+
 struct Plan<'a> {
     options: &'a Options,
     executor_beside: Option<PathBuf>,
@@ -274,6 +294,11 @@ impl Plan<'_> {
             .arg(&record)
             .arg("--source")
             .arg(&start.source);
+        if entry.kind == "review" {
+            command
+                .arg("--gh")
+                .arg(stand_in_gh(&directory, &entry.body)?);
+        }
         if let Some(agent) = &self.options.agent_command {
             command.args(["--agent-command", agent]);
         }
