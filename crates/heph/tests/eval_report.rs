@@ -224,3 +224,36 @@ fn a_results_file_that_is_not_one_is_refused() {
     );
     assert_eq!(output.status.code(), Some(3), "{}", stdout(&output));
 }
+
+#[test]
+fn a_blocking_finding_on_a_review_with_nothing_planted_is_a_false_finding() {
+    let scratch = Scratch::new("eval-report-clean");
+    let mut suite = Suite::new(6, &["candidate", "current"]);
+    for n in 0..5 {
+        suite.entries[n].1 = vec![("a.rs".to_owned(), Some(3))];
+    }
+    suite.clean_reviews = vec!["e5".to_owned()];
+    let suite = suite.fill(1, |n, arm, repeat| {
+        let mut run = Run::new(&format!("e{n}"), arm, repeat, true, 0.1, 1000);
+        // Both find the planted defect where there is one; the candidate also finds something
+        // in the one that is clean.
+        if n < 5 {
+            run.findings = vec![(true, "a.rs:3 right".to_owned())];
+        } else if arm == "candidate" {
+            run.findings = vec![(true, "b.rs:9 nothing is wrong there".to_owned())];
+        }
+        run
+    });
+    let results = suite.write(&scratch, "results.json");
+
+    let (_, report) = report(&scratch, &results, &["--baseline", "current"]);
+
+    let precision = &report["comparisons"][0]["metrics"]["lens_precision"];
+    // Candidate: 5 true of 6 blocking. Current: 5 of 5, and nothing on the clean entry; the entry still pairs.
+    assert!(
+        (precision["candidate"].as_f64().unwrap() - 5.0 / 6.0).abs() < 1e-9,
+        "{precision}"
+    );
+    assert_eq!(precision["baseline"], 1.0);
+    assert_eq!(precision["n_entries"], 6);
+}

@@ -181,6 +181,8 @@ pub struct Suite {
     pub planned: Option<usize>,
     pub stopped_by_budget: bool,
     pub frozen_sha256: String,
+    /// Entries that are reviews though nothing is planted in them.
+    pub clean_reviews: Vec<String>,
 }
 
 impl Suite {
@@ -194,6 +196,7 @@ impl Suite {
             planned: None,
             stopped_by_budget: false,
             frozen_sha256: "f".repeat(64),
+            clean_reviews: Vec::new(),
         }
     }
 
@@ -234,7 +237,7 @@ impl Suite {
             "frozen_sha256": self.frozen_sha256, "frozen_on": "2026-12-04",
             "arms": self.arms.iter().map(|a| json!({"name": a, "executor": null, "release": null, "model": "sonnet", "skill": null})).collect::<Vec<_>>(),
             "entries": self.entries.iter().map(|(id, planted)| json!({
-                "id": id, "kind": if planted.is_empty() { "implement" } else { "review" },
+                "id": id, "kind": if planted.is_empty() && !self.clean_reviews.contains(id) { "implement" } else { "review" },
                 "expected_outcome": "completed",
                 "planted": planted.iter().map(|(file, line)| json!({"file": file, "line": line})).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),

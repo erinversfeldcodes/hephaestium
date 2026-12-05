@@ -133,18 +133,22 @@ fn compare_one(
         by_entry(results, arm, metric.key),
         by_entry(results, baseline, metric.key),
     );
-    let paired: Vec<&String> = a
-        .keys()
-        .filter(|k| b.contains_key(*k) && a[*k].den > 0.0 && b[*k].den > 0.0)
-        .collect();
+    // An entry is paired when both arms ran it. One where an arm counted nothing still pairs: a
+    // lens that reports a finding on a clean entry, where the other reports none, is worse for it.
+    let paired: Vec<&String> = a.keys().filter(|k| b.contains_key(*k)).collect();
     let (xs, ys): (Vec<Agg>, Vec<Agg>) = paired.iter().map(|k| (a[*k], b[*k])).unzip();
+    let informative = xs
+        .iter()
+        .zip(&ys)
+        .filter(|(x, y)| x.den > 0.0 || y.den > 0.0)
+        .count();
     let change = if metric.change == Change::Difference {
         "difference"
     } else {
         "relative"
     };
     let mut cmp = Cmp {
-        n_entries: paired.len(),
+        n_entries: informative,
         candidate: stats::pooled(&xs),
         baseline: stats::pooled(&ys),
         change,
@@ -154,12 +158,11 @@ fn compare_one(
         enough: false,
         note: String::new(),
     };
-    if paired.is_empty() {
+    if informative == 0 {
         "no data: no entry gave this figure in both arms".clone_into(&mut cmp.note);
-    } else if paired.len() < min_entries {
+    } else if informative < min_entries {
         cmp.note = format!(
-            "not enough: {} entries, fewer than the {min_entries} the report asks for",
-            paired.len()
+            "not enough: {informative} entries, fewer than the {min_entries} the report asks for"
         );
     } else if let Some(interval) = stats::paired(&xs, &ys, metric.change) {
         cmp.enough = true;
