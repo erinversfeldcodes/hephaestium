@@ -75,6 +75,27 @@ defmodule ControlPlane.HealthTest do
     assert reason =~ "database"
   end
 
+  # A repo that answers as a database over its quota does, since a real one cannot be made to.
+  # It shows the check says so in words; whether Neon answers with this code is not seen here.
+  defmodule OverQuota do
+    def query(_sql, _params, _opts) do
+      {:error,
+       %Postgrex.Error{
+         postgres: %{
+           code: :insufficient_resources,
+           severity: "FATAL",
+           message: "Your account or project has exceeded the quota"
+         }
+       }}
+    end
+  end
+
+  test "a database that refuses for its quota is said to, in words, and not just as not answering" do
+    assert {:error, reason} = Health.check(OverQuota)
+    assert reason =~ "quota"
+    assert reason =~ "database"
+  end
+
   test "any other path is 404" do
     assert get("/", ControlPlane.Repo).status == 404
   end

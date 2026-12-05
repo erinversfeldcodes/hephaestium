@@ -90,6 +90,19 @@ defmodule ControlPlane.Api.Endpoints do
     end
   end
 
+  # `GET /api/alerts`: the alerts that are true now, each with its runbook's path in the repository.
+  def alerts(conn, _params, _settings, _login),
+    do: json(conn, 200, %{alerts: ControlPlane.Alerts.evaluate()})
+
+  # `GET /api/health`: 200 while the database answers, 503 and the reason while it does not, for a
+  # probe from outside the platform. It needs no login and tells nothing else.
+  def health(conn, _params, _settings, _login) do
+    case ControlPlane.Health.check() do
+      :ok -> json(conn, 200, %{status: "ok"})
+      {:error, reason} -> json(conn, 503, %{status: "unavailable", reason: reason})
+    end
+  end
+
   # `GET /api/fleet?slots=4`: what that many slots would do, predicted from the records and checked
   # against what happened. Without `slots` it is the slots connected now, and at least one.
   def fleet(conn, _params, _settings, _login) do

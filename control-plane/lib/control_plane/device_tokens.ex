@@ -164,9 +164,9 @@ defmodule ControlPlane.DeviceTokens do
   claimed within the time a claim waits and a little over. A workload whose approver has none
   waits.
   """
-  @spec connected?(String.t()) :: boolean()
-  def connected?(login) do
-    since = DateTime.add(now(), -ExecutorLink.connected_for_ms(), :millisecond)
+  @spec connected?(String.t(), DateTime.t()) :: boolean()
+  def connected?(login, at \\ now()) do
+    since = DateTime.add(at, -ExecutorLink.connected_for_ms(), :millisecond)
 
     Repo.exists?(
       from t in DeviceToken,

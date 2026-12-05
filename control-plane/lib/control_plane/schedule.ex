@@ -16,6 +16,10 @@ defmodule ControlPlane.Schedule do
     # The marks that availability is read from are written whether or not anything is waiting.
     {"*/5 * * * *", Jobs.NoteAlive},
     {"47 * * * *", Jobs.RaiseSloNotice},
+    # An alert is looked for often, since the conditions it names are the ones that stop work.
+    {"*/15 * * * *", Jobs.RaiseAlerts},
+    # An alert is looked for often, since the conditions it names are the ones that stop work.
+    {"*/15 * * * *", Jobs.RaiseAlerts},
     # Commits have no delivery that wakes it, so it is hourly with webhooks on and off.
     {"57 * * * *", Jobs.FindLaterFixes}
   ]

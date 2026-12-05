@@ -12,7 +12,17 @@ defmodule ControlPlane.ApiTest do
   import Ecto.Query, only: [from: 2]
 
   alias ControlPlane.Api.{Router, Session, Settings, UsedStates}
-  alias ControlPlane.{Events, Fixtures, StandInGitHubLogin, StandInSystems, Ticket, Workloads}
+
+  alias ControlPlane.{
+    Backpressure,
+    Events,
+    Fixtures,
+    StandInGitHubLogin,
+    StandInSystems,
+    Ticket,
+    Workloads
+  }
+
   alias ControlPlane.Webhooks.{Event, Handle}
 
   @secret String.duplicate("k", 64)
@@ -476,7 +486,9 @@ defmodule ControlPlane.ApiTest do
     @public [
       {"GET", ["auth", "login"]},
       {"GET", ["auth", "callback"]},
-      {"GET", ["auth", "logout"]}
+      {"GET", ["auth", "logout"]},
+      # What an outside probe asks, and all it learns is that the database answers or does not.
+      {"GET", ["api", "health"]}
     ]
 
     test "each is a login route or is behind the session" do
@@ -1786,6 +1798,31 @@ defmodule ControlPlane.ApiTest do
 
     test "the queue is not given to one who has not signed in" do
       assert request(:get, "/api/queue").status == 401
+    end
+
+    test "the alerts that are true are read behind the login, each with its runbook" do
+      assert request(:get, "/api/alerts").status == 401
+
+      assert json(get_as("/api/alerts")) == %{"alerts" => []}
+
+      Backpressure.forget_quota()
+
+      Backpressure.failed(%Postgrex.Error{
+        postgres: %{code: :insufficient_resources, severity: "FATAL", message: "over quota"}
+      })
+
+      assert %{"alerts" => [alert]} = json(get_as("/api/alerts"))
+      assert alert["key"] == "database_quota"
+      assert alert["name"] == "Database over its quota"
+      assert alert["runbook"] == "docs/runbooks/database-quota.md"
+      assert is_binary(alert["detail"])
+      Backpressure.forget_quota()
+    end
+
+    test "the health route answers with no login, ok while the database answers and nothing more" do
+      conn = request(:get, "/api/health")
+      assert conn.status == 200
+      assert json(conn) == %{"status" => "ok"}
     end
 
     test "the service levels are read behind the login, over the days asked, and say what they were read over" do

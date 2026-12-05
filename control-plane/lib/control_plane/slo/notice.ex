@@ -32,21 +32,36 @@ defmodule ControlPlane.Slo.Notice do
     period = div(DateTime.to_unix(now, :second), 86_400 * days)
     report = Slo.report(DateTime.add(now, -days * 86_400, :second), now)
 
-    case Enum.filter(Slo.burnt(report), &SloNotice.claim(&1.key, period)) do
+    tell(repository, period, Slo.burnt(report), "", fn claimed ->
+      {title(claimed), body(claimed, report, repository)}
+    end)
+  end
+
+  @doc """
+  Tell a person of each of `items` (each has a `key`) once for the period: claim `prefix <> key`
+  for each, make one ticket in the repository for those newly claimed, and give the claims back
+  if it could not be made. The one route by which anything is raised, so a budget and an alert
+  reach a person the same way and are never told twice.
+  """
+  @spec tell(String.t(), integer(), [map()], String.t(), ([map()] -> {String.t(), String.t()})) ::
+          result()
+  def tell(repository, period, items, prefix, build) do
+    case Enum.filter(items, &SloNotice.claim(prefix <> &1.key, period)) do
       [] ->
         :none
 
       claimed ->
         keys = Enum.map(claimed, & &1.key)
+        {title, body} = build.(claimed)
 
-        case make(repository, title(claimed), body(claimed, report, repository)) do
+        case make(repository, title, body) do
           {:ok, ticket} ->
-            for key <- keys, do: SloNotice.raised(key, period, to_string(ticket.key))
+            for key <- keys, do: SloNotice.raised(prefix <> key, period, to_string(ticket.key))
             {:raised, to_string(ticket.key), keys}
 
           {:error, message} ->
-            for key <- keys, do: SloNotice.release(key, period)
-            Logger.warning("could not raise the notice of a burnt budget: #{message}")
+            for key <- keys, do: SloNotice.release(prefix <> key, period)
+            Logger.warning("could not raise a notice: #{message}")
             {:error, message}
         end
     end

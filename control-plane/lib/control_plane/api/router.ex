@@ -2,7 +2,7 @@ defmodule ControlPlane.Api.Router do
   @moduledoc """
   Every route the API has, in one table, and the one place a request is let through.
 
-  A route is either `:public` (the login's three, and nothing else) or `:session`: it runs
+  A route is either `:public` (the login's three and the health probe's, and nothing else) or `:session`: it runs
   only for a request whose cookie is a good, unexpired session of a login still on the
   allowlist, and any other request, including one for a path that does not exist, is 401. A
   route cannot be reached around the session because there is no other way to dispatch to it.
@@ -57,6 +57,9 @@ defmodule ControlPlane.Api.Router do
     %{method: "GET", path: ~w(auth login), access: :public, handler: {Auth, :login}},
     %{method: "GET", path: ~w(auth callback), access: :public, handler: {Auth, :callback}},
     %{method: "GET", path: ~w(auth logout), access: :public, handler: {Auth, :logout}},
+    # The one route a probe from outside can use. It says only whether the database answers.
+    %{method: "GET", path: ~w(api health), access: :public, handler: {Endpoints, :health}},
+    %{method: "GET", path: ~w(api alerts), access: :session, handler: {Endpoints, :alerts}},
     %{method: "GET", path: ~w(api session), access: :session, handler: {Endpoints, :session}},
     %{method: "GET", path: ~w(api tickets), access: :session, handler: {Endpoints, :tickets}},
     %{

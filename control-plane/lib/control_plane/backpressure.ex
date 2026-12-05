@@ -29,13 +29,20 @@ defmodule ControlPlane.Backpressure do
     :admin_shutdown,
     :crash_shutdown,
     :cannot_connect_now,
-    :lock_not_available
+    :lock_not_available,
+    # Neon's refusal for a project over its quota (SQLSTATE 53000, HTTP 402 on its API).
+    :insufficient_resources
   ]
+
+  # How long a refusal for the quota is remembered. It outlives the outage on purpose: while the
+  # database refuses everything nothing can be written, so a person can be told only once it
+  # answers again.
+  @quota_memory_seconds 6 * 3600
 
   def start_link(_opts), do: Agent.start_link(&clear/0, name: __MODULE__)
 
   # No time stands for "nothing is held back": the monotonic clock may be negative.
-  defp clear, do: %{delay: 0, until: nil, began: nil, waits: 0}
+  defp clear, do: %{delay: 0, until: nil, began: nil, waits: 0, quota_at: nil}
 
   @doc "Whether an error says the database is struggling."
   @spec database_trouble?(Exception.t()) :: boolean()
@@ -43,10 +50,45 @@ defmodule ControlPlane.Backpressure do
   def database_trouble?(%Postgrex.Error{postgres: %{code: code}}), do: code in @struggling
   def database_trouble?(_), do: false
 
+  @doc """
+  Whether an error says the database's account or project is over its quota: Postgres's
+  `insufficient_resources`, or the words Neon uses for it. The words are from the refusal of
+  2026-11-25 as it was reported; the code is Neon's documented one and has not been seen here.
+  """
+  @spec quota_refused?(Exception.t()) :: boolean()
+  def quota_refused?(%Postgrex.Error{postgres: %{code: :insufficient_resources}}), do: true
+
+  def quota_refused?(%Postgrex.Error{postgres: %{message: message}}) when is_binary(message),
+    do: message =~ ~r/exceeded the .*quota/i
+
+  def quota_refused?(%DBConnection.ConnectionError{message: message}) when is_binary(message),
+    do: message =~ ~r/exceeded the .*quota/i
+
+  def quota_refused?(_), do: false
+
+  @doc "When the database last refused for its quota, if that was lately enough to be remembered."
+  @spec quota_refused_at(DateTime.t()) :: DateTime.t() | nil
+  def quota_refused_at(now \\ DateTime.utc_now()) do
+    case Agent.get(__MODULE__, & &1.quota_at) do
+      %DateTime{} = at ->
+        if DateTime.diff(now, at, :second) <= @quota_memory_seconds, do: at
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc "Forget a remembered refusal for the quota."
+  @spec forget_quota() :: :ok
+  def forget_quota, do: Agent.update(__MODULE__, &%{&1 | quota_at: nil})
+
   @doc "Note an error. Only database trouble slows anything."
   @spec failed(Exception.t(), integer()) :: :ok
   def failed(error, now \\ now()) do
-    if database_trouble?(error) do
+    if quota_refused?(error),
+      do: Agent.update(__MODULE__, &%{&1 | quota_at: DateTime.utc_now()})
+
+    if database_trouble?(error) or quota_refused?(error) do
       message = Exception.message(error)
 
       case Agent.get_and_update(__MODULE__, &held(&1, message, now)) do
@@ -74,10 +116,11 @@ defmodule ControlPlane.Backpressure do
 
     {delay,
      %{
-       delay: delay,
-       until: now + delay,
-       began: state.began || {now, message},
-       waits: state.waits + 1
+       state
+       | delay: delay,
+         until: now + delay,
+         began: state.began || {now, message},
+         waits: state.waits + 1
      }}
   end
 
@@ -88,7 +131,10 @@ defmodule ControlPlane.Backpressure do
   """
   @spec succeeded(integer()) :: :ok
   def succeeded(now \\ now()) do
-    ended = Agent.get_and_update(__MODULE__, fn state -> {state, clear()} end)
+    ended =
+      Agent.get_and_update(__MODULE__, fn state ->
+        {state, %{clear() | quota_at: state.quota_at}}
+      end)
 
     case ended do
       %{began: {at, reason}, waits: waits} ->
