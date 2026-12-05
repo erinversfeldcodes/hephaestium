@@ -3,7 +3,7 @@ defmodule ControlPlane.TraceDiagnosis do
   Where a ticket stands, said from its trace: a category from a fixed list, the sentence that
   follows from it, and the ids of the spans it rests on. It is a table of rules and not a model:
   the first rule that matches the latest run decides, the same tree gives the same answer, and
-  every span cited is in the tree. The rules are in ADR 0063 and are numbered here as there.
+  every span cited is in the tree. The rules are numbered in the order they are tried.
 
   Only the latest run is looked at. An older failure that a later run mended is not what the
   ticket is waiting on, and "why did two attempts differ" is a different question, answered by

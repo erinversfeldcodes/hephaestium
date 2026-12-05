@@ -1,4 +1,4 @@
-import type { Alert, Client, DeviceToken, Gate, OutcomeReport, OutcomeRow, ReviewEffort, Stat, Verdict, Question, RunDetail, ReplyResult, Provenance, RunSpend, SpendDay, FleetReport, SloReport, SpendOverview, TicketDetail, TicketSummary } from "./api";
+import type { Alert, AttemptDiff, Client, TicketTrace, TraceSpan, DeviceToken, Gate, OutcomeReport, OutcomeRow, ReviewEffort, Stat, Verdict, Question, RunDetail, ReplyResult, Provenance, RunSpend, SpendDay, FleetReport, SloReport, SpendOverview, TicketDetail, TicketSummary } from "./api";
 
 /** What a run kept before it was recorded what ran it carries. */
 export const unknownProvenance: Provenance = { controlPlane: { known: false }, executor: { known: false } };
@@ -297,6 +297,94 @@ export const reviewEffort: ReviewEffort = {
 
 
 /** The service levels: one budget burnt with tickets to look at, one burnt by cause, one within budget, one unknown, one within budget in dollars. */
+const traceSpan = (over: Partial<TraceSpan> & Pick<TraceSpan, "id" | "name" | "kind">): TraceSpan => ({
+  parentId: null,
+  start: "2026-11-19T09:00:00Z",
+  end: "2026-11-19T09:30:00Z",
+  status: "unset",
+  statusMessage: null,
+  attributes: {},
+  children: [],
+  ...over,
+});
+
+/** The fixture ticket's trace: approved, one implementation that completed, and a review of it that is running. */
+export const trace: TicketTrace = {
+  traceId: "0123456789abcdef0123456789abcdef",
+  root: traceSpan({
+    id: "s-root",
+    name: "ticket erinversfeldcodes/gazebolang#12",
+    kind: "ticket",
+    children: [
+      traceSpan({
+        id: "s-approval",
+        parentId: "s-root",
+        name: "approved by octocat",
+        kind: "approval",
+        start: "2026-11-19T08:59:00Z",
+        end: "2026-11-19T08:59:00Z",
+        children: [
+          traceSpan({
+            id: "s-w1",
+            parentId: "s-approval",
+            name: "implementation",
+            kind: "run",
+            start: "2026-11-19T09:01:00Z",
+            end: "2026-11-19T09:30:00Z",
+            status: "ok",
+            attributes: {
+              "heph.workload.id": "w-1",
+              "heph.workload.kind": "implementation",
+              "heph.workload.state": "completed",
+              "heph.cause.kind": "approved",
+              "heph.cause.approved_by": "octocat",
+              "heph.cost.unit": ["usd"],
+              "heph.cost.amount": [0.5],
+            },
+            children: [
+              traceSpan({
+                id: "s-w2",
+                parentId: "s-w1",
+                name: "review",
+                kind: "run",
+                start: "2026-11-20T10:00:05Z",
+                end: "2026-11-20T10:00:05Z",
+                attributes: {
+                  "heph.workload.id": "w-2",
+                  "heph.workload.kind": "review",
+                  "heph.workload.state": "running",
+                  "heph.cause.kind": "change_ready",
+                },
+              }),
+            ],
+          }),
+        ],
+      }),
+    ],
+  }),
+  notRecorded: [
+    "webhook deliveries: only an id and the time received are kept, not what a delivery was about or which ticket it concerned",
+    "check runs: only the pull request's latest state of its checks is kept, not each run or when it ended",
+  ],
+  diagnosis: {
+    category: "none",
+    rule: 8,
+    said: "The latest run, a review run, did not go wrong.",
+    cites: [{ id: "s-w2", name: "review" }],
+  },
+};
+
+/** What the fixture ticket's two runs recorded differently. */
+export const attemptDiff: AttemptDiff = {
+  a: { id: "w-1", kind: "implementation", state: "completed" },
+  b: { id: "w-2", kind: "review", state: "running" },
+  differences: [
+    { field: "state", label: "How it ended", a: ["completed"], b: ["running"] },
+    { field: "models_answered", label: "The model or models that answered", a: ["claude-opus-4"], b: [] },
+  ],
+  same: [{ field: "ticket_text", label: "The ticket's text, as a hash" }],
+};
+
 export const alerts: readonly Alert[] = [
   {
     key: "workers_absent",
@@ -510,6 +598,8 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     schedule: async () => ({ open: 0, limit: 2, inFlight: 0, needsYou: 0 }),
     slo: async () => slo,
     alerts: async () => alerts,
+    trace: async () => trace,
+    attemptDiff: async () => attemptDiff,
     fleet: async () => fleet,
     ticket: async () => detail,
     spendDays: async () => days,

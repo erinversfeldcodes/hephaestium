@@ -42,6 +42,8 @@ import {
   wireSchedule,
   wireSlo,
   wireAlerts,
+  wireTrace,
+  wireAttemptDiff,
   wireFleet,
   fleetFor,
   wireTicket,
@@ -51,6 +53,8 @@ import {
   world,
   sloWorld,
   alertsWorld,
+  traceWorld,
+  attemptDiffWorld,
 } from "./wire";
 
 export interface Answers {
@@ -167,6 +171,18 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
                 ? revisedDetail
                 : world.detail;
         return route.fulfill(json(wireTicket(shown)));
+      }
+      if (d === "trace") return route.fulfill(json(wireTrace(traceWorld)));
+      if (d === "attempts" && parts[5] === "diff") {
+        // Each side is the run asked for, so a comparison that was chosen shows what was chosen.
+        const [first, second] = [url.searchParams.get("a") ?? "", url.searchParams.get("b") ?? ""];
+        const kind = (id: string) => (id === "w-1" ? "implementation" : "review");
+        const asked = {
+          ...attemptDiffWorld,
+          a: { ...attemptDiffWorld.a, id: first, kind: kind(first) },
+          b: { ...attemptDiffWorld.b, id: second, kind: kind(second) },
+        };
+        return route.fulfill(json(wireAttemptDiff(asked)));
       }
       if (d === "verdicts") return route.fulfill(json(wireVerdicts(Number(c) === judgedTicket ? judgedVerdicts : verdicts)));
       if (d === "review-effort") return route.fulfill(json(wireReviewEffort(Number(c) === revisedTicket ? revisedEffort : reviewEffort)));

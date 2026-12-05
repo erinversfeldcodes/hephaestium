@@ -35,6 +35,12 @@ import type {
   SloIndicator,
   SloReport,
   Alert,
+  AttemptDiff,
+  Cite,
+  DiffRow,
+  Diagnosis,
+  TicketTrace,
+  TraceSpan,
   SloTicket,
   SpendDay,
   SpendOverview,
@@ -55,6 +61,8 @@ import {
   question,
   slo,
   alerts,
+  trace,
+  attemptDiff,
   unknownProvenance,
   summary,
 } from "../src/fixtures";
@@ -676,6 +684,43 @@ const sloIndicatorNames: Names<SloIndicator> = {
 
 const alertNames: Names<Alert> = { key: "key", name: "name", detail: "detail", runbook: "runbook" };
 
+const traceSpanNames: Names<TraceSpan> = {
+  id: "id",
+  parentId: "parent_id",
+  name: "name",
+  kind: "kind",
+  start: "start",
+  end: "end",
+  status: "status",
+  statusMessage: "status_message",
+  attributes: "attributes",
+  children: "children",
+};
+const traceNames: Names<TicketTrace> = { traceId: "trace_id", root: "root", notRecorded: "not_recorded", diagnosis: "diagnosis" };
+const diagnosisNames: Names<Diagnosis> = { category: "category", rule: "rule", said: "said", cites: "cites" };
+const citeNames: Names<Cite> = { id: "id", name: "name" };
+const diffRowNames: Names<DiffRow> = { field: "field", label: "label", a: "a", b: "b" };
+const diffNames: Names<AttemptDiff> = { a: "a", b: "b", differences: "differences", same: "same" };
+
+function wireSpan(span: TraceSpan): Body {
+  return { ...onTheWire(span, traceSpanNames), children: span.children.map(wireSpan) };
+}
+
+export function wireTrace(trace: TicketTrace) {
+  return {
+    ...onTheWire(trace, traceNames),
+    root: wireSpan(trace.root),
+    diagnosis: { ...onTheWire(trace.diagnosis, diagnosisNames), cites: trace.diagnosis.cites.map((c) => onTheWire(c, citeNames)) },
+  };
+}
+
+export function wireAttemptDiff(diff: AttemptDiff) {
+  return {
+    ...onTheWire(diff, diffNames),
+    differences: diff.differences.map((row) => onTheWire(row, diffRowNames)),
+  };
+}
+
 export function wireAlerts(alerts: readonly Alert[]) {
   return { alerts: alerts.map((a) => onTheWire(a, alertNames)) };
 }
@@ -780,6 +825,8 @@ export function fleetFor(slots: number): FleetReport {
 /** The service levels the browser tests show. */
 export const sloWorld: SloReport = slo;
 export const alertsWorld: readonly Alert[] = alerts;
+export const traceWorld: TicketTrace = trace;
+export const attemptDiffWorld: AttemptDiff = attemptDiff;
 
 export function wireQuestions(questions: readonly Question[]) {
   return { questions: questions.map((q) => onTheWire(q, questionNames)) };

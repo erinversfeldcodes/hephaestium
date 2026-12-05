@@ -22,6 +22,7 @@ import { HowItWent } from "./HowItWent";
 import { LensBars } from "./LensBars";
 import { NeedsPanel } from "./NeedsPanel";
 import { VerdictPanel } from "./VerdictPanel";
+import { WhyPanel } from "./WhyPanel";
 
 /** The rounds of review a ticket has had: those before the push, and each after it that a revision answered. */
 function reviewRounds(effort: ReviewEffort): number {
@@ -493,6 +494,8 @@ function Body({
       <Figures detail={detail} effort={effort} now={now} />
 
       <RunsPanel client={client} detail={detail} now={now} stepOf={stepOf} changed={changed} />
+
+      <WhyPanel client={client} repository={detail.repository} number={detail.number} />
 
       <HowItWent client={client} history={history} />
 

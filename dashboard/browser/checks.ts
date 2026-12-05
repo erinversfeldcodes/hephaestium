@@ -144,6 +144,20 @@ export async function checkActivation(page: Page, clicks: () => number, open: ()
     await reopen();
     const kind = await focusControl(page, index);
     if (kind === "region") continue;
+    if (kind === "choice") {
+      // Typing the first letter of an option that is not chosen chooses it, where one starts with a letter the chosen one does not.
+      const other = await page.evaluate(() => {
+        const select = document.activeElement as HTMLSelectElement;
+        const chosen = select.selectedOptions[0]?.text.charAt(0).toLowerCase();
+        return [...select.options].map((option) => option.text.charAt(0).toLowerCase()).find((letter) => letter !== chosen) ?? null;
+      });
+      if (other === null) continue;
+      const before = await page.evaluate(() => (document.activeElement as HTMLSelectElement).value);
+      await page.keyboard.type(other);
+      const after = await page.evaluate(() => (document.activeElement as HTMLSelectElement).value);
+      if (after === before) throw new Error(`control ${index} is a choice that took no typing`);
+      continue;
+    }
     if (kind === "field") {
       await page.keyboard.type("x");
       const typed = await page.evaluate(() => (document.activeElement as HTMLInputElement).value);
@@ -173,7 +187,7 @@ export async function checkActivation(page: Page, clicks: () => number, open: ()
   }
 }
 
-async function focusControl(page: Page, index: number): Promise<"link" | "button" | "field" | "region"> {
+async function focusControl(page: Page, index: number): Promise<"link" | "button" | "field" | "choice" | "region"> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   for (let press = 0; press <= index; press += 1) await page.keyboard.press("Tab");
   return page.evaluate(() => {
@@ -181,6 +195,8 @@ async function focusControl(page: Page, index: number): Promise<"link" | "button
     if (el.tagName === "A") return "link";
     // A summary opens and closes its details on Enter and on Space, as a button acts.
     if (el.tagName === "BUTTON" || el.tagName === "SUMMARY") return "button";
+    // A choice among options is changed by typing the start of one.
+    if (el.tagName === "SELECT") return "choice";
     // A scrolling region takes the arrow keys, which the browser provides; it has nothing to activate.
     return el.tagName === "DIV" || el.tagName === "LI" ? "region" : "field";
   });

@@ -122,6 +122,10 @@ approves.
    | `HEPH_CLOSURES` | repositories where a ticket is closed when its verdict is met (also list them in `HEPH_COMPLETENESS`) |
    | `HEPH_AUTOMERGE` | repositories whose green, approved pull requests are merged |
 
+   One more variable is read by no deploy: `HEPH_PROBE_URL`, a repository variable that
+   `.github/workflows/probe.yml` asks every fifteen minutes (the production host when unset), with
+   `scripts/check-control-plane.sh`, see [control plane down](runbooks/control-plane-down.md).
+
    The four that are lists of repositories may name only repositories in `HEPH_REPOSITORIES`; the
    deploy stops before changing anything if one names another.
 
@@ -275,7 +279,7 @@ machine.
 
 Against production, in this order. Each step names what a pass looks like.
 
-1. **Health**: `curl -sS https://<host>/` answers `200` (the dashboard's page). The health listener
+1. **Health**: `curl -sS https://<host>/` answers `200` (the dashboard's page), and `scripts/check-control-plane.sh https://<host>` passes: it asks `/api/health`, which answers only while the database does too. The health listener
    is private: `fly ssh console -a hephaestium-control-plane -C "wget -qO- localhost:8080/health"`
    *(unverified: the image has no `wget`; use `fly ssh console` and `/app/bin/control_plane rpc`
    if it is missing)*. `fly status` shows the machine passing both checks.

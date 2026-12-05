@@ -731,6 +731,62 @@ export interface SloIndicator {
   readonly causes: Totals | null;
 }
 
+/** What a span says of itself: a text, a number, a flag or a list of them. */
+export type TraceValue = string | number | boolean | readonly (string | number)[];
+
+/** One span of a ticket's trace, with the spans it caused or contains under it. */
+export interface TraceSpan {
+  readonly id: string;
+  readonly parentId: string | null;
+  readonly name: string;
+  /** `ticket`, `approval`, `run`, `step`, `gate`, `push`, `pull_request` or `settle`. */
+  readonly kind: string;
+  readonly start: string;
+  readonly end: string;
+  readonly status: string;
+  readonly statusMessage: string | null;
+  readonly attributes: Readonly<Record<string, TraceValue>>;
+  readonly children: readonly TraceSpan[];
+}
+
+/** A span a diagnosis rests on. */
+export interface Cite {
+  readonly id: string;
+  readonly name: string;
+}
+
+/** Where a ticket stands, said by a table of rules from its trace, with the spans each rests on. */
+export interface Diagnosis {
+  readonly category: string;
+  readonly rule: number | null;
+  readonly said: string;
+  readonly cites: readonly Cite[];
+}
+
+/** A ticket's whole life as one tree, built from what the control plane keeps, and what it keeps no record of. */
+export interface TicketTrace {
+  readonly traceId: string;
+  readonly root: TraceSpan;
+  readonly notRecorded: readonly string[];
+  readonly diagnosis: Diagnosis;
+}
+
+/** One field two attempts recorded, as lines for each. */
+export interface DiffRow {
+  readonly field: string;
+  readonly label: string;
+  readonly a: readonly string[];
+  readonly b: readonly string[];
+}
+
+/** What two attempts of a ticket recorded differently, and what the same. */
+export interface AttemptDiff {
+  readonly a: { readonly id: string; readonly kind: string; readonly state: string };
+  readonly b: { readonly id: string; readonly kind: string; readonly state: string };
+  readonly differences: readonly DiffRow[];
+  readonly same: readonly { readonly field: string; readonly label: string }[];
+}
+
 /** A condition of the control plane that is true now, and where to read what to do about it. */
 export interface Alert {
   readonly key: string;
@@ -858,6 +914,10 @@ export interface Client {
   slo(days: number | null): Promise<SloReport>;
   /** The alerts that are true now. */
   alerts(): Promise<readonly Alert[]>;
+  /** The ticket's whole life as a trace, with a diagnosis of where it stands. */
+  trace(repository: string, number: number): Promise<TicketTrace>;
+  /** What two runs of a ticket recorded differently, by their ids. */
+  attemptDiff(repository: string, number: number, a: string, b: string): Promise<AttemptDiff>;
   /** What this many slots would do, predicted from the records and checked against what happened; the connected slots when null. */
   fleet(slots: number | null): Promise<FleetReport>;
   queue(): Promise<readonly QueueEntry[]>;
@@ -943,6 +1003,9 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
     schedule: () => read("/api/schedule", parseSchedule),
     slo: (days) => read(days === null ? "/api/slo" : `/api/slo?days=${days}`, parseSlo),
     alerts: () => read("/api/alerts", parseAlerts),
+    trace: (repository, number) => read(`/api/tickets/${repository}/${number}/trace`, parseTrace),
+    attemptDiff: (repository, number, a, b) =>
+      read(`/api/tickets/${repository}/${number}/attempts/diff?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`, parseAttemptDiff),
     fleet: (slots) => read(slots === null ? "/api/fleet" : `/api/fleet?slots=${slots}`, parseFleet),
 
     async workload(id) {
@@ -1307,6 +1370,67 @@ function parseFleet(body: unknown): FleetReport {
       meanAbsError: maybeNumber(backtest["mean_abs_error"]),
       measured: count(backtest["measured"]),
     },
+  };
+}
+
+function traceValue(value: unknown): TraceValue {
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return value;
+  if (Array.isArray(value)) return value.map((item) => (typeof item === "number" ? item : text(item)));
+  return text(value);
+}
+
+function parseSpan(raw: unknown): TraceSpan {
+  const row = fields(raw);
+  return {
+    id: text(row["id"]),
+    parentId: maybeText(row["parent_id"]),
+    name: text(row["name"]),
+    kind: text(row["kind"]),
+    start: text(row["start"]),
+    end: text(row["end"]),
+    status: text(row["status"]),
+    statusMessage: maybeText(row["status_message"]),
+    attributes: Object.fromEntries(Object.entries(fields(row["attributes"])).map(([key, value]) => [key, traceValue(value)])),
+    children: list(row["children"]).map(parseSpan),
+  };
+}
+
+function parseTrace(body: unknown): TicketTrace {
+  const trace = fields(body);
+  const diagnosis = fields(trace["diagnosis"]);
+  return {
+    traceId: text(trace["trace_id"]),
+    root: parseSpan(trace["root"]),
+    notRecorded: list(trace["not_recorded"]).map(text),
+    diagnosis: {
+      category: text(diagnosis["category"]),
+      rule: maybeCount(diagnosis["rule"]),
+      said: text(diagnosis["said"]),
+      cites: list(diagnosis["cites"]).map((raw) => {
+        const cite = fields(raw);
+        return { id: text(cite["id"]), name: text(cite["name"]) };
+      }),
+    },
+  };
+}
+
+function parseAttemptDiff(body: unknown): AttemptDiff {
+  const diff = fields(body);
+  const run = (raw: unknown) => {
+    const row = fields(raw);
+    return { id: text(row["id"]), kind: text(row["kind"]), state: text(row["state"]) };
+  };
+  return {
+    a: run(diff["a"]),
+    b: run(diff["b"]),
+    differences: list(diff["differences"]).map((raw) => {
+      const row = fields(raw);
+      return { field: text(row["field"]), label: text(row["label"]), a: list(row["a"]).map(text), b: list(row["b"]).map(text) };
+    }),
+    same: list(diff["same"]).map((raw) => {
+      const row = fields(raw);
+      return { field: text(row["field"]), label: text(row["label"]) };
+    }),
   };
 }
 

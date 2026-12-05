@@ -1,5 +1,5 @@
 import { createClient } from "./api";
-import { runDetail, days, fleet, fleetThin, deviceTokens, gates, outcomes, overview, reviewEffort, slo, alerts, verdicts } from "./fixtures";
+import { runDetail, days, fleet, fleetThin, deviceTokens, gates, outcomes, overview, reviewEffort, slo, alerts, trace, attemptDiff, verdicts } from "./fixtures";
 import {
   wireDays,
   wireFindings,
@@ -14,6 +14,8 @@ import {
   wireSchedule,
   wireSlo,
   wireAlerts,
+  wireTrace,
+  wireAttemptDiff,
   wireTicket,
   wireTickets,
   wireTokens,
@@ -47,6 +49,8 @@ describe("the browser tests' answers", () => {
     expect(await read("/api/schedule", wireSchedule(world.schedule)).schedule()).toEqual(world.schedule);
     expect(await read("/api/slo", wireSlo(slo)).slo(null)).toEqual(slo);
     expect(await read("/api/alerts", wireAlerts(alerts)).alerts()).toEqual(alerts);
+    expect(await read(`/api/tickets/${repository}/12/trace`, wireTrace(trace)).trace(repository, 12)).toEqual(trace);
+    expect(await read(`/api/tickets/${repository}/12/attempts/diff?a=w-1&b=w-2`, wireAttemptDiff(attemptDiff)).attemptDiff(repository, 12, "w-1", "w-2")).toEqual(attemptDiff);
     expect(await read("/api/fleet", wireFleet(fleet)).fleet(null)).toEqual(fleet);
     expect(await read("/api/fleet?slots=5", wireFleet(fleetThin)).fleet(5)).toEqual(fleetThin);
     expect(await read("/api/questions", wireQuestions(world.questions)).questions()).toEqual(world.questions);
