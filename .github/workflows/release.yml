@@ -10,7 +10,10 @@
 # It runs after CI finishes on main, not on the push itself, so nothing is
 # tagged at a commit whose checks did not pass. And nothing is tagged unless
 # every artifact built and reported the version being released: the tag is
-# created by the last job, which needs all the builds.
+# created by the last job, which needs all the builds and the evaluation gate:
+# a release is made only when the evaluation passed for the commit being
+# released, or when a person recorded in the repository that they overrode it
+# and why (see scripts/release.sh gate-check).
 #
 # Adding a buildable component: build it in scripts/build-artifact.sh, or add
 # a script like it and a matching leg below and in ci.yml. Everything a build
@@ -63,6 +66,25 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+  # The evaluation gate. A release whose gate did not pass is not tagged, because the job that
+  # tags needs this one. An override is a file a person committed, and the notes record it.
+  gate:
+    name: Check the evaluation gate
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TARGET }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: A passing gate report for this commit, or a person's recorded override
+        run: scripts/release.sh gate-check "v$VERSION" "$TARGET"
+
   build:
     name: Build for ${{ matrix.platform }}
     needs: plan
@@ -98,7 +120,7 @@ jobs:
 
   publish:
     name: Tag and publish
-    needs: [plan, build]
+    needs: [plan, build, gate]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -127,6 +149,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          scripts/release.sh notes > notes.md
+          { scripts/release.sh notes; scripts/release.sh gate-notes "v$VERSION" "$TARGET"; } > notes.md
           gh release create "v$VERSION" dist/*.tar.gz dist/SHA256SUMS \
             --target "$TARGET" --title "v$VERSION" --notes-file notes.md
