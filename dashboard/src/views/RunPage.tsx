@@ -9,6 +9,7 @@ import { ticketPath } from "../route";
 import { Shown, useRemote } from "../useRemote";
 import { followEvents, type Ending, type Follow, type RunEvent } from "../stream";
 import { describe, movesState, steps } from "../transcript";
+import { compactTokens } from "../spend";
 
 type Stream =
   | { readonly kind: "following"; readonly reconnecting: number }
@@ -147,6 +148,28 @@ export function RunPage({
             )
           }
         </Shown>
+      </section>
+
+      <section aria-labelledby="context-heading">
+        <h3 id="context-heading">Context</h3>
+        {run.contextUse === null ? (
+          <p>The context use of this run is not recorded.</p>
+        ) : (
+          <dl>
+            <dt>Largest request</dt>
+            <dd title={`${run.contextUse.peakInputTokens} tokens`}>{compactTokens(run.contextUse.peakInputTokens)}</dd>
+            <dt>Requests</dt>
+            <dd>{run.contextUse.requests}</dd>
+            <dt>Compactions reported</dt>
+            <dd>{run.contextUse.compactions}</dd>
+            <dt>Cache read share</dt>
+            <dd>{run.contextUse.cacheReadShare === null ? "unknown" : `${Math.round(run.contextUse.cacheReadShare * 100)}%`}</dd>
+            <dt>Cache read</dt>
+            <dd title={`${run.contextUse.cacheReadTokens} tokens`}>{compactTokens(run.contextUse.cacheReadTokens)}</dd>
+            <dt>Cache written</dt>
+            <dd title={`${run.contextUse.cacheCreationTokens} tokens`}>{compactTokens(run.contextUse.cacheCreationTokens)}</dd>
+          </dl>
+        )}
       </section>
 
       <section aria-labelledby="steps-heading">

@@ -30,7 +30,46 @@ function driven() {
   };
 }
 
+const usedContext = {
+  requests: 212,
+  peakInputTokens: 148_000,
+  inputTokens: 1_200,
+  cacheCreationTokens: 40_000,
+  cacheReadTokens: 366_000,
+  cacheReadShare: 0.899,
+  compactions: 2,
+};
+
 describe("a run's page", () => {
+  it("says how large the context grew, how often it was compacted and how the cache served it", async () => {
+    const client = fakeClient({ workload: async () => ({ ...runDetail, contextUse: usedContext }) });
+    render(<RunPage client={client} id="w-2" follow={driven().follow} />);
+
+    const panel = await screen.findByRole("region", { name: "Context" });
+    expect(within(panel).getByText("148k")).toBeInTheDocument();
+    expect(within(panel).getByText("212")).toBeInTheDocument();
+    expect(within(panel).getByText("90%")).toBeInTheDocument();
+    expect(within(panel).getByText("2")).toBeInTheDocument();
+    expect(within(panel).getByText(/Largest request/)).toBeInTheDocument();
+  });
+
+  it("says the context use is not recorded for a run that has none, and does not show zeros", async () => {
+    render(<RunPage client={fakeClient()} id="w-2" follow={driven().follow} />);
+
+    const panel = await screen.findByRole("region", { name: "Context" });
+    expect(within(panel).getByText(/not recorded/)).toBeInTheDocument();
+    expect(within(panel).queryByText("0")).toBeNull();
+  });
+
+  it("shows no cache share where the run's input was not reported", async () => {
+    const client = fakeClient({ workload: async () => ({ ...runDetail, contextUse: { ...usedContext, cacheReadShare: null } }) });
+    render(<RunPage client={client} id="w-2" follow={driven().follow} />);
+
+    const panel = await screen.findByRole("region", { name: "Context" });
+    expect(within(panel).getByText("Cache read share")).toBeInTheDocument();
+    expect(within(panel).getByText("unknown")).toBeInTheDocument();
+  });
+
   it("shows the run's kind and state, and the ticket it belongs to", async () => {
     render(<RunPage client={fakeClient()} id="w-2" follow={driven().follow} />);
 

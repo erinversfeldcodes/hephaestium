@@ -341,6 +341,22 @@ export interface RunDetail {
   readonly branch: Branch | null;
   /** The gate the run stopped at, or null when it stopped at none. */
   readonly failedGate: string | null;
+  /** How large the agent's context grew and how it was served, or null where the run's record has none: unknown, never a run that used none. */
+  readonly contextUse: ContextUse | null;
+}
+
+/** What a run's model requests read as context, as its record says. */
+export interface ContextUse {
+  readonly requests: number;
+  /** The largest single request's input, cache tokens included. */
+  readonly peakInputTokens: number;
+  readonly inputTokens: number;
+  readonly cacheCreationTokens: number;
+  readonly cacheReadTokens: number;
+  /** Cache-read tokens as a share of all input, from 0 to 1, or null where no input was reported. */
+  readonly cacheReadShare: number | null;
+  /** How many times the runtime said it compacted the conversation. Zero is none reported. */
+  readonly compactions: number;
 }
 
 export interface TicketDetail {
@@ -1419,7 +1435,23 @@ function parseRun(body: unknown): RunDetail {
     did: maybeText(run["did"]),
     branch: parseBranch(run["branch"]),
     failedGate: maybeText(run["failed_gate"]),
+    contextUse: parseContextUse(run["context_use"]),
   };
+}
+
+function parseContextUse(value: unknown): ContextUse | null {
+  const used = maybeFields(value);
+  return (
+    used && {
+      requests: count(used["requests"]),
+      peakInputTokens: count(used["peak_input_tokens"]),
+      inputTokens: count(used["input_tokens"]),
+      cacheCreationTokens: count(used["cache_creation_tokens"]),
+      cacheReadTokens: count(used["cache_read_tokens"]),
+      cacheReadShare: maybeNumber(used["cache_read_share"]),
+      compactions: count(used["compactions"]),
+    }
+  );
 }
 
 function parseTicket(body: unknown): TicketDetail {

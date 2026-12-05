@@ -25,6 +25,22 @@ for (const theme of themes) {
         expect(shown.answers.unanswered).toEqual([]);
       });
 
+      test("a run says how large its context grew, and one with no record says it is not recorded", async ({ page }) => {
+        const shown = await prepare(page, origin, theme);
+        await shown.open(`/runs/${failedRun}`, "Failed at the gate");
+
+        const panel = page.getByRole("region", { name: "Context" });
+        await expect(panel.getByText("148k")).toBeVisible();
+        await expect(panel.getByText("90%")).toBeVisible();
+        await checkTheme(page, theme.shows);
+        await checkNoSideScroll(page);
+        await checkAccessible(page);
+
+        await shown.open("/runs/w-2", "Review");
+        await expect(page.getByRole("region", { name: "Context" }).getByText(/not recorded/)).toBeVisible();
+        expect(shown.answers.unanswered).toEqual([]);
+      });
+
       test("a run that stopped at no gate and pushed no branch says neither", async ({ page }) => {
         const shown = await prepare(page, origin, theme);
         await shown.open("/runs/w-2", "Review");

@@ -28,6 +28,7 @@ import type {
   Pushed,
   Run,
   RunDetail,
+  ContextUse,
   RunSpend,
   Schedule,
   SloBudget,
@@ -217,6 +218,17 @@ const runDetailNames: Names<RunDetail> = {
   did: "did",
   branch: "branch",
   failedGate: "failed_gate",
+  contextUse: "context_use",
+};
+
+const contextUseNames: Names<ContextUse> = {
+  requests: "requests",
+  peakInputTokens: "peak_input_tokens",
+  inputTokens: "input_tokens",
+  cacheCreationTokens: "cache_creation_tokens",
+  cacheReadTokens: "cache_read_tokens",
+  cacheReadShare: "cache_read_share",
+  compactions: "compactions",
 };
 
 const questionNames: Names<Question> = {
@@ -596,6 +608,7 @@ export const failedRunDetail: RunDetail = {
   did: "Stopped at the format-rust gate.",
   branch: { name: "heph/14-format", url: "https://github.com/erinversfeldcodes/gazebolang/tree/heph/14-format" },
   failedGate: failedGateName,
+  contextUse: { requests: 212, peakInputTokens: 148_000, inputTokens: 1_200, cacheCreationTokens: 40_000, cacheReadTokens: 366_000, cacheReadShare: 0.899, compactions: 2 },
 };
 
 export function wireTickets(tickets: readonly TicketSummary[]) {
@@ -622,7 +635,7 @@ export function wireTicket(t: TicketDetail) {
 }
 
 export function wireRun(run: RunDetail) {
-  return onTheWire(run, runDetailNames);
+  return { ...onTheWire(run, runDetailNames), context_use: run.contextUse && onTheWire(run.contextUse, contextUseNames) };
 }
 
 export function wireQueue(entries: readonly QueueEntry[]) {
