@@ -128,6 +128,11 @@ evidence.
 A frozen set of past tickets, each pinned to its base commit with the tests
 that proved it, replayed to compare two configurations on the same work.
 
+**Arm**:
+One way of running a replay: a release of the executor, a model, or one skill.
+Two arms in one comparison differ in one thing, so that a difference has one
+cause.
+
 **Maintainer**:
 A person with write access to a managed repository, and so the only kind of
 person Hephaestium takes direction from.
