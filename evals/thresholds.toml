@@ -1,0 +1,38 @@
+# What a candidate release has to show, against the current release, on the frozen corpus before a
+# release is made. Read by `heph eval gate`; a figure with no table here is not gated.
+#
+# A figure fails only when the whole of its 95% interval lies beyond its threshold (the candidate
+# is shown worse). A difference the interval cannot tell from no change passes, and the gate says
+# it is not shown worse. Too few entries, or no measurement, fail: nothing can be said.
+#
+# These numbers are chosen to be stated, and are not measured. They are set before the first
+# replay, and a change to them is a change a person makes and the gate report records the hash of.
+
+# Entries a figure needs, paired between the two arms, before it is given at all.
+min_entries = 5
+
+# The suite must have run every run it planned; one that stopped on its budget fails.
+require_complete = true
+
+# The most the suite itself may have spent, in dollars.
+max_suite_spend_usd = 25.0
+
+# The share of tickets delivered may fall by at most this, in absolute terms (0.05 is five
+# percentage points).
+[delivery_rate]
+max_drop = 0.05
+
+# Of the findings that block, the share that name a planted defect, and of the planted defects,
+# the share a blocking finding names.
+[lens_precision]
+max_drop = 0.10
+
+[lens_recall]
+max_drop = 0.10
+
+# Cost and duration of a run may rise by at most this share of the current release's.
+[cost_usd]
+max_increase = 0.25
+
+[duration_s]
+max_increase = 0.50
