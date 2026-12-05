@@ -548,6 +548,7 @@ defmodule ControlPlane.Api.Read do
       provenance: provenance(w),
       agent: agent(w),
       tests: tests(w),
+      context_use: context_use(w),
       trigger: trigger(w),
       pushed: pushed(w),
       branch: branch(w),
@@ -685,6 +686,35 @@ defmodule ControlPlane.Api.Read do
       untested: (record || %{})["untested"] == true
     }
   end
+
+  # How large the agent's context grew, how often the runtime compacted it and how the cache served
+  # it, as the record says. A record that has none is nil, and a figure the message leaves out is
+  # nil too (the share) or zero (a count the runtime reported none of), never filled in. The
+  # executor writes 64-bit counts as strings, so they are read back as numbers.
+  defp context_use(%Workload{record: %{"contextUse" => %{} = used}}) do
+    %{
+      requests: whole(used["requests"]),
+      peak_input_tokens: whole(used["peakInputTokens"]),
+      input_tokens: whole(used["inputTokens"]),
+      cache_creation_tokens: whole(used["cacheCreationTokens"]),
+      cache_read_tokens: whole(used["cacheReadTokens"]),
+      cache_read_share: used["cacheReadShare"],
+      compactions: whole(used["compactions"])
+    }
+  end
+
+  defp context_use(_), do: nil
+
+  defp whole(count) when is_integer(count), do: count
+
+  defp whole(count) when is_binary(count) do
+    case Integer.parse(count) do
+      {number, ""} -> number
+      _ -> 0
+    end
+  end
+
+  defp whole(_), do: 0
 
   # What ran a workload's agent: what it was asked to use, apart from what answered it. What a
   # record does not say is nil, not what was asked for.

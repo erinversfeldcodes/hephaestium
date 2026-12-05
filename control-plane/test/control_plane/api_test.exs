@@ -832,6 +832,42 @@ defmodule ControlPlane.ApiTest do
              ]
     end
 
+    test "a run says how large its context grew, as the record wrote it, and none where it did not" do
+      # The field as the executor writes it, read from the contract's own record.
+      written =
+        "../../../cases/runtime/RunRecord/valid/completed-with-context-use.json"
+        |> Path.expand(__DIR__)
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.fetch!("contextUse")
+
+      with_use = seed_kind(63_200, %{}, "completed")
+      without = seed_kind(63_200, %{}, "failed")
+      :ok = Workloads.keep_record(with_use, %{"contextUse" => written})
+      :ok = Workloads.keep_record(without, %{"outcome" => "OUTCOME_FAILED"})
+
+      assert %{
+               "requests" => 212,
+               "peak_input_tokens" => 148_000,
+               "input_tokens" => 1200,
+               "cache_creation_tokens" => 40_000,
+               "cache_read_tokens" => 366_000,
+               "cache_read_share" => 0.899,
+               "compactions" => 2
+             } == json(get_as("/api/workloads/#{with_use}"))["context_use"]
+
+      assert json(get_as("/api/workloads/#{without}"))["context_use"] == nil
+
+      # A message with no share says none, and is not a share of zero.
+      :ok =
+        Workloads.keep_record(without, %{
+          "contextUse" => %{"requests" => 1, "peakInputTokens" => "5"}
+        })
+
+      assert %{"cache_read_share" => nil, "compactions" => 0, "peak_input_tokens" => 5} =
+               json(get_as("/api/workloads/#{without}"))["context_use"]
+    end
+
     test "a ticket that needs nothing carries no needs, and says what each run was and its cost" do
       import ControlPlane.SpendFixtures
       %{id: id} = spent(63, [usd(1.5)])
