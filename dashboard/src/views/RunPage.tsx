@@ -172,6 +172,24 @@ export function RunPage({
         )}
       </section>
 
+      <section aria-labelledby="refused-heading">
+        <h3 id="refused-heading">Refused</h3>
+        {run.refused.length === 0 ? (
+          <p>Nothing was refused this run that its record shows.</p>
+        ) : (
+          <>
+            <p>{run.refused.length === 1 ? "1 action refused" : `${run.refused.length} actions refused`}</p>
+            <ul aria-label="Refused actions">
+              {run.refused.map((refusal, at) => (
+                <li key={at}>
+                  <code>{refusal.what}</code> <span>{refusal.layer}</span>: {refusal.why}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </section>
+
       <section aria-labelledby="steps-heading">
         <h3 id="steps-heading">Steps</h3>
         <ol aria-label="Steps">

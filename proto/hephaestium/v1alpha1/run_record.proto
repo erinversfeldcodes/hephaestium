@@ -132,6 +132,22 @@ message RunRecord {
   // cache served it, as the runtime's own stream said. Absent when no request of the run
   // reported its usage, which is unknown and never a run that used none.
   ContextUse context_use = 38;
+
+  // Each action of the run that was refused, as the executor itself knows it: a call of a tool
+  // its settings deny, a page on a host that was not named, an observation that was not switched
+  // on, a load the helper would not make. What the agent's runtime reports as denied is not
+  // here, because no recorded line of its stream shows what a denial looks like.
+  repeated Refused refused = 39;
+}
+
+// One action that was refused, and the layer of the guardrails that refused it.
+message Refused {
+  // The layer: `tools`, `network`, `observation` or `load`.
+  string layer = 1;
+  // What was asked for, cut to 300 characters, with the values of secrets taken out.
+  string what = 2;
+  // Why it is refused, as the rule says it.
+  string why = 3;
 }
 
 // What a run's model requests read as their context, summed from the usage each request

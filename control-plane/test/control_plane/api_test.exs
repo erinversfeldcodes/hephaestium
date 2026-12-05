@@ -868,6 +868,53 @@ defmodule ControlPlane.ApiTest do
                json(get_as("/api/workloads/#{without}"))["context_use"]
     end
 
+    test "a run lists what was refused it, as the record wrote it, and none where it has none" do
+      written =
+        "../../../cases/runtime/RunRecord/valid/completed-with-refused.json"
+        |> Path.expand(__DIR__)
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.fetch!("refused")
+
+      with_some = seed_kind(63_300, %{}, "completed")
+      without = seed_kind(63_300, %{}, "failed")
+      :ok = Workloads.keep_record(with_some, %{"refused" => written})
+      :ok = Workloads.keep_record(without, %{"outcome" => "OUTCOME_FAILED"})
+
+      assert [
+               %{"layer" => "tools", "what" => "Bash: pkill -f cargo", "why" => _},
+               %{"layer" => "network"},
+               %{"layer" => "observation"}
+             ] = json(get_as("/api/workloads/#{with_some}"))["refused"]
+
+      assert json(get_as("/api/workloads/#{without}"))["refused"] == []
+    end
+
+    test "the refusals of each day are read behind the login, over the days asked" do
+      assert request(:get, "/api/refusals").status == 401
+
+      id = seed_kind(63_301, %{}, "completed")
+
+      :ok =
+        Workloads.keep_record(id, %{
+          "refused" => [%{"layer" => "tools", "what" => "Task", "why" => "off"}]
+        })
+
+      ControlPlane.Repo.update_all(from(w in ControlPlane.Workload, where: w.id == ^id),
+        set: [finished_at: DateTime.utc_now()]
+      )
+
+      body = get_as("/api/refusals?days=3") |> json()
+
+      assert body["total"] == 1
+      assert length(body["days"]) == 3
+      assert %{"count" => 1, "by_layer" => %{"tools" => 1}} = List.last(body["days"])
+      assert (get_as("/api/refusals") |> json())["days"] |> length() == 7
+      assert get_as("/api/refusals?days=0").status == 400
+      assert get_as("/api/refusals?days=91").status == 400
+      assert get_as("/api/refusals?days=soon").status == 400
+    end
+
     test "a ticket that needs nothing carries no needs, and says what each run was and its cost" do
       import ControlPlane.SpendFixtures
       %{id: id} = spent(63, [usd(1.5)])

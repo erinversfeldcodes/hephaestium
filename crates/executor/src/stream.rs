@@ -10,7 +10,7 @@ use crate::redact::Redactor;
 use crate::timing::Timing;
 use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::finished::Outcome;
-use contracts::v1alpha1::{ContextUse, Reach, Reached};
+use contracts::v1alpha1::{ContextUse, Reach, Reached, Refused};
 use contracts::v1alpha1::{
     CostTotal, Event, Finished, GateFinished, GateRun, PullRequestOpened, PushedBranch, RunRecord,
     SkillLoaded, TokenBreakdown, ToolCall, Workload,
@@ -127,6 +127,8 @@ pub struct Stream<'a, W: Write> {
     reach: Reach,
     subagents_started: i32,
     reached: Vec<Reached>,
+    /// What the run asked for and the settings refuse.
+    refused: Vec<Refused>,
     /// The input of each model request that reported it, by the request's id, as (uncached,
     /// cache creation, cache read). A request written over several lines is kept once, as its
     /// last line gave it.
@@ -168,6 +170,7 @@ impl<'a, W: Write> Stream<'a, W> {
             requests: HashMap::new(),
             compactions: 0,
             reached: Vec::new(),
+            refused: Vec::new(),
             pushed_branch: None,
             finding_accounts: Vec::new(),
             prepush_findings: Vec::new(),
@@ -335,6 +338,28 @@ impl<'a, W: Write> Stream<'a, W> {
                 target: kept,
             });
         };
+        if let Some((layer, why)) = crate::claude_code::refusal(&call.name, &input, &self.reach) {
+            let asked = match call.name.as_str() {
+                "Bash" => input["command"].as_str(),
+                "WebFetch" => input["url"].as_str(),
+                "WebSearch" => input["query"].as_str(),
+                _ => None,
+            }
+            .map_or_else(
+                || call.name.clone(),
+                |text| format!("{}: {}", call.name, text.trim()),
+            );
+            self.refused.push(Refused {
+                layer: layer.to_owned(),
+                what: self
+                    .redactor
+                    .text(&asked)
+                    .chars()
+                    .take(REACHED_CHARS)
+                    .collect(),
+                why,
+            });
+        }
         match call.name.as_str() {
             "Task" if self.reach.subagents => self.subagents_started += 1,
             "WebSearch" if self.reach.search => reached("search", "query"),
@@ -640,6 +665,7 @@ impl<'a, W: Write> Stream<'a, W> {
             untested: self.untested,
             subagents_started: self.subagents_started,
             reached: self.reached,
+            refused: self.refused,
             diagnosis: self.diagnosis,
             skill_judgements: self.skill_judgements,
             ticket_sha256: ticket_sha256(workload),

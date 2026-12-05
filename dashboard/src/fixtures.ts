@@ -113,6 +113,7 @@ export const runDetail: RunDetail = {
   branch: null,
   failedGate: null,
   contextUse: null,
+  refused: [],
 };
 
 export const replied: ReplyResult = { commented: true, approved: true, error: null };

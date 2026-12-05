@@ -85,7 +85,7 @@ fn a_named_observation_runs_says_it_is_data_and_is_noted() {
 }
 
 #[test]
-fn a_name_the_workload_did_not_list_is_refused_and_nothing_is_run_or_noted() {
+fn a_name_the_workload_did_not_list_is_refused_and_nothing_is_run_or_noted_as_made() {
     let marker = std::env::temp_dir().join(format!("executor-observe-ran-{}", std::process::id()));
     let _ = std::fs::remove_file(&marker);
     let machine = machine(
@@ -100,7 +100,8 @@ fn a_name_the_workload_did_not_list_is_refused_and_nothing_is_run_or_noted() {
 
     assert_eq!(output.status.code(), Some(2));
     assert!(!marker.exists(), "it ran what was not allowed");
-    assert_eq!(machine.noted(), "");
+    assert!(!machine.noted().contains("\"name\""), "{}", machine.noted());
+    assert!(machine.noted().contains("\"refused\":\"logs\""));
 }
 
 #[test]
@@ -114,7 +115,8 @@ fn a_name_the_machine_does_not_define_is_refused() {
 
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("no observation named logs"));
-    assert_eq!(machine.noted(), "");
+    assert!(!machine.noted().contains("\"name\""), "{}", machine.noted());
+    assert!(machine.noted().contains("\"refused\":\"logs\""));
 }
 
 #[test]

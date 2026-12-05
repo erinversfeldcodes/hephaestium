@@ -549,6 +549,7 @@ defmodule ControlPlane.Api.Read do
       agent: agent(w),
       tests: tests(w),
       context_use: context_use(w),
+      refused: refused(w),
       trigger: trigger(w),
       pushed: pushed(w),
       branch: branch(w),
@@ -704,6 +705,14 @@ defmodule ControlPlane.Api.Read do
   end
 
   defp context_use(_), do: nil
+
+  # What the run asked for and the guardrails refused, as the executor wrote it: the layer, what
+  # was asked, and the rule. A record with none, or no record, is an empty list.
+  defp refused(%Workload{record: %{"refused" => [_ | _] = refused}}) do
+    for %{} = r <- refused, do: %{layer: r["layer"], what: r["what"], why: r["why"]}
+  end
+
+  defp refused(_), do: []
 
   defp whole(count) when is_integer(count), do: count
 

@@ -40,7 +40,30 @@ const usedContext = {
   compactions: 2,
 };
 
+const refusedAction = [
+  { layer: "tools", what: "Bash: pkill -f cargo", why: "`pkill` is on the deny list" },
+  { layer: "network", what: "WebFetch: https://evil.example/x", why: "the host is not one a person named" },
+];
+
 describe("a run's page", () => {
+  it("counts what was refused the run and lists each with its layer and why", async () => {
+    const client = fakeClient({ workload: async () => ({ ...runDetail, refused: refusedAction }) });
+    render(<RunPage client={client} id="w-2" follow={driven().follow} />);
+
+    const panel = await screen.findByRole("region", { name: "Refused" });
+    expect(within(panel).getByText("2 actions refused")).toBeInTheDocument();
+    expect(within(panel).getByText("Bash: pkill -f cargo")).toBeInTheDocument();
+    expect(within(panel).getByText(/deny list/)).toBeInTheDocument();
+    expect(within(panel).getByText("network")).toBeInTheDocument();
+  });
+
+  it("says nothing was refused for a run that had none", async () => {
+    render(<RunPage client={fakeClient()} id="w-2" follow={driven().follow} />);
+
+    const panel = await screen.findByRole("region", { name: "Refused" });
+    expect(within(panel).getByText(/Nothing was refused/)).toBeInTheDocument();
+  });
+
   it("says how large the context grew, how often it was compacted and how the cache served it", async () => {
     const client = fakeClient({ workload: async () => ({ ...runDetail, contextUse: usedContext }) });
     render(<RunPage client={client} id="w-2" follow={driven().follow} />);

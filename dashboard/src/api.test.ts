@@ -19,6 +19,10 @@ describe("the API client, reading a run", () => {
     const none = await createClient(respond(200, { ...body, context_use: null })).workload("w-9");
     expect(none?.contextUse).toBeNull();
     await expect(createClient(respond(200, { ...body, context_use: { ...used, requests: "3" } })).workload("w-9")).rejects.toBeInstanceOf(ApiError);
+
+    const refused = [{ layer: "tools", what: "Task", why: "off" }];
+    expect((await createClient(respond(200, { ...body, refused })).workload("w-9"))?.refused).toEqual(refused);
+    expect((await createClient(respond(200, body)).workload("w-9"))?.refused).toEqual([]);
   });
 
   it("reads the branch and the failed gate, and null for what the run has none of", async () => {
@@ -519,6 +523,7 @@ describe("the API client", () => {
         branch: null,
         failedGate: null,
         contextUse: null,
+        refused: [],
       });
       expect(JSON.stringify(run)).not.toContain("own words");
       expect((await createClient(respond(200, { ...body, did: "Cancelled." })).workload("w-2"))?.did).toBe("Cancelled.");

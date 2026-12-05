@@ -71,6 +71,15 @@ defmodule ControlPlane.Api.Endpoints do
     end
   end
 
+  # `GET /api/refusals?days=7`: what the guardrails turned away on each of the last `days` days.
+  def refusals(conn, _params, _settings, _login) do
+    with {:ok, days} <- int(conn, "days", 7, 1..90) do
+      json(conn, 200, ControlPlane.Refusals.per_day(DateTime.utc_now(), days))
+    else
+      _ -> bad(conn, "days is a whole number from 1 to 90")
+    end
+  end
+
   # `GET /api/slo?days=28`: the indicators over the last `days` days, ending now.
   def slo(conn, _params, _settings, _login) do
     with {:ok, days} <- int(conn, "days", ControlPlane.Slo.objectives().window_days, 1..90) do

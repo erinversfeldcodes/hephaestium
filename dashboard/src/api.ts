@@ -343,6 +343,15 @@ export interface RunDetail {
   readonly failedGate: string | null;
   /** How large the agent's context grew and how it was served, or null where the run's record has none: unknown, never a run that used none. */
   readonly contextUse: ContextUse | null;
+  /** What was asked of the run and refused it, in order. Empty for a run that had nothing refused. */
+  readonly refused: readonly Refusal[];
+}
+
+/** One action the guardrails refused, and the layer that refused it. */
+export interface Refusal {
+  readonly layer: string;
+  readonly what: string;
+  readonly why: string;
 }
 
 /** What a run's model requests read as context, as its record says. */
@@ -1436,6 +1445,10 @@ function parseRun(body: unknown): RunDetail {
     branch: parseBranch(run["branch"]),
     failedGate: maybeText(run["failed_gate"]),
     contextUse: parseContextUse(run["context_use"]),
+    refused: (run["refused"] === undefined ? [] : list(run["refused"])).map((value) => {
+      const refusal = fields(value);
+      return { layer: text(refusal["layer"]), what: text(refusal["what"]), why: text(refusal["why"]) };
+    }),
   };
 }
 

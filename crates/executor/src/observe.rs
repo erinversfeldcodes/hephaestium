@@ -130,6 +130,11 @@ pub fn run(arguments: &[&str]) -> ExitCode {
     };
     if !allowed.iter().any(|allowed| allowed == name) {
         eprintln!("heph: observe: {name} is not switched on for this repository; nothing was run");
+        refuse(
+            ledger.as_deref(),
+            name,
+            "not switched on for this repository",
+        );
         return ExitCode::from(2);
     }
     let defined = std::fs::read_to_string(&file)
@@ -139,6 +144,7 @@ pub fn run(arguments: &[&str]) -> ExitCode {
         eprintln!(
             "heph: observe: no observation named {name} is defined on this machine; nothing was run"
         );
+        refuse(ledger.as_deref(), name, "not defined on this machine");
         return ExitCode::from(2);
     };
     observe(name, &observation, ledger.as_deref())
@@ -266,4 +272,34 @@ fn note(ledger: &Path, name: &str, code: u8, bytes: usize, cut: bool) {
             serde_json::json!({"name": name, "exit": code, "bytes": bytes, "cut": cut})
         );
     }
+}
+
+/// Note an observation that was asked for and refused, so that the run's record counts it. It has
+/// no `name` field, so it is never read as an observation made.
+fn refuse(ledger: Option<&Path>, name: &str, why: &str) {
+    use std::io::Write as _;
+    if let Some(Ok(mut file)) = ledger.map(|ledger| {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(ledger)
+    }) {
+        let _ = writeln!(file, "{}", serde_json::json!({"refused": name, "why": why}));
+    }
+}
+
+/// The observations the run asked for and was refused, each as (what was asked, why).
+#[must_use]
+pub fn refused(workspace: &Path) -> Vec<(String, String)> {
+    std::fs::read_to_string(ledger_path(workspace))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|note| {
+            Some((
+                note["refused"].as_str()?.to_owned(),
+                note["why"].as_str()?.to_owned(),
+            ))
+        })
+        .collect()
 }

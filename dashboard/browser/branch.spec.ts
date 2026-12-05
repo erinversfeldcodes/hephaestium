@@ -41,6 +41,22 @@ for (const theme of themes) {
         expect(shown.answers.unanswered).toEqual([]);
       });
 
+      test("a run says what was refused it, and one with none says so", async ({ page }) => {
+        const shown = await prepare(page, origin, theme);
+        await shown.open(`/runs/${failedRun}`, "Failed at the gate");
+
+        const panel = page.getByRole("region", { name: "Refused" });
+        await expect(panel.getByText("1 action refused")).toBeVisible();
+        await expect(panel.getByText("Bash: pkill -f cargo")).toBeVisible();
+        await checkTheme(page, theme.shows);
+        await checkNoSideScroll(page);
+        await checkAccessible(page);
+
+        await shown.open("/runs/w-2", "Review");
+        await expect(page.getByRole("region", { name: "Refused" }).getByText(/Nothing was refused/)).toBeVisible();
+        expect(shown.answers.unanswered).toEqual([]);
+      });
+
       test("a run that stopped at no gate and pushed no branch says neither", async ({ page }) => {
         const shown = await prepare(page, origin, theme);
         await shown.open("/runs/w-2", "Review");

@@ -83,6 +83,9 @@ fn a_load_refused_because_the_machine_was_busy_is_in_the_record_with_why() {
     );
     assert!(!gh_was_called(&ran));
     assert_eq!(record.outcome, Outcome::Completed as i32);
+    assert_eq!(record.refused.len(), 1, "{:?}", record.refused);
+    assert_eq!(record.refused[0].layer, "load");
+    assert!(record.refused[0].why.contains("already loaded"));
 }
 
 #[test]

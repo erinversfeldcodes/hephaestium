@@ -219,6 +219,7 @@ const runDetailNames: Names<RunDetail> = {
   branch: "branch",
   failedGate: "failed_gate",
   contextUse: "context_use",
+  refused: "refused",
 };
 
 const contextUseNames: Names<ContextUse> = {
@@ -608,6 +609,7 @@ export const failedRunDetail: RunDetail = {
   did: "Stopped at the format-rust gate.",
   branch: { name: "heph/14-format", url: "https://github.com/erinversfeldcodes/gazebolang/tree/heph/14-format" },
   failedGate: failedGateName,
+  refused: [{ layer: "tools", what: "Bash: pkill -f cargo", why: "`pkill` is on the deny list" }],
   contextUse: { requests: 212, peakInputTokens: 148_000, inputTokens: 1_200, cacheCreationTokens: 40_000, cacheReadTokens: 366_000, cacheReadShare: 0.899, compactions: 2 },
 };
 

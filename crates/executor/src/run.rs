@@ -210,6 +210,28 @@ pub fn run(
 /// bounded helper, and the observations of live systems it ran.
 fn note_what_the_run_left(record: &mut RunRecord, workspace: &Path) {
     record.loads = agent::loads_of(workspace);
+    let refusals = crate::observe::refused(workspace)
+        .into_iter()
+        .map(|(name, why)| ("observation", format!("observe {name}"), why))
+        .chain(
+            record
+                .loads
+                .iter()
+                .filter(|load| !load.refused.is_empty())
+                .map(|load| ("load", load.command.clone(), load.refused.clone())),
+        )
+        .collect::<Vec<_>>();
+    record
+        .refused
+        .extend(
+            refusals
+                .into_iter()
+                .map(|(layer, what, why)| contracts::v1alpha1::Refused {
+                    layer: layer.to_owned(),
+                    what: what.chars().take(300).collect(),
+                    why,
+                }),
+        );
     record
         .reached
         .extend(crate::observe::made(workspace).into_iter().map(|name| {
