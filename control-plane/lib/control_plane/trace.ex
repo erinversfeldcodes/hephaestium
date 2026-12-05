@@ -18,7 +18,7 @@ defmodule ControlPlane.Trace do
 
   require Logger
 
-  alias ControlPlane.{Events, Workload, WorkloadKind, WorkloadState, Workloads}
+  alias ControlPlane.{Workload, WorkloadKind, WorkloadState, Workloads}
 
   @type span :: %{
           trace_id: String.t(),
@@ -64,7 +64,7 @@ defmodule ControlPlane.Trace do
   def export(workload_id) do
     with endpoint when is_binary(endpoint) <- endpoint(),
          %Workload{} = workload <- Workloads.get(workload_id) do
-      spans = workload_spans(workload, Events.list(workload_id))
+      spans = ControlPlane.TicketTrace.export_spans(workload)
 
       case exporter().export(spans, endpoint) do
         :ok ->
@@ -86,8 +86,8 @@ defmodule ControlPlane.Trace do
   The spans of one workload: itself, a child for each step of its record and each gate its events
   show. Pure: the same row and events make the same spans.
   """
-  @spec workload_spans(%Workload{}, [%ControlPlane.Event{}]) :: [span()]
-  def workload_spans(%Workload{} = workload, events) do
+  @spec workload_spans(%Workload{}, [%ControlPlane.Event{}], keyword()) :: [span()]
+  def workload_spans(%Workload{} = workload, events, options \\ []) do
     record = workload.record || %{}
     trace = trace_id(workload.repository, workload.ticket_number)
     id = span_id("workload", workload.id)
@@ -97,12 +97,13 @@ defmodule ControlPlane.Trace do
     root = %{
       trace_id: trace,
       span_id: id,
-      parent_span_id: parent_span_id(workload),
+      parent_span_id: options[:parent],
       name: WorkloadKind.of(workload.workload),
       start_time: started,
       end_time: finished,
       attributes:
         %{
+          "heph.span.kind" => "run",
           "heph.workload.id" => workload.id,
           "heph.workload.kind" => WorkloadKind.of(workload.workload),
           "heph.workload.state" => workload.state,
@@ -112,7 +113,13 @@ defmodule ControlPlane.Trace do
         |> put_costs(record["costs"])
         |> put_present("heph.models", record["modelsAnswered"])
         |> put_present("heph.outcome", record["outcome"])
-        |> put_present("heph.workload.reason", workload.reason),
+        |> put_present(
+          "heph.verdict",
+          get_in(record, ["review", "verdict"]) || get_in(record, ["completeness", "verdict"])
+        )
+        |> put_present("heph.review.lens", get_in(workload.workload || %{}, ["review", "lens"]))
+        |> put_present("heph.workload.reason", workload.reason)
+        |> Map.merge(options[:attributes] || %{}),
       status: status(workload)
     }
 
@@ -122,9 +129,6 @@ defmodule ControlPlane.Trace do
           gates(workload, events, trace, id)
     ]
   end
-
-  # Where a workload sits under what caused it. A workload with no recorded cause has none.
-  defp parent_span_id(_workload), do: nil
 
   defp status(%Workload{state: state, reason: reason}) do
     cond do
@@ -168,6 +172,7 @@ defmodule ControlPlane.Trace do
         end_time: (window && window.end) || finished,
         attributes:
           %{
+            "heph.span.kind" => "step",
             "heph.workload.id" => workload.id,
             "heph.step.index" => index,
             "heph.step.kind" => kind,
@@ -261,7 +266,11 @@ defmodule ControlPlane.Trace do
         start_time: started,
         end_time: ended,
         attributes:
-          %{"heph.workload.id" => workload.id, "heph.gate.name" => name}
+          %{
+            "heph.span.kind" => "gate",
+            "heph.workload.id" => workload.id,
+            "heph.gate.name" => name
+          }
           |> put_present("heph.gate.outcome", get_in(finished, ["result", "outcome"])),
         status: :unset
       }
