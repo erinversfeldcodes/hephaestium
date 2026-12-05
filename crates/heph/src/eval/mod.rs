@@ -3,6 +3,7 @@
 
 pub mod args;
 pub mod corpus;
+pub mod gate;
 pub mod hash;
 pub mod history;
 pub mod lens;
@@ -30,6 +31,8 @@ heph eval corpus verify DIR --repo PATH [--scratch DIR] [--id ID]... [--timeout-
 heph eval corpus freeze DIR [--on YYYY-MM-DD]
 heph eval corpus check DIR
 heph eval report --results FILE [--baseline ARM] [--min-entries N] [--json FILE]
+heph eval gate --results FILE --candidate ARM --current ARM --thresholds FILE
+               [--report-out FILE] [--candidate-commit SHA]
 heph eval replay --corpus DIR --arm NAME=executor=PATH,release=TAG,model=NAME,skill=NAME=FILE
                  [--arm ...] --budget-usd X --out DIR [--repeat N] [--run-budget-usd X]
                  [--model NAME] [--timeout-seconds N] [--only ID]...
@@ -56,6 +59,7 @@ pub fn run(arguments: &[&str]) -> ExitCode {
         ["corpus", "check", rest @ ..] => corpus_check(rest),
         ["replay", rest @ ..] => replay_command(rest),
         ["report", rest @ ..] => report_command(rest),
+        ["gate", rest @ ..] => gate_command(rest),
         _ => usage_error("expected 'corpus build|verify|freeze|check'"),
     }
 }
@@ -387,4 +391,87 @@ fn report_from(parsed: &Parsed) -> Result<(), String> {
         std::fs::write(file, text + "\n").map_err(|e| format!("{file}: {e}"))?;
     }
     Ok(())
+}
+
+fn gate_command(arguments: &[&str]) -> ExitCode {
+    let valued = [
+        "results",
+        "candidate",
+        "current",
+        "thresholds",
+        "report-out",
+        "candidate-commit",
+    ];
+    let parsed = match Parsed::read(arguments, &valued, &[]) {
+        Ok(parsed) => parsed,
+        Err(message) => return usage_error(&message),
+    };
+    match gate_from(&parsed) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(FAILED),
+        Err(message) => could_not_run(&message),
+    }
+}
+
+fn gate_from(parsed: &Parsed) -> Result<bool, String> {
+    let results = results::read(Path::new(parsed.required("results")?))?;
+    let (candidate, current) = (parsed.required("candidate")?, parsed.required("current")?);
+    for arm in [candidate, current] {
+        if !results.arms.iter().any(|a| a.name == arm) {
+            return Err(format!("there is no arm {arm} in the results"));
+        }
+    }
+    if candidate == current {
+        return Err("the candidate and the current release are the same arm".to_owned());
+    }
+    let file = Path::new(parsed.required("thresholds")?);
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let thresholds = gate::Thresholds::parse(&text)?;
+    let outcome = gate::judge(&results, candidate, current, &thresholds);
+    for decision in &outcome.decisions {
+        println!("{}", decision.said);
+    }
+    for failure in &outcome.failures {
+        println!("failure: {failure}");
+    }
+    println!(
+        "gate {}: {candidate} against {current}, {} entries, {} repeats; the suite spent ${:.2} of its budget of ${:.2}",
+        if outcome.passed { "passed" } else { "failed" },
+        outcome.paired_entries,
+        outcome.repeats,
+        results.spent_usd,
+        results.budget_usd
+    );
+    if let Some(out) = parsed.one("report-out") {
+        let commit = parsed
+            .one("candidate-commit")
+            .map(str::to_owned)
+            .or_else(|| crate::workload::head_of(Path::new(".")));
+        let value = serde_json::json!({
+            "schema_version": 0,
+            "passed": outcome.passed,
+            "date": corpus::today(),
+            "candidate_arm": candidate,
+            "current_arm": current,
+            "candidate_commit": commit,
+            "corpus": results.corpus,
+            "corpus_sha256": results.corpus_sha256,
+            "frozen_sha256": results.frozen_sha256,
+            "thresholds_sha256": hash::sha256(text.as_bytes()),
+            "paired_entries": outcome.paired_entries,
+            "repeats": outcome.repeats,
+            "suite": {
+                "spent_usd": results.spent_usd,
+                "budget_usd": results.budget_usd,
+                "planned_runs": results.planned_runs,
+                "completed_runs": results.completed_runs,
+                "stopped_by_budget": results.stopped_by_budget,
+            },
+            "decisions": outcome.decisions,
+            "failures": outcome.failures,
+        });
+        let body = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
+        std::fs::write(out, body + "\n").map_err(|e| format!("{out}: {e}"))?;
+    }
+    Ok(outcome.passed)
 }

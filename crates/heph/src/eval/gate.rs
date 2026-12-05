@@ -1,0 +1,254 @@
+//! The release gate: a candidate against the current release, on the figures a person set a
+//! threshold for.
+//!
+//! A figure fails only when the whole of its interval lies beyond its threshold: the candidate is
+//! then shown worse. A difference the interval cannot tell from no change passes and is said to
+//! be not shown worse, with the reason the interval is wide. Too few entries, or no figure at
+//! all, fail the gate: nothing can be said, and a release is not made on nothing.
+
+use serde::{Deserialize, Serialize};
+
+use super::report::{self, Cmp, Comparison, METRICS, Metric};
+use super::results::Results;
+use super::stats::Change;
+
+/// What a person wrote for one figure.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Limit {
+    /// For a figure where higher is better: the most it may drop, in the figure's own unit.
+    pub max_drop: Option<f64>,
+    /// For a cost or a duration: the most it may rise, as a share of the current release's.
+    pub max_increase: Option<f64>,
+}
+
+/// The thresholds file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Thresholds {
+    pub min_entries: usize,
+    /// The suite must have run every run it planned.
+    #[serde(default = "yes")]
+    pub require_complete: bool,
+    /// The most the suite may have spent, in dollars.
+    pub max_suite_spend_usd: Option<f64>,
+    pub delivery_rate: Option<Limit>,
+    pub lens_precision: Option<Limit>,
+    pub lens_recall: Option<Limit>,
+    pub cost_usd: Option<Limit>,
+    pub duration_s: Option<Limit>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Thresholds {
+    /// Read the thresholds in the text, which must name each figure's limit the way the figure
+    /// is measured.
+    ///
+    /// # Errors
+    ///
+    /// Returns what is wrong with them.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let thresholds: Self = toml::from_str(text).map_err(|e| format!("the thresholds: {e}"))?;
+        for metric in &METRICS {
+            let Some(limit) = thresholds.limit(metric.key) else {
+                continue;
+            };
+            let (right, wrong, say) = if metric.higher_is_better {
+                (limit.max_drop, limit.max_increase, "max_drop")
+            } else {
+                (limit.max_increase, limit.max_drop, "max_increase")
+            };
+            if wrong.is_some() || right.is_none_or(|v| !v.is_finite() || v < 0.0) {
+                return Err(format!(
+                    "the thresholds: {} takes {say}, a number of at least 0",
+                    metric.key
+                ));
+            }
+        }
+        Ok(thresholds)
+    }
+
+    #[must_use]
+    pub fn limit(&self, key: &str) -> Option<&Limit> {
+        match key {
+            "delivery_rate" => self.delivery_rate.as_ref(),
+            "lens_precision" => self.lens_precision.as_ref(),
+            "lens_recall" => self.lens_recall.as_ref(),
+            "cost_usd" => self.cost_usd.as_ref(),
+            _ => self.duration_s.as_ref(),
+        }
+    }
+}
+
+/// What the gate decided about one figure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    /// The whole interval is inside what the threshold allows.
+    WithinThreshold,
+    /// The interval reaches beyond the threshold but not all of it does: not shown worse.
+    NotShownWorse,
+    /// The whole interval is beyond the threshold.
+    ShownWorse,
+    NotEnough,
+    NoData,
+    NotGated,
+}
+
+impl Status {
+    #[must_use]
+    pub fn fails(self) -> bool {
+        matches!(self, Self::ShownWorse | Self::NotEnough | Self::NoData)
+    }
+}
+
+/// One figure's decision.
+#[derive(Debug, Clone, Serialize)]
+pub struct Decision {
+    pub metric: String,
+    pub status: Status,
+    pub threshold: Option<f64>,
+    pub candidate: Option<f64>,
+    pub baseline: Option<f64>,
+    pub estimate: Option<f64>,
+    pub lo: Option<f64>,
+    pub hi: Option<f64>,
+    pub n_entries: usize,
+    pub said: String,
+}
+
+fn decide(metric: &Metric, cmp: &Cmp, limit: Option<&Limit>) -> Decision {
+    let threshold = limit.and_then(|l| {
+        if metric.higher_is_better {
+            l.max_drop
+        } else {
+            l.max_increase
+        }
+    });
+    let mut decision = Decision {
+        metric: metric.key.to_owned(),
+        status: Status::NotGated,
+        threshold,
+        candidate: cmp.candidate,
+        baseline: cmp.baseline,
+        estimate: cmp.estimate,
+        lo: cmp.lo,
+        hi: cmp.hi,
+        n_entries: cmp.n_entries,
+        said: format!("{}: not gated, no threshold is set", metric.label),
+    };
+    let Some(threshold) = threshold else {
+        return decision;
+    };
+    let (Some(estimate), Some(lo), Some(hi)) = (cmp.estimate, cmp.lo, cmp.hi) else {
+        decision.status = if cmp.n_entries == 0 {
+            Status::NoData
+        } else {
+            Status::NotEnough
+        };
+        decision.said = format!("{}: {}", metric.label, cmp.note);
+        return decision;
+    };
+    let relative = metric.change == Change::Relative;
+    let shown = |x: f64| {
+        if relative {
+            format!("{:+.1}%", x * 100.0)
+        } else {
+            format!("{x:+.3}")
+        }
+    };
+    let allowed = if relative {
+        format!("rise of {:.1}%", threshold * 100.0)
+    } else {
+        format!("drop of {threshold:.3}")
+    };
+    let interval = format!(
+        "change {} with 95% interval [{}, {}] over {} entries; the threshold allows a {allowed}",
+        shown(estimate),
+        shown(lo),
+        shown(hi),
+        cmp.n_entries
+    );
+    // Measured as how much worse: a drop is a rise of its negation, so one test serves both.
+    let (adverse, favourable) = if metric.higher_is_better {
+        (-lo, -hi)
+    } else {
+        (hi, lo)
+    };
+    if favourable > threshold {
+        decision.status = Status::ShownWorse;
+        decision.said = format!("{}: shown worse: {interval}", metric.label);
+    } else if adverse > threshold {
+        decision.status = Status::NotShownWorse;
+        decision.said = format!(
+            "{}: not shown worse: {interval}; the interval includes a {} beyond the threshold as well as none, so this sample cannot tell them apart",
+            metric.label,
+            if metric.higher_is_better {
+                "drop"
+            } else {
+                "rise"
+            }
+        );
+    } else {
+        decision.status = Status::WithinThreshold;
+        decision.said = format!("{}: within the threshold: {interval}", metric.label);
+    }
+    decision
+}
+
+/// The gate's decision.
+#[derive(Debug, Clone, Serialize)]
+pub struct Outcome {
+    pub passed: bool,
+    pub paired_entries: usize,
+    pub repeats: usize,
+    pub decisions: Vec<Decision>,
+    pub failures: Vec<String>,
+}
+
+/// Decide whether a candidate may be released.
+#[must_use]
+pub fn judge(
+    results: &Results,
+    candidate: &str,
+    current: &str,
+    thresholds: &Thresholds,
+) -> Outcome {
+    let comparison: Comparison =
+        report::compare(results, candidate, current, thresholds.min_entries);
+    let decisions: Vec<Decision> = METRICS
+        .iter()
+        .map(|m| decide(m, &comparison.metrics[m.key], thresholds.limit(m.key)))
+        .collect();
+    let mut failures: Vec<String> = decisions
+        .iter()
+        .filter(|d| d.status.fails())
+        .map(|d| d.said.clone())
+        .collect();
+    if thresholds.require_complete
+        && (results.stopped_by_budget || results.completed_runs < results.planned_runs)
+    {
+        failures.push(format!(
+            "the suite is incomplete: {} of {} runs were done before it stopped",
+            results.completed_runs, results.planned_runs
+        ));
+    }
+    if let Some(most) = thresholds.max_suite_spend_usd
+        && results.spent_usd > most
+    {
+        failures.push(format!(
+            "the suite spent ${:.2}, more than the ${most:.2} the thresholds allow it",
+            results.spent_usd
+        ));
+    }
+    Outcome {
+        passed: failures.is_empty(),
+        paired_entries: comparison.paired_entries,
+        repeats: comparison.repeats,
+        decisions,
+        failures,
+    }
+}

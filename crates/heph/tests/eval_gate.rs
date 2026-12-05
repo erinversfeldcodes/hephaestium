@@ -1,0 +1,313 @@
+//! `heph eval gate`: the decision whether a candidate may be released, from a paired comparison
+//! with a candidate and the current release, against thresholds a person wrote.
+//!
+//! The results here are made by hand with numbers a test chose. Each test that expects a failure
+//! is a planted violation: it shows the gate refuses what it is meant to refuse. What the
+//! numbers of a real replay would show is not proven here.
+
+mod common;
+
+use common::eval::{Run, Suite};
+use common::{Scratch, heph_in, stderr, stdout};
+use serde_json::Value;
+
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+const THRESHOLDS: &str = "min_entries = 5\nrequire_complete = true\nmax_suite_spend_usd = 50.0\n\n[delivery_rate]\nmax_drop = 0.05\n\n[lens_precision]\nmax_drop = 0.05\n\n[cost_usd]\nmax_increase = 0.25\n\n[duration_s]\nmax_increase = 0.50\n";
+
+fn gate(
+    scratch: &Scratch,
+    results: &std::path::Path,
+    thresholds: &str,
+) -> (std::process::Output, Value) {
+    let file = scratch.write("thresholds.toml", thresholds);
+    let report = scratch.0.join("gate-report.json");
+    let output = heph_in(
+        &scratch.0,
+        &[
+            "eval",
+            "gate",
+            "--results",
+            results.to_str().unwrap(),
+            "--candidate",
+            "candidate",
+            "--current",
+            "current",
+            "--thresholds",
+            file.to_str().unwrap(),
+            "--candidate-commit",
+            COMMIT,
+            "--report-out",
+            report.to_str().unwrap(),
+        ],
+    );
+    let value = std::fs::read_to_string(&report)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null);
+    (output, value)
+}
+
+fn status<'a>(report: &'a Value, metric: &str) -> &'a str {
+    report["decisions"]
+        .as_array()
+        .and_then(|all| all.iter().find(|d| d["metric"] == metric))
+        .and_then(|d| d["status"].as_str())
+        .unwrap_or("missing")
+}
+
+/// Six entries, three repeats; `make` says what each arm does.
+fn suite(make: impl Fn(usize, &str, u32) -> Run) -> Suite {
+    Suite::new(6, &["candidate", "current"]).fill(3, make)
+}
+
+fn same(n: usize, arm: &str, repeat: u32) -> Run {
+    Run::new(&format!("e{n}"), arm, repeat, true, 0.30, 6000)
+}
+
+#[test]
+fn a_candidate_no_worse_than_the_current_release_passes_and_the_report_says_what_it_rests_on() {
+    let scratch = Scratch::new("eval-gate-pass");
+    let results = suite(same).write(&scratch, "results.json");
+    // These entries have no planted defects, so a limit on lens precision would have nothing to
+    // measure; the next test but one says what the gate does then.
+    let without_lens = THRESHOLDS.replace("[lens_precision]\nmax_drop = 0.05\n\n", "");
+
+    let (output, report) = gate(&scratch, &results, &without_lens);
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    assert_eq!(report["passed"], true);
+    assert_eq!(report["candidate_commit"], COMMIT);
+    assert_eq!(report["corpus"], "hand-made");
+    assert_eq!(report["frozen_sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(report["thresholds_sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(report["paired_entries"], 6);
+    assert_eq!(status(&report, "delivery_rate"), "within_threshold");
+    assert_eq!(status(&report, "lens_precision"), "not_gated");
+    assert!(
+        stdout(&output).contains("gate passed"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn a_candidate_shown_to_deliver_less_fails_the_gate() {
+    let scratch = Scratch::new("eval-gate-delivery");
+    // Planted: the candidate never delivers three of the six entries.
+    let results = suite(|n, arm, repeat| {
+        let delivered = arm == "current" || n >= 3;
+        Run::new(&format!("e{n}"), arm, repeat, delivered, 0.30, 6000)
+    })
+    .write(&scratch, "results.json");
+
+    let (output, report) = gate(&scratch, &results, THRESHOLDS);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert_eq!(report["passed"], false);
+    assert_eq!(status(&report, "delivery_rate"), "shown_worse");
+    let said = stdout(&output);
+    assert!(said.contains("gate failed"), "{said}");
+    assert!(said.contains("delivery rate: shown worse"), "{said}");
+}
+
+#[test]
+fn a_difference_inside_the_interval_is_not_shown_worse_and_is_said_to_be_so() {
+    let scratch = Scratch::new("eval-gate-noise");
+    // The candidate misses one repeat of one entry: worse on this sample, not shown worse.
+    let results = suite(|n, arm, repeat| {
+        let delivered = !(arm == "candidate" && n == 5 && repeat == 1);
+        Run::new(&format!("e{n}"), arm, repeat, delivered, 0.30, 6000)
+    })
+    .write(&scratch, "results.json");
+
+    let (output, report) = gate(
+        &scratch,
+        &results,
+        &THRESHOLDS.replace("[lens_precision]\nmax_drop = 0.05\n\n", ""),
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    assert_eq!(status(&report, "delivery_rate"), "not_shown_worse");
+    let said = stdout(&output);
+    assert!(said.contains("delivery rate: not shown worse"), "{said}");
+    assert!(
+        said.contains("the interval includes a drop beyond the threshold"),
+        "{said}"
+    );
+}
+
+#[test]
+fn too_few_entries_fail_the_gate_because_nothing_can_be_said() {
+    let scratch = Scratch::new("eval-gate-few");
+    let results = Suite::new(4, &["candidate", "current"])
+        .fill(3, same)
+        .write(&scratch, "results.json");
+
+    let (output, report) = gate(&scratch, &results, THRESHOLDS);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert_eq!(status(&report, "delivery_rate"), "not_enough");
+    assert!(
+        stdout(&output).contains("delivery rate: not enough"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn a_candidate_that_costs_far_more_or_takes_far_longer_fails_and_a_figure_with_no_threshold_is_not_gated()
+ {
+    let scratch = Scratch::new("eval-gate-cost");
+    let results = suite(|n, arm, repeat| {
+        let (cost, ms) = if arm == "candidate" {
+            (0.90, 20_000)
+        } else {
+            (0.30, 6000)
+        };
+        Run::new(&format!("e{n}"), arm, repeat, true, cost, ms)
+    })
+    .write(&scratch, "results.json");
+    let no_duration = THRESHOLDS.replace("[duration_s]\nmax_increase = 0.50\n", "");
+
+    let (output, report) = gate(&scratch, &results, &no_duration);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert_eq!(status(&report, "cost_usd"), "shown_worse");
+    assert_eq!(status(&report, "duration_s"), "not_gated");
+
+    let (_, with) = gate(&scratch, &results, THRESHOLDS);
+    assert_eq!(status(&with, "duration_s"), "shown_worse");
+}
+
+#[test]
+fn a_suite_that_stopped_on_its_budget_or_overspent_does_not_pass() {
+    let scratch = Scratch::new("eval-gate-incomplete");
+    let mut incomplete = suite(same);
+    incomplete.planned = Some(100);
+    incomplete.stopped_by_budget = true;
+    let results = incomplete.write(&scratch, "results.json");
+
+    let (output, report) = gate(&scratch, &results, THRESHOLDS);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert_eq!(report["passed"], false);
+    assert!(
+        stdout(&output).contains("the suite is incomplete: 36 of 100 runs"),
+        "{}",
+        stdout(&output)
+    );
+
+    // A suite that spent more than the thresholds allow it fails, though it was complete.
+    let results = suite(same).write(&scratch, "results2.json");
+    let (output, _) = gate(&scratch, &results, &THRESHOLDS.replace("50.0", "5.0"));
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert!(
+        stdout(&output).contains("the suite spent $"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn a_lens_that_reports_more_false_findings_than_the_current_one_fails_on_precision() {
+    let scratch = Scratch::new("eval-gate-lens");
+    let mut s = Suite::new(5, &["candidate", "current"]);
+    for entry in &mut s.entries {
+        entry.1 = vec![("a.rs".to_owned(), Some(3))];
+    }
+    let results = s
+        .fill(2, |n, arm, repeat| {
+            let mut run = Run::new(&format!("e{n}"), arm, repeat, true, 0.1, 1000);
+            run.findings = if arm == "candidate" {
+                vec![
+                    (true, "a.rs:3 right".to_owned()),
+                    (true, "z.rs:1 noise".to_owned()),
+                    (true, "y.rs:2 noise".to_owned()),
+                ]
+            } else {
+                vec![(true, "a.rs:3 right".to_owned())]
+            };
+            run
+        })
+        .write(&scratch, "results.json");
+
+    let (output, report) = gate(&scratch, &results, THRESHOLDS);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert_eq!(status(&report, "lens_precision"), "shown_worse");
+    let decision = report["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["metric"] == "lens_precision")
+        .unwrap();
+    assert!(
+        (decision["candidate"].as_f64().unwrap() - 1.0 / 3.0).abs() < 1e-9,
+        "{decision}"
+    );
+    assert_eq!(decision["baseline"], 1.0);
+}
+
+#[test]
+fn an_unknown_arm_or_missing_thresholds_could_not_be_gated() {
+    let scratch = Scratch::new("eval-gate-bad");
+    let results = suite(same).write(&scratch, "results.json");
+    let thresholds = scratch.write("thresholds.toml", THRESHOLDS);
+
+    let output = heph_in(
+        &scratch.0,
+        &[
+            "eval",
+            "gate",
+            "--results",
+            results.to_str().unwrap(),
+            "--candidate",
+            "nobody",
+            "--current",
+            "current",
+            "--thresholds",
+            thresholds.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(3), "{}", stdout(&output));
+    assert!(
+        stderr(&output).contains("there is no arm nobody"),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = heph_in(
+        &scratch.0,
+        &[
+            "eval",
+            "gate",
+            "--results",
+            results.to_str().unwrap(),
+            "--candidate",
+            "candidate",
+            "--current",
+            "current",
+            "--thresholds",
+            "/nonexistent/thresholds.toml",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(3), "{}", stdout(&output));
+}
+
+#[test]
+fn a_limit_on_a_figure_the_corpus_cannot_measure_fails_the_gate_rather_than_passing_unmeasured() {
+    let scratch = Scratch::new("eval-gate-no-data");
+    let results = suite(same).write(&scratch, "results.json");
+
+    let (output, report) = gate(&scratch, &results, THRESHOLDS);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert_eq!(status(&report, "lens_precision"), "no_data");
+}
