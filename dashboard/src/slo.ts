@@ -1,5 +1,13 @@
 import type { SloBudget, SloIndicator, SloStatus } from "./api";
 
+/** Where the repository's documents are read, which is where an alert's runbook is. */
+const documents = "https://github.com/erinversfeldcodes/hephaestium/blob/main/";
+
+/** The address of a runbook, given its path from the repository's root. */
+export function runbookUrl(path: string): string {
+  return documents + path;
+}
+
 /** What an indicator measured, in the words its kind is read in. "Unknown" where it has no figure. */
 export function valueWords(indicator: SloIndicator): string {
   if (indicator.value === null) return "unknown";

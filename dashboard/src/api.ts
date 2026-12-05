@@ -731,6 +731,16 @@ export interface SloIndicator {
   readonly causes: Totals | null;
 }
 
+/** A condition of the control plane that is true now, and where to read what to do about it. */
+export interface Alert {
+  readonly key: string;
+  readonly name: string;
+  /** What was seen, in words. */
+  readonly detail: string;
+  /** Where the runbook is, from the repository's root. */
+  readonly runbook: string;
+}
+
 export interface SloReport {
   readonly from: string;
   readonly to: string;
@@ -846,6 +856,8 @@ export interface Client {
   schedule(): Promise<Schedule>;
   /** The service levels over this many days ending now, or over the control plane's own window when null. */
   slo(days: number | null): Promise<SloReport>;
+  /** The alerts that are true now. */
+  alerts(): Promise<readonly Alert[]>;
   /** What this many slots would do, predicted from the records and checked against what happened; the connected slots when null. */
   fleet(slots: number | null): Promise<FleetReport>;
   queue(): Promise<readonly QueueEntry[]>;
@@ -930,6 +942,7 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
     move: (workloadId, to) => write(`/api/workloads/${encodeURIComponent(workloadId)}/move`, moveOnTheWire(to), () => null),
     schedule: () => read("/api/schedule", parseSchedule),
     slo: (days) => read(days === null ? "/api/slo" : `/api/slo?days=${days}`, parseSlo),
+    alerts: () => read("/api/alerts", parseAlerts),
     fleet: (slots) => read(slots === null ? "/api/fleet" : `/api/fleet?slots=${slots}`, parseFleet),
 
     async workload(id) {
@@ -1295,6 +1308,13 @@ function parseFleet(body: unknown): FleetReport {
       measured: count(backtest["measured"]),
     },
   };
+}
+
+function parseAlerts(body: unknown): readonly Alert[] {
+  return list(fields(body)["alerts"]).map((raw) => {
+    const row = fields(raw);
+    return { key: text(row["key"]), name: text(row["name"]), detail: text(row["detail"]), runbook: text(row["runbook"]) };
+  });
 }
 
 const sloStatuses = ["ok", "burnt", "unknown"] as const;

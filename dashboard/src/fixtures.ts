@@ -1,4 +1,4 @@
-import type { Client, DeviceToken, Gate, OutcomeReport, OutcomeRow, ReviewEffort, Stat, Verdict, Question, RunDetail, ReplyResult, Provenance, RunSpend, SpendDay, FleetReport, SloReport, SpendOverview, TicketDetail, TicketSummary } from "./api";
+import type { Alert, Client, DeviceToken, Gate, OutcomeReport, OutcomeRow, ReviewEffort, Stat, Verdict, Question, RunDetail, ReplyResult, Provenance, RunSpend, SpendDay, FleetReport, SloReport, SpendOverview, TicketDetail, TicketSummary } from "./api";
 
 /** What a run kept before it was recorded what ran it carries. */
 export const unknownProvenance: Provenance = { controlPlane: { known: false }, executor: { known: false } };
@@ -297,6 +297,15 @@ export const reviewEffort: ReviewEffort = {
 
 
 /** The service levels: one budget burnt with tickets to look at, one burnt by cause, one within budget, one unknown, one within budget in dollars. */
+export const alerts: readonly Alert[] = [
+  {
+    key: "workers_absent",
+    name: "Workers absent",
+    detail: "2 workloads have waited more than 15 minutes and no executor of erinversfeldcodes has been there lately",
+    runbook: "docs/runbooks/workers-absent.md",
+  },
+];
+
 export const slo: SloReport = {
   from: "2026-11-07T12:00:00Z",
   to: "2026-12-05T12:00:00Z",
@@ -500,6 +509,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     cancel: async () => ({ ok: true as const, value: { state: "cancelled" as const } }),
     schedule: async () => ({ open: 0, limit: 2, inFlight: 0, needsYou: 0 }),
     slo: async () => slo,
+    alerts: async () => alerts,
     fleet: async () => fleet,
     ticket: async () => detail,
     spendDays: async () => days,

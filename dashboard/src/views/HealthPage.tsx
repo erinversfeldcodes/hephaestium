@@ -1,7 +1,7 @@
-import type { Client, SloIndicator, SloReport } from "../api";
+import type { Alert, Client, SloIndicator, SloReport } from "../api";
 import { Link } from "../Link";
 import { ticketPath } from "../route";
-import { budgetWords, meterValue, statusWords, valueWords, windowWords } from "../slo";
+import { budgetWords, meterValue, runbookUrl, statusWords, valueWords, windowWords } from "../slo";
 import { Shown, useRemote } from "../useRemote";
 
 /**
@@ -11,12 +11,32 @@ import { Shown, useRemote } from "../useRemote";
  */
 export function HealthPage({ client, days }: { readonly client: Client; readonly days: number | null }) {
   const report = useRemote(() => client.slo(days), [client, days]);
+  const alerts = useRemote(() => client.alerts(), [client]);
 
   return (
     <section aria-labelledby="health-heading">
       <h2 id="health-heading">Health</h2>
+      <Shown state={alerts}>{(value) => <Alerts alerts={value} />}</Shown>
       <Shown state={report}>{(value) => <Report report={value} />}</Shown>
     </section>
+  );
+}
+
+/** What is wrong now, each with the runbook that says what to do. Nothing is shown to look at when nothing is. */
+function Alerts({ alerts }: { readonly alerts: readonly Alert[] }) {
+  if (alerts.length === 0) return <p className="sub">No alert is true now.</p>;
+  return (
+    <ul className="alerts" aria-label="Alerts true now">
+      {alerts.map((alert) => (
+        <li key={alert.key} data-alert={alert.key}>
+          <strong>{alert.name}</strong>
+          <p>{alert.detail}</p>
+          <a href={runbookUrl(alert.runbook)} aria-label={`Runbook: ${alert.name}`}>
+            Runbook
+          </a>
+        </li>
+      ))}
+    </ul>
   );
 }
 

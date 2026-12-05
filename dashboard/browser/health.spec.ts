@@ -16,6 +16,21 @@ for (const size of sizes) {
       await expect(page).toHaveURL(/\/tickets\/erinversfeldcodes\/gazebolang\/12$/);
     });
 
+    test("the runbook of an alert that is true is reached by Tab and points at its document", async ({ page }) => {
+      const shown = await prepare(page, origin, themes[0]);
+      await shown.open("/health", "Runs delivering");
+
+      const alert = page.getByRole("list", { name: "Alerts true now" });
+      await expect(alert).toContainText("Workers absent");
+      await tabTo(page, "Runbook: Workers absent");
+      await expect(page.getByRole("link", { name: "Runbook: Workers absent" })).toBeFocused();
+      await expect(page.getByRole("link", { name: "Runbook: Workers absent" })).toHaveAttribute(
+        "href",
+        "https://github.com/erinversfeldcodes/hephaestium/blob/main/docs/runbooks/workers-absent.md",
+      );
+      expect(shown.answers.unanswered).toEqual([]);
+    });
+
     test("what an indicator cannot know is opened and closed from the keyboard, and is not shown until it is opened", async ({ page }) => {
       const shown = await prepare(page, origin, themes[0]);
       await shown.open("/health", "Control plane availability");
@@ -47,6 +62,26 @@ for (const size of sizes) {
 
 for (const theme of themes) {
   test.describe(`the health page in the ${theme.name} theme`, () => {
+    test("an alert says which it is in words and its words keep the contrast the theme asks for", async ({ page }) => {
+      const shown = await prepare(page, origin, theme);
+      await shown.open("/health", "Runs delivering");
+
+      const name = page.locator('.alerts li[data-alert="workers_absent"] strong');
+      await expect(name).toHaveText("Workers absent");
+      const [text, behind] = await name.evaluate((el) => {
+        const colour = (css: string) => {
+          const [r = 0, g = 0, b = 0] = css.match(/[\d.]+/g)?.map(Number) ?? [];
+          const channel = (v: number) => {
+            const s = v / 255;
+            return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+          };
+          return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+        };
+        return [colour(getComputedStyle(el).color), colour(getComputedStyle(el.closest("li") as Element).backgroundColor)];
+      });
+      expect((Math.max(text!, behind!) + 0.05) / (Math.min(text!, behind!) + 0.05)).toBeGreaterThanOrEqual(4.5);
+    });
+
     test("a burnt budget is told in words and its words keep the contrast the theme asks for", async ({ page }) => {
       const shown = await prepare(page, origin, theme);
       await shown.open("/health", "Runs delivering");
@@ -73,6 +108,13 @@ for (const theme of themes) {
 
 test.describe("the health page on a narrow screen", () => {
   test.use({ viewport: { width: 390, height: 844 } });
+
+  test("an alert's words are held inside its box", async ({ page }) => {
+    const shown = await prepare(page, origin, themes[0]);
+    await shown.open("/health", "Runs delivering");
+
+    await checkContained(page, '.alerts li[data-alert="workers_absent"]');
+  });
 
   test("an indicator with long words holds them inside its box", async ({ page }) => {
     const shown = await prepare(page, origin, themes[0]);

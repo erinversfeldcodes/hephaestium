@@ -41,6 +41,7 @@ import {
   wireRun,
   wireSchedule,
   wireSlo,
+  wireAlerts,
   wireFleet,
   fleetFor,
   wireTicket,
@@ -49,6 +50,7 @@ import {
   wireVerdicts,
   world,
   sloWorld,
+  alertsWorld,
 } from "./wire";
 
 export interface Answers {
@@ -141,6 +143,7 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
       return route.fulfill(json({ marked: true }));
     }
     if (head === "slo") return route.fulfill(json(wireSlo({ ...sloWorld, windowDays: Number(url.searchParams.get("days") ?? sloWorld.windowDays) })));
+    if (head === "alerts") return route.fulfill(json(wireAlerts(alertsWorld)));
     if (head === "fleet") return route.fulfill(json(wireFleet(fleetFor(Number(url.searchParams.get("slots") ?? "2")))));
     if (head === "labels" && a === "queue") return route.fulfill(json(wireLabelQueue(labelled)));
     if (head === "labels" && a === undefined && post) {

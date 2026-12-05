@@ -34,6 +34,7 @@ import type {
   SloBudget,
   SloIndicator,
   SloReport,
+  Alert,
   SloTicket,
   SpendDay,
   SpendOverview,
@@ -53,6 +54,7 @@ import {
   noSpend,
   question,
   slo,
+  alerts,
   unknownProvenance,
   summary,
 } from "../src/fixtures";
@@ -672,6 +674,12 @@ const sloIndicatorNames: Names<SloIndicator> = {
   causes: "causes",
 };
 
+const alertNames: Names<Alert> = { key: "key", name: "name", detail: "detail", runbook: "runbook" };
+
+export function wireAlerts(alerts: readonly Alert[]) {
+  return { alerts: alerts.map((a) => onTheWire(a, alertNames)) };
+}
+
 export function wireSlo(report: SloReport) {
   return {
     ...onTheWire(report, sloNames),
@@ -771,6 +779,7 @@ export function fleetFor(slots: number): FleetReport {
 
 /** The service levels the browser tests show. */
 export const sloWorld: SloReport = slo;
+export const alertsWorld: readonly Alert[] = alerts;
 
 export function wireQuestions(questions: readonly Question[]) {
   return { questions: questions.map((q) => onTheWire(q, questionNames)) };

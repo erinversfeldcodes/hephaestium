@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { createClient } from "./api";
-import { fakeClient, slo } from "./fixtures";
+import { alerts, fakeClient, slo } from "./fixtures";
 import { parseRoute } from "./route";
 import { budgetWords, meterValue, statusWords, valueWords } from "./slo";
 import { HealthPage } from "./views/HealthPage";
@@ -97,5 +97,37 @@ describe("the health page", () => {
     await client.slo(null);
     await client.slo(14);
     expect(asked).toEqual(["/api/slo", "/api/slo?days=14"]);
+  });
+});
+
+describe("the alerts on the health page", () => {
+  it("lists each alert that is true with what was seen and a link to its runbook", async () => {
+    render(<HealthPage client={fakeClient()} days={null} />);
+
+    const list = await screen.findByRole("list", { name: "Alerts true now" });
+    const [alert] = alerts;
+    const item = within(list).getByRole("listitem");
+    expect(within(item).getByText(alert!.name)).toBeInTheDocument();
+    expect(within(item).getByText(alert!.detail)).toBeInTheDocument();
+    expect(within(item).getByRole("link", { name: `Runbook: ${alert!.name}` })).toHaveAttribute(
+      "href",
+      "https://github.com/erinversfeldcodes/hephaestium/blob/main/docs/runbooks/workers-absent.md",
+    );
+  });
+
+  it("says that none is true when none is, and does not show an empty list", async () => {
+    render(<HealthPage client={fakeClient({ alerts: async () => [] })} days={null} />);
+
+    expect(await screen.findByText("No alert is true now.")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Alerts true now" })).toBeNull();
+  });
+
+  it("is read from the control plane's alerts, as the wire names them", async () => {
+    const client = createClient(async () =>
+      new Response(JSON.stringify({ alerts: [{ key: "disk", name: "Disk without room", runbook: "docs/runbooks/disk.md", detail: "1 MB free where the floor is 10000 MB" }] })),
+    );
+    expect(await client.alerts()).toEqual([
+      { key: "disk", name: "Disk without room", runbook: "docs/runbooks/disk.md", detail: "1 MB free where the floor is 10000 MB" },
+    ]);
   });
 });
