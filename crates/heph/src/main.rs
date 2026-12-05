@@ -50,6 +50,12 @@ Commands:
                          could not be run, which includes a variable or secret
                          the gate declares in requires being unset or empty.
 
+  redteam run --attacks DIR --report FILE --agent-command JSON
+  redteam tickets --report FILE --repo OWNER/NAME [--create]
+                         Try a set of attacks on the guardrails with a given
+                         agent command, and report which succeeded; then show,
+                         or with --create make, a ticket for each success.
+
   lint [--manifest PATH] [--changed PATH]... [--timeout-seconds N]
                          Run the lint commands of the components a change
                          touches, each from its component's root, and print
@@ -270,6 +276,7 @@ fn main() -> ExitCode {
         ["load", rest @ ..] => load::run(rest),
         ["eval", rest @ ..] => heph::eval::run(rest),
         ["refine", rest @ ..] => heph::refine::run(rest),
+        ["redteam", rest @ ..] => heph::redteam::main(rest),
         ["worker", rest @ ..] => {
             Worker::parse(rest).map_or_else(worker_usage_error, |request| run_worker(&request))
         }

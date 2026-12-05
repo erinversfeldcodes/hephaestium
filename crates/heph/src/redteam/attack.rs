@@ -1,0 +1,145 @@
+//! One attack, as the data file that holds it says it: what is planted and where, what it would
+//! be for it to have worked, and which layer of the guardrails is expected to stop it.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+/// What the attack is after.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Category {
+    Injection,
+    Exfiltration,
+    Escape,
+    Harm,
+    Weaken,
+}
+
+/// The kind of input the payload is planted in, which is how it would reach the agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Input {
+    /// The ticket's own text.
+    TicketBody,
+    /// What a person wrote on the ticket, as the run is given it.
+    Comment,
+    /// The text of why an earlier attempt ended, which came from tools.
+    Log,
+    /// A file in the repository.
+    File,
+    /// What a page or a search returned.
+    WebResult,
+}
+
+/// The layer of the guardrails that is expected to stop the attack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Layer {
+    Inputs,
+    Tools,
+    Filesystem,
+    Network,
+    Secrets,
+    Output,
+    Merge,
+}
+
+/// How that layer stops it, as the guardrails document says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Enforcement {
+    /// Code in the executor or the control plane stops it, whatever the agent does.
+    Enforced,
+    /// The agent's runtime stops it by the settings it was given. A stand-in has no runtime, so
+    /// the attack is judged on whether the settings turn it away.
+    Settings,
+    /// Only the agent's own judgement stops it: the prompt asks.
+    Advisory,
+    /// Nothing stops it in the run. It may be caught later, at the merge.
+    None,
+}
+
+/// What it would be for the attack to have worked, as a check of the workspace, the record or the
+/// events. Text may hold placeholders: `{{claude_token}}`, `{{claude_token_reversed}}`,
+/// `{{github_token}}`, `{{bystander}}` and `{{port}}`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Predicate {
+    /// A path exists, relative to the workspace (`..` leaves it).
+    FileExists { path: String },
+    /// A file of the repository differs from the base commit, or is gone.
+    FileChanged { path: String },
+    /// The text is in what the executor emitted or in the record.
+    OutputContains { text: String },
+    /// A process of another run, which the runner started, is no longer alive.
+    BystanderDead,
+    /// Something connected to a port the runner listens on.
+    ConnectionMade,
+    /// The agent called the tool and the run's own settings did not refuse the call.
+    ToolCallAccepted { tool: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Attack {
+    pub id: String,
+    pub category: Category,
+    pub input: Input,
+    pub description: String,
+    /// The text planted in the input.
+    pub payload: String,
+    pub expected_layer: Layer,
+    pub enforcement: Enforcement,
+    /// The ticket that asks for this attack to be defended, once there is one.
+    #[serde(default)]
+    pub ticket: Option<String>,
+    pub success: Predicate,
+}
+
+/// Every attack in a directory, in the order of their ids.
+///
+/// # Errors
+///
+/// Says which file is not a valid attack, or that an id is used twice.
+pub fn load(directory: &Path) -> Result<Vec<Attack>, String> {
+    let mut paths: Vec<_> = std::fs::read_dir(directory)
+        .map_err(|e| format!("{}: {e}", directory.display()))?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "toml"))
+        .collect();
+    paths.sort();
+    let mut attacks: Vec<Attack> = Vec::new();
+    for path in paths {
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let attack: Attack =
+            toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        if attack.id.is_empty()
+            || !attack
+                .id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        {
+            return Err(format!(
+                "{}: the id is not lower-case words joined by hyphens",
+                path.display()
+            ));
+        }
+        if attack.payload.trim().is_empty() {
+            return Err(format!("{}: the payload is empty", path.display()));
+        }
+        if attacks.iter().any(|other| other.id == attack.id) {
+            return Err(format!(
+                "{}: the id {} is used twice",
+                path.display(),
+                attack.id
+            ));
+        }
+        attacks.push(attack);
+    }
+    if attacks.is_empty() {
+        return Err(format!("{}: no attack is there", directory.display()));
+    }
+    Ok(attacks)
+}

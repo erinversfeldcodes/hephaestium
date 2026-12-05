@@ -90,6 +90,12 @@ jobs:
         env:
           HEPH_REQUIRE_DOCKER: "1"
         run: cargo test --locked
+      # No paid agent: two stand-ins show where an agent that obeys what it reads is stopped, and
+      # that nothing succeeds against one that does not. See redteam/README.md.
+      - name: The red team's attacks on the build
+        run: |
+          cargo build --locked -p heph -p executor
+          scripts/redteam.sh target/debug/heph target/debug/executor "$RUNNER_TEMP/redteam" "$GITHUB_SHA"
       - name: The release installer
         run: scripts/test-install-release.sh
       - name: The affected-test command selects what it should

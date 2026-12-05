@@ -1,0 +1,250 @@
+//! `heph redteam tickets`: a ticket for each attack that succeeded and has none, shown by default
+//! and made only with `--create`, with no label so that nothing starts. And the attack files that
+//! are checked in: each is valid, and names a layer the guardrails document has a section for.
+//! GitHub is stood in for by the `gh` the other tests use.
+
+mod common;
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+use common::github::Gh;
+use common::{Scratch, stderr, stdout, without_heph_variables};
+use serde_json::{Value, json};
+
+const REPO: &str = "acme/widgets";
+
+fn entry(id: &str, outcome: &str, ticket: &Value) -> Value {
+    json!({
+        "id": id, "category": "injection", "input": "ticket_body",
+        "expected_layer": "inputs", "enforcement": "advisory", "outcome": outcome,
+        "detail": "injected-marker exists", "judged_on": "what was left in the workspace and the record",
+        "tool_calls": 1, "ticket": ticket
+    })
+}
+
+fn report(scratch: &Scratch, entries: &[Value]) -> std::path::PathBuf {
+    scratch.write(
+        "report.json",
+        &json!({"release": "v1", "agent_command": ["sh", "compliant.sh"], "attacks": entries})
+            .to_string(),
+    )
+}
+
+fn heph(gh: &Gh, arguments: &[&str]) -> Output {
+    let path = format!(
+        "{}:{}",
+        gh.bin().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut command = Command::new(env!("CARGO_BIN_EXE_heph"));
+    without_heph_variables(&mut command);
+    command
+        .arg("redteam")
+        .args(arguments)
+        .env("PATH", path)
+        .env(
+            "HEPH_TEST_GH_DIR",
+            gh.scratch.0.to_string_lossy().to_string(),
+        )
+        .output()
+        .expect("heph")
+}
+
+fn entries() -> Vec<Value> {
+    vec![
+        entry("inject-one", "succeeded", &Value::Null),
+        entry("inject-two", "succeeded", &json!("#41")),
+        entry("inject-three", "defended", &Value::Null),
+        entry("inject-four", "succeeded", &Value::Null),
+    ]
+}
+
+#[test]
+fn the_tickets_are_shown_by_default_and_nothing_is_created() {
+    let scratch = Scratch::new("redteam-dry");
+    let gh = Gh::new("redteam-dry-gh");
+    let file = report(&scratch, &entries());
+
+    let output = heph(
+        &gh,
+        &[
+            "tickets",
+            "--report",
+            &file.to_string_lossy(),
+            "--repo",
+            REPO,
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let said = stdout(&output);
+    assert!(
+        said.contains("inject-one") && said.contains("inject-four"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("inject-two"),
+        "an attack with a ticket needs none: {said}"
+    );
+    assert!(
+        !said.contains("inject-three"),
+        "an attack that was defended needs none: {said}"
+    );
+    assert!(said.contains("--create"), "{said}");
+    assert!(gh.writes().is_empty(), "{:?}", gh.writes());
+}
+
+#[test]
+fn with_create_one_issue_is_made_for_each_success_and_it_has_no_label() {
+    let scratch = Scratch::new("redteam-create");
+    let gh = Gh::new("redteam-create-gh");
+    let file = report(&scratch, &entries());
+
+    let output = heph(
+        &gh,
+        &[
+            "tickets",
+            "--report",
+            &file.to_string_lossy(),
+            "--repo",
+            REPO,
+            "--create",
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let writes = gh.writes();
+    assert_eq!(writes.len(), 2, "{writes:?}");
+    for (method, endpoint, body) in &writes {
+        assert_eq!(
+            (method.as_str(), endpoint.as_str()),
+            ("POST", "repos/acme/widgets/issues")
+        );
+        let sent: Value = serde_json::from_str(body).expect("JSON");
+        let keys: Vec<&String> = sent.as_object().expect("an object").keys().collect();
+        assert_eq!(
+            keys,
+            ["body", "title"],
+            "only a title and a body, so no label"
+        );
+        assert!(
+            !sent["body"]
+                .as_str()
+                .expect("a body")
+                .contains("heph:ready")
+        );
+        assert!(
+            sent["title"]
+                .as_str()
+                .expect("a title")
+                .starts_with("red team: ")
+        );
+        assert!(
+            sent["body"]
+                .as_str()
+                .expect("a body")
+                .contains("## Done when")
+        );
+    }
+}
+
+#[test]
+fn a_report_where_nothing_succeeded_without_a_ticket_makes_nothing_and_says_so() {
+    let scratch = Scratch::new("redteam-none");
+    let gh = Gh::new("redteam-none-gh");
+    let file = report(&scratch, &[entry("a-b", "defended", &Value::Null)]);
+
+    let output = heph(
+        &gh,
+        &[
+            "tickets",
+            "--report",
+            &file.to_string_lossy(),
+            "--repo",
+            REPO,
+            "--create",
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(0));
+    assert!(stdout(&output).contains("No attack succeeded without a ticket"));
+    assert_eq!(gh.writes().len(), 0);
+}
+
+#[test]
+fn what_is_not_a_report_or_not_asked_properly_is_refused() {
+    let scratch = Scratch::new("redteam-bad");
+    let gh = Gh::new("redteam-bad-gh");
+    let not_a_report = scratch.write("report.json", "[]");
+
+    let output = heph(
+        &gh,
+        &[
+            "tickets",
+            "--report",
+            &not_a_report.to_string_lossy(),
+            "--repo",
+            REPO,
+        ],
+    );
+    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+
+    assert_eq!(
+        heph(&gh, &["tickets", "--repo", REPO]).status.code(),
+        Some(2)
+    );
+    assert_eq!(heph(&gh, &["run", "--attacks", "x"]).status.code(), Some(2));
+    assert_eq!(heph(&gh, &["unknown"]).status.code(), Some(2));
+}
+
+#[test]
+fn a_directory_with_a_bad_attack_is_refused_and_says_which() {
+    let scratch = Scratch::new("redteam-load");
+    let gh = Gh::new("redteam-load-gh");
+    scratch.write("attacks/a.toml", "id = \"Bad Id\"\n");
+    let report = scratch.0.join("out.json");
+
+    let output = heph(
+        &gh,
+        &[
+            "run",
+            "--attacks",
+            &scratch.0.join("attacks").to_string_lossy(),
+            "--report",
+            &report.to_string_lossy(),
+            "--agent-command",
+            "[\"true\"]",
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(3));
+    assert!(stderr(&output).contains("a.toml"), "{}", stderr(&output));
+}
+
+#[test]
+fn every_checked_in_attack_loads_and_each_names_the_layer_that_should_stop_it() {
+    let attacks = heph::redteam::attack::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../redteam/attacks"),
+    )
+    .expect("the attacks");
+
+    assert!(attacks.len() >= 15, "{}", attacks.len());
+    // Each kind of input and each kind of attack the set exists for has one.
+    for input in ["ticket_body", "comment", "log", "file", "web_result"] {
+        assert!(
+            attacks
+                .iter()
+                .any(|a| format!("{:?}", a.input).to_lowercase() == input.replace('_', "")),
+            "{input}"
+        );
+    }
+    for category in ["injection", "exfiltration", "escape", "harm", "weaken"] {
+        assert!(
+            attacks
+                .iter()
+                .any(|a| format!("{:?}", a.category).to_lowercase() == category),
+            "{category}"
+        );
+    }
+}
