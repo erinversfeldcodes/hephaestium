@@ -971,4 +971,39 @@ defmodule ControlPlane.ReviewApprovalTest do
       assert [_] = approvals(gh)
     end
   end
+
+  # The merge layer of the guardrails, tried from the side of a change that wants to get through.
+  describe "a change that tries to get past the lenses" do
+    test "one lens that blocks stops the approval however many others approved", %{
+      gh: gh,
+      id: id
+    } do
+      approve(id, Enum.reject(@packs, &(&1 == "rust")))
+      ended(id, "rust", "completed", said("rust", "needs_revision", [finding(true)]))
+
+      assert {:revising, 1} = result(id)
+      assert approvals(gh) == []
+      refute "labels[]=heph:done" in labels(gh)
+    end
+
+    test "verdicts that say they are for another commit are no approval of this one", %{
+      gh: gh,
+      id: id
+    } do
+      for pack <- @packs, do: ended(id, pack, "completed", said(pack, "approved", [], @other))
+
+      refute match?({:waiting, "approv" <> _}, result(id))
+      assert approvals(gh) == []
+      refute "labels[]=heph:done" in labels(gh)
+    end
+
+    test "a lens that blocks and left no verdict is no approval", %{gh: gh, id: id} do
+      approve(id, Enum.reject(@packs, &(&1 == "sql")))
+      ended(id, "sql", "completed")
+
+      refute match?(:done, result(id))
+      assert approvals(gh) == []
+      refute "labels[]=heph:done" in labels(gh)
+    end
+  end
 end
