@@ -1819,6 +1819,50 @@ defmodule ControlPlane.ApiTest do
       Backpressure.forget_quota()
     end
 
+    test "a ticket's trace is read behind the login, with its diagnosis, and without any exporter" do
+      path = "/api/tickets/erinversfeldcodes/gazebolang/12/trace"
+      assert request(:get, path).status == 401
+      assert get_as(path).status == 404
+
+      id = seed(12)
+      body = json(get_as(path))
+
+      assert body["trace_id"] =~ ~r/\A[0-9a-f]{32}\z/
+      assert body["root"]["kind"] == "ticket"
+      [approval] = body["root"]["children"]
+      assert approval["kind"] == "approval"
+      [run] = approval["children"]
+      assert run["attributes"]["heph.workload.id"] == id
+      assert is_list(body["not_recorded"])
+      assert body["diagnosis"]["category"] in ControlPlane.TraceDiagnosis.categories()
+
+      assert Enum.all?(
+               body["diagnosis"]["cites"],
+               &(is_binary(&1["id"]) and is_binary(&1["name"]))
+             )
+
+      assert get_as("/api/tickets/erinversfeldcodes/gazebolang/x/trace").status == 404
+    end
+
+    test "why two attempts differed is read behind the login, for two runs of the ticket" do
+      base = "/api/tickets/erinversfeldcodes/gazebolang/12/attempts/diff"
+      a = seed(12)
+      b = seed(12)
+
+      assert request(:get, "#{base}?a=#{a}&b=#{b}").status == 401
+
+      body = json(get_as("#{base}?a=#{a}&b=#{b}"))
+      assert body["a"]["id"] == a and body["b"]["id"] == b
+      assert is_list(body["differences"]) and is_list(body["same"])
+
+      assert get_as(base).status == 400
+      assert get_as("#{base}?a=#{a}").status == 400
+      assert get_as("#{base}?a=#{a}&b=#{Ecto.UUID.generate()}").status == 404
+
+      assert get_as("/api/tickets/erinversfeldcodes/gazebolang/99/attempts/diff?a=#{a}&b=#{b}").status ==
+               404
+    end
+
     test "the health route answers with no login, ok while the database answers and nothing more" do
       conn = request(:get, "/api/health")
       assert conn.status == 200

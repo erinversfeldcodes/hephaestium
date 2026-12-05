@@ -132,6 +132,35 @@ defmodule ControlPlane.Api.Endpoints do
     end
   end
 
+  # `GET /api/tickets/:o/:n/trace`: the ticket's whole life as one tree of spans, built from what
+  # is stored, with what a diagnosis by rule says of it and what is not in it.
+  def trace(conn, params, _settings, _login) do
+    with {:ok, repository, number} <- ticket_params(params),
+         %{} = trace <- ControlPlane.TicketTrace.build(repository, number) do
+      json(conn, 200, Map.put(trace, :diagnosis, ControlPlane.TraceDiagnosis.of(trace)))
+    else
+      _ -> not_found(conn)
+    end
+  end
+
+  # `GET /api/tickets/:o/:n/attempts/diff?a=<run>&b=<run>`: what two runs of the ticket recorded
+  # differently, and what they recorded the same.
+  def attempts_diff(conn, params, _settings, _login) do
+    conn = fetch_query_params(conn)
+
+    with {:ok, repository, number} <- ticket_params(params),
+         a when is_binary(a) <- conn.query_params["a"],
+         b when is_binary(b) <- conn.query_params["b"] do
+      case ControlPlane.AttemptDiff.between(repository, number, a, b) do
+        {:ok, diff} -> json(conn, 200, diff)
+        :not_found -> not_found(conn)
+      end
+    else
+      :error -> not_found(conn)
+      _ -> bad(conn, "a and b are the ids of two runs of the ticket")
+    end
+  end
+
   def precision(conn, _params, _settings, _login) do
     conn = fetch_query_params(conn)
 

@@ -173,6 +173,18 @@ defmodule ControlPlane.Api.Router do
     },
     %{
       method: "GET",
+      path: ~w(api tickets :owner :name :number trace),
+      access: :session,
+      handler: {Endpoints, :trace}
+    },
+    %{
+      method: "GET",
+      path: ~w(api tickets :owner :name :number attempts diff),
+      access: :session,
+      handler: {Endpoints, :attempts_diff}
+    },
+    %{
+      method: "GET",
       path: ~w(api lenses precision),
       access: :session,
       handler: {Endpoints, :precision}
