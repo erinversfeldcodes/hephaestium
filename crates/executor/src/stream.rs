@@ -1,15 +1,16 @@
 //! The event stream: what the executor says it did, in order, and the tally of
 //! it that the run record is made from.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::adapter::Limit;
+use crate::adapter::{ContextSample, Limit};
 use crate::redact::Redactor;
 use crate::timing::Timing;
 use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::finished::Outcome;
+use contracts::v1alpha1::{ContextUse, Reach, Reached};
 use contracts::v1alpha1::{
     CostTotal, Event, Finished, GateFinished, GateRun, PullRequestOpened, PushedBranch, RunRecord,
     SkillLoaded, TokenBreakdown, ToolCall, Workload,
@@ -17,7 +18,6 @@ use contracts::v1alpha1::{
 use contracts::v1alpha1::{
     Diagnosis, FindingAccount, PrepushFinding, SkillJudgement, TestProof, prepush_finding,
 };
-use contracts::v1alpha1::{Reach, Reached};
 use pbjson_types::Timestamp;
 
 /// The name a kind has in the contract.
@@ -127,6 +127,11 @@ pub struct Stream<'a, W: Write> {
     reach: Reach,
     subagents_started: i32,
     reached: Vec<Reached>,
+    /// The input of each model request that reported it, by the request's id, as (uncached,
+    /// cache creation, cache read). A request written over several lines is kept once, as its
+    /// last line gave it.
+    requests: HashMap<String, (u64, u64, u64)>,
+    compactions: u32,
 }
 
 /// How many lines of what the run did and said are kept for judging its skills.
@@ -160,6 +165,8 @@ impl<'a, W: Write> Stream<'a, W> {
             limit: None,
             reach: Reach::default(),
             subagents_started: 0,
+            requests: HashMap::new(),
+            compactions: 0,
             reached: Vec::new(),
             pushed_branch: None,
             finding_accounts: Vec::new(),
@@ -363,6 +370,22 @@ impl<'a, W: Write> Stream<'a, W> {
         self.limit = Some(Limit {
             resets_at: limit.resets_at.or(known),
         });
+    }
+
+    /// Keep what the runtime said of the size of the agent's context.
+    pub fn sampled(&mut self, sample: ContextSample) {
+        match sample {
+            ContextSample::Request {
+                id,
+                input,
+                cache_creation,
+                cache_read,
+            } => {
+                self.requests
+                    .insert(id, (input, cache_creation, cache_read));
+            }
+            ContextSample::Compacted => self.compactions += 1,
+        }
     }
 
     /// Count the time since `began` as spent in `phase`.
@@ -620,8 +643,37 @@ impl<'a, W: Write> Stream<'a, W> {
             diagnosis: self.diagnosis,
             skill_judgements: self.skill_judgements,
             ticket_sha256: ticket_sha256(workload),
+            context_use: context_use(&self.requests, self.compactions),
         })
     }
+}
+
+/// What the requests that reported their input add up to. None when none did: the run's context
+/// use is then unknown, and is not a run that read nothing.
+fn context_use(
+    requests: &HashMap<String, (u64, u64, u64)>,
+    compactions: u32,
+) -> Option<ContextUse> {
+    if requests.is_empty() {
+        return None;
+    }
+    let sum = |part: fn(&(u64, u64, u64)) -> u64| requests.values().map(part).sum::<u64>();
+    let (input, creation, read) = (sum(|r| r.0), sum(|r| r.1), sum(|r| r.2));
+    let all = input + creation + read;
+    Some(ContextUse {
+        requests: u32::try_from(requests.len()).unwrap_or(u32::MAX),
+        peak_input_tokens: requests
+            .values()
+            .map(|r| r.0 + r.1 + r.2)
+            .max()
+            .unwrap_or(0),
+        input_tokens: input,
+        cache_creation_tokens: creation,
+        cache_read_tokens: read,
+        #[allow(clippy::cast_precision_loss)]
+        cache_read_share: (all > 0).then(|| read as f64 / all as f64),
+        compactions,
+    })
 }
 
 /// The SHA-256 of these bytes, as lower-case hexadecimal.

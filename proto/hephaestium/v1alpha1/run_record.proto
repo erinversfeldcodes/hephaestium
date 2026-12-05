@@ -127,6 +127,32 @@ message RunRecord {
   // and the words of the run that show it. A model's reading of a summary: a finding to be
   // checked against a person's labels, never a fact.
   repeated SkillJudgement skill_judgements = 37;
+
+  // How large the agent's context grew, how often the runtime compacted it and how well the
+  // cache served it, as the runtime's own stream said. Absent when no request of the run
+  // reported its usage, which is unknown and never a run that used none.
+  ContextUse context_use = 38;
+}
+
+// What a run's model requests read as their context, summed from the usage each request
+// reported. A request is counted once however many lines of the stream carried it. Every number
+// in a present message was reported; a figure the stream did not give is not made up, and the
+// whole message is absent instead.
+message ContextUse {
+  // The model requests that reported usage. Requests of a subagent are among them.
+  uint32 requests = 1;
+  // The largest single request's input: uncached, cache-creation and cache-read tokens together.
+  uint64 peak_input_tokens = 2;
+  // Each of the three kinds of input, summed over the requests.
+  uint64 input_tokens = 3;
+  uint64 cache_creation_tokens = 4;
+  uint64 cache_read_tokens = 5;
+  // Cache-read tokens as a share of all input tokens summed over the requests, from 0 to 1.
+  // Absent when no input was reported, so that no reader divides by zero its own way.
+  optional double cache_read_share = 6;
+  // How many times the runtime said it compacted the conversation. Zero means none were
+  // reported, which is not proof that none happened where the runtime may not report them.
+  uint32 compactions = 7;
 }
 
 // Whether one skill was followed in a run, as one short call of the runtime read the run.

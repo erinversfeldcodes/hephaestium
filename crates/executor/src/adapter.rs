@@ -58,6 +58,28 @@ pub trait Adapter {
     fn limit(&self, _line: &str) -> Option<Limit> {
         None
     }
+
+    /// What this line says about the size of the agent's context: one model request's input, or
+    /// the runtime compacting the conversation. Nothing by default, which leaves the run's
+    /// context use unknown.
+    fn context(&self, _line: &str) -> Option<ContextSample> {
+        None
+    }
+}
+
+/// One thing a runtime said about the agent's context.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContextSample {
+    /// One model request's input as it was reported. A request may be written over several
+    /// lines, each repeating it, so `id` is what tells them apart.
+    Request {
+        id: String,
+        input: u64,
+        cache_creation: u64,
+        cache_read: u64,
+    },
+    /// The runtime reported that it compacted the conversation.
+    Compacted,
 }
 
 /// The account's usage limit refused a request.

@@ -22,7 +22,7 @@ use contracts::v1alpha1::{
 };
 use serde_json::{Value, json};
 
-use crate::adapter::{Adapter, Limit};
+use crate::adapter::{Adapter, ContextSample, Limit};
 
 /// The tools the agent may use. Anything else is denied, never prompted for, so
 /// a run cannot wait on a person.
@@ -710,6 +710,10 @@ impl Adapter for ClaudeCode {
         limit_of(line)
     }
 
+    fn context(&self, line: &str) -> Option<ContextSample> {
+        context_of(line)
+    }
+
     fn answer_plan(&self, workload: &Workload, workspace: &Path, prompt: &str) -> LaunchPlan {
         let mut plan = self.plan(workload, workspace);
         // `--tools ""` takes every built-in tool away. Allowing none would not: what only
@@ -754,6 +758,45 @@ pub fn limit_of(line: &str) -> Option<Limit> {
             .as_str()
             .filter(|said| said.starts_with("You've hit your ") && said.contains("limit"))
             .map(|_| Limit { resets_at: None }),
+        _ => None,
+    }
+}
+
+/// What a line of Claude Code's output says of the agent's context. An assistant message carries
+/// the usage of the request that made it, the same four counts the final result sums, and the
+/// runtime says in a system line, subtype `compact_boundary`, when it compacted the
+/// conversation. A message with no id or with none of the counts is not a request that can be
+/// told apart or measured, so it says nothing.
+#[must_use]
+pub fn context_of(line: &str) -> Option<ContextSample> {
+    // Most lines are neither, and are not parsed to learn it.
+    if !line.contains("\"usage\"") && !line.contains("compact_boundary") {
+        return None;
+    }
+    let value: Value = serde_json::from_str(line).ok()?;
+    match value["type"].as_str()? {
+        "system" if value["subtype"] == "compact_boundary" => Some(ContextSample::Compacted),
+        "assistant" => {
+            let usage = &value["message"]["usage"];
+            let counts = [
+                "input_tokens",
+                "cache_creation_input_tokens",
+                "cache_read_input_tokens",
+            ];
+            if !counts.iter().any(|name| usage[*name].is_u64()) {
+                return None;
+            }
+            let count = |name: &str| usage[name].as_u64().unwrap_or(0);
+            Some(ContextSample::Request {
+                id: value["message"]["id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())?
+                    .to_owned(),
+                input: count("input_tokens"),
+                cache_creation: count("cache_creation_input_tokens"),
+                cache_read: count("cache_read_input_tokens"),
+            })
+        }
         _ => None,
     }
 }

@@ -435,6 +435,9 @@ fn run_untimed<W: Write>(
                 if let Some(limit) = adapter.limit(line) {
                     out.borrow_mut().limited(limit);
                 }
+                if let Some(sample) = adapter.context(line) {
+                    out.borrow_mut().sampled(sample);
+                }
                 let kinds = match adapter.translate(line) {
                     Ok(kinds) => kinds,
                     Err(error) => {

@@ -251,3 +251,37 @@ fn a_runs_skill_judgements_survive_a_round_trip() {
         serde_json::from_str(&serde_json::to_string(&record).expect("written")).expect("read");
     assert_eq!(again, record);
 }
+
+#[test]
+fn context_use_survives_a_round_trip_and_an_absent_share_stays_absent() {
+    use contracts::v1alpha1::ContextUse;
+
+    let base = fs::read_to_string(cases_root().join("RunRecord/valid/timed-out.json")).unwrap();
+    let mut record: RunRecord = serde_json::from_str(&base).unwrap();
+    assert!(
+        record.context_use.is_none(),
+        "a record without it reads as unknown"
+    );
+
+    record.context_use = Some(ContextUse {
+        requests: 3,
+        peak_input_tokens: 2505,
+        input_tokens: 12,
+        cache_creation_tokens: 3400,
+        cache_read_tokens: 3000,
+        cache_read_share: None,
+        compactions: 0,
+    });
+    let text = serde_json::to_string(&record).unwrap();
+    assert!(text.contains("\"contextUse\""), "camelCase key: {text}");
+    assert!(
+        text.contains("\"peakInputTokens\":\"2505\""),
+        "uint64 as a string: {text}"
+    );
+    assert!(
+        !text.contains("cacheReadShare"),
+        "an absent share is not a zero: {text}"
+    );
+    let back: RunRecord = serde_json::from_str(&text).unwrap();
+    assert_eq!(back.context_use, record.context_use);
+}

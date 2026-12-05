@@ -8,7 +8,7 @@ use std::path::Path;
 
 use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::{CostUnit, Workload, cost};
-use executor::adapter::Adapter;
+use executor::adapter::{Adapter, ContextSample};
 use executor::claude_code::ClaudeCode;
 use serde_json::{Value, json};
 
@@ -821,4 +821,43 @@ fn a_first_attempt_is_told_of_no_folder_and_none_is_made() {
     assert!(!executor::attempts::directory(&workspace).exists());
     assert!(!prompt.contains("More of each is in"), "{prompt}");
     let _ = std::fs::remove_dir_all(&workspace);
+}
+
+#[test]
+fn an_assistant_line_with_usage_is_a_request_and_a_compact_boundary_is_a_compaction() {
+    let request = r#"{"type":"assistant","message":{"id":"msg_1","usage":{"input_tokens":4,"cache_creation_input_tokens":10,"cache_read_input_tokens":20,"output_tokens":3}}}"#;
+    assert_eq!(
+        ClaudeCode.context(request),
+        Some(ContextSample::Request {
+            id: "msg_1".to_owned(),
+            input: 4,
+            cache_creation: 10,
+            cache_read: 20
+        })
+    );
+    let compacted = r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":9}}"#;
+    assert_eq!(
+        ClaudeCode.context(compacted),
+        Some(ContextSample::Compacted)
+    );
+}
+
+#[test]
+fn a_line_that_cannot_be_told_apart_or_measured_says_nothing_of_the_context() {
+    for line in [
+        // No id: it cannot be told from another line of the same request.
+        r#"{"type":"assistant","message":{"usage":{"input_tokens":4}}}"#,
+        // No input counts: only output, which is not context.
+        r#"{"type":"assistant","message":{"id":"m","usage":{"output_tokens":4}}}"#,
+        // No usage at all, as in the recorded run.
+        r#"{"type":"assistant","message":{"id":"m","content":[]}}"#,
+        // Another system line, and the final result, whose usage is a total of the run.
+        r#"{"type":"system","subtype":"init","model":"x"}"#,
+        r#"{"type":"result","usage":{"input_tokens":4}}"#,
+    ] {
+        assert_eq!(ClaudeCode.context(line), None, "{line}");
+    }
+    for line in RECORDED.lines() {
+        assert_eq!(ClaudeCode.context(line), None, "{line}");
+    }
 }
