@@ -429,6 +429,21 @@ slo =
 
 if slo != [], do: config(:control_plane, :slo, slo)
 
+# Where the spans of each run are sent, as OTLP over HTTP. With none set nothing is made or sent.
+otel_endpoint =
+  System.get_env("HEPH_OTEL_ENDPOINT", "") |> String.trim() |> String.trim_trailing("/")
+
+if otel_endpoint != "" do
+  case URI.parse(otel_endpoint) do
+    %URI{scheme: scheme, host: host}
+    when scheme in ["http", "https"] and is_binary(host) and host != "" ->
+      config :control_plane, :otel, endpoint: otel_endpoint
+
+    _ ->
+      raise "HEPH_OTEL_ENDPOINT must be an http:// or https:// address, not #{inspect(otel_endpoint)}"
+  end
+end
+
 # How many rounds a run reads its own change under the lenses it needs before it pushes. Zero
 # reads nothing; not set, it is two.
 prepush_rounds =

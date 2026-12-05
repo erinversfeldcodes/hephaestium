@@ -45,6 +45,7 @@
 #                     HEPH_OBSERVE        owner/name=one+two: named read-only observations a run may make (none)
 #                     HEPH_SLO_NOTICE_REPOSITORY  the one repository a burnt service-level budget is told in (none: nothing is raised)
 #                     HEPH_SLO_OBJECTIVES key=value,key=value: the objectives of the service levels (the defaults)
+#                     HEPH_OTEL_ENDPOINT  where spans of each run are sent as OTLP over HTTP, an http(s) address (none: nothing is sent)
 #                     HEPH_SKILL_JUDGEMENT  repositories whose runs have each skill they loaded judged as followed or not (none)
 #                     HEPH_CALIBRATION_GATE  repositories where a judge below its threshold cannot block or approve alone (none)
 #                     HEPH_CALIBRATION_MIN_AGREEMENT  the share a judge must agree with a person's labels (0.8)
@@ -228,7 +229,7 @@ if [[ $mode == production ]]; then
   fi
   for name in HEPH_ATHENAEUM_REF HEPH_REVISIONS HEPH_WORKLOAD_TIMEOUT HEPH_DIAGNOSE HEPH_HARNESS_REPOSITORY HEPH_RERUNS HEPH_REVIEWS HEPH_COMPLETENESS \
     HEPH_CLOSURES HEPH_AUTOMERGE HEPH_OPEN_LIMIT_MULTIPLIER HEPH_PROVEN_SLOTS HEPH_SUBAGENTS HEPH_SEARCH \
-    HEPH_FETCH_DOMAINS HEPH_OBSERVE HEPH_INTEGRATION HEPH_SLO_NOTICE_REPOSITORY HEPH_SLO_OBJECTIVES \
+    HEPH_FETCH_DOMAINS HEPH_OBSERVE HEPH_INTEGRATION HEPH_SLO_NOTICE_REPOSITORY HEPH_SLO_OBJECTIVES HEPH_OTEL_ENDPOINT \
     HEPH_CALIBRATION_GATE HEPH_CALIBRATION_MIN_AGREEMENT HEPH_CALIBRATION_MIN_SAMPLE HEPH_SKILL_JUDGEMENT; do
     [[ -z ${!name:-} ]] || secrets+=("${name}=${!name}")
   done

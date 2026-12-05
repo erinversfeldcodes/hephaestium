@@ -746,6 +746,7 @@ defmodule ControlPlane.Workloads do
     )
 
     write_ledger(id)
+    ControlPlane.Trace.export(id)
     :ok
   end
 
