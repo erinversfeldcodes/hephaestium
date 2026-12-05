@@ -379,7 +379,7 @@ fn verify_marks_an_entry_verified_only_after_its_tests_failed_at_the_base_and_pa
         corpus["entry"][0]["verified_note"]
             .as_str()
             .unwrap()
-            .contains("fail at the base")
+            .contains("fail at the base on a test")
     );
 }
 
@@ -440,5 +440,45 @@ fn verify_leaves_an_entry_unverified_when_its_test_passes_at_the_base_or_needs_w
             .get("verified")
             .and_then(toml::Value::as_bool),
         Some(true)
+    );
+}
+
+#[test]
+fn verify_does_not_count_a_failure_that_is_not_a_failed_test() {
+    let scratch = Scratch::new("eval-verify-build");
+    let (repo, base, merge) = verifiable(&scratch, false);
+    // The command fails at the base because it cannot start what it runs, which says nothing
+    // about whether the tests catch what the change fixed.
+    verify_corpus(&scratch, &base, &merge, "");
+    let text = scratch.read("vc/corpus.toml").replace(
+        "test_command = [\"sh\", \"check.sh\"]",
+        "test_command = [\"sh\", \"-c\", \"echo error: no such package >&2; test -f feature.txt\"]",
+    );
+    scratch.write("vc/corpus.toml", &text);
+    let repo_path = repo.path.to_string_lossy().into_owned();
+    let work = scratch.0.join("verify-work").to_string_lossy().into_owned();
+    let dir = scratch.0.join("vc").to_string_lossy().into_owned();
+
+    let output = heph(
+        &scratch,
+        &[
+            "eval",
+            "corpus",
+            "verify",
+            &dir,
+            "--repo",
+            &repo_path,
+            "--scratch",
+            &work,
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    let said = stdout(&output);
+    assert!(
+        said.contains(
+            "v1: not verified: the tests fail at the base only as a build or setup error"
+        ),
+        "{said}"
     );
 }

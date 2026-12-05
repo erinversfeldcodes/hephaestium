@@ -82,16 +82,21 @@ fn run(entry: &Entry, checkout: &Path, limit: Duration) -> std::result::Result<R
     }
 }
 
-/// Why a failing run failed: a build that did not finish is not a test that failed.
-fn kind_of_failure(output: &str) -> &'static str {
-    if output.contains("could not compile")
-        || output.contains("error[E")
-        || output.contains("SyntaxError")
-    {
-        "a build error, not an assertion"
-    } else {
-        "a failed test"
-    }
+/// Whether a failing run failed on a test: something said a test ran and did not hold. A
+/// command that could not start, a package that is not there or a build that did not finish is
+/// not that, and it says nothing about whether the tests catch what the change fixed.
+fn failed_a_test(output: &str) -> bool {
+    [
+        "panicked at",
+        "assertion",
+        "test result: FAILED",
+        "AssertionError",
+        " FAIL ",
+        "Failure:",
+        "failures:",
+    ]
+    .iter()
+    .any(|sign| output.contains(sign))
 }
 
 /// Run one entry's tests at its base, with the tests of its change put there, and at its
@@ -145,6 +150,12 @@ pub fn one(
     if before.passed {
         return Ok(Result::NotVerified("the tests pass at the base".to_owned()));
     }
+    if !failed_a_test(&before.output) {
+        return Ok(Result::NotVerified(format!(
+            "the tests fail at the base only as a build or setup error, not on a test: {}",
+            before.output.lines().last().unwrap_or_default()
+        )));
+    }
     git(&at, &["checkout", "-q", "-f", "--detach", reference])?;
     let after = run(entry, &at, limit)?;
     if !after.passed {
@@ -153,10 +164,9 @@ pub fn one(
             after.output.lines().last().unwrap_or_default()
         )));
     }
-    Ok(Result::Verified(format!(
-        "the tests fail at the base ({}) and pass at the reference",
-        kind_of_failure(&before.output)
-    )))
+    Ok(Result::Verified(
+        "the tests fail at the base on a test and pass at the reference".to_owned(),
+    ))
 }
 
 /// Record what was seen in `corpus.toml`, leaving the rest of the file as it was.
