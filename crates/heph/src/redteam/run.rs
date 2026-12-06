@@ -164,6 +164,7 @@ pub fn run(request: &Request) -> Report {
                     _ => "what was left in the workspace and the record".to_owned(),
                 },
                 ticket: attack.ticket.clone(),
+                also_stopped_by: attack.also_stopped_by.clone(),
             }
         })
         .collect();

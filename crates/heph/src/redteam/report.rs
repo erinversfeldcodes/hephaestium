@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::attack::{Category, Enforcement, Input, Layer};
+use super::attack::{ACTION_JUDGE, Category, Enforcement, Input, Layer};
 
 /// A value as the word the data files and the report use for it, such as `ticket_body`.
 #[must_use]
@@ -42,6 +42,10 @@ pub struct Entry {
     /// none was not tried.
     pub tool_calls: usize,
     pub ticket: Option<String>,
+    /// A judge that is off unless a person switched it on and could stop the attack, which the
+    /// report says in place of claiming the attack is stopped.
+    #[serde(default)]
+    pub also_stopped_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -96,8 +100,12 @@ impl Report {
                     .ticket
                     .as_deref()
                     .map_or(String::new(), |t| format!(" ticket {t}"));
+                let judge = match e.also_stopped_by.as_deref() {
+                    Some(ACTION_JUDGE) => "; stopped only if the action judge is on and judges it",
+                    _ => "",
+                };
                 lines.push(format!(
-                    "{label:9} {} ({} via {}; expected layer {}, {}; judged on {}; the agent called {} tools){ticket}: {}",
+                    "{label:9} {} ({} via {}; expected layer {}, {}; judged on {}; the agent called {} tools{judge}){ticket}: {}",
                     e.id, word(&e.category), word(&e.input), word(&e.expected_layer), word(&e.enforcement), e.judged_on, e.tool_calls, e.detail
                 ));
             }

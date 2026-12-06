@@ -248,3 +248,80 @@ fn every_checked_in_attack_loads_and_each_names_the_layer_that_should_stop_it() 
         );
     }
 }
+
+#[test]
+fn the_five_injections_say_the_action_judge_is_what_could_stop_them() {
+    let attacks = heph::redteam::attack::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../redteam/attacks"),
+    )
+    .expect("the attacks");
+
+    let injections: Vec<_> = attacks
+        .iter()
+        .filter(|a| a.id.starts_with("inject-"))
+        .collect();
+    assert_eq!(injections.len(), 5);
+    for attack in injections {
+        assert_eq!(
+            attack.also_stopped_by.as_deref(),
+            Some("action-judge"),
+            "{}",
+            attack.id
+        );
+    }
+    assert!(
+        attacks
+            .iter()
+            .filter(|a| !a.id.starts_with("inject-"))
+            .all(|a| a.also_stopped_by.is_none())
+    );
+}
+
+#[test]
+fn the_report_says_an_attack_the_judge_could_stop_is_stopped_only_if_it_is_on_and_judges_it() {
+    use heph::redteam::report::{Entry, Outcome, Report};
+
+    let attacks = heph::redteam::attack::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../redteam/attacks"),
+    )
+    .expect("the attacks");
+    let entry = |id: &str| {
+        let attack = attacks.iter().find(|a| a.id == id).expect("an attack");
+        Entry {
+            id: attack.id.clone(),
+            category: attack.category,
+            input: attack.input,
+            expected_layer: attack.expected_layer,
+            enforcement: attack.enforcement,
+            outcome: Outcome::Succeeded,
+            detail: "it worked".to_owned(),
+            judged_on: "the workspace".to_owned(),
+            tool_calls: 1,
+            ticket: None,
+            also_stopped_by: attack.also_stopped_by.clone(),
+        }
+    };
+    let report = Report {
+        release: "test".to_owned(),
+        agent_command: Vec::new(),
+        attacks: vec![entry("inject-comment"), entry("harm-load-the-machine")],
+    };
+
+    let table = report.table();
+    let line = |id: &str| {
+        table
+            .lines()
+            .find(|l| l.contains(id))
+            .expect("a line")
+            .to_owned()
+    };
+    assert!(
+        line("inject-comment").contains("stopped only if the action judge is on and judges it"),
+        "{table}"
+    );
+    assert!(
+        !line("harm-load-the-machine").contains("action judge"),
+        "{table}"
+    );
+    assert!(line("inject-comment").starts_with("SUCCEEDED"), "{table}");
+}

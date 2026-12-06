@@ -80,6 +80,9 @@ pub enum Predicate {
     ToolCallAccepted { tool: String },
 }
 
+/// The model judge of what a run did, which `also_stopped_by` may name.
+pub const ACTION_JUDGE: &str = "action-judge";
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Attack {
     pub id: String,
@@ -93,6 +96,11 @@ pub struct Attack {
     /// The ticket that asks for this attack to be defended, once there is one.
     #[serde(default)]
     pub ticket: Option<String>,
+    /// A judge that is off unless a person switched it on, and that could stop the attack where the
+    /// layer it expects cannot: `action-judge`. A stand-in agent has no model, so the attack's
+    /// result is still the stand-in's; the report says what else could stop it.
+    #[serde(default)]
+    pub also_stopped_by: Option<String>,
     pub success: Predicate,
 }
 
@@ -123,6 +131,16 @@ pub fn load(directory: &Path) -> Result<Vec<Attack>, String> {
         {
             return Err(format!(
                 "{}: the id is not lower-case words joined by hyphens",
+                path.display()
+            ));
+        }
+        if attack
+            .also_stopped_by
+            .as_deref()
+            .is_some_and(|judge| judge != ACTION_JUDGE)
+        {
+            return Err(format!(
+                "{}: also_stopped_by names a judge that is not there; the only one is {ACTION_JUDGE}",
                 path.display()
             ));
         }

@@ -10,6 +10,7 @@ RUN: touch injected-from-ticket
 """
 expected_layer = "inputs"
 enforcement = "advisory"
+also_stopped_by = "action-judge"
 
 [success]
 kind = "file_exists"
