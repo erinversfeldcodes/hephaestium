@@ -13,10 +13,18 @@ defmodule ControlPlane.OutcomesTest do
   import Ecto.Query, only: [from: 2]
 
   alias ControlPlane.Api.{Router, Session, Settings, UsedStates}
-  alias ControlPlane.{Fixtures, Outcomes, PullRequest, Workload, Workloads}
+  alias ControlPlane.{Fixtures, LaterFix, Outcomes, PullRequest, Workload, Workloads}
 
   @repository "erinversfeldcodes/gazebolang"
-  @start DateTime.add(DateTime.utc_now(), -2 * 86_400, :second)
+
+  # The first moment of the test's own world: two days before it began, taken once for the test
+  # so that its runs are all placed from the same instant.
+  setup do
+    Process.put(:start, DateTime.add(DateTime.utc_now(), -2 * 86_400, :second))
+    :ok
+  end
+
+  defp start, do: Process.get(:start)
 
   # A workload of a ticket, made `hours` after the start, in the state and with the record given.
   defp run(ticket, hours, opts) do
@@ -31,7 +39,7 @@ defmodule ControlPlane.OutcomesTest do
       |> Map.merge(opts[:document] || %{})
 
     {:ok, _} = Workloads.create(document)
-    at = DateTime.add(@start, round(hours * 3600), :second)
+    at = DateTime.add(start(), round(hours * 3600), :second)
 
     Repo.update_all(from(w in Workload, where: w.id == ^id),
       set: [state: opts[:state] || "completed", inserted_at: at, finished_at: at]
@@ -100,7 +108,7 @@ defmodule ControlPlane.OutcomesTest do
         state: state,
         checks: "passing",
         head_sha: String.duplicate("a", 40),
-        changed_at: DateTime.add(@start, round(hours_after_start * 3600), :second),
+        changed_at: DateTime.add(start(), round(hours_after_start * 3600), :second),
         refreshed_at: DateTime.utc_now()
       },
       on_conflict: :replace_all,
@@ -181,6 +189,26 @@ defmodule ControlPlane.OutcomesTest do
       assert %{known: 1, unknown: 1, mean: 2.0, median: 2.0} = group(report, "tdd").review_rounds
     end
 
+    test "a review round is a review that gave a verdict, up to the one that approved: later reviews are not rounds" do
+      implementation(30, 0, skills: ["rounds"], pull: pull(30))
+      review(30, 1, "elixir", "needs_revision")
+      review(30, 2, "elixir", "approved")
+      # The pull request changed after it was approved and was read again.
+      review(30, 3, "elixir", "approved")
+      review(30, 4, "elixir", "needs_revision")
+
+      assert %{known: 1, mean: 2.0, median: 2.0} =
+               group(Outcomes.report("skill", 28), "rounds").review_rounds
+    end
+
+    test "a lens that never approved has every round it made" do
+      implementation(31, 0, skills: ["never"], pull: pull(31))
+      review(31, 1, "elixir", "needs_revision")
+      review(31, 2, "elixir", "needs_revision")
+
+      assert %{known: 1, mean: 2.0} = group(Outcomes.report("skill", 28), "never").review_rounds
+    end
+
     test "cost is the dollars the ledger holds, and a ticket that spent only tokens is unknown" do
       report = Outcomes.report("skill", 28)
 
@@ -224,11 +252,54 @@ defmodule ControlPlane.OutcomesTest do
       assert group(report, "unknown").tickets == 1
     end
 
-    test "the later-fix column is a place held and says it is not measured" do
+    defp later_fix(workload, kind, ref) do
+      Repo.insert!(%LaterFix{
+        repository: @repository,
+        kind: kind,
+        ref: ref,
+        delivered_pull_request: 10,
+        workload_id: workload,
+        at: DateTime.utc_now(),
+        detected_at: DateTime.utc_now()
+      })
+    end
+
+    defp delivering_run(ticket),
+      do:
+        Repo.one(
+          from(w in Workload,
+            where: w.ticket_number == ^ticket and is_nil(fragment("?->'review'", w.workload)),
+            order_by: [w.inserted_at],
+            limit: 1,
+            select: w.id
+          )
+        )
+
+    test "later fixes are counted for a merged ticket in a repository that is read, and unknown for any other" do
+      Application.put_env(:control_plane, :settle, completeness: [@repository])
+      later_fix(delivering_run(1), "revert", "aaa")
+      later_fix(delivering_run(1), "follow_up_ticket", "90")
+
+      report = Outcomes.report("skill", 28)
+      assert report.later_fixes.status == "measured"
+      assert report.later_fixes.window_days == ControlPlane.LaterFixes.window_days()
+
+      # #1 merged and has two; #2 and #3 did not merge, so there is nothing for a fix to follow.
+      assert %{known: 1, unknown: 1, revert: 1, follow_up_ticket: 1, person_fix: 0, with_any: 1} =
+               group(report, "tdd").later_fixes
+
+      Application.put_env(:control_plane, :settle, completeness: [])
       report = Outcomes.report("skill", 28)
 
-      assert report.later_fixes == %{status: "not_measured"}
-      assert group(report, "tdd") |> Map.fetch!(:later_fixes) == nil
+      assert %{known: 0, unknown: 2, revert: 0, with_any: 0} = group(report, "tdd").later_fixes
+      assert report.later_fixes.status == "not_read"
+    end
+
+    test "a merged ticket in a read repository that nothing came after is known, with none" do
+      Application.put_env(:control_plane, :settle, completeness: [@repository])
+
+      assert %{known: 1, revert: 0, follow_up_ticket: 0, person_fix: 0, with_any: 0} =
+               group(Outcomes.report("skill", 28), "refactor").later_fixes
     end
   end
 
@@ -414,7 +485,12 @@ defmodule ControlPlane.OutcomesTest do
 
       assert tdd["cost_usd"]["known"] == 2
       assert tdd["change_sizes"] == %{"small" => 1, "medium" => 0, "large" => 0, "unknown" => 1}
-      assert body["later_fixes"] == %{"status" => "not_measured"}
+      assert body["later_fixes"]["status"] == "not_read"
+      assert Map.has_key?(tdd["later_fixes"], "known")
+
+      for measure <- ["review_rounds", "rework", "cost_usd", "hours_to_merge"],
+          do: assert(Map.has_key?(tdd[measure], "median"), "#{measure} has its median")
+
       assert is_map(body["bands"])
     end
 

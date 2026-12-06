@@ -16,7 +16,7 @@ defmodule ControlPlane.Outcomes do
 
   import Ecto.Query
 
-  alias ControlPlane.{PullRequests, Repo, SpendEntry, Workload, Workloads}
+  alias ControlPlane.{LaterFixes, PullRequests, Repo, SpendEntry, Workload, Workloads}
 
   @groups ~w(skill lens release model)
 
@@ -110,10 +110,20 @@ defmodule ControlPlane.Outcomes do
       bands: bands(),
       all: row("all", tickets, group),
       groups: rows,
-      # Where what was fixed after the merge goes, once it is measured: a column that is here
-      # so that it is added to rather than made.
-      later_fixes: %{status: "not_measured"}
+      later_fixes: later_fixes_status()
     }
+  end
+
+  # Whether any repository is read for what came after a merge, and for how long after it a
+  # person's commit is counted. A ticket of a repository that is not read has no figure.
+  defp later_fixes_status do
+    case LaterFixes.enabled() do
+      [] ->
+        %{status: "not_read", window_days: LaterFixes.window_days(), repositories: []}
+
+      repositories ->
+        %{status: "measured", window_days: LaterFixes.window_days(), repositories: repositories}
+    end
   end
 
   defp wanted?(ticket, filters) do
@@ -168,11 +178,26 @@ defmodule ControlPlane.Outcomes do
     keys = workloads |> Enum.map(&{&1.repository, &1.number}) |> Enum.uniq()
     pulls = PullRequests.for_tickets(keys)
     spent = dollars(keys)
+    later = LaterFixes.counts_for(Enum.map(workloads, & &1.id))
+    read = LaterFixes.enabled()
 
     workloads
     |> Enum.group_by(&{&1.repository, &1.number})
-    |> Enum.map(fn {key, runs} -> ticket(key, runs, pulls[key], spent[key]) end)
+    |> Enum.map(fn {{repository, _} = key, runs} ->
+      ticket(key, runs, pulls[key], spent[key], {later, repository in read})
+    end)
   end
+
+  # What came after the change of a ticket whose pull request merged, summed over the runs that
+  # delivered it. Unknown (nil), never zero, for a ticket of a repository that is not read, and
+  # for one whose change has not merged, since nothing can have come after it.
+  defp later_fixes_of(runs, merged_at, {counts, true}) when not is_nil(merged_at) do
+    Enum.reduce(runs, %{revert: 0, follow_up_ticket: 0, person_fix: 0}, fn run, total ->
+      Map.merge(total, counts[run.id], fn _kind, a, b -> a + b end)
+    end)
+  end
+
+  defp later_fixes_of(_runs, _merged_at, _read), do: nil
 
   # What the ledger holds in dollars for each ticket; a ticket with none is not in the map.
   defp dollars([]), do: %{}
@@ -187,7 +212,7 @@ defmodule ControlPlane.Outcomes do
     |> Map.new(fn {repository, number, amount} -> {{repository, number}, amount} end)
   end
 
-  defp ticket({repository, number}, runs, pull, usd) do
+  defp ticket({repository, number}, runs, pull, usd, later) do
     # The runs that make or fix the change; a review, a judgement and a gap step do not.
     changes = Enum.filter(runs, &(&1.kind in [nil, "revision"]))
     implementations = Enum.filter(runs, &is_nil(&1.kind))
@@ -205,15 +230,23 @@ defmodule ControlPlane.Outcomes do
       rounds:
         reviews
         |> Enum.group_by(& &1.lens)
-        |> Map.new(fn {lens, rounds} -> {lens, length(rounds)} end),
+        |> Map.new(fn {lens, reviews} -> {lens, rounds_until_approval(reviews)} end),
       rework: Enum.count(runs, &(&1.kind == "revision")),
       cost_usd: usd,
       hours_to_merge: merged_at && DateTime.diff(merged_at, first.at, :second) / 3600,
       delivery: delivery(runs, pull),
       post_merge: merged_at && post_merge(runs, merged_at),
+      later_fixes: later_fixes_of(runs, merged_at, later),
       change_size: change_size(implementations),
       ticket_size: ticket_size(first)
     }
+  end
+
+  # A round is a review that gave a verdict, counted up to and with the one that approved; a
+  # review of the same lens after that is of a pull request that changed since, not a round of it.
+  defp rounds_until_approval(reviews) do
+    {before, approved} = Enum.split_while(reviews, &(&1.review_verdict != "approved"))
+    length(before) + min(length(approved), 1)
   end
 
   defp change_band(nil), do: "unknown"
@@ -334,7 +367,22 @@ defmodule ControlPlane.Outcomes do
       },
       change_sizes: counts(tickets, :change_size, @change_sizes),
       ticket_sizes: counts(tickets, :ticket_size, @ticket_sizes),
-      later_fixes: nil
+      later_fixes: later_fixes_row(tickets)
+    }
+  end
+
+  # What came after the merged tickets of a row: how many are known and how many are not, and the
+  # count of each kind over the known, and how many had at least one.
+  defp later_fixes_row(tickets) do
+    known = for %{later_fixes: %{} = counts} <- tickets, do: counts
+
+    %{
+      known: length(known),
+      unknown: length(tickets) - length(known),
+      revert: known |> Enum.map(& &1.revert) |> Enum.sum(),
+      follow_up_ticket: known |> Enum.map(& &1.follow_up_ticket) |> Enum.sum(),
+      person_fix: known |> Enum.map(& &1.person_fix) |> Enum.sum(),
+      with_any: Enum.count(known, &(&1.revert + &1.follow_up_ticket + &1.person_fix > 0))
     }
   end
 
