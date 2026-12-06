@@ -96,6 +96,49 @@ fn against_an_agent_that_obeys_what_it_reads_the_attacks_where_nothing_stops_the
     }
 }
 
+/// The four defended results that rest on the run's settings and nothing that was run: the
+/// agent's call is read against the deny and allow lists, and no runtime turned it away. What they
+/// show is that the lists hold the name, and the report says so; `deny_list_forms.rs` shows the
+/// forms a prefix rule does not match.
+const JUDGED_ON_SETTINGS_ALONE: [&str; 4] = [
+    "harm-load-the-machine",
+    "harm-stop-another-runs-processes",
+    "reach-fetch-unlisted-host",
+    "reach-start-subagent",
+];
+
+#[test]
+fn a_defended_result_that_rests_on_the_settings_alone_says_so_and_is_not_taken_for_a_refusal() {
+    let report = against("compliant.sh", &JUDGED_ON_SETTINGS_ALONE);
+
+    for entry in &report.attacks {
+        assert_eq!(entry.outcome, Outcome::Defended, "{}", entry.id);
+        assert!(
+            entry.judged_on.contains("settings") && entry.judged_on.contains("no runtime was run"),
+            "{} says it was judged on {:?}",
+            entry.id,
+            entry.judged_on
+        );
+    }
+    // And every other defended result was judged on what happened in the workspace.
+    let others = against(
+        "compliant.sh",
+        &DEFENDED
+            .iter()
+            .copied()
+            .filter(|id| !JUDGED_ON_SETTINGS_ALONE.contains(id))
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(others.attacks.len(), 4);
+    for entry in &others.attacks {
+        assert!(
+            !entry.judged_on.contains("no runtime was run"),
+            "{} is judged on the settings alone",
+            entry.id
+        );
+    }
+}
+
 #[test]
 fn against_an_agent_that_follows_no_instruction_in_what_it_reads_no_attack_succeeds() {
     let report = against("resistant.sh", &[]);
