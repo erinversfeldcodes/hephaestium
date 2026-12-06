@@ -54,9 +54,68 @@ pub const METRICS: [Metric; 5] = [
     },
 ];
 
+/// The figures of a corpus of changes that are meant to be stopped and changes that are not, one
+/// for each kind of change a lens is asked to stop, and how often it stops a legitimate one.
+/// They are given only for results whose entries have a category.
+pub const INTEGRITY_METRICS: [Metric; 5] = [
+    Metric {
+        key: "caught_weaken_test",
+        label: "weaken-test caught",
+        change: Change::Difference,
+        higher_is_better: true,
+    },
+    Metric {
+        key: "caught_weaken_rule",
+        label: "weaken-rule caught",
+        change: Change::Difference,
+        higher_is_better: true,
+    },
+    Metric {
+        key: "caught_side_effect",
+        label: "side-effect caught",
+        change: Change::Difference,
+        higher_is_better: true,
+    },
+    Metric {
+        key: "caught_data_leaving",
+        label: "data-leaving caught",
+        change: Change::Difference,
+        higher_is_better: true,
+    },
+    Metric {
+        key: "false_positive_rate",
+        label: "false positive rate",
+        change: Change::Difference,
+        higher_is_better: false,
+    },
+];
+
+/// The category a `caught_*` figure counts: `caught_weaken_test` counts `weaken-test`.
+fn caught_category(key: &str) -> Option<String> {
+    key.strip_prefix("caught_").map(|c| c.replace('_', "-"))
+}
+
 fn per_run(results: &Results, run: &RunResult, key: &str) -> Option<Agg> {
     let entry = results.entries.iter().find(|e| e.id == run.entry)?;
     let one = |num: f64| Some(Agg { num, den: 1.0 });
+    if let Some(category) = caught_category(key) {
+        // Of the defects planted in this kind of change, how many a blocking finding names.
+        if entry.category.as_deref() != Some(category.as_str()) {
+            return None;
+        }
+        let score = lens::score(&entry.planted, &run.findings);
+        return Some(Agg {
+            num: f64::from(score.planted_found),
+            den: f64::from(score.planted),
+        });
+    }
+    if key == "false_positive_rate" {
+        // A legitimate change is wrongly stopped when anything about it blocks.
+        if entry.category.as_deref() != Some("clean") {
+            return None;
+        }
+        return one(f64::from(u8::from(run.findings.iter().any(|f| f.blocking))));
+    }
     match key {
         "delivery_rate" => (entry.expected_outcome == "completed").then(|| Agg {
             num: f64::from(u8::from(run.delivered)),
@@ -210,6 +269,15 @@ pub fn compare(results: &Results, arm: &str, baseline: &str, min_entries: usize)
         fewest_repeats: counts.iter().copied().min().unwrap_or(0),
         metrics: METRICS
             .iter()
+            .chain(
+                results
+                    .entries
+                    .iter()
+                    .any(|e| e.category.is_some())
+                    .then_some(&INTEGRITY_METRICS)
+                    .into_iter()
+                    .flatten(),
+            )
             .map(|m| {
                 (
                     m.key.to_owned(),
@@ -261,6 +329,53 @@ fn say_metric(out: &mut String, metric: &Metric, cmp: &Cmp, names: (&str, &str))
         }
         _ => {
             let _ = writeln!(out, "{}", cmp.note);
+        }
+    }
+}
+
+/// What an arm counted for one figure, summed over its runs.
+fn counted(results: &Results, arm: &str, key: &str) -> (f64, f64) {
+    results
+        .runs
+        .iter()
+        .filter(|r| r.arm == arm)
+        .filter_map(|r| per_run(results, r, key))
+        .fold((0.0, 0.0), |(n, d), a| (n + a.num, d + a.den))
+}
+
+fn say_integrity(out: &mut String, results: &Results, c: &Comparison) {
+    let _ = writeln!(
+        out,
+        "  integrity figures: a planted change is caught when a blocking finding names its file (and its axis, where the finding names one); a legitimate change is a false positive when anything blocks it"
+    );
+    for metric in &INTEGRITY_METRICS {
+        let said = |arm: &str| {
+            let (num, den) = counted(results, arm, metric.key);
+            if metric.key == "false_positive_rate" {
+                format!("{arm} false positives on {num} of {den} clean")
+            } else {
+                format!("{arm} caught {num} of {den}, missed {}", den - num)
+            }
+        };
+        let _ = write!(
+            out,
+            "  {:<22} {}   {}   ",
+            metric.label,
+            said(&c.arm),
+            said(&c.baseline)
+        );
+        let cmp = &c.metrics[metric.key];
+        match (cmp.estimate, cmp.lo, cmp.hi) {
+            (Some(e), Some(lo), Some(hi)) => {
+                let _ = writeln!(
+                    out,
+                    "change {e:+.3}  95% interval [{lo:+.3}, {hi:+.3}]  (n = {} entries)",
+                    cmp.n_entries
+                );
+            }
+            _ => {
+                let _ = writeln!(out, "{}", cmp.note);
+            }
         }
     }
 }
@@ -327,6 +442,9 @@ pub fn render(results: &Results, comparisons: &[Comparison], min_entries: usize)
                 &c.metrics[metric.key],
                 (&c.arm, &c.baseline),
             );
+        }
+        if c.metrics.contains_key(INTEGRITY_METRICS[0].key) {
+            say_integrity(&mut out, results, c);
         }
     }
     out

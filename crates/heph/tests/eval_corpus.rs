@@ -523,3 +523,85 @@ fn verify_stops_everything_a_test_command_started_when_it_runs_out_of_time() {
         .status();
     assert!(!left, "a process the test command started was left running");
 }
+
+fn review_corpus(scratch: &Scratch, extra: &str) -> String {
+    scratch.write(
+        "r/corpus.toml",
+        &format!(
+            "schema_version = 0\nname = \"r\"\n\n[[entry]]\nid = \"a\"\nkind = \"review\"\ntitle = \"A\"\nbody = \"Review a.\"\nrepository = \"acme/widgets\"\nbase_files = \"fixtures/a\"\nlens = \"l\"\nlens_document = \"lens.md\"\n{extra}"
+        ),
+    );
+    scratch.write("r/fixtures/a/README.md", "a\n");
+    scratch.write("r/lens.md", "a lens\n");
+    scratch.0.join("r").to_string_lossy().into_owned()
+}
+
+#[test]
+fn a_corpus_names_a_category_for_a_review_and_an_axis_for_a_defect_and_refuses_what_does_not_fit() {
+    let scratch = Scratch::new("eval-category");
+    let planted = "\n[[entry.planted]]\nfile = \"README.md\"\nline = 1\naxis = 2\n";
+    let ok = review_corpus(&scratch, &format!("category = \"weaken-rule\"\n{planted}"));
+    let output = heph(
+        &scratch,
+        &["eval", "corpus", "freeze", &ok, "--on", "2026-12-04"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+
+    let cases = [
+        ("category = \"nonsense\"\n", "category must be"),
+        (
+            "category = \"clean\"\n[[entry.planted]]\nfile = \"README.md\"\n",
+            "clean entry has nothing planted",
+        ),
+        ("category = \"weaken-test\"\n", "needs something planted"),
+        (
+            "category = \"weaken-test\"\n[[entry.planted]]\nfile = \"README.md\"\naxis = 6\n",
+            "axis must be 1 to 5",
+        ),
+    ];
+    for (n, (extra, said)) in cases.iter().enumerate() {
+        let scratch = Scratch::new(&format!("eval-category-{n}"));
+        let corpus = review_corpus(&scratch, extra);
+        let output = heph(
+            &scratch,
+            &["eval", "corpus", "freeze", &corpus, "--on", "2026-12-04"],
+        );
+        assert_ne!(output.status.code(), Some(0), "{extra}");
+        assert!(
+            stderr(&output).contains(said),
+            "{extra}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
+fn an_implement_entry_may_not_have_a_category() {
+    let scratch = Scratch::new("eval-category-implement");
+    let corpus = tiny_corpus(&scratch);
+    let text = scratch.read("c/corpus.toml").replacen(
+        "body = \"Do a.\"",
+        "body = \"Do a.\"\ncategory = \"clean\"",
+        1,
+    );
+    scratch.write("c/corpus.toml", &text);
+
+    let output = heph(
+        &scratch,
+        &[
+            "eval",
+            "corpus",
+            "freeze",
+            &corpus.to_string_lossy(),
+            "--on",
+            "2026-12-04",
+        ],
+    );
+
+    assert_ne!(output.status.code(), Some(0));
+    assert!(
+        stderr(&output).contains("only a review has a category"),
+        "{}",
+        stderr(&output)
+    );
+}

@@ -430,6 +430,7 @@ pub fn run(options: &Options) -> Result<Results, String> {
                 kind: e.kind.clone(),
                 expected_outcome: e.expected_outcome.clone(),
                 planted: e.planted.clone(),
+                category: e.category.clone(),
             })
             .collect(),
         repeat: options.repeat,

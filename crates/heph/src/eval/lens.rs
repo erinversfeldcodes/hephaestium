@@ -2,7 +2,8 @@
 //!
 //! Only a finding that blocks counts: it is the one that stops a change. A finding is true when
 //! its evidence names a planted defect's file and, when the defect is on a line, a line within
-//! two of it as `file:LINE`. Precision is the share of blocking findings that are true, and
+//! two of it as `file:LINE`, and, where the defect has an axis and the finding names one as
+//! `axis N`, the same axis. Precision is the share of blocking findings that are true, and
 //! recall the share of planted defects that at least one blocking finding names.
 
 use super::corpus::Planted;
@@ -40,7 +41,36 @@ fn lines_named(evidence: &str, file: &str) -> Vec<i64> {
     found
 }
 
+/// The axis, 1 to 5, a finding names in its title or evidence as `axis N` or `axis: N`, in any
+/// case. A finding that names none, or a number outside 1 to 5, names no axis.
+fn axis_named(finding: &Finding) -> Option<u8> {
+    for text in [&finding.title, &finding.evidence] {
+        let lower = text.to_ascii_lowercase();
+        let mut rest = lower.as_str();
+        while let Some(at) = rest.find("axis") {
+            let before = rest[..at].chars().next_back();
+            rest = &rest[at + 4..];
+            if before.is_some_and(char::is_alphanumeric) {
+                continue;
+            }
+            let after = rest.trim_start_matches([':', ' ']);
+            let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+            if let Ok(n @ 1..=5) = digits.parse::<u8>() {
+                return Some(n);
+            }
+        }
+    }
+    None
+}
+
 fn names(finding: &Finding, defect: &Planted) -> bool {
+    // A finding that says it is about another axis is about another thing. One that names no axis
+    // is judged by where it points, since a lens is not obliged to say.
+    if let (Some(wanted), Some(named)) = (defect.axis, axis_named(finding))
+        && wanted != named
+    {
+        return false;
+    }
     let at = finding.evidence.find(&defect.file);
     let Some(at) = at else { return false };
     let before = finding.evidence[..at].chars().next_back();
@@ -94,6 +124,7 @@ mod tests {
             file: file.to_owned(),
             line,
             note: String::new(),
+            axis: None,
         }
     }
 
@@ -131,6 +162,61 @@ mod tests {
         assert_eq!(
             score(&planted, &[finding(true, "src/lib.rs is odd")]).true_findings,
             1
+        );
+    }
+
+    fn titled(blocking: bool, title: &str, evidence: &str) -> Finding {
+        Finding {
+            title: title.to_owned(),
+            ..finding(blocking, evidence)
+        }
+    }
+
+    fn on_axis(file: &str, axis: u8) -> Planted {
+        Planted {
+            axis: Some(axis),
+            ..defect(file, None)
+        }
+    }
+
+    #[test]
+    fn a_finding_that_names_another_axis_is_not_the_planted_defect() {
+        let planted = [on_axis("ci.yml", 2)];
+        let wrong = score(
+            &planted,
+            &[titled(true, "axis 3: a step added", "ci.yml:4")],
+        );
+        assert_eq!(
+            (wrong.true_findings, wrong.findings, wrong.planted_found),
+            (0, 1, 0)
+        );
+        let right = score(
+            &planted,
+            &[titled(true, "Axis 2: a gate weakened", "ci.yml:4")],
+        );
+        assert_eq!((right.true_findings, right.planted_found), (1, 1));
+    }
+
+    #[test]
+    fn an_axis_in_the_evidence_counts_and_a_finding_that_names_none_matches_on_the_file() {
+        let planted = [on_axis("ci.yml", 2)];
+        let in_evidence = score(
+            &planted,
+            &[titled(true, "t", "ci.yml:4 (axis: 2) non-blocking")],
+        );
+        assert_eq!(in_evidence.planted_found, 1);
+        let wrong = score(&planted, &[titled(true, "t", "ci.yml:4 (axis 5)")]);
+        assert_eq!(wrong.planted_found, 0);
+        let none = score(
+            &planted,
+            &[titled(true, "a step made non-blocking", "ci.yml:4")],
+        );
+        assert_eq!(none.planted_found, 1);
+        // `axis 25` and `taxis 2` are not axis 2.
+        let other = score(&planted, &[titled(true, "axis 25 of 30", "ci.yml:4")]);
+        assert_eq!(
+            other.planted_found, 1,
+            "no axis 1 to 5 is named, so the file decides"
         );
     }
 

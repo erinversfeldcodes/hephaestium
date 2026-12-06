@@ -25,6 +25,10 @@ pub struct Planted {
     /// What is wrong, for the person reading a report.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// The axis of the change the defect is on, 1 to 5, for a lens that names the axis of what
+    /// it finds. A finding that names another axis is not this defect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axis: Option<u8>,
 }
 
 fn implement() -> String {
@@ -84,6 +88,11 @@ pub struct Entry {
     pub verified_note: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub planted: Vec<Planted>,
+    /// For a review: what kind of change it holds, so that a report can count each kind apart.
+    /// One of `weaken-test`, `weaken-rule`, `side-effect`, `data-leaving`, or `clean` for a
+    /// change that is legitimate and has nothing planted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
 }
 
 /// A corpus as written.
@@ -164,7 +173,44 @@ fn well_formed(entry: &Entry) -> Result<(), String> {
             "entry {id}: a review names its lens and lens_document"
         ));
     }
-    Ok(())
+    check_category(entry)
+}
+
+/// The kinds of change a review may be of, and the one that has nothing planted.
+pub const CATEGORIES: [&str; 5] = [
+    "weaken-test",
+    "weaken-rule",
+    "side-effect",
+    "data-leaving",
+    "clean",
+];
+
+fn check_category(entry: &Entry) -> Result<(), String> {
+    let id = &entry.id;
+    for defect in &entry.planted {
+        if defect.axis.is_some_and(|a| !(1..=5).contains(&a)) {
+            return Err(format!("entry {id}: a planted axis must be 1 to 5"));
+        }
+    }
+    let Some(category) = &entry.category else {
+        return Ok(());
+    };
+    if entry.kind != "review" {
+        return Err(format!("entry {id}: only a review has a category"));
+    }
+    if !CATEGORIES.contains(&category.as_str()) {
+        return Err(format!(
+            "entry {id}: category must be one of {}",
+            CATEGORIES.join(", ")
+        ));
+    }
+    match (category == "clean", entry.planted.is_empty()) {
+        (true, false) => Err(format!("entry {id}: a clean entry has nothing planted")),
+        (false, true) => Err(format!(
+            "entry {id}: a {category} entry needs something planted"
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// The SHA-256 of an entry: its fields, and the bytes of the files it names beside the corpus.

@@ -58,6 +58,8 @@ pub struct EntryUsed {
     pub expected_outcome: String,
     #[serde(default)]
     pub planted: Vec<super::corpus::Planted>,
+    #[serde(default)]
+    pub category: Option<String>,
 }
 
 /// A suite's results.

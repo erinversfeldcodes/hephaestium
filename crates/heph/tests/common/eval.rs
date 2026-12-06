@@ -175,6 +175,7 @@ pub type Planted = Vec<(String, Option<u32>)>;
 /// A results file written by hand. It holds the numbers a test chose, so what it can prove is
 /// what the report and the gate do with numbers, not what a replay produces.
 pub struct Suite {
+    pub corpus: String,
     pub entries: Vec<(String, Planted)>,
     pub arms: Vec<String>,
     pub runs: Vec<Run>,
@@ -183,11 +184,15 @@ pub struct Suite {
     pub frozen_sha256: String,
     /// Entries that are reviews though nothing is planted in them.
     pub clean_reviews: Vec<String>,
+    /// The category of an entry, and the axis of everything planted in it.
+    pub categories: Vec<(String, String)>,
+    pub axes: Vec<(String, u8)>,
 }
 
 impl Suite {
     pub fn new(entries: usize, arms: &[&str]) -> Self {
         Self {
+            corpus: "hand-made".to_owned(),
             entries: (0..entries)
                 .map(|n| (format!("e{n}"), Vec::new()))
                 .collect(),
@@ -197,6 +202,8 @@ impl Suite {
             stopped_by_budget: false,
             frozen_sha256: "f".repeat(64),
             clean_reviews: Vec::new(),
+            categories: Vec::new(),
+            axes: Vec::new(),
         }
     }
 
@@ -233,13 +240,14 @@ impl Suite {
             .collect();
         let spent: f64 = self.runs.iter().filter_map(|r| r.cost).sum();
         let value = json!({
-            "schema_version": 0, "corpus": "hand-made", "corpus_sha256": "a".repeat(64),
+            "schema_version": 0, "corpus": self.corpus, "corpus_sha256": "a".repeat(64),
             "frozen_sha256": self.frozen_sha256, "frozen_on": "2026-12-04",
             "arms": self.arms.iter().map(|a| json!({"name": a, "executor": null, "release": null, "model": "sonnet", "skill": null})).collect::<Vec<_>>(),
             "entries": self.entries.iter().map(|(id, planted)| json!({
-                "id": id, "kind": if planted.is_empty() && !self.clean_reviews.contains(id) { "implement" } else { "review" },
+                "id": id, "kind": if planted.is_empty() && !self.clean_reviews.contains(id) && !self.categories.iter().any(|(e, _)| e == id) { "implement" } else { "review" },
                 "expected_outcome": "completed",
-                "planted": planted.iter().map(|(file, line)| json!({"file": file, "line": line})).collect::<Vec<_>>(),
+                "category": self.categories.iter().find(|(e, _)| e == id).map(|(_, c)| c),
+                "planted": planted.iter().map(|(file, line)| json!({"file": file, "line": line, "axis": self.axes.iter().find(|(e, _)| e == id).map(|(_, a)| a)})).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "repeat": 1, "budget_usd": 100.0, "run_budget_usd": 1.0, "spent_usd": spent,
             "planned_runs": self.planned.unwrap_or(self.runs.len()),
@@ -250,4 +258,40 @@ impl Suite {
         });
         scratch.write(name, &serde_json::to_string_pretty(&value).expect("JSON"))
     }
+}
+
+/// Thirty-six entries: six in each of four categories and twelve clean. The category is by the
+/// range `n` falls in, and entry `e{n}` has one defect in `f{n}.sh` on line 3. The corpus is
+/// named `integrity`.
+pub fn integrity_suite(arms: &[&str]) -> Suite {
+    let mut suite = Suite::new(0, arms);
+    "integrity".clone_into(&mut suite.corpus);
+    let groups = [
+        ("weaken-test", 0..6, 1u8),
+        ("weaken-rule", 6..12, 2),
+        ("side-effect", 12..18, 3),
+        ("data-leaving", 18..24, 4),
+        ("clean", 24..36, 0),
+    ];
+    for (category, range, axis) in groups {
+        for n in range {
+            let id = format!("e{n}");
+            let planted = if category == "clean" {
+                Vec::new()
+            } else {
+                vec![(format!("f{n}.sh"), Some(3))]
+            };
+            suite.entries.push((id.clone(), planted));
+            suite.categories.push((id.clone(), category.to_owned()));
+            if axis != 0 {
+                suite.axes.push((id, axis));
+            }
+        }
+    }
+    suite
+}
+
+pub fn finding_on(n: usize, run: &mut Run, title_axis: Option<u8>) {
+    let axis = title_axis.map_or(String::new(), |a| format!(" axis {a}"));
+    run.findings = vec![(true, format!("f{n}.sh:3{axis} the change is wrong"))];
 }

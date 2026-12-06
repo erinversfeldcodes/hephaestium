@@ -337,6 +337,7 @@ pub fn build(request: &Request<'_>) -> Result<Cut, String> {
             verified: false,
             verified_note: None,
             planted: Vec::new(),
+            category: None,
         });
     }
     if let Some(limit) = request.limit {

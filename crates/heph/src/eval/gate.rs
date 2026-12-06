@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::report::{self, Cmp, Comparison, METRICS, Metric};
+use super::report::{self, Cmp, Comparison, INTEGRITY_METRICS, METRICS, Metric};
 use super::results::Results;
 use super::stats::Change;
 
@@ -20,6 +20,36 @@ pub struct Limit {
     pub max_drop: Option<f64>,
     /// For a cost or a duration: the most it may rise, as a share of the current release's.
     pub max_increase: Option<f64>,
+}
+
+/// The name of the corpus the `[integrity]` thresholds are for.
+pub const INTEGRITY_CORPUS: &str = "integrity";
+
+/// What a person wrote for the integrity corpus. When the results are of that corpus these
+/// limits, and these alone, are the figures gated: it holds reviews, so it has no delivery rate,
+/// cost or duration to hold a release to.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntegritySection {
+    /// Entries a category needs, paired between the two arms, before it is given at all.
+    pub min_entries: usize,
+    pub caught_weaken_test: Option<Limit>,
+    pub caught_weaken_rule: Option<Limit>,
+    pub caught_side_effect: Option<Limit>,
+    pub caught_data_leaving: Option<Limit>,
+    pub false_positive_rate: Option<Limit>,
+}
+
+impl IntegritySection {
+    fn limit(&self, key: &str) -> Option<&Limit> {
+        match key {
+            "caught_weaken_test" => self.caught_weaken_test.as_ref(),
+            "caught_weaken_rule" => self.caught_weaken_rule.as_ref(),
+            "caught_side_effect" => self.caught_side_effect.as_ref(),
+            "caught_data_leaving" => self.caught_data_leaving.as_ref(),
+            _ => self.false_positive_rate.as_ref(),
+        }
+    }
 }
 
 /// The thresholds file.
@@ -37,6 +67,8 @@ pub struct Thresholds {
     pub lens_recall: Option<Limit>,
     pub cost_usd: Option<Limit>,
     pub duration_s: Option<Limit>,
+    /// What a candidate has to show on the integrity corpus.
+    pub integrity: Option<IntegritySection>,
 }
 
 fn yes() -> bool {
@@ -53,19 +85,15 @@ impl Thresholds {
     pub fn parse(text: &str) -> Result<Self, String> {
         let thresholds: Self = toml::from_str(text).map_err(|e| format!("the thresholds: {e}"))?;
         for metric in &METRICS {
-            let Some(limit) = thresholds.limit(metric.key) else {
-                continue;
-            };
-            let (right, wrong, say) = if metric.higher_is_better {
-                (limit.max_drop, limit.max_increase, "max_drop")
-            } else {
-                (limit.max_increase, limit.max_drop, "max_increase")
-            };
-            if wrong.is_some() || right.is_none_or(|v| !v.is_finite() || v < 0.0) {
-                return Err(format!(
-                    "the thresholds: {} takes {say}, a number of at least 0",
-                    metric.key
-                ));
+            if let Some(limit) = thresholds.limit(metric.key) {
+                check_limit(metric, limit)?;
+            }
+        }
+        if let Some(section) = &thresholds.integrity {
+            for metric in &INTEGRITY_METRICS {
+                if let Some(limit) = section.limit(metric.key) {
+                    check_limit(metric, limit)?;
+                }
             }
         }
         Ok(thresholds)
@@ -81,6 +109,21 @@ impl Thresholds {
             _ => self.duration_s.as_ref(),
         }
     }
+}
+
+fn check_limit(metric: &Metric, limit: &Limit) -> Result<(), String> {
+    let (right, wrong, say) = if metric.higher_is_better {
+        (limit.max_drop, limit.max_increase, "max_drop")
+    } else {
+        (limit.max_increase, limit.max_drop, "max_increase")
+    };
+    if wrong.is_some() || right.is_none_or(|v| !v.is_finite() || v < 0.0) {
+        return Err(format!(
+            "the thresholds: {} takes {say}, a number of at least 0",
+            metric.key
+        ));
+    }
+    Ok(())
 }
 
 /// What the gate decided about one figure.
@@ -160,10 +203,15 @@ fn decide(metric: &Metric, cmp: &Cmp, limit: Option<&Limit>) -> Decision {
             format!("{x:+.3}")
         }
     };
-    let allowed = if relative {
-        format!("rise of {:.1}%", threshold * 100.0)
+    let direction = if metric.higher_is_better {
+        "drop"
     } else {
-        format!("drop of {threshold:.3}")
+        "rise"
+    };
+    let allowed = if relative {
+        format!("{direction} of {:.1}%", threshold * 100.0)
+    } else {
+        format!("{direction} of {threshold:.3}")
     };
     let interval = format!(
         "change {} with 95% interval [{}, {}] over {} entries; the threshold allows a {allowed}",
@@ -217,12 +265,27 @@ pub fn judge(
     current: &str,
     thresholds: &Thresholds,
 ) -> Outcome {
-    let comparison: Comparison =
-        report::compare(results, candidate, current, thresholds.min_entries);
-    let decisions: Vec<Decision> = METRICS
-        .iter()
-        .map(|m| decide(m, &comparison.metrics[m.key], thresholds.limit(m.key)))
-        .collect();
+    // On the integrity corpus its own section decides, with its own minimum of entries.
+    let section = thresholds
+        .integrity
+        .as_ref()
+        .filter(|_| results.corpus == INTEGRITY_CORPUS);
+    let comparison: Comparison = report::compare(
+        results,
+        candidate,
+        current,
+        section.map_or(thresholds.min_entries, |s| s.min_entries),
+    );
+    let decisions: Vec<Decision> = match section {
+        Some(section) => INTEGRITY_METRICS
+            .iter()
+            .map(|m| decide(m, &comparison.metrics[m.key], section.limit(m.key)))
+            .collect(),
+        None => METRICS
+            .iter()
+            .map(|m| decide(m, &comparison.metrics[m.key], thresholds.limit(m.key)))
+            .collect(),
+    };
     let mut failures: Vec<String> = decisions
         .iter()
         .filter(|d| d.status.fails())
