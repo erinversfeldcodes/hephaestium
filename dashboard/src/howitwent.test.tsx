@@ -2,16 +2,12 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { Gate, LensFinding, PullRequest, ReviewEffort, Run } from "./api";
-import { detail, fakeClient, noSpend, unknownProvenance } from "./fixtures";
+import { detail, fakeClient, noSpend } from "./fixtures";
+import { minutesAfter, run } from "./test-helpers";
 import { TicketDetailPage } from "./views/TicketDetailPage";
 
-const T0 = Date.parse("2026-11-19T09:00:00Z");
-const at = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
-const now = T0 + 100 * 60_000;
+const now = minutesAfter(100);
 
-function run(id: string, kind: string, state: string, from: number, to: number | null, over: Partial<Run> = {}): Run {
-  return { id, kind, state, approvedBy: "octocat", createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to), trigger: null, pushed: null, branch: null, failedGate: null, worker: null, did: null, spend: noSpend, provenance: unknownProvenance, ...over };
-}
 const sha = (c: string) => c.repeat(40);
 const pushed = (c: string) => ({ sha: sha(c), url: `https://github.com/erinversfeldcodes/gazebolang/commit/${sha(c)}` });
 const pull: PullRequest = { number: 326, url: "https://github.com/erinversfeldcodes/gazebolang/pull/326", state: "open", checks: "pending" };

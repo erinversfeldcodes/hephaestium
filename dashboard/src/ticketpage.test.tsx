@@ -1,22 +1,18 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import type { PullRequest, Run } from "./api";
-import { detail, fakeClient, noSpend, unknownProvenance } from "./fixtures";
+import type { PullRequest } from "./api";
+import { detail, fakeClient } from "./fixtures";
+import { T0, minutesAfter, run } from "./test-helpers";
 import { TicketDetailPage } from "./views/TicketDetailPage";
 
-const T0 = Date.parse("2026-11-19T09:00:00Z");
-const at = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
-const now = T0 + 5 * 3_600_000;
+const now = minutesAfter(300);
 const pull = (state: PullRequest["state"], checks: PullRequest["checks"] = "passing"): PullRequest => ({
   number: 63,
   url: "https://github.com/o/r/pull/63",
   state,
   checks,
 });
-function run(id: string, kind: string, state: string, from: number, to: number | null): Run {
-  return { id, kind, state, approvedBy: "octocat", createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to), trigger: null, pushed: null, branch: null, failedGate: null, worker: null, did: null, spend: noSpend, provenance: unknownProvenance };
-}
 
 function page(overrides: Parameters<typeof fakeClient>[0] = {}) {
   render(<TicketDetailPage client={fakeClient(overrides)} repository="o/r" number={12} now={now} />);

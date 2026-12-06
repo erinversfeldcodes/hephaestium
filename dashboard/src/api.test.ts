@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, createClient, webUrl } from "./api";
-
-function respond(status: number, body: unknown): typeof fetch {
-  return vi.fn(async () => new Response(JSON.stringify(body), { status }));
-}
+import { respond } from "./test-helpers";
 
 describe("the API client, reading a run", () => {
   const body = { id: "w-9", repository: "o/r", ticket_number: 3, kind: "implementation", state: "failed", started_at: null, finished_at: null, did: null };

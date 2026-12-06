@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, createClient, type Client } from "./api";
+import { respond as respondWith } from "./test-helpers";
 import { fakeClient, outcomes } from "./fixtures";
 import { judgedWords, mean, oneDecimal, percent, sample, sizeWords } from "./outcomes";
 import { outcomesPath, parseRoute } from "./route";
@@ -46,7 +47,7 @@ describe("the outcomes route", () => {
 });
 
 describe("the client's read of the outcomes", () => {
-  const respond = (body: unknown) => vi.fn<typeof fetch>(async () => new Response(JSON.stringify(body), { status: 200 }));
+  const respond = (body: unknown) => respondWith(200, body);
 
   it("asks for the grouping, the days and the sizes, and reads the report", async () => {
     const fetcher = respond(wireOutcomes({ ...outcomes, changeSize: "small" }));

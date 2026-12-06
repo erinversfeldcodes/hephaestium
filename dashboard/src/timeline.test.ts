@@ -1,16 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { Run } from "./api";
-import { noSpend, unknownProvenance } from "./fixtures";
+import { T0, minutesAfter, run } from "./test-helpers";
 import { timelineOf } from "./timeline";
 
-const T0 = Date.parse("2026-11-19T09:00:00Z");
-const at = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
-
-function run(id: string, kind: string, state: string, from: number, to: number | null): Run {
-  return { id, kind, state, approvedBy: null, createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to), trigger: null, pushed: null, branch: null, failedGate: null, worker: null, did: null, spend: noSpend, provenance: unknownProvenance };
-}
-
-const now = T0 + 200 * 60_000;
+const now = minutesAfter(200);
 
 describe("the runs' timeline", () => {
   it("has a lane for each run, in the order they began", () => {

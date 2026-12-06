@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { createClient, type Calibration, type LabelItem, type LabelQueue } from "./api";
+import { respond } from "./test-helpers";
 import { fakeClient } from "./fixtures";
 import { labellingPath, parseRoute } from "./route";
 import { LabellingPage } from "./views/LabellingPage";
@@ -199,7 +200,6 @@ describe("the labelling address", () => {
 });
 
 describe("the API client, reading and writing labels", () => {
-  const respond = (status: number, body: unknown) => vi.fn(async () => new Response(JSON.stringify(body), { status }));
 
   it("reads the next thing to label, and null when there is none", async () => {
     const wire = {
