@@ -317,7 +317,7 @@ pub fn build(request: &Request<'_>) -> Result<Cut, String> {
         };
         let (test_command, test_workdir, needs) = command_for(&shape.tests);
         entries.push(Entry {
-            id: format!("change-{}", &change.sha[..10]),
+            id: format!("change-{}", crate::text::short(&change.sha, 10)),
             kind: "implement".to_owned(),
             title,
             body,

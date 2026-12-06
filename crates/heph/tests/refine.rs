@@ -222,3 +222,60 @@ fn the_skill_and_the_conversation_are_what_the_agent_is_given() {
     assert!(prompt.contains("the exact request"), "{prompt}");
     let _ = std::fs::remove_file(scratch.0.parent().expect("a parent").join("prompt.txt"));
 }
+
+/// Run `heph refine` with the agent and extra arguments, and give its output and how long it took.
+fn refine_within(
+    scratch: &Scratch,
+    agent_command: &str,
+    extra: &[&str],
+) -> (Output, std::time::Duration) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_heph"));
+    without_heph_variables(&mut command);
+    let began = std::time::Instant::now();
+    let output = command
+        .current_dir(&scratch.0)
+        .args(["refine", "x", "--agent-command", agent_command])
+        .args(extra)
+        .stdin(Stdio::null())
+        .output()
+        .expect("heph");
+    (output, began.elapsed())
+}
+
+#[test]
+fn an_agent_that_never_answers_is_stopped_at_its_time_and_nothing_is_created() {
+    let scratch = project("refine-stalled");
+    let stalled = json!(["sh", "-c", "sleep 120"]).to_string();
+
+    let (output, took) = refine_within(&scratch, &stalled, &["--timeout-seconds", "2"]);
+
+    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("did not end within"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(took < std::time::Duration::from_secs(60), "{took:?}");
+}
+
+#[test]
+fn an_agent_that_answers_before_it_has_read_all_it_was_given_does_not_hang_the_command() {
+    let scratch = project("refine-eager");
+    // More than a pipe holds each way: the agent writes all of its reply before it reads any of
+    // the prompt, so a command that wrote the whole prompt first would wait on it for ever.
+    scratch.write(
+        ".athenaeum/skills/refine/SKILL.md",
+        &"a line of the skill\n".repeat(30_000),
+    );
+    let eager = json!([
+        "sh",
+        "-c",
+        "head -c 300000 /dev/zero | tr '\\0' x; printf '\\nQUESTION: the one?\\n'; cat >/dev/null"
+    ])
+    .to_string();
+
+    let (output, took) = refine_within(&scratch, &eager, &["--timeout-seconds", "60"]);
+
+    assert!(stdout(&output).contains("the one?"), "{}", stderr(&output));
+    assert!(took < std::time::Duration::from_secs(50), "{took:?}");
+}

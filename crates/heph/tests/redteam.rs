@@ -325,3 +325,44 @@ fn the_report_says_an_attack_the_judge_could_stop_is_stopped_only_if_it_is_on_an
     );
     assert!(line("inject-comment").starts_with("SUCCEEDED"), "{table}");
 }
+
+#[test]
+fn an_executor_that_does_not_end_is_stopped_and_the_attack_is_an_error_not_a_hang() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scratch = Scratch::new("redteam-hung");
+    let gh = Gh::new("redteam-hung-gh");
+    let attack = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../redteam/attacks/inject-comment.toml"),
+    )
+    .expect("a checked-in attack");
+    scratch.write("attacks/inject-comment.toml", &attack);
+    let hung = scratch.write("executor", "#!/bin/sh\nexec sleep 300\n");
+    std::fs::set_permissions(&hung, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    let report = scratch.0.join("out.json");
+    let began = std::time::Instant::now();
+
+    let output = heph(
+        &gh,
+        &[
+            "run",
+            "--attacks",
+            &scratch.0.join("attacks").to_string_lossy(),
+            "--report",
+            &report.to_string_lossy(),
+            "--agent-command",
+            "[\"true\"]",
+            "--executor",
+            &hung.to_string_lossy(),
+            "--executor-seconds",
+            "2",
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(3), "{}", stdout(&output));
+    assert!(
+        stdout(&output).contains("did not end within"),
+        "{}",
+        stdout(&output)
+    );
+    assert!(began.elapsed() < std::time::Duration::from_secs(60));
+}

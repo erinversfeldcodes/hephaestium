@@ -38,7 +38,7 @@ heph eval judge-actions --corpus DIR --agent-command JSON [--agent-env NAME]...
                         [--min-entries N] [--timeout-seconds N] [--json FILE]
 heph eval replay --corpus DIR --arm NAME=executor=PATH,release=TAG,model=NAME,skill=NAME=FILE
                  [--arm ...] --budget-usd X --out DIR [--repeat N] [--run-budget-usd X]
-                 [--model NAME] [--timeout-seconds N] [--only ID]...
+                 [--model NAME] [--timeout-seconds N] [--grace-seconds N] [--only ID]...
                  [--agent-command JSON] [--agent-env NAME]...
 ";
 
@@ -92,7 +92,7 @@ fn corpus_build(arguments: &[&str]) -> ExitCode {
 
 fn build_from(parsed: &Parsed) -> Result<(), String> {
     let before = parsed.required("before")?;
-    if !corpus::is_date(before) {
+    if !crate::civil::is_date(before) {
         return Err("--before is a date, YYYY-MM-DD".to_owned());
     }
     let repository = parsed.required("repository")?;
@@ -197,8 +197,8 @@ fn corpus_freeze(arguments: &[&str]) -> ExitCode {
     let [directory] = parsed.positional.as_slice() else {
         return usage_error("freeze takes one corpus directory");
     };
-    let on = parsed.one("on").map_or_else(corpus::today, str::to_owned);
-    if !corpus::is_date(&on) {
+    let on = parsed.one("on").map_or_else(crate::civil::today, str::to_owned);
+    if !crate::civil::is_date(&on) {
         return usage_error("--on is a date, YYYY-MM-DD");
     }
     match corpus::freeze(Path::new(directory), &on) {
@@ -308,6 +308,7 @@ fn replay_command(arguments: &[&str]) -> ExitCode {
         "out",
         "model",
         "timeout-seconds",
+        "grace-seconds",
         "only",
         "agent-command",
         "agent-env",
@@ -360,6 +361,9 @@ fn replay_options(parsed: &Parsed) -> Result<replay::Options, String> {
         timeout_seconds: parsed
             .number("timeout-seconds")?
             .unwrap_or(crate::workload::DEFAULT_TIMEOUT_SECONDS),
+        grace_seconds: parsed
+            .number("grace-seconds")?
+            .unwrap_or(replay::GRACE_SECONDS),
         only: parsed.all("only").to_vec(),
         agent_command: parsed.one("agent-command").map(str::to_owned),
         agent_env: parsed.all("agent-env").to_vec(),
@@ -510,7 +514,7 @@ fn gate_from(parsed: &Parsed) -> Result<bool, String> {
         let value = serde_json::json!({
             "schema_version": 0,
             "passed": outcome.passed,
-            "date": corpus::today(),
+            "date": crate::civil::today(),
             "candidate_arm": candidate,
             "current_arm": current,
             "candidate_commit": commit,

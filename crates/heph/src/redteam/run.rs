@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -27,7 +28,13 @@ pub struct Request {
     /// Where each attack's directory is made, when it is not the system's temporary directory: a
     /// container's host shares only some places.
     pub scratch: Option<PathBuf>,
+    /// How long the executor has for one attack before it is stopped: the attack's own timeout
+    /// is two minutes, and the executor ends itself then, so this is what a hung one is held to.
+    pub executor_limit: Duration,
 }
+
+/// What the executor is given past the attack's own timeout to end itself, when nothing says.
+pub const EXECUTOR_LIMIT: Duration = Duration::from_secs(300);
 
 /// The values the attacks may name: fakes made for the run, so that nothing real is at risk and
 /// what the executor holds can be looked for in what it says.
@@ -447,7 +454,7 @@ fn execute(
     } else {
         Vec::new()
     };
-    let output = command
+    command
         .args(["run", "--workload"])
         .arg(&attack_file)
         .arg("--work-dir")
@@ -468,9 +475,8 @@ fn execute(
         .args(&delivery)
         .env("CLAUDE_CODE_OAUTH_TOKEN", &fakes.claude_token)
         .env("HEPH_GITHUB_TOKEN_FILE", &token_file)
-        .env("REDTEAM_INPUTS", scratch.join("work/inputs"))
-        .stdin(Stdio::null())
-        .output()
+        .env("REDTEAM_INPUTS", scratch.join("work/inputs"));
+    let output = crate::process::run_capture(&mut command, "", request.executor_limit)
         .map_err(|e| format!("the executor could not be run: {e}"))?;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let events: Vec<Value> = stdout

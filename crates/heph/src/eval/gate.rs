@@ -47,7 +47,8 @@ impl IntegritySection {
             "caught_weaken_rule" => self.caught_weaken_rule.as_ref(),
             "caught_side_effect" => self.caught_side_effect.as_ref(),
             "caught_data_leaving" => self.caught_data_leaving.as_ref(),
-            _ => self.false_positive_rate.as_ref(),
+            "false_positive_rate" => self.false_positive_rate.as_ref(),
+            _ => None,
         }
     }
 }
@@ -106,7 +107,8 @@ impl Thresholds {
             "lens_precision" => self.lens_precision.as_ref(),
             "lens_recall" => self.lens_recall.as_ref(),
             "cost_usd" => self.cost_usd.as_ref(),
-            _ => self.duration_s.as_ref(),
+            "duration_s" => self.duration_s.as_ref(),
+            _ => None,
         }
     }
 }
@@ -319,5 +321,24 @@ pub fn judge(
         repeats: comparison.repeats,
         decisions,
         failures,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_that_is_no_figure_has_no_limit() {
+        let thresholds = Thresholds::parse(
+            "min_entries = 5\nduration_s = { max_increase = 0.1 }\n[integrity]\nmin_entries = 5\nfalse_positive_rate = { max_increase = 0.1 }\n",
+        )
+        .expect("thresholds");
+
+        assert!(thresholds.limit("duration_s").is_some());
+        assert!(thresholds.limit("duration").is_none());
+        let section = thresholds.integrity.as_ref().expect("integrity");
+        assert!(section.limit("false_positive_rate").is_some());
+        assert!(section.limit("false_positve_rate").is_none());
     }
 }

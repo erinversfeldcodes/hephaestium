@@ -9,25 +9,29 @@
 use std::fmt::Write as _;
 use std::io::{BufRead, Write};
 use std::path::Path;
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode};
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::github;
+use crate::{github, process};
 
 /// The most questions a refinement asks before it is given up.
 const MOST_QUESTIONS: usize = 12;
 /// The label that starts work on a ticket, which this command never applies.
 const READY_LABEL: &str = "heph:ready";
+/// How long an agent has to answer once, when the person does not say.
+const AGENT_SECONDS: u64 = 600;
 /// Where a project keeps the skill.
 const SKILL_PATH: &str = ".athenaeum/skills/refine/SKILL.md";
 
 const USAGE: &str = "\
-heph refine TEXT [--repo OWNER/NAME] [--root PATH] [--agent-command JSON]
+heph refine TEXT [--repo OWNER/NAME] [--root PATH] [--agent-command JSON] [--timeout-seconds N]
     Ask what is needed, one question at a time, to turn TEXT into a clear ticket with a Do and a
     Done-when, show it, and create it as an issue only if you say yes. The issue gets no label:
     you give heph:ready when you are satisfied. The skill is the project's copy (run heph sync).
+    An agent that has not answered in --timeout-seconds (default 600) is stopped.
 ";
 
 /// What an agent proposed.
@@ -53,6 +57,7 @@ struct Request {
     repo: Option<String>,
     root: String,
     agent: Vec<String>,
+    timeout: Duration,
 }
 
 fn parse(arguments: &[&str]) -> Option<Request> {
@@ -60,6 +65,7 @@ fn parse(arguments: &[&str]) -> Option<Request> {
     let mut repo = None;
     let mut root = ".".to_owned();
     let mut agent = vec!["claude".to_owned(), "-p".to_owned()];
+    let mut seconds = AGENT_SECONDS;
     let mut rest = arguments.iter();
     while let Some(argument) = rest.next() {
         match *argument {
@@ -70,6 +76,7 @@ fn parse(arguments: &[&str]) -> Option<Request> {
                     .ok()
                     .filter(|command| !command.is_empty())?;
             }
+            "--timeout-seconds" => seconds = rest.next()?.parse().ok().filter(|n| *n > 0)?,
             flag if flag.starts_with("--") => return None,
             word => words.push(word),
         }
@@ -80,6 +87,7 @@ fn parse(arguments: &[&str]) -> Option<Request> {
         repo,
         root,
         agent,
+        timeout: Duration::from_secs(seconds),
     })
 }
 
@@ -115,7 +123,7 @@ fn converse(
     })?;
     let mut exchanges: Vec<(String, String)> = Vec::new();
     for _ in 0..=MOST_QUESTIONS {
-        match ask_agent(&request.agent, root, &skill, &request.text, &exchanges)? {
+        match ask_agent(request, root, &skill, &exchanges)? {
             Said::Question(question) => {
                 if exchanges.len() >= MOST_QUESTIONS {
                     return Err(format!(
@@ -216,14 +224,14 @@ fn propose(
 /// Ask the agent for the next question or the proposed ticket, as the skill and the conversation
 /// so far give them.
 fn ask_agent(
-    agent: &[String],
+    request: &Request,
     root: &Path,
     skill: &str,
-    request: &str,
     exchanges: &[(String, String)],
 ) -> Result<Said, String> {
+    let text = &request.text;
     let mut prompt = format!(
-        "{skill}\n\n---\n\nThe request to refine, as the person wrote it:\n\n{request}\n\n"
+        "{skill}\n\n---\n\nThe request to refine, as the person wrote it:\n\n{text}\n\n"
     );
     if !exchanges.is_empty() {
         prompt.push_str("What has been asked and answered so far:\n\n");
@@ -234,21 +242,15 @@ fn ask_agent(
     prompt.push_str(
         "Reply in exactly one of two forms and nothing else. To ask what you still need, one question only: a single line `QUESTION: <the question>`. When you can write the ticket: a line `TICKET`, then one line of JSON with `title`, `do` and `done_when` (a list). Do not propose labels.\n",
     );
-    let (program, arguments) = agent.split_first().ok_or("no agent command")?;
-    let mut child = Command::new(program)
-        .args(arguments)
-        .current_dir(root)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("the agent could not be run: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(prompt.as_bytes());
-    }
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("the agent could not be waited for: {e}"))?;
+    let (program, arguments) = request.agent.split_first().ok_or("no agent command")?;
+    // The prompt goes in and the reply comes out on threads of their own, so that an agent which
+    // reads nothing, or says nothing, cannot hold this one past the time it was given.
+    let output = process::run_capture(
+        Command::new(program).args(arguments).current_dir(root),
+        &prompt,
+        request.timeout,
+    )
+    .map_err(|e| format!("the agent could not be run: {e}"))?;
     if !output.status.success() {
         return Err(format!(
             "the agent failed: {}",

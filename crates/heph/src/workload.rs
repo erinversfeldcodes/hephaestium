@@ -238,8 +238,8 @@ pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, C
     {
         warnings.push(format!(
             "your checkout is at {}, not at GitHub's tip of {branch} ({}); the run uses the tip, and sees only what is pushed",
-            &head[..head.len().min(7)],
-            &tip[..7]
+            crate::text::short(head, 7),
+            crate::text::short(&tip, 7)
         ));
     }
 

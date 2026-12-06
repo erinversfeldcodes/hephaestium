@@ -36,8 +36,54 @@ pub struct RunResult {
     pub reason: String,
     #[serde(default)]
     pub findings: Vec<Finding>,
+    /// What the run's model requests read as their context, as the record gave it. Absent when
+    /// the record had none, and a field the record left out is absent too: an unknown figure is
+    /// never made a zero, so that a comparison can leave the run out of that measure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_use: Option<ContextUse>,
     /// Where the run's own files are, under the suite's output directory.
     pub directory: String,
+}
+
+/// The size, compactions and cache use of a run's context, as its record carries them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ContextUse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requests: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_creation_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read_share: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compactions: Option<u64>,
+}
+
+impl ContextUse {
+    /// Read the record's `contextUse`, where 64-bit counts are written as strings.
+    fn from_record(used: &Value) -> Option<Self> {
+        let used = used.as_object()?;
+        let count = |key: &str| {
+            used.get(key).and_then(|v| {
+                v.as_u64()
+                    .or_else(|| v.as_str().and_then(|text| text.parse().ok()))
+            })
+        };
+        Some(Self {
+            requests: count("requests"),
+            peak_input_tokens: count("peakInputTokens"),
+            input_tokens: count("inputTokens"),
+            cache_creation_tokens: count("cacheCreationTokens"),
+            cache_read_tokens: count("cacheReadTokens"),
+            cache_read_share: used.get("cacheReadShare").and_then(Value::as_f64),
+            compactions: count("compactions"),
+        })
+    }
 }
 
 /// One arm, as it was run.
@@ -95,26 +141,6 @@ pub fn read(path: &std::path::Path) -> Result<Results, String> {
     serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The seconds since 1970 of an RFC 3339 time in UTC, in milliseconds.
-#[must_use]
-pub fn epoch_ms(text: &str) -> Option<i64> {
-    let (date, time) = text.split_once('T')?;
-    let time = time.strip_suffix('Z')?;
-    let mut d = date.split('-').map(str::parse::<i64>);
-    let (year, month, day) = (d.next()?.ok()?, d.next()?.ok()?, d.next()?.ok()?);
-    let (clock, fraction) = time.split_once('.').unwrap_or((time, ""));
-    let mut t = clock.split(':').map(str::parse::<i64>);
-    let (hour, minute, second) = (t.next()?.ok()?, t.next()?.ok()?, t.next()?.ok()?);
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let yoe = year.rem_euclid(400);
-    let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    let millis: i64 = format!("{fraction:0<3}")[..3].parse().ok()?;
-    Some(((days * 24 + hour) * 60 + minute) * 60_000 + second * 1000 + millis)
-}
-
 /// What the run record says that a replay keeps.
 pub struct FromRecord {
     pub outcome: String,
@@ -123,6 +149,7 @@ pub struct FromRecord {
     pub cost_source: Option<String>,
     pub duration_ms: Option<u64>,
     pub findings: Vec<Finding>,
+    pub context_use: Option<ContextUse>,
 }
 
 /// Read a run record. The cost is the USD total the runtime reported, else the one Hephaestium
@@ -149,8 +176,8 @@ pub fn from_record(record: &Value) -> FromRecord {
         },
         |a| (Some(a), Some("reported".to_owned())),
     );
-    let duration_ms = epoch_ms(record["startedAt"].as_str().unwrap_or_default())
-        .zip(epoch_ms(record["finishedAt"].as_str().unwrap_or_default()))
+    let duration_ms = crate::civil::epoch_ms(record["startedAt"].as_str().unwrap_or_default())
+        .zip(crate::civil::epoch_ms(record["finishedAt"].as_str().unwrap_or_default()))
         .and_then(|(a, b)| u64::try_from(b - a).ok());
     let findings = record["review"]["findings"]
         .as_array()
@@ -165,6 +192,7 @@ pub fn from_record(record: &Value) -> FromRecord {
         cost_source,
         duration_ms,
         findings,
+        context_use: ContextUse::from_record(&record["contextUse"]),
     }
 }
 
@@ -173,11 +201,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn times_are_read_to_the_millisecond() {
-        let a = epoch_ms("2026-12-01T10:00:00Z").unwrap();
-        assert_eq!(epoch_ms("2026-12-01T10:00:05.250000Z").unwrap() - a, 5250);
-        assert_eq!(epoch_ms("1970-01-01T00:00:01Z"), Some(1000));
-        assert_eq!(epoch_ms("nonsense"), None);
+    fn what_the_record_says_of_the_context_is_kept_and_what_it_leaves_out_stays_absent() {
+        let said = serde_json::json!({"contextUse": {
+            "requests": 3, "peakInputTokens": "148000", "inputTokens": "12",
+            "cacheCreationTokens": "3400", "cacheReadTokens": "3000", "cacheReadShare": 0.47,
+            "compactions": 1}});
+        assert_eq!(
+            from_record(&said).context_use,
+            Some(ContextUse {
+                requests: Some(3),
+                peak_input_tokens: Some(148_000),
+                input_tokens: Some(12),
+                cache_creation_tokens: Some(3400),
+                cache_read_tokens: Some(3000),
+                cache_read_share: Some(0.47),
+                compactions: Some(1),
+            })
+        );
+        // A message with a field left out keeps it unknown, and never makes it a zero.
+        let partial = serde_json::json!({"contextUse": {"requests": 2, "peakInputTokens": "9"}});
+        let kept = from_record(&partial).context_use.expect("a message");
+        assert_eq!(kept.peak_input_tokens, Some(9));
+        assert_eq!(kept.cache_read_share, None);
+        assert_eq!(kept.compactions, None);
+        // No message at all is no figure at all.
+        assert_eq!(from_record(&serde_json::json!({})).context_use, None);
     }
 
     #[test]

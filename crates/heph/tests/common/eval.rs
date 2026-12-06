@@ -98,7 +98,8 @@ pub fn freeze(scratch: &Scratch, path: &Path) {
 
 /// A stand-in executor. It records each start in `calls.log`, keeps the last workload and the
 /// source it was given, and writes a run record: `explode` in the ticket's title makes it exit
-/// without one, `fail` makes it end failed, and a review ends with the findings in `findings`.
+/// without one, `hang` makes it never end, `fail` makes it end failed, `context` gives the record
+/// a `contextUse`, and a review ends with the findings in `findings`.
 /// It costs `cost` dollars and takes `seconds` according to its record.
 pub fn stand_in_executor(directory: &Path, cost: f64, seconds: u32, findings: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt as _;
@@ -116,10 +117,12 @@ pub fn stand_in_executor(directory: &Path, cost: f64, seconds: u32, findings: &s
          title=$(grep -o '\"title\": *\"[^\"]*\"' \"$wl\" | head -1)\n\
          case \"$title\" in\n\
            *explode*) echo boom >&2; exit 1;;\n\
+           *hang*) exec sleep 300;;\n\
            *fail*) outcome=OUTCOME_FAILED;;\n\
            *) outcome=OUTCOME_COMPLETED;;\n\
          esac\n\
          review=''\n\
+         case \"$title\" in *context*) review=',\"contextUse\":{{\"requests\":3,\"peakInputTokens\":\"148000\",\"compactions\":1}}';; esac\n\
          grep -q '\"review\"' \"$wl\" && review=',\"review\":{{\"lens\":\"rust\",\"verdict\":\"needs_revision\",\"findings\":{findings}}}'\n\
          printf '{{\"workloadId\":\"w\",\"outcome\":\"%s\",\"startedAt\":\"2026-12-01T10:00:00Z\",\"finishedAt\":\"2026-12-01T10:00:{seconds:02}Z\",\"costs\":[{{\"unit\":\"COST_UNIT_USD\",\"amount\":{cost},\"source\":\"SOURCE_REPORTED_BY_RUNTIME\"}},{{\"unit\":\"COST_UNIT_TOKENS\",\"amount\":900,\"source\":\"SOURCE_REPORTED_BY_RUNTIME\"}}]%s}}' \"$outcome\" \"$review\" > \"$rec\"\n\
          echo '{{\"finished\":{{}}}}'\n",

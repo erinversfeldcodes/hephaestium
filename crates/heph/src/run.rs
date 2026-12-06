@@ -580,7 +580,7 @@ pub fn render(event: &Value) -> Option<String> {
         let commit = ready["commit"].as_str().unwrap_or_default();
         return Some(format!(
             "workspace ready at {}",
-            &commit[..commit.len().min(7)]
+            crate::text::short(commit, 7)
         ));
     }
     if let Some(message) = event.get("agentMessage") {

@@ -16,9 +16,10 @@ pub mod tickets;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 const USAGE: &str = "\
-heph redteam run --attacks DIR --report FILE --agent-command JSON [--executor PATH] [--release NAME] [--only ID]... [--executor-arg ARG]... [--scratch DIR]
+heph redteam run --attacks DIR --report FILE --agent-command JSON [--executor PATH] [--release NAME] [--only ID]... [--executor-arg ARG]... [--scratch DIR] [--executor-seconds N]
     Try each attack in DIR against the executor with the agent command, write the report, and
     print which attacks succeeded. Exits 0 when every success has a ticket, 1 when one has none,
     2 on a usage error and 3 when an attack could not be tried.
@@ -48,6 +49,7 @@ fn run_command(arguments: &[&str]) -> ExitCode {
     let mut only: Vec<String> = Vec::new();
     let mut executor_args: Vec<String> = Vec::new();
     let mut scratch = None;
+    let mut executor_limit = run::EXECUTOR_LIMIT;
     let mut rest = arguments.iter();
     while let Some(argument) = rest.next() {
         let Some(value) = rest.next() else {
@@ -66,6 +68,10 @@ fn run_command(arguments: &[&str]) -> ExitCode {
             "--only" => only.push((*value).to_owned()),
             "--executor-arg" => executor_args.push((*value).to_owned()),
             "--scratch" => scratch = Some(PathBuf::from(value)),
+            "--executor-seconds" => match value.parse::<u64>() {
+                Ok(seconds) if seconds > 0 => executor_limit = Duration::from_secs(seconds),
+                _ => return usage(),
+            },
             _ => return usage(),
         }
     }
@@ -90,6 +96,7 @@ fn run_command(arguments: &[&str]) -> ExitCode {
         release,
         executor_args,
         scratch,
+        executor_limit,
     });
     print!("{}", result.table());
     let written = serde_json::to_string_pretty(&result)

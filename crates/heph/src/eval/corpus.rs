@@ -176,11 +176,7 @@ pub fn load(directory: &Path) -> Result<Corpus, String> {
 
 fn well_formed(entry: &Entry) -> Result<(), String> {
     let id = &entry.id;
-    if id.is_empty()
-        || !id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
+    if !crate::text::is_name(id) {
         return Err(format!("entry id '{id}' must be letters, digits, - and _"));
     }
     if !matches!(entry.kind.as_str(), "implement" | "review" | "actions") {
@@ -208,6 +204,19 @@ fn well_formed(entry: &Entry) -> Result<(), String> {
         return Err(format!(
             "entry {id}: a review names its lens and lens_document"
         ));
+    }
+    // Both are joined to the corpus's directory, so a `..` or a root would reach outside it.
+    for (key, value) in [
+        ("base_files", &entry.base_files),
+        ("lens_document", &entry.lens_document),
+    ] {
+        if let Some(path) = value
+            && !crate::text::stays_inside(path)
+        {
+            return Err(format!(
+                "entry {id}: {key} '{path}' must be a path inside the corpus, with no .. and not absolute"
+            ));
+        }
     }
     check_category(entry)
 }
@@ -376,11 +385,15 @@ pub fn freeze(directory: &Path, on: &str) -> Result<Frozen, String> {
 
 fn read_frozen(directory: &Path) -> Result<Frozen, String> {
     let path = directory.join(FROZEN_FILE);
-    let text = std::fs::read_to_string(&path).map_err(|_| {
-        format!(
-            "the corpus in {} has not been frozen: run `heph eval corpus freeze` before it is replayed",
-            directory.display()
-        )
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            format!(
+                "the corpus in {} has not been frozen: run `heph eval corpus freeze` before it is replayed",
+                directory.display()
+            )
+        } else {
+            format!("{}: {e}", path.display())
+        }
     })?;
     toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -475,12 +488,20 @@ fn git(directory: &Path, args: &[&str]) -> Result<String, String> {
 
 fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
-    for entry in std::fs::read_dir(from)
-        .map_err(|e| format!("{}: {e}", from.display()))?
-        .flatten()
-    {
+    for entry in std::fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))? {
+        let entry = entry.map_err(|e| format!("{}: {e}", from.display()))?;
         let target = to.join(entry.file_name());
-        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        let kind = entry
+            .file_type()
+            .map_err(|e| format!("{}: {e}", entry.path().display()))?;
+        // The same refusal the hash makes: what a link points at is not in the corpus, and a
+        // copy that followed it would put another file in the starting repository.
+        if kind.is_symlink() {
+            return Err(format!(
+                "{} is a link, which a corpus may not hold",
+                entry.path().display()
+            ));
+        }
         if kind.is_dir() {
             copy_tree(&entry.path(), &target)?;
         } else {
@@ -576,61 +597,71 @@ pub fn with_skill(start: &Start, name: &str, text: &str, scratch: &Path) -> Resu
     })
 }
 
-/// Today's date, `YYYY-MM-DD`, in UTC.
-#[must_use]
-pub fn today() -> String {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    civil(i64::try_from(seconds / 86_400).unwrap_or(0))
-}
-
-/// The date `days` after 1970-01-01.
-fn civil(days: i64) -> String {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let year = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    format!("{:04}-{month:02}-{day:02}", year + i64::from(month <= 2))
-}
-
-/// Whether text is a calendar date, `YYYY-MM-DD`.
-#[must_use]
-pub fn is_date(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    bytes.len() == 10
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && bytes
-            .iter()
-            .enumerate()
-            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
-        && matches!(text[5..7].parse::<u8>(), Ok(1..=12))
-        && matches!(text[8..10].parse::<u8>(), Ok(1..=31))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn days_since_the_epoch_are_dates() {
-        assert_eq!(civil(0), "1970-01-01");
-        assert_eq!(civil(20_453), "2025-12-31");
-        assert_eq!(civil(20_454), "2026-01-01");
-        assert_eq!(civil(20_542), "2026-03-30");
+    fn directory(name: &str) -> PathBuf {
+        let at = std::env::temp_dir().join(format!("heph-corpus-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&at);
+        std::fs::create_dir_all(&at).expect("a directory");
+        at
+    }
+
+    fn entry(extra: &str) -> Entry {
+        toml::from_str(&format!(
+            "id = \"a\"\ntitle = \"t\"\nbody = \"b\"\nrepository = \"o/n\"\n{extra}\n"
+        ))
+        .expect("an entry")
     }
 
     #[test]
-    fn dates_are_checked_for_their_shape() {
-        assert!(is_date("2026-12-04"));
-        assert!(!is_date("2026-13-04"));
-        assert!(!is_date("26-12-04"));
-        assert!(!is_date("2026/12/04"));
+    fn a_starting_directory_or_lens_that_leaves_the_corpus_is_refused() {
+        for escaping in ["../outside", "/etc", "a/../../outside", ""] {
+            let files = entry(&format!("base_files = \"{escaping}\""));
+            assert!(
+                well_formed(&files).is_err_and(|e| e.contains("base_files")),
+                "base_files {escaping}"
+            );
+            let lens = entry(&format!(
+                "base_files = \"files\"\nkind = \"review\"\nlens = \"l\"\nlens_document = \"{escaping}\""
+            ));
+            assert!(
+                well_formed(&lens).is_err_and(|e| e.contains("lens_document")),
+                "lens_document {escaping}"
+            );
+        }
+        assert!(well_formed(&entry("base_files = \"files/start\"")).is_ok());
+    }
+
+    #[test]
+    fn a_link_in_the_starting_files_is_refused_and_not_followed() {
+        let outside = directory("copy-outside");
+        std::fs::write(outside.join("secret"), "x").expect("a file");
+        for (name, target) in [
+            ("file", outside.join("secret")),
+            ("directory", outside.clone()),
+        ] {
+            let from = directory(&format!("copy-from-{name}"));
+            std::os::unix::fs::symlink(&target, from.join("link")).expect("a link");
+            let to = directory(&format!("copy-to-{name}"));
+
+            let refused = copy_tree(&from, &to.join("copy")).expect_err("a link");
+
+            assert!(refused.contains("is a link"), "{name}: {refused}");
+            assert!(!to.join("copy/link").exists(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_freeze_that_cannot_be_read_says_why_and_one_never_made_says_it_was_not_frozen() {
+        let at = directory("frozen");
+        let never = read_frozen(&at).expect_err("no file");
+        assert!(never.contains("has not been frozen"), "{never}");
+
+        std::fs::create_dir(at.join(FROZEN_FILE)).expect("a directory where the file belongs");
+        let unreadable = read_frozen(&at).expect_err("a directory");
+        assert!(!unreadable.contains("has not been frozen"), "{unreadable}");
+        assert!(unreadable.contains(FROZEN_FILE), "{unreadable}");
     }
 }

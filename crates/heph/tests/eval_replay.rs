@@ -225,6 +225,80 @@ fn a_run_with_no_cost_in_its_record_is_charged_its_whole_cap_and_a_crashed_execu
 }
 
 #[test]
+fn an_executor_that_never_ends_is_stopped_after_the_run_timeout_and_its_grace_and_the_suite_goes_on()
+ {
+    let scratch = Scratch::new("eval-replay-hang");
+    let corpus = frozen_corpus(&scratch, "c", &["Make a", "hang now"]);
+    let executor = stand_in_executor(&scratch.0.join("x"), 0.20, 1, "[]");
+    let began = std::time::Instant::now();
+
+    let output = replay(
+        &scratch,
+        &[
+            "--corpus",
+            &s(&corpus),
+            "--arm",
+            &format!("a=executor={}", executor.display()),
+            "--budget-usd",
+            "10",
+            "--timeout-seconds",
+            "1",
+            "--grace-seconds",
+            "1",
+            "--out",
+            &s(&scratch.0.join("out")),
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(began.elapsed() < std::time::Duration::from_secs(120));
+    let results = results(&scratch, "out");
+    let runs = results["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 2, "the run after the hung one was made");
+    let hung = runs.iter().find(|r| r["entry"] == "e1").unwrap();
+    assert_eq!(hung["outcome"], "executor_error");
+    assert!(
+        hung["reason"].as_str().unwrap().contains("did not end within"),
+        "{hung}"
+    );
+}
+
+#[test]
+fn each_row_carries_the_context_use_its_record_gave_and_none_when_the_record_gave_none() {
+    let scratch = Scratch::new("eval-replay-context");
+    let corpus = frozen_corpus(&scratch, "c", &["Make a", "uses context"]);
+    let executor = stand_in_executor(&scratch.0.join("x"), 0.20, 1, "[]");
+
+    let output = replay(
+        &scratch,
+        &[
+            "--corpus",
+            &s(&corpus),
+            "--arm",
+            &format!("a=executor={}", executor.display()),
+            "--budget-usd",
+            "10",
+            "--out",
+            &s(&scratch.0.join("out")),
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let results = results(&scratch, "out");
+    let runs = results["runs"].as_array().unwrap();
+    let with = runs.iter().find(|r| r["entry"] == "e1").unwrap();
+    assert_eq!(with["context_use"]["peak_input_tokens"], 148_000, "{with}");
+    assert_eq!(with["context_use"]["requests"], 3);
+    assert_eq!(with["context_use"]["compactions"], 1);
+    assert!(
+        with["context_use"].get("cache_read_share").is_none(),
+        "a figure the record left out stays absent: {with}"
+    );
+    let without = runs.iter().find(|r| r["entry"] == "e0").unwrap();
+    assert!(without.get("context_use").is_none(), "{without}");
+}
+
+#[test]
 fn an_arm_may_vary_the_model_or_one_skill_and_the_executor_is_given_that_and_only_that() {
     let scratch = Scratch::new("eval-replay-arms");
     let corpus = frozen_corpus(&scratch, "c", &["Make a"]);

@@ -72,7 +72,10 @@ pub fn directory(root: &Path) -> Result<String, String> {
 
 fn collect(root: &Path, at: &Path, files: &mut Vec<String>) -> Result<(), String> {
     let read = std::fs::read_dir(at).map_err(|e| format!("{}: {e}", at.display()))?;
-    for entry in read.flatten() {
+    for entry in read {
+        // An entry that could not be read is not skipped: a hash that left a file out would be
+        // the hash of a directory that is not the one frozen.
+        let entry = entry.map_err(|e| format!("{}: {e}", at.display()))?;
         let path = entry.path();
         let kind = entry
             .file_type()

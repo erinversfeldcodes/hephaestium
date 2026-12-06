@@ -4,9 +4,10 @@
 //! Hephaestium), the model, or one skill. Every run is made in a directory of its own under the
 //! suite's output directory, with no delivery, so nothing is pushed and nothing is opened.
 
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use contracts::v1alpha1::{Repository, Review, Ticket};
 use serde_json::Value;
@@ -63,6 +64,12 @@ impl Arm {
                     let (skill, file) = value
                         .split_once('=')
                         .ok_or_else(|| format!("arm {name}: skill is skill=NAME=FILE"))?;
+                    // The name becomes a directory in the clone, so it may not be a path.
+                    if !crate::text::is_name(skill) {
+                        return Err(format!(
+                            "arm {name}: the skill name '{skill}' must be letters, digits, - and _"
+                        ));
+                    }
                     arm.skill = Some((skill.to_owned(), PathBuf::from(file)));
                 }
                 other => {
@@ -118,6 +125,9 @@ pub fn check_arms(arms: &[Arm]) -> Result<(), String> {
     Ok(())
 }
 
+/// What the executor is given past a run's own timeout, when nothing says.
+pub const GRACE_SECONDS: u64 = 300;
+
 /// What a replay was asked to do.
 pub struct Options {
     pub corpus: PathBuf,
@@ -128,6 +138,8 @@ pub struct Options {
     pub out: PathBuf,
     pub model: String,
     pub timeout_seconds: u64,
+    /// How long past the run's own timeout the executor has to end itself before it is stopped.
+    pub grace_seconds: u64,
     pub only: Vec<String>,
     pub agent_command: Option<String>,
     pub agent_env: Vec<String>,
@@ -319,7 +331,17 @@ impl Plan<'_> {
                 std::fs::File::create(directory.join("executor.log")).map_err(|e| e.to_string())?,
             );
         let started = Instant::now();
-        let status = command.status();
+        // The executor ends a run at its timeout itself; this is what holds a hung one.
+        let limit = Duration::from_secs(
+            self.options
+                .timeout_seconds
+                .saturating_add(self.options.grace_seconds),
+        );
+        let status = command
+            .process_group(0)
+            .spawn()
+            .map_err(|e| e.to_string())
+            .and_then(|mut child| crate::process::wait_within(&mut child, limit));
         let wall = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let _ = std::fs::remove_dir_all(&work);
         Ok(self.result(arm, entry, repeat, &directory, status, wall))
@@ -331,7 +353,7 @@ impl Plan<'_> {
         entry: &Entry,
         repeat: u32,
         directory: &Path,
-        status: std::io::Result<std::process::ExitStatus>,
+        status: Result<std::process::ExitStatus, String>,
         wall: u64,
     ) -> RunResult {
         let record = std::fs::read_to_string(directory.join("record.json"))
@@ -349,6 +371,7 @@ impl Plan<'_> {
             duration_ms: wall,
             reason: String::new(),
             findings: Vec::new(),
+            context_use: None,
             directory: directory
                 .strip_prefix(&self.options.out)
                 .unwrap_or(directory)
@@ -358,10 +381,7 @@ impl Plan<'_> {
         let exited_well = status.as_ref().is_ok_and(|s| s.code() == Some(0));
         let Some(record) = record.filter(|_| exited_well) else {
             let log = std::fs::read_to_string(directory.join("executor.log")).unwrap_or_default();
-            let why = status.map_or_else(
-                |e| e.to_string(),
-                |s| format!("the executor exited with {s}"),
-            );
+            let why = status.map_or_else(|e| e, |s| format!("the executor exited with {s}"));
             let tail: Vec<&str> = log.lines().rev().take(4).collect();
             return RunResult {
                 reason: format!(
@@ -380,6 +400,7 @@ impl Plan<'_> {
             duration_ms: kept.duration_ms.unwrap_or(wall),
             reason: kept.reason,
             findings: kept.findings,
+            context_use: kept.context_use,
             ..base
         }
     }
@@ -488,5 +509,21 @@ fn used(arm: &Arm, default_model: &str) -> ArmUsed {
             .skill
             .as_ref()
             .map(|(name, file)| format!("{name}={}", file.display())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_skill_name_that_is_a_path_is_refused_so_it_cannot_write_outside_the_clone() {
+        for name in ["../../x", "a/b", "..", "", "a b"] {
+            let refused = Arm::parse(&format!("a=skill={name}=/tmp/skill.md"))
+                .expect_err(&format!("skill {name}"));
+            assert!(refused.contains("skill name"), "{name}: {refused}");
+        }
+        let arm = Arm::parse("a=skill=scope-2=/tmp/skill.md").expect("a plain name");
+        assert_eq!(arm.skill.map(|(name, _)| name), Some("scope-2".to_owned()));
     }
 }
