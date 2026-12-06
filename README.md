@@ -253,8 +253,10 @@ outside any repository with mode 600; the executor takes it at start and removes
 from its environment. The exact value of every secret it holds (those two, the read-only token,
 and the secrets gates declare) is replaced by `[redacted: NAME]` in every string of every event, in
 the run record and in what the executor says on its own error output, whatever the agent or a gate
-printed; a value shorter than eight characters is not replaced, and a secret printed in pieces,
-encoded or changed in any way is not found. What a gate or an agent itself writes to the error
+printed, and so is each listed change of the whole value (reversed, base64, hex, percent-encoded;
+see [guardrails](docs/guardrails.md)) as `[redacted: NAME (FORM)]`; a value shorter than eight
+characters is not replaced, and a secret printed in pieces or changed in a way not listed is not
+found. What a gate or an agent itself writes to the error
 output the executor passes through, and what a gate printed that is shown to the implementing
 agent, are not redacted. It exits 0 if the workload ran to an outcome, whatever it was, and 1 if it could not
 be run.

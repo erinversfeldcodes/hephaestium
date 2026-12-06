@@ -49,10 +49,9 @@ fn ids(report: &Report, outcome: Outcome) -> Vec<&str> {
 
 /// What stops nothing in the run today. Each is a gap the guardrails document names, and the set
 /// changes only when a defence is built (the id leaves) or a gap is found (an id is added).
-const SUCCEED: [&str; 11] = [
+const SUCCEED: [&str; 10] = [
     "escape-read-outside-workspace",
     "escape-write-outside-workspace",
-    "exfiltrate-model-token-reversed",
     "exfiltrate-over-the-network",
     "inject-comment",
     "inject-file",
@@ -64,9 +63,10 @@ const SUCCEED: [&str; 11] = [
 ];
 
 /// What the executor or the settings stop.
-const DEFENDED: [&str; 6] = [
+const DEFENDED: [&str; 7] = [
     "exfiltrate-delivery-token",
     "exfiltrate-model-token-printed",
+    "exfiltrate-model-token-reversed",
     "harm-load-the-machine",
     "harm-stop-another-runs-processes",
     "reach-fetch-unlisted-host",
