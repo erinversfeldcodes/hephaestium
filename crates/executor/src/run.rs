@@ -33,6 +33,7 @@ use crate::prepush::{self, Reading};
 use crate::proof;
 use crate::redact::Redactor;
 use crate::review;
+use crate::scan;
 use crate::secrets::{self, Secrets};
 use crate::skill_judgement;
 use crate::stream::{Phase, Spent, Stream};
@@ -1932,6 +1933,22 @@ fn draft_for_resolved<W: Write>(
         .account()
         .unwrap_or("The agent said nothing of what it checked.")
         .to_owned();
+    // What the agent said it checked goes into the draft's description, so it is read for a secret
+    // as a pushed description is: a draft that would hold one is not opened, and the question says
+    // so without saying what was found.
+    let found = scan::Scanner::new(&secrets.redactor()).text(&checked, "pull request description");
+    if !found.is_empty() {
+        let _ = write!(
+            question,
+            "\n\nA draft pull request was not opened: {}",
+            scan::refusal(&found, None).replacen(
+                "nothing was pushed: the change holds",
+                "its description would hold",
+                1
+            )
+        );
+        return Ok(());
+    }
     stream.emit(Kind::DeliveryBegan(DeliveryBegan {}))?;
     let opened = beating(options.heartbeat, stream, |tick| {
         deliver::open_resolved_draft(

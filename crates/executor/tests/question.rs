@@ -160,6 +160,33 @@ fn a_ticket_the_base_already_fixes_ends_in_a_draft_pull_request_and_a_question()
 }
 
 #[test]
+fn a_draft_for_an_already_fixed_ticket_is_not_opened_with_a_secret_in_what_the_agent_checked() {
+    let token = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
+    let script = format!(
+        "printf 'resolved-by: 0123abc\\n' > .heph-resolution;{}",
+        message(&format!("It is already on main. I used {token} to look."))
+    );
+
+    let (ran, _, _) = delivering("question-resolved-secret", &script);
+
+    let (outcome, _, asked) = ended(&ran);
+    assert_eq!(outcome, Outcome::Blocked, "{}", ran.stderr());
+    assert!(
+        !std::fs::read_to_string(ran.scratch.path("seen/gh-args.txt"))
+            .is_ok_and(|a| a.contains("--draft")),
+        "no draft was opened"
+    );
+    assert!(
+        !ran.scratch.path("seen/gh-body.txt").exists(),
+        "nothing was sent to the code host"
+    );
+    assert!(asked.contains("not opened"), "it says why: {asked}");
+    for said in [asked, ran.stderr()] {
+        assert!(!said.contains(token), "the token is nowhere: {said}");
+    }
+}
+
+#[test]
 fn a_run_that_does_not_deliver_asks_about_an_already_fixed_ticket_and_pushes_nothing() {
     let script = format!(
         "printf 'resolved-by: 0123abc\\n' > .heph-resolution;{}",

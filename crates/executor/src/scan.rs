@@ -69,6 +69,40 @@ fn shapes_in(line: &str) -> Vec<&'static str> {
     kinds
 }
 
+/// Text with whatever looks like a secret taken out, a word at a time (a line at a time for a
+/// private key's header, which is more than one word). For text that is sent where a person
+/// reads it, such as a question put to a ticket, and that the redactor cannot be sure of
+/// because it is not a value the executor holds.
+#[must_use]
+pub fn scrub_shapes(text: &str) -> String {
+    const GONE: &str = "[removed: text that looks like a secret]";
+    let mut kept: Vec<String> = Vec::new();
+    for line in text.split('\n') {
+        if shapes_in(line).is_empty() {
+            kept.push(line.to_owned());
+            continue;
+        }
+        let words: Vec<&str> = line.split(' ').collect();
+        let scrubbed: Vec<&str> = words
+            .iter()
+            .map(|word| {
+                if shapes_in(word).is_empty() {
+                    *word
+                } else {
+                    GONE
+                }
+            })
+            .collect();
+        // A shape that is more than one word (a key's header) is not in any one of them.
+        if scrubbed.contains(&GONE) {
+            kept.push(scrubbed.join(" "));
+        } else {
+            kept.push(GONE.to_owned());
+        }
+    }
+    kept.join("\n")
+}
+
 /// What reads text for secrets.
 pub struct Scanner<'a> {
     redactor: &'a Redactor,
@@ -216,6 +250,20 @@ pub fn refusal(found: &[Finding], read_up_to: Option<usize>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_looks_like_a_secret_is_taken_out_of_a_question_and_the_rest_is_left() {
+        let said =
+            scrub_shapes("I used ghp_0123456789abcdefghijklmnopqrstuvwxyz to look.\nOnly this.");
+        assert_eq!(
+            said,
+            "I used [removed: text that looks like a secret] to look.\nOnly this."
+        );
+        let key = scrub_shapes("a\n-----BEGIN RSA PRIVATE KEY-----\nb");
+        assert!(!key.contains("BEGIN"), "{key}");
+        assert!(key.starts_with("a\n") && key.ends_with("\nb"), "{key}");
+        assert_eq!(scrub_shapes("nothing to take out"), "nothing to take out");
+    }
+
     use super::*;
 
     fn shapes(line: &str) -> Vec<&'static str> {

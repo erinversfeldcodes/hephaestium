@@ -490,7 +490,9 @@ impl<'a, W: Write> Stream<'a, W> {
     /// Say what the run asks a person: the question is written in the last event and the
     /// run record when the run finishes.
     pub fn ask(&mut self, question: &str) {
-        question.clone_into(&mut self.question);
+        // A question is put to a ticket, where more people read it than read the record: what
+        // looks like a secret is taken out of it, as well as what the executor holds.
+        self.question = crate::scan::scrub_shapes(&self.redactor.text(question));
     }
 
     /// Take the value of every secret `redactor` holds out of each event before it is written,
