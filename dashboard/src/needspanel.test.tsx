@@ -57,6 +57,16 @@ describe("the panel for a ticket that needs a person", () => {
     expect(document.getElementById("verdict")).not.toBeNull();
   });
 
+  it("says in the response block the status of the requirement the question is about, from the verdict", async () => {
+    page({
+      question: async () => ({ ...question, about: "Guards parse" }),
+      verdicts: async () => [verdicts[0]!],
+      ticket: async () => ({ ...detail, workloads: [...detail.workloads, run("w-3", "gap", "blocked")] }),
+    });
+    const panel = await screen.findByRole("region", { name: "Needs your answer" });
+    await waitFor(() => expect(panel.querySelector(".in-response")).toHaveTextContent("Requirement 1, Guards parse, is not met."));
+  });
+
   it("does not claim what a question was asked in when no judging asked it", async () => {
     page({ question: async () => question });
     const panel = await screen.findByRole("region", { name: "Needs your answer" });

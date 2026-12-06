@@ -4,7 +4,7 @@ import { Copyable } from "../Copyable";
 import { ago, unsnake } from "../format";
 import { isJudgingKind } from "../runwords";
 import { Shown, useRemote } from "../useRemote";
-import { metWords } from "../verdict";
+import { metWords, statusWords } from "../verdict";
 
 /**
  * What a ticket needs from a person, above everything else on its page: the question a run
@@ -112,6 +112,7 @@ function Asking({
 
   // The requirement the question is about is found in the latest verdict by its text, to link to it.
   const aboutAt = question.about === null ? -1 : (verdict?.requirements.findIndex((r) => r.text === question.about) ?? -1);
+  const aboutRequirement = aboutAt >= 0 ? verdict?.requirements[aboutAt] : undefined;
 
   return (
     <section className="needs-panel" aria-labelledby="needs-heading">
@@ -123,7 +124,9 @@ function Asking({
         <>
           <div className="lbl">In response to</div>
           <p className="in-response">
-            The ticket's verdict{verdict === undefined ? "" : `: ${metWords(verdict)}`}. <a href="#verdict">See the verdict</a>
+            The ticket's verdict{verdict === undefined ? "" : `: ${metWords(verdict)}`}.
+            {aboutRequirement !== undefined && ` Requirement ${aboutAt + 1}, ${question.about}, is ${statusWords(aboutRequirement)}.`}{" "}
+            <a href="#verdict">See the verdict</a>
           </p>
         </>
       )}
