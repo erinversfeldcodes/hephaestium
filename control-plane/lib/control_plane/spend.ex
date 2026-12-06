@@ -10,8 +10,9 @@ defmodule ControlPlane.Spend do
   """
 
   import Ecto.Query
+  import ControlPlane.WorkloadKind.Query, only: [pr_number: 1]
 
-  alias ControlPlane.{Amounts, Repo, SpendEntry}
+  alias ControlPlane.{Amounts, PullRequest, Repo, SpendEntry, Workload, Workloads}
 
   @doc """
   What a ticket has spent: its totals, what each kind of step spent, how many workloads spent
@@ -200,6 +201,69 @@ defmodule ControlPlane.Spend do
       by_kind: by.(rows, :kind),
       totals: totals(rows)
     }
+  end
+
+  @doc """
+  What each ticket whose pull request merged in the last `days` cost, from the ledger: all the
+  dollars the ticket ever spent, on every day and every kind of step, in its own repository. A
+  ticket counts once, however many runs opened or revised its pull request. A merged ticket that
+  spent no dollars (tokens only, or nothing the ledger holds) is merged and not known, never $0,
+  and the figures are of the known ones.
+  """
+  @spec merged_tickets(pos_integer(), DateTime.t()) :: map()
+  def merged_tickets(days, now \\ DateTime.utc_now()) do
+    since = DateTime.add(now, -days * 86_400, :second)
+
+    merged =
+      Repo.all(
+        from p in PullRequest,
+          join: w in Workload,
+          on: w.repository == p.repository and pr_number(w.record) == p.number,
+          where: p.state == "merged" and p.changed_at >= ^since and p.changed_at <= ^now,
+          distinct: [w.repository, w.ticket_number],
+          select: {w.repository, w.ticket_number}
+      )
+
+    spent =
+      if merged == [] do
+        %{}
+      else
+        Repo.all(
+          from e in Workloads.for_tickets(SpendEntry, merged),
+            where: e.unit == "usd",
+            group_by: [e.repository, e.ticket_number],
+            select: {{e.repository, e.ticket_number}, sum(e.amount)}
+        )
+        |> Map.new()
+      end
+
+    tickets =
+      for {repository, number} = key <- Enum.sort(merged), usd = spent[key] do
+        %{repository: repository, number: number, usd: usd * 1.0}
+      end
+
+    %{
+      days: days,
+      merged: length(merged),
+      known: length(tickets),
+      usd: usd_figures(Enum.map(tickets, & &1.usd)),
+      tickets: tickets
+    }
+  end
+
+  defp usd_figures([]), do: nil
+
+  defp usd_figures(amounts) do
+    sorted = Enum.sort(amounts)
+    n = length(sorted)
+    middle = div(n, 2)
+
+    median =
+      if rem(n, 2) == 1,
+        do: Enum.at(sorted, middle),
+        else: (Enum.at(sorted, middle - 1) + Enum.at(sorted, middle)) / 2
+
+    %{total: Enum.sum(sorted), mean: Enum.sum(sorted) / n, median: median}
   end
 
   defp rows(query), do: Repo.all(query)

@@ -40,18 +40,6 @@ defmodule ControlPlane.Slo do
   # The states in which a run that makes a change has ended for a reason of the work.
   @change_ended ~w(completed failed timed_out pushed)
 
-  # The number of the pull request a run's record names, which is a string of digits where there
-  # is one.
-  defmacrop pr_number(record) do
-    quote do
-      fragment(
-        "CASE WHEN ?->'pullRequest'->>'number' ~ '^[0-9]+$' THEN (?->'pullRequest'->>'number')::bigint END",
-        unquote(record),
-        unquote(record)
-      )
-    end
-  end
-
   @doc "The objectives in force: the defaults, and what `HEPH_SLO_OBJECTIVES` sets."
   @spec objectives() :: map()
   def objectives, do: Map.merge(@defaults, configured())

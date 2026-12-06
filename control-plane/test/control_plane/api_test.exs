@@ -187,6 +187,7 @@ defmodule ControlPlane.ApiTest do
             "/api/spend/branch?repository=#{@repository}&branch=x",
             "/api/spend/days?repository=#{@repository}",
             "/api/spend/overview",
+            "/api/spend/merged",
             "/api/questions",
             "/api/nothing-here"
           ] do
@@ -1641,6 +1642,10 @@ defmodule ControlPlane.ApiTest do
       assert [%{"totals" => %{"usd" => 0.5}}] = overview["days"]
       assert overview["repositories"][@repository]["usd"] == 0.5
       assert get_as("/api/spend/overview?days=x").status == 400
+
+      merged = get_as("/api/spend/merged?days=14") |> json()
+      assert %{"days" => 14, "merged" => 0, "known" => 0, "usd" => nil, "tickets" => []} = merged
+      assert get_as("/api/spend/merged?days=x").status == 400
 
       assert get_as("/api/spend/branch").status == 400
       assert get_as("/api/spend/days?repository=#{@repository}&days=x").status == 400

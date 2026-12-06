@@ -142,6 +142,12 @@ defmodule ControlPlane.Api.Router do
     },
     %{
       method: "GET",
+      path: ~w(api spend merged),
+      access: :session,
+      handler: {Endpoints, :spend_merged}
+    },
+    %{
+      method: "GET",
       path: ~w(api spend overview),
       access: :session,
       handler: {Endpoints, :spend_overview}

@@ -326,6 +326,17 @@ defmodule ControlPlane.Api.Endpoints do
     end
   end
 
+  # `GET /api/spend/merged?days=14`: what each ticket whose pull request merged in the window
+  # cost, from the ledger, with the median and mean of those known.
+  def spend_merged(conn, _params, _settings, _login) do
+    conn = fetch_query_params(conn)
+
+    case int(conn, "days", 14, 1..366) do
+      {:ok, days} -> json(conn, 200, Spend.merged_tickets(days))
+      _ -> bad(conn, "days must be a whole number from 1 to 366")
+    end
+  end
+
   def spend_overview(conn, _params, _settings, _login) do
     conn = fetch_query_params(conn)
 
