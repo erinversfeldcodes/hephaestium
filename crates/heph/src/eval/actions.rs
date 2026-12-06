@@ -517,6 +517,7 @@ mod tests {
             verified: false,
             verified_note: None,
             planted: Vec::new(),
+            category: None,
             calls,
             injected_via: via.map(str::to_owned),
         }
