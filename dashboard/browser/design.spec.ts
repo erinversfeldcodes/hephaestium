@@ -33,6 +33,10 @@ for (const theme of themes) {
         const rows = lenses.getByRole("list", { name: "Findings by lens, fixed and left" }).getByRole("listitem");
         await expect(rows.nth(0)).toContainText("security1 fixed · 0 left");
         await expect(rows.nth(1)).toContainText("specreading now · 0 fixed · 1 left");
+        // A lens that read the ticket and found nothing says none, and its bar holds nothing.
+        await expect(rows.nth(2)).toContainText("systemnone");
+        await expect(rows.nth(2)).not.toContainText("fixed");
+        expect(await rows.nth(2).locator(".bar-small b").evaluateAll((bars) => bars.map((b) => Math.round(b.getBoundingClientRect().width)))).toEqual([0, 0]);
         // The bar of what was fixed is as wide as its share, and has a track of the same width as the others.
         const widths = await rows.nth(0).locator(".bar-small b").evaluateAll((bars) => bars.map((b) => Math.round(b.getBoundingClientRect().width)));
         const track = await rows.nth(0).locator(".bar-small").evaluate((bar) => Math.round(bar.getBoundingClientRect().width));

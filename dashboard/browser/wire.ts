@@ -531,6 +531,8 @@ export const revisedEffort: ReviewEffort = {
         { title: "Name the helper for what it orders", severity: "low", blocking: false, state: "remaining", location: null, evidence: null, revision: null, raisedRound: 1, rounds: [1], fixedRound: null, commentUrl: "https://github.com/erinversfeldcodes/gazebolang/pull/326#issuecomment-1" },
       ],
     },
+    // A lens that read the ticket and found nothing.
+    { lens: "system", reviews: 1, found: 0, resolved: 0, remaining: 0, findings: [] },
   ],
 };
 

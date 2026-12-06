@@ -10,6 +10,8 @@ A single-page app the control plane serves. `npm run dev` runs it against a cont
 
 The board is the dashboard's home (`/`, and `/board` still works); the ticket list is removed. See [the decision](../docs/adr/0050-the-dashboards-home-is-the-board-and-its-ticket-list-is-removed.md).
 
+A run is described by what it did (queued, running, finished, failed, cancelled) and a ticket by where it stands (waiting, in flight, needs you, shipped, abandoned); where the design prototype's words differ, the words built in `src/runwords.ts` and `src/ticketstate.ts` win.
+
 ## Browser tests
 
 They build the dashboard, serve it, and answer the control plane's API from `src/fixtures.ts` by intercepting requests, so no control plane, database or login is needed. For each page (board, ticket, run, spend, workers), in the light and dark theme (by the browser's preference and by the page's own `data-theme`) and at 1280px and 390px, they check that Tab reaches every control in order with a visible focus, that each control works from the keyboard, that nothing scrolls sideways, and that axe finds no serious or critical violation. The Workers page's token flow is also run by keyboard alone, with the clipboard allowed and refused. `browser/planted.spec.ts` shows each check refusing a planted fault.
