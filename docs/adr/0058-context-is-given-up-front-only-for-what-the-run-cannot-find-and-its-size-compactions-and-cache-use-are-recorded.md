@@ -16,9 +16,9 @@ Read from `crates/executor/src/claude_code.rs`, `attempts.rs` and `earlier_attem
 - The prompt holds the ticket's number, title and body; the answers a person already gave (fenced, as data); how each of the latest three earlier attempts ended and why (fenced, as data, bounded to 8,000 bytes together); the reach section when subagents or search are on; what the revision or the unpushed change needs; the instructions for the question, resolution, commit message and description files; and the sections the repository's manifest gives (migrations, tools, testing, time, load).
 - Beside the workspace and not in it is a read-only folder of this ticket's earlier attempts, one folder each, newest first, with gate output, blocking findings, the checks the attempt was made to fix and where its time went, each file bounded. The prompt names the folder and says to read it when it helps. It is the only place a second attempt can read what the first one found.
 - Skills are installed in the runtime's own configuration and the agent loads one when it asks for it; the repository's documents are in the workspace and are read when needed. Neither is pasted into the prompt.
-- The stream is read for `assistant`, `user` and `result` lines. Only the `result` line's usage is read today, and it is a total for the whole run.
+- The stream is read for `assistant`, `user` and `result` lines. Before this decision only the `result` line's usage was read, and it is a total for the whole run.
 - The one recorded run in the repository (`crates/executor/tests/fixtures/claude-code/read-file.jsonl`) has no usage on its assistant lines, only on its result, so the per-request figures are unknown for it. The assistant-line usage the executor now reads is the runtime's message object with the same four counts as the result's, and the fixture that tests it (`long-run.jsonl`) is written by hand in that shape, not recorded from a live run.
-- Nothing in the executor or the control plane mentions compaction. The runtime compacts a conversation by itself when it grows; the executor neither asks for it nor limits it.
+- Before this decision nothing in the executor or the control plane mentioned compaction. The runtime compacts a conversation by itself when it grows; the executor neither asks for it nor limits it.
 
 ## Decision
 
@@ -42,7 +42,7 @@ Subagents stay off unless a person switches them on for a repository (ADR 0047).
 
 ### What is recorded for each run
 
-The run record carries `context_use`, a message made from the runtime's own stream:
+The run record carries `context_use` (`contextUse` in the record's JSON, `context_use` in the proto and on the API), a message made from the runtime's own stream:
 
 | Field | Meaning |
 | --- | --- |

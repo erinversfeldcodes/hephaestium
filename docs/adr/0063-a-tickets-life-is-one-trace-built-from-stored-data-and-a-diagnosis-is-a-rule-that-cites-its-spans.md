@@ -37,7 +37,7 @@ The trigger, and its gate, lens, findings and checks, are the ones the control p
 
 ### What is not in the trace
 
-The control plane keeps no record of these, so no span stands for them and the read says so in `not_recorded`: a webhook delivery's subject (only its id and the time received are kept); a settle pass that announced nothing; each check run and when it ended (only the pull request's latest state of its checks is kept); a push that left no commit in a run's record. A missing span is not an event that did not happen. No new table was made for this: a trace that needs them needs a decision to record them.
+The control plane keeps no record of these, so no span stands for them and the read says so in `not_recorded`: a webhook delivery's subject (only its id and the time received are kept); a settle pass that announced nothing; each check run and when it ended (only the pull request's latest state of its checks is kept). A missing span is not an event that did not happen. No new table was made for this: a trace that needs them needs a decision to record them.
 
 ### A diagnosis is a table of rules and cites its spans
 

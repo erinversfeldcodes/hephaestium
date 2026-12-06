@@ -368,14 +368,14 @@ the app, the Neon project and the secrets is done by hand once, and is not part 
 | `HEPH_LOG_LEVEL` | `debug`, `info`, `warning` or `error`. A release logs at `info` if not set, which leaves out every SQL query (they are logged at `debug`, with their parameters); development and tests keep their own level. Raise it to `debug` to find a fault, no rebuild. |
 | `HEPH_OBAN_NOTIFIER` | `pg` or `postgres` (the default); see below. |
 | `HEPH_HEALTH_PORT` | Starts the health listener on this port. Off if not set. |
-| `HEPH_SUBAGENTS`, `HEPH_SEARCH` | Repositories (comma-separated, within `HEPH_REPOSITORIES`) whose runs may start subagents, and may search the web for documentation. Both are off for a repository not listed; see ADR 0047. | none |
+| `HEPH_SUBAGENTS`, `HEPH_SEARCH` | Repositories (comma-separated; the deploy script, not the control plane at start, checks they are within `HEPH_REPOSITORIES`) whose runs may start subagents, and may search the web for documentation. Both are off for a repository not listed; see ADR 0047. | none |
 | `HEPH_FETCH_DOMAINS` | Hosts a run may fetch a page from, for the repositories `HEPH_SEARCH` lists. None means no page is fetched. | none |
-| `HEPH_SKILL_JUDGEMENT` | Repositories (comma-separated, within `HEPH_REPOSITORIES`) whose runs that change code have each skill they loaded or were given judged after the run, by one short call of the runtime for each skill: followed, not followed or unknown, with a quotation of the run. Each call is a paid step of the run. Off for a repository not listed; see ADR 0056. | none |
-| `HEPH_CALIBRATION_GATE` | Repositories (comma-separated, within `HEPH_REPOSITORIES`) where a model judge whose agreement with a person's labels is below its threshold cannot block or approve alone: a lens is then advisory and a person approves, and a completeness verdict does not close its ticket. Off for a repository not listed; see ADR 0056. | none |
+| `HEPH_SKILL_JUDGEMENT` | Repositories (comma-separated; the deploy script, not the control plane at start, checks they are within `HEPH_REPOSITORIES`) whose runs that change code have each skill they loaded or were given judged after the run, by one short call of the runtime for each skill: followed, not followed or unknown, with a quotation of the run. Each call is a paid step of the run. Off for a repository not listed; see ADR 0056. | none |
+| `HEPH_CALIBRATION_GATE` | Repositories (comma-separated; the deploy script, not the control plane at start, checks they are within `HEPH_REPOSITORIES`) where a model judge whose agreement with a person's labels is below its threshold cannot block or approve alone: a lens is then advisory and a person approves, and a completeness verdict does not close its ticket. Off for a repository not listed; see ADR 0056. | none |
 | `HEPH_CALIBRATION_MIN_AGREEMENT`, `HEPH_CALIBRATION_MIN_SAMPLE` | The share of a judge's labelled sample that must agree with the person (a number above 0 and at most 1), and how many labels it needs before it can be below that. | 0.8 and 20 |
-| `HEPH_INTEGRATION` | Repositories (comma-separated, within `HEPH_REPOSITORIES`) whose epics are delivered on an integration branch `epic/<number>`, with one pull request for the whole epic; see ADR 0051. An epic's label `heph:integration` or `heph:per-child` overrides it. | none |
+| `HEPH_INTEGRATION` | Repositories (comma-separated; the deploy script, not the control plane at start, checks they are within `HEPH_REPOSITORIES`) whose epics are delivered on an integration branch `epic/<number>`, with one pull request for the whole epic; see ADR 0051. An epic's label `heph:integration` or `heph:per-child` overrides it. | none |
 | `HEPH_OBSERVE` | Named read-only observations a run may make, per repository: `owner/name=statements+logs`. The machine defines each in the file `HEPH_OBSERVATIONS_FILE` names; see ADR 0048. | none |
-| `HEPH_SLO_NOTICE_REPOSITORY` | The one repository (`owner/name`, within `HEPH_REPOSITORIES`) where a burnt service-level budget is told, as a ticket that says what to look at, once for each budget and window, and where each alert (ADR 0061) is told, once a day while it stays true. Nothing is raised unless it is set; see ADR 0053. | none |
+| `HEPH_SLO_NOTICE_REPOSITORY` | The one repository (`owner/name`; the deploy script, not the control plane at start, checks it is within `HEPH_REPOSITORIES`) where a burnt service-level budget is told, as a ticket that says what to look at, once for each budget and window, and where each alert (ADR 0061) is told, once a day while it stays true. Nothing is raised unless it is set; see ADR 0053. | none |
 | `HEPH_SLO_OBJECTIVES` | `key=value,key=value` objectives of the service levels (`GET /api/slo`, the dashboard's Health page): `window_days` (28), `delivery` (0.8), `merge` (0.8), `merge_hours` (24), `waste` (0.35), `availability` (0.99), `spend_usd` (10). Each replaces its default; an unknown key or a value out of range stops the start. | the defaults |
 | `HEPH_OTEL_ENDPOINT` | An `http://` or `https://` address of an OTLP collector. Set, the spans of each run (the workload, its steps and its gates, with what each cost as the unit and the amount) are sent to `<address>/v1/traces` when the run's record is kept, in a process of its own, so a collector that is down loses spans and delays nothing; see ADR 0062. | none: nothing is made or sent |
 | `HEPH_OPEN_LIMIT_MULTIPLIER` | How many tickets may be open at once, as a multiple of the connected slots (default 1.5); see ADR 0046. A number above zero. |
@@ -402,11 +402,13 @@ so the container is given neither.
 
 ### The API and the login
 
-With `HEPH_API_PORT` set, a listener of its own serves a login and read-only endpoints. Everything
-except the three login routes is behind a session, and any other request is `401`, a path that
-does not exist included. Only `GET` and `HEAD` are answered: every other method is `405`, because
-nothing here writes, except the six `POST` routes of the executor link below, which exist only
-while the link is on, and the webhook route, which exists only while webhooks are on.
+With `HEPH_API_PORT` set, a listener of its own serves a login and the endpoints below. Everything
+except the three login routes and `GET /api/health` is behind a session, and any other request is
+`401`, a path that does not exist included. A route answers only the method it is listed with:
+every other method is `405`. What writes is a person's own writes, each with a session and a CSRF
+token (cancel, move, reply, mark a finding, label a judge's call, make or revoke a device token),
+the `POST` routes of the executor link below, which exist only while the link is on, and the
+webhook route, which exists only while webhooks are on.
 
 | Route | What it gives |
 | --- | --- |
@@ -467,6 +469,15 @@ token from `HEPH_WORKER_TOKEN`, `HEPH_WORKER_TOKEN_FILE` or `~/.config/hephaesti
 | `POST /api/findings/mark` | session and CSRF token | `{"workload", "key", "wrong"}`: a person's word that a finding was wrong, or taking it back. Kept with their login. |
 | `GET /api/lenses/precision?repository=` | session | For each lens, the findings raised, fixed, raised again and marked wrong, and the share not wrong. |
 | `POST /api/workloads/:id/move` | session + CSRF | `{"to": "top"|"bottom"}`, `{"up": n}`, `{"down": n}`, `{"before": id}` or `{"after": id}`. Pins what it takes to give that order. `200`; `400` for a body that is not a move; `404` for no workload; `409` for one not waiting. |
+| `GET /api/outcomes?group=&days=&change_size=&ticket_size=` | session | Delivery, review rounds, rework, cost, time and the post-merge verdict grouped by skill, lens, release or model, with each measure's sample size and unknowns (ADR 0052). |
+| `GET /api/export?table=&format=&days=&limit=&include=` | session | One table of runs, skills, findings, verdicts or spend as CSV or JSON, joinable by workload id and ticket key; agent text only with `include=agent_text`. |
+| `GET /api/refusals?days=N` | session | How many actions the executor itself refused, per day (ADR 0059). |
+| `GET /api/calibration` | session | Per judge and lens: sample, agreement, false pass and false fail, flip rate, and whether it is below its threshold (ADR 0056). |
+| `GET /api/labels/queue` | session | The next unlabelled judgement a person is asked to label. |
+| `POST /api/labels` | session + CSRF | `{"id", "call"}`: a person's call on a judgement offered by the queue. |
+| `GET /api/tickets/:o/:n/review-effort` | session | The review rounds a ticket needed and each lens's findings, resolved or still there. |
+| `GET /api/workloads/:id/account`, `/gates` | session | What the agent said, cleaned; the gates a run ran with their last lines. |
+| `POST /api/tickets/:o/:n/reply` | session + CSRF | A person's reply to a question the agent asked, sent to the ticket. |
 | `GET /api/device-tokens` | session | The person's own tokens: name, when made, last seen, revoked. |
 | `POST /api/device-tokens` | session + CSRF | `{"name": "laptop"}`: makes a token. It is in the answer once and is kept only as a hash. |
 | `POST /api/device-tokens/:id/revoke` | session + CSRF | Revokes one of the person's tokens; what it held lapses at once. |

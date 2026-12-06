@@ -21,11 +21,11 @@ from hephaestium, 38 GB in all, were found in the old local runs directory and d
 | --- | --- | --- |
 | 2026-11-24 | The old runs directory held 38 GB: 253 workspaces of gazebolang runs and 43 of hephaestium, none referenced. Deleted by hand. #371 is opened, 20:17. | #371 |
 | 2026-11-25 20:03 | The disk fills: 95 failed, timed-out and blocked runs hold 92.5 GB; runs fail with "No space left on device". | #371 |
-| 2026-11-26 | #371 is amended with three items in order of importance: remove build output at once; refuse a claim under a floor; remove a run that left no record. Test databases are added by a person: 67 `heph*` databases on the machine's Postgres, 52 named `hephaestium_test<number>`. Tickets #453, #454, #455, #456 are opened at 10:13. | #371, #453, #454, #455, #456 |
-| 2026-11-26 10:56 | Merged: a worker clears a finished run's workspace after a retention period (commit 3afd8f4, pull request #384). | git log |
+| date not recorded (the section is headed 2026-11-25 20:03 UTC) | #371 is amended with three items in order of importance: remove build output at once; refuse a claim under a floor; remove a run that left no record. On 2026-11-26 test databases are added by a person: 67 `heph*` databases on the machine's Postgres, 52 named `hephaestium_test<number>`. Tickets #453, #454, #455, #456 are opened at 10:13. | #371, #453, #454, #455, #456 |
+| 2026-11-26 09:56 | Merged: a worker clears a finished run's workspace after a retention period (commit 3afd8f4, pull request #384). | git log |
 | 2026-11-27 | The floor default is set at 5 GB from the 0.97 GB average of what was left behind (a measured average, not a run's peak, which is unmeasured). | #454 |
-| 2026-11-27 19:19 | Merged: a worker refuses a new claim under the floor (commit d8299d1, pull request #485). | git log |
-| 2026-11-27 21:12 | Merged: a run that ended without a record is removed once nothing holds it (commit 8e3df42, pull request #486). | git log |
+| 2026-11-27 18:19 | Merged: a worker refuses a new claim under the floor (commit d8299d1, pull request #485). | git log |
+| 2026-11-27 20:12 | Merged: a run that ended without a record is removed once nothing holds it (commit 8e3df42, pull request #486). | git log |
 | 2026-11-27 21:45 | While work on #456 was under way, a planted violation dropped every `heph*` database on the developer's own Postgres, including `hephaestium_dev` and `hephaestium_test`; #456 was given a safety section forbidding destructive proofs outside a throwaway server. | #456 |
 | 2026-12-01 | The retention default changed to one hour (`--keep-runs-hours`); #565 gives each run a database of its own. | #371, git log |
 

@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-How many slots to run, in parallel, under what limit on open tickets, was chosen by feel. On 2026-11-26 six runs in parallel finished less than one at a time had, because each took longer beside the others, and it was found by hand. A person needs to ask "what would three slots do" and be told what it would finish, what it would cost and how long a run would wait, and needs to know how far to trust the answer.
+How many slots to run, in parallel, under what limit on open tickets, was chosen by feel. On 2026-11-26 six runs in parallel finished less than one at a time had (#470), because each took longer beside the others, and it was found by hand. A person needs to ask "what would three slots do" and be told what it would finish, what it would cost and how long a run would wait, and needs to know how far to trust the answer.
 
 ## Decision
 

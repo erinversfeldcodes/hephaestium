@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. This replaces the decision that every child ticket of an epic opens its own pull request to the default branch, which tickets and code have called "ADR 0042". No file with that number was ever committed to `docs/adr`; this is the first record of the choice.
+Accepted. This replaces the decision that every child ticket of an epic opens its own pull request to the default branch, which ticket #498 calls "ADR 0042". No file with that number was ever committed to `docs/adr`; this is the first record of the choice.
 
 ## Context
 

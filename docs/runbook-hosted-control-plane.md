@@ -111,7 +111,7 @@ approves.
    | `HEPH_SKILL_JUDGEMENT` | repositories whose runs have each skill they loaded or were given judged as followed or not, after the run, by a short paid call for each skill (ADR 0056); off until a person lists the repositories |
    | `HEPH_CALIBRATION_GATE`, `HEPH_CALIBRATION_MIN_AGREEMENT`, `HEPH_CALIBRATION_MIN_SAMPLE` | where a judge below its threshold cannot block or approve alone (ADR 0056), the share of a person's labels it must agree with (0.8) and how many labels it needs first (20); the gate is off until a person lists the repositories |
    | `HEPH_INTEGRATION` | repositories whose epics are delivered on an integration branch, `epic/<number>`, with one pull request for the whole epic (ADR 0051); an epic's own label `heph:integration` or `heph:per-child` overrides it |
-   | `HEPH_SLO_NOTICE_REPOSITORY`, `HEPH_SLO_OBJECTIVES` | the service levels (ADR 0053): the one repository, within `HEPH_REPOSITORIES`, where a burnt budget is told as a ticket (off until named), and `key=value,key=value` objectives that replace the defaults one by one |
+   | `HEPH_SLO_NOTICE_REPOSITORY`, `HEPH_SLO_OBJECTIVES` | the service levels (ADR 0053): the one repository (the deploy script checks it is within `HEPH_REPOSITORIES`) where a burnt budget is told as a ticket (off until named), and `key=value,key=value` objectives that replace the defaults one by one |
    | `HEPH_OTEL_ENDPOINT` | where the spans of each run (a workload and its steps and gates, with what each cost) are sent as OTLP over HTTP, such as `https://collector.example:4318`; nothing is sent until it is set, and a collector that is down loses spans and nothing else (ADR 0062) |
 | `HEPH_OBSERVE` | the read-only observations of live systems a run may make, named per repository as `owner/name=one+two` (ADR 0048); each is defined, with its own least-privilege identity, on the machine that runs work, in the file `HEPH_OBSERVATIONS_FILE` names |
    | `HEPH_OPEN_LIMIT_MULTIPLIER`, `HEPH_PROVEN_SLOTS` | optional variables: open tickets as a multiple of the slots (1.5), and the most slots a worker is counted at (1) until a soak has passed at more |
@@ -126,8 +126,11 @@ approves.
    `.github/workflows/probe.yml` asks every fifteen minutes (the production host when unset), with
    `scripts/check-control-plane.sh`, see [control plane down](runbooks/control-plane-down.md).
 
-   The four that are lists of repositories may name only repositories in `HEPH_REPOSITORIES`; the
-   deploy stops before changing anything if one names another.
+   The settings that name repositories (`HEPH_REVIEWS`, `HEPH_COMPLETENESS`, `HEPH_CLOSURES`,
+   `HEPH_AUTOMERGE`, `HEPH_INTEGRATION`, `HEPH_SUBAGENTS`, `HEPH_SEARCH`,
+   `HEPH_SLO_NOTICE_REPOSITORY`, `HEPH_CALIBRATION_GATE`, `HEPH_SKILL_JUDGEMENT` and, before the `=`,
+   `HEPH_OBSERVE`) may name only repositories in `HEPH_REPOSITORIES`; the deploy stops before
+   changing anything if one names another. The control plane does not check this at start.
 
    Create the two environments, `production` and `preview`, under Settings, Environments. Put a
    required reviewer on `production` if you want a pause before it deploys.

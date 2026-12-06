@@ -26,13 +26,13 @@ or slowed, another's. It is written as one incident because the actions overlap.
 | 2026-11-22 | #277 asks for a proof that a test fails under CPU load. | #277, #386 |
 | 2026-11-25 before 03:41 | #277's agent starts endless shell loops to simulate load, and they outlive its run: 219 found with parent pid 1, 4 hours 22 minutes running. (#386 says its first attempt started 168; the two figures are not reconciled in the sources.) | #385, #386 |
 | 2026-11-25 03:41 and 03:45 | #385 and #386 are opened. | #385, #386 |
-| 2026-11-25 09:30 | Merged: stop everything a run started when it ends, and tell the agent not to load the machine (commit 77a6ab8, pull request #389). | git log |
+| 2026-11-25 08:30 | Merged: stop everything a run started when it ends, and tell the agent not to load the machine (commit 77a6ab8, pull request #389). | git log |
 | 2026-11-25 about 12:10 | `laptop` stops process 939 in #373's run, which `laptop-2` is running; `laptop-2` stops process 1925 in athenaeum#63's run, which `laptop` is running. Both ended with code 137. | #413 |
 | 2026-11-25 12:11 | #413 is opened. | #413 |
 | 2026-11-26 07:23:55 | #402's agent runs `pkill -f "mix test"`. The agent was started with its prompt as a command-line argument and, since #425, the prompt names `mix test`, so the pattern matched other runs' agents. #387 and #424 end with code 143. | #434 |
 | 2026-11-26 07:25 | #434 is opened. | #434 |
-| 2026-11-26 09:20 | Merged: the prompt goes on standard input and `pkill` is refused (commit a9871df, pull request #435). | git log |
-| 2026-11-26 22:45 | Merged: a worker's leftover sweep stops processes only under run directories nobody holds (commit d9635f4, pull request #414). | git log |
+| 2026-11-26 08:20 | Merged: the prompt goes on standard input and `pkill` is refused (commit a9871df, pull request #435). | git log |
+| 2026-11-26 21:45 | Merged: a worker's leftover sweep stops processes only under run directories nobody holds (commit d9635f4, pull request #414). | git log |
 | 2026-12-04 | #386 (fixed bounds on artificial load) is closed. | #386 |
 
 ## Cause

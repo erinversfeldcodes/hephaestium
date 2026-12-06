@@ -26,9 +26,9 @@ recorded**.
 | 2026-11-25 06:28 | Measured on production: `for_change/2` reads 48 rows and about 4.6 MB for one delivery; all documents in the table together are 13 MB. | #397 |
 | 2026-11-25 07:28 | The first run on #397 times out at 1800 s; the ticket's scope is narrowed to the webhook path. | #397 comments |
 | 2026-11-25 07:48 | A second run opens pull request #403. | #397 comments |
-| 2026-11-25 09:05 | Merged: webhook lookups filter by pull request and repository in SQL (commit 5e4fda4). | git log |
-| 2026-11-25 15:00 | Merged: an idle preview lets its database suspend, and a quiet preview is removed (commit ad75d6b, pull request #409). | git log |
-| 2026-11-26 08:22 | Merged: locking a workload for an event reads its id alone, not its documents (commit 496f183, pull request #429); at 12:11 the same for a second read (commit a391d65, pull request #441). | git log |
+| 2026-11-25 08:05 | Merged: webhook lookups filter by pull request and repository in SQL (commit 5e4fda4). | git log |
+| 2026-11-25 14:00 | Merged: an idle preview lets its database suspend, and a quiet preview is removed (commit ad75d6b, pull request #409). | git log |
+| 2026-11-26 07:22 | Merged: locking a workload for an event reads its id alone, not its documents (commit 496f183, pull request #429); at 11:11 the same for a second read (commit a391d65, pull request #441). | git log |
 | 2026-11-25 06:26 to 2026-11-26 06:27 | Production's own `pg_stat_statements` over those 24 hours show the board's `runs_of/1` reading 7,627 rows (about 440 MB) and the pull request lookups 4,515 rows (about 140 MB). | #402 |
 | 2026-11-26 19:20 | #402, reading only the columns each pass and the board use, is closed. | #402 |
 
@@ -53,7 +53,7 @@ telling a person writes a row to it, so a probe from outside is what sees the ou
 ## What went well, and what did not
 
 - Went well: the ticket was opened 12 minutes after the refusal and the byte measurement was taken within about fifty minutes of it, and the narrowed first
-  fix was merged about three hours and thirty minutes after the refusal (#397, git log).
+  fix was merged about two and a half hours after the refusal (#397, git log).
 - Did not: the first run of the fix timed out; the control plane's health check said only that the
   database did not answer, not why (#397 asked for words; it now says it).
 
