@@ -74,6 +74,33 @@ fn a_run_allowed_all_three_records_its_subagents_and_each_search_and_page_in_ord
 }
 
 #[test]
+fn the_cost_a_run_reports_after_starting_subagents_is_the_runs_and_is_held_to_the_cap() {
+    // The workload's budget is 5 dollars. The runtime reports one total for the whole run, which
+    // it says holds its subagents' spend; what is shown here is that the executor holds that
+    // total to the cap, not that the runtime puts a subagent's spend in it.
+    let mut lines = the_calls();
+    lines.push(json!({"cost": {"unit": "COST_UNIT_USD", "amount": 7.5, "source": "SOURCE_REPORTED_BY_RUNTIME"}}));
+    let scratch = Scratch::new("reach-subagent-spend");
+    let (_, commit) = source(&scratch, &manifest(&[]));
+    let mut asked = workload(&commit);
+    asked["reach"] = json!({"subagents": true});
+    let text = lines
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+
+    let ran = run_with(scratch, &asked, Some(&text), &[]);
+
+    let events = ran.events();
+    let (outcome, reason) = common::finished(&events);
+    assert_eq!(outcome, contracts::v1alpha1::finished::Outcome::Failed);
+    assert!(reason.contains("against a budget of 5"), "{reason}");
+    assert_eq!(ran.record().subagents_started, 2);
+}
+
+#[test]
 fn a_run_allowed_none_records_none_even_if_the_agent_asked() {
     let ran = ran("reach-none", None, &the_calls());
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. Superseded in part by [0067](0067-an-observation-runs-where-the-agent-runs-and-a-subagents-spend-is-the-runtimes-to-report.md): the sentence of "The identity" that puts the helper outside a container, and what the completeness judge is told.
 
 ## Context
 

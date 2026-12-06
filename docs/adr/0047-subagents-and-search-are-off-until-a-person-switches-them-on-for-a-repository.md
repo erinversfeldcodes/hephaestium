@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. Superseded in part by [0067](0067-an-observation-runs-where-the-agent-runs-and-a-subagents-spend-is-the-runtimes-to-report.md): what is said of a subagent's spend.
 
 ## Context
 
