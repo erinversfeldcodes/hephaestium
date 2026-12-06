@@ -9,6 +9,7 @@
 //! ledger the run's record is made from.
 
 use std::collections::BTreeMap;
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
@@ -192,7 +193,9 @@ fn observe(name: &str, observation: &Observation, ledger: Option<&Path>) -> Exit
         )
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        // Its own group, so that what it starts can be stopped with it.
+        .process_group(0);
     for (variable, value) in &secrets {
         command.env(variable, value);
     }
@@ -203,8 +206,9 @@ fn observe(name: &str, observation: &Observation, ledger: Option<&Path>) -> Exit
     };
     let (mut out, mut err) = (child.stdout.take(), child.stderr.take());
     let readers = std::thread::scope(|scope| {
-        let said = scope.spawn(|| read(out.as_mut()));
-        let complained = scope.spawn(|| read(err.as_mut()));
+        let bound = observation.max_bytes;
+        let said = scope.spawn(move || read(out.as_mut(), bound));
+        let complained = scope.spawn(move || read(err.as_mut(), bound));
         let limit = Duration::from_secs(observation.timeout_seconds);
         let status = loop {
             match child.try_wait() {
@@ -213,19 +217,21 @@ fn observe(name: &str, observation: &Observation, ledger: Option<&Path>) -> Exit
                     std::thread::sleep(Duration::from_millis(20));
                 }
                 _ => {
-                    let _ = child.kill();
+                    heph::process::stop_everything_started_by(&child);
                     let _ = child.wait();
                     break None;
                 }
             }
         };
+        // Whatever the command left running would hold its output open.
+        heph::process::stop_everything_started_by(&child);
         (
             status,
             said.join().unwrap_or_default(),
             complained.join().unwrap_or_default(),
         )
     });
-    let (status, mut text, complaint) = readers;
+    let (status, (mut text, printed), (complaint, complained)) = readers;
     text.extend_from_slice(&complaint);
     let mut said = String::from_utf8_lossy(&text).into_owned();
     for (_, value) in &secrets {
@@ -233,7 +239,8 @@ fn observe(name: &str, observation: &Observation, ledger: Option<&Path>) -> Exit
             said = said.replace(value, "[removed]");
         }
     }
-    let (kept, cut) = within(&said, observation.max_bytes);
+    let total = printed + complained;
+    let (kept, cut) = within(&said, observation.max_bytes, total);
     println!("{DATA}\n\n{kept}");
     let code = match status {
         Some(status) if status.success() => 0,
@@ -247,25 +254,40 @@ fn observe(name: &str, observation: &Observation, ledger: Option<&Path>) -> Exit
         }
     };
     if let Some(ledger) = ledger {
-        note(ledger, name, code, said.len(), cut);
+        note(ledger, name, code, total, cut);
     }
     ExitCode::from(code)
 }
 
-fn read(pipe: Option<&mut impl std::io::Read>) -> Vec<u8> {
-    let mut bytes = Vec::new();
+/// The end of what a pipe gives, at most `max` bytes of it held at a time, and how many bytes it
+/// gave in all. The rest is read and let go, so that a command that prints without end neither
+/// fills the memory nor blocks on a full pipe.
+fn read(pipe: Option<&mut impl std::io::Read>, max: usize) -> (Vec<u8>, usize) {
+    let mut kept = Vec::new();
+    let mut total = 0;
     if let Some(pipe) = pipe {
-        let _ = pipe.read_to_end(&mut bytes);
+        let mut chunk = [0_u8; 8192];
+        while let Ok(n @ 1..) = pipe.read(&mut chunk) {
+            total += n;
+            kept.extend_from_slice(&chunk[..n]);
+            if kept.len() > max.saturating_mul(2).saturating_add(chunk.len()) {
+                kept.drain(..kept.len() - max);
+            }
+        }
+        if kept.len() > max {
+            kept.drain(..kept.len() - max);
+        }
     }
-    bytes
+    (kept, total)
 }
 
-/// The end of a text, never splitting a character, and whether any was cut.
-fn within(text: &str, max: usize) -> (String, bool) {
-    if text.len() <= max {
+/// The end of a text, never splitting a character, and whether any was cut. `total` is how many
+/// bytes the command printed in all.
+fn within(text: &str, max: usize, total: usize) -> (String, bool) {
+    if text.len() <= max && total <= max {
         return (text.to_owned(), false);
     }
-    let note = format!("[{} bytes, the start cut]\n", text.len());
+    let note = format!("[{total} bytes, the start cut]\n");
     let mut start = text.len().saturating_sub(max.saturating_sub(note.len()));
     while !text.is_char_boundary(start) {
         start += 1;

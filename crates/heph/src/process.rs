@@ -385,7 +385,7 @@ fn code_of(status: ExitStatus) -> i32 {
 /// Send a kill to the command's process group, which holds the command and
 /// everything it started. Failure means the group is already gone, which is
 /// what was wanted.
-fn stop_everything_started_by(child: &std::process::Child) {
+pub fn stop_everything_started_by(child: &std::process::Child) {
     if let Some(group) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
         let _ = kill_process_group(group, Signal::KILL);
     }

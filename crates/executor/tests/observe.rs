@@ -424,3 +424,44 @@ fn more_than_one_word_after_the_name_is_refused_through_the_helper() {
     assert_eq!(output.status.code(), Some(2), "{}", said(&output));
     assert!(!machine.noted().contains("\"name\""), "{}", machine.noted());
 }
+
+fn running(pattern: &str) -> bool {
+    Command::new("pgrep")
+        .args(["-f", pattern])
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+#[test]
+fn an_observation_whose_child_outlives_it_is_stopped_whole_at_its_timeout() {
+    let machine = machine(
+        "group",
+        "[observations.slow]\nrun = [\"sh\", \"-c\", \"sleep 7391 & sleep 7391\"]\ntimeout_seconds = 1\n",
+    );
+    let began = std::time::Instant::now();
+
+    let output = machine.observe("slow", "slow");
+
+    assert_eq!(output.status.code(), Some(124));
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
+    assert!(!running("sleep 7391"), "a sleeper was left running");
+}
+
+#[test]
+fn an_observation_that_prints_without_end_is_held_to_its_bound() {
+    let machine = machine(
+        "endless",
+        "[observations.loud]\nrun = [\"yes\"]\ntimeout_seconds = 2\nmax_bytes = 1000\n",
+    );
+
+    let output = machine.observe("loud", "loud");
+
+    assert_eq!(output.status.code(), Some(124));
+    let text = said(&output);
+    assert!(text.len() < 1_600, "{}", text.len());
+    assert!(text.contains("the start cut"), "{text}");
+}
