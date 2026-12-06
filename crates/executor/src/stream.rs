@@ -359,6 +359,8 @@ impl<'a, W: Write> Stream<'a, W> {
                     .collect(),
                 why,
             });
+            // A call that was turned away reached nothing.
+            return;
         }
         match call.name.as_str() {
             "Task" if self.reach.subagents => self.subagents_started += 1,

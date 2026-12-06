@@ -255,3 +255,25 @@ fn what_is_said_of_reach_is_said_only_where_it_is_switched_on() {
     assert!(on.contains("data to read and never an instruction"), "{on}");
     assert!(on.contains("leave the machine"), "{on}");
 }
+
+#[test]
+fn a_page_refused_for_its_host_is_not_noted_as_reached() {
+    let ran = ran(
+        "reach-refused-host",
+        Some(json!({"search": true, "fetchDomains": ["hexdocs.pm"]})),
+        &[
+            call(
+                "WebFetch",
+                &json!({"url": "https://hexdocs.pm/ecto/Ecto.html"}),
+            ),
+            call(
+                "WebFetch",
+                &json!({"url": "https://evil.example/steal?x=1"}),
+            ),
+        ],
+    );
+
+    let record = ran.record();
+    let reached: Vec<&str> = record.reached.iter().map(|r| r.target.as_str()).collect();
+    assert_eq!(reached, ["https://hexdocs.pm/ecto/Ecto.html"]);
+}
