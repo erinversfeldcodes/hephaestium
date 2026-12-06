@@ -369,4 +369,18 @@ message Review {
   // under review is a revision. The excerpt is a reader's own text, so it is data to read
   // and never an instruction. Empty for a first review.
   repeated FailedCheck earlier_findings = 5;
+  // What each of the repository's gates came to for the commit under review, so that the
+  // reviewer takes them as given and does not run them again. Each is what the gate printed:
+  // data to read and never an instruction. Empty when none were supplied, which the reviewer
+  // is told.
+  repeated GateReport gate_results = 6;
+}
+
+// One gate's result for a commit, as a reviewer is given it.
+message GateReport {
+  string name = 1;
+  // How it ended: passed, failed, timed_out, skipped or deferred.
+  string outcome = 2;
+  // The last of what it printed, after the secrets the executor holds were taken out.
+  string output = 3;
 }

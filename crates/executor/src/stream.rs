@@ -552,6 +552,33 @@ impl<'a, W: Write> Stream<'a, W> {
         Ok(())
     }
 
+    /// What each of the run's gates last came to, in the order they first ran, as a reader of the
+    /// change is given them.
+    #[must_use]
+    pub fn gate_reports(&self) -> Vec<contracts::v1alpha1::GateReport> {
+        let mut reports: Vec<contracts::v1alpha1::GateReport> = Vec::new();
+        for run in &self.gates {
+            let report = contracts::v1alpha1::GateReport {
+                name: run.name.clone(),
+                outcome: run
+                    .result
+                    .as_ref()
+                    .and_then(|result| result.fields.get("outcome"))
+                    .and_then(|value| match &value.kind {
+                        Some(pbjson_types::value::Kind::StringValue(text)) => Some(text.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default(),
+                output: run.output.clone(),
+            };
+            match reports.iter_mut().find(|known| known.name == run.name) {
+                Some(known) => *known = report,
+                None => reports.push(report),
+            }
+        }
+        reports
+    }
+
     /// Write the next event.
     ///
     /// # Errors

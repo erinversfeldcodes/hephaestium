@@ -189,6 +189,7 @@ fn workload_for(
         lens: entry.lens.clone().unwrap_or_default(),
         lens_document: lens_document.to_owned(),
         earlier_findings: Vec::new(),
+        gate_results: Vec::new(),
     });
     let workload = workload::assemble(workload::Assembly {
         ticket: Ticket {

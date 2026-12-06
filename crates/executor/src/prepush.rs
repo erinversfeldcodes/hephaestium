@@ -94,6 +94,7 @@ pub fn as_review(workload: &Workload, lens: &Lens, commit: &str) -> Workload {
         lens: lens.pack.clone(),
         lens_document: lens.document.clone(),
         earlier_findings: earlier_findings(workload, &lens.pack),
+        gate_results: Vec::new(),
     });
     asked.revision = None;
     asked.completeness = None;
@@ -156,7 +157,12 @@ pub fn read<W: Write>(
         Ok(before) => before,
         Err(reason) => return Ok(Err(NoVerdict::unusable(reason))),
     };
-    let asked = as_review(workload, lens, commit);
+    let mut asked = as_review(workload, lens, commit);
+    // The gates the run has just run on this commit are what the reader is given, so that it
+    // takes them as given and does not run them again.
+    if let Some(review) = asked.review.as_mut() {
+        review.gate_results = stream.gate_reports();
+    }
     let end = agent::run(
         reading.adapter,
         &asked,

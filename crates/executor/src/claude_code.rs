@@ -272,7 +272,13 @@ fn prompt(workload: &Workload, workspace: &Path) -> String {
                     "(the description could not be read: {error}; say so in the verdict's notes)"
                 )),
             };
-        return crate::review::prompt(workload, review, description.as_deref(), workspace);
+        return crate::review::prompt(
+            workload,
+            review,
+            description.as_deref(),
+            crate::review::commit_message(workspace).as_deref(),
+            workspace,
+        );
     }
     if let Some(completeness) = workload.completeness.as_ref() {
         return crate::completeness::prompt(workload, completeness, workspace);
