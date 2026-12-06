@@ -100,15 +100,15 @@ fn bootstrap_steps_run_in_the_tools_home() {
 }
 
 /// `mix`, `npm` and `npx` are found and run when the environment holds only what the agent is
-/// given. A machine that has none of them proves nothing here, and says so.
+/// given. A machine that lacks one fails this test, unless it was said that it is known to lack it.
 #[test]
 fn mix_npm_and_npx_run_inside_the_agents_environment() {
     let path = std::env::var("PATH").unwrap_or_default();
     let found = |program: &str| {
         std::env::split_paths(&path).any(|directory| directory.join(program).is_file())
     };
-    if !["mix", "npm", "npx"].iter().all(|program| found(program)) {
-        eprintln!("skipped: mix, npm and npx are not all installed on this machine");
+    let all = ["mix", "npm", "npx"].iter().all(|program| found(program));
+    if !common::available_or_skipped("mix", all) {
         return;
     }
     let scratch = Scratch::new("toolenv-tools");

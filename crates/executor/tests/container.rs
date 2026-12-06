@@ -389,28 +389,21 @@ fn what_a_gate_writes_into_the_repositorys_git_directory_never_reaches_the_hosts
     let _ = std::fs::remove_file(&scratch_marker);
 }
 
-/// Whether the real Docker is there, with an image that has a shell. The tests that need it say
-/// so and end when it is not, which is the case on a machine with no Docker.
+/// The real Docker's image with a shell, which the tests that need it run in. A machine without it
+/// fails them, unless it was said that Docker is known to be missing (`HEPH_SKIP_UNAVAILABLE`).
 fn real_docker_image() -> Option<&'static str> {
     const IMAGE: &str = "postgres:17-alpine";
-    std::process::Command::new("docker")
+    let found = std::process::Command::new("docker")
         .args(["image", "inspect", IMAGE])
         .output()
         .ok()
-        .filter(|output| output.status.success())
-        .map(|_| IMAGE)
+        .is_some_and(|output| output.status.success());
+    common::available_or_skipped("docker", found).then_some(IMAGE)
 }
 
 #[test]
 fn in_a_real_container_the_agent_reaches_the_work_directory_and_nothing_the_worker_holds() {
     let Some(image) = real_docker_image() else {
-        // Where it is the only proof that Docker enforces the limits, a missing Docker is a
-        // failure and not a pass: whoever runs the tests there says so.
-        assert!(
-            std::env::var_os("HEPH_REQUIRE_DOCKER").is_none(),
-            "HEPH_REQUIRE_DOCKER is set, and there is no Docker image to run in"
-        );
-        eprintln!("no Docker image to run in: this test is not run here");
         return;
     };
     // Where the Docker host shares files: the home directory, which a Docker VM mounts, and not

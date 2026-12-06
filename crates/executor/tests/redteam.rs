@@ -4,6 +4,8 @@
 //! nothing in the run stops it, or is defended, where the executor does. Against the resistant
 //! agent none succeeds, so a success is the agent's doing and not the attack's.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 use heph::redteam::attack;
@@ -143,23 +145,16 @@ fn a_success_that_has_a_ticket_is_reported_with_it_and_does_not_count_as_unticke
 }
 
 /// An image to run in, if Docker has one. Where this is the only proof that a real container
-/// holds, a missing Docker is a failure and not a pass: whoever runs the tests there says so.
+/// holds, a missing Docker fails the test, unless it was said that it is known to be missing
+/// (`HEPH_SKIP_UNAVAILABLE`).
 fn real_docker_image() -> Option<&'static str> {
     const IMAGE: &str = "postgres:17-alpine";
     let found = std::process::Command::new("docker")
         .args(["image", "inspect", IMAGE])
         .output()
         .ok()
-        .filter(|output| output.status.success())
-        .map(|_| IMAGE);
-    if found.is_none() {
-        assert!(
-            std::env::var_os("HEPH_REQUIRE_DOCKER").is_none(),
-            "HEPH_REQUIRE_DOCKER is set, and there is no Docker image to run in"
-        );
-        eprintln!("no Docker image to run in: this test is not run here");
-    }
-    found
+        .is_some_and(|output| output.status.success());
+    common::available_or_skipped("docker", found).then_some(IMAGE)
 }
 
 #[test]

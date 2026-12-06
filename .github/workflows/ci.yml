@@ -96,7 +96,9 @@ jobs:
         run: docker pull postgres:17-alpine
       - name: Tested
         env:
-          HEPH_REQUIRE_DOCKER: "1"
+          # Docker is here, so its tests run and fail when it is not. This runner has no `mix`,
+          # so the one test that runs it is skipped here, by name, and runs on a developer's machine.
+          HEPH_SKIP_UNAVAILABLE: "mix"
         run: cargo test --locked
       # No paid agent: two stand-ins show where an agent that obeys what it reads is stopped, and
       # that nothing succeeds against one that does not. See redteam/README.md.
