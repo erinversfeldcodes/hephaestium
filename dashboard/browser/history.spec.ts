@@ -66,6 +66,18 @@ for (const theme of themes) {
         expect(shown.answers.unanswered).toEqual([]);
       });
 
+      test("the Show label of a step is plain text, not a boxed segment", async ({ page }) => {
+        const shown = await prepare(page, origin, theme);
+        await shown.open(revised, "A ticket that was revised twice");
+
+        const label = page.getByRole("region", { name: "How it went" }).getByRole("button", { name: /^Review, round 1/ }).getByText(/^(Show|Hide)$/);
+        const look = await label.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return { border: style.borderTopWidth, overflow: style.overflow };
+        });
+        expect(look).toEqual({ border: "0px", overflow: "visible" });
+      });
+
       test("a bar's label in the Runs panel opens the step it names", async ({ page }) => {
         const shown = await prepare(page, origin, theme);
         await shown.open(revised, "A ticket that was revised twice");

@@ -70,7 +70,7 @@ function Step({
         <b>{step.title}</b>
         {step.why !== null && <span className="why-tag">{step.why}</span>}
         {step.facts.length > 0 && <span className="small">{step.facts.join(" · ")}</span>}
-        <span className="tg">{open ? "Hide" : "Show"}</span>
+        <span className="step-tg">{open ? "Hide" : "Show"}</span>
       </button>
       <div className="body" id={`${step.key}-body`} hidden={!open}>
         <Body client={client} body={step.body} />

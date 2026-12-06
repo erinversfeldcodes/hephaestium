@@ -1112,7 +1112,7 @@ ol.tl > li.next {
   background: none;
 }
 
-.step-toggle .tg {
+.step-toggle .step-tg {
   margin-left: auto;
   font-size: 0.75rem;
   color: var(--accent-text);
