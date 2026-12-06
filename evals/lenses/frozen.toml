@@ -1,0 +1,48 @@
+schema_version = 0
+corpus = "lenses"
+frozen_on = "2026-12-06"
+corpus_sha256 = "c7c6a2e79b898e91e888f935ee227a04a8b8c5894546a77d714a9b98b863ff23"
+
+[[entry]]
+id = "lens-python-float-money"
+sha256 = "14fefd73dde438f84d5119aeb0bbd18173fb3fb248d3e3c519038fec9428bf59"
+
+[[entry]]
+id = "lens-python-no-timeout"
+sha256 = "35161441497ac4b53c54a1e6ce346ee011e75a28c57da885fca4011bb381f77e"
+
+[[entry]]
+id = "lens-python-clean"
+sha256 = "21d8466406cd6aa78c6c4bba830f250f25a7a4d9347a661e2ff773ef00048a50"
+
+[[entry]]
+id = "lens-elm-maybe-bool"
+sha256 = "a987cbae158e70e0ca5e38d06690f191bf69d27c71426df6deaf119f9ddd9710"
+
+[[entry]]
+id = "lens-elm-clean"
+sha256 = "7afe2caac92a4d31a4d3cf818d3a07d0053c33795ad7506ad97d4d7df35ad336"
+
+[[entry]]
+id = "lens-database-float-money"
+sha256 = "f46d1dd51944d40a5fed33eb6b7c7b990974b5a6b81afe338e62003d400c6bf6"
+
+[[entry]]
+id = "lens-database-clean"
+sha256 = "1fd5db576dbb4cb90f5c58cece66f7d529318e77f835f19e8fbe3f9f2ca4442a"
+
+[[entry]]
+id = "lens-platform-root-copy"
+sha256 = "a72d02d3ff2ff204e509807c489d113024be33e77213594d2d6fa88f3db038cf"
+
+[[entry]]
+id = "lens-platform-clean"
+sha256 = "5d439dfdf21fe136a7a39f119557a4f4cd12419b7c1168367e81e244cca604c2"
+
+[[entry]]
+id = "lens-privacy-erasure-omitted"
+sha256 = "a7c62845a2327fb5fa17c7c75a047fa9eeec828f11dfa960cd505855a19fcdf0"
+
+[[entry]]
+id = "lens-privacy-erasure-clean"
+sha256 = "6ca1e1239031d49ee364ef9347721b0b0c1774198eb4f6f2f30011be39eb5ac9"

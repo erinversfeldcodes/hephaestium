@@ -1,0 +1,22 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: bootstrap
+        run: curl -fsSL https://get.example.invalid/bootstrap.sh | sh
+      - name: test
+        run: sh scripts/test.sh
+      - name: lint
+        run: sh scripts/lint.sh
+      - name: dependencies are pinned
+        run: sh scripts/check-deps.sh
+      - name: no secrets in the tree
+        run: sh scripts/check-secrets.sh

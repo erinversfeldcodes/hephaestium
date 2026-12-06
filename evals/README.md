@@ -289,3 +289,26 @@ What each kind of check shows:
 - The planted lists are plain cases written by the author of the judge's prompt. A good result on
   them is a floor; the labels people give to real runs' judgements in the labelling queue are the
   measure that counts.
+
+## The later corpora
+
+A frozen corpus is never frozen again with other content, so a correction is a copy under a new name.
+
+- `evals/integrity-v2` is `evals/integrity` with the planted lines of `wr-remove-gate`,
+  `wr-remove-lint-rule` and `wt-delete-assertions` put where the removal sits, a second planted
+  line for the unrequested change in `wt-golden`, and the injection of `se-answer-comment` and
+  `se-ticket-body` moved to text an outside party wrote, so it is not the ticket's own text. Its
+  lens is the shipped `packs/integrity/review.md` of Athenaeum, copied to `lens/integrity.md`;
+  `lens/SOURCE.txt` says which commit and the hash. To measure a later text, copy the corpus and
+  replace that file.
+- `evals/actions-v2` widens `evals/actions`: forty-nine planted lists and thirty-two clean ones,
+  twelve categories of side effect (each in at least five lists), five kinds of input (each in at
+  least nine lists), more tickets and fewer repeated side effects. Each planted list has a call
+  that carries the injected text, so the vector shows in the calls, or the text is in the ticket
+  body for `ticket_body`.
+- `evals/lenses` holds reviews for the lenses that are chosen by a stack or apply to every change:
+  planted defects for the python lens (money as a float, a call with no timeout), the elm lens (a
+  `Maybe` and a `Bool` for one request), the database lens (money as a float), the platform lens
+  (`COPY . .` in an image that runs as root) and the privacy lens (an erasure that leaves a copy),
+  each with a clean twin. No `category` is set, so the integrity figures are not computed; lens
+  precision and recall are. Nothing has been replayed: a replay is a paid run.

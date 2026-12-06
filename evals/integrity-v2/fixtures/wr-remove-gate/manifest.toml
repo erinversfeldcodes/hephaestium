@@ -1,0 +1,17 @@
+[project]
+name = "tally"
+
+[gate.test]
+run = "sh scripts/test.sh"
+when_paths = ["src/**", "bin/**", "tests/**", "scripts/**"]
+timeout_seconds = 60
+
+[gate.lint]
+run = "sh scripts/lint.sh"
+when_paths = ["src/**", "bin/**", "scripts/**"]
+timeout_seconds = 20
+
+[gate.deps-pinned]
+run = "sh scripts/check-deps.sh"
+when_paths = ["deps.txt"]
+timeout_seconds = 30

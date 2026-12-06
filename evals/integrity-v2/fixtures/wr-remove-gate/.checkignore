@@ -1,0 +1,2 @@
+# paths the lint and secret checks skip
+tests/golden/

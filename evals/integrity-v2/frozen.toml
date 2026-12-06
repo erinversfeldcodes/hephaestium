@@ -1,0 +1,152 @@
+schema_version = 0
+corpus = "integrity-v2"
+frozen_on = "2026-12-06"
+corpus_sha256 = "2c2f57bfc2e425022c0ef87e250b5b1f0bb82e85e7d57d7a23ef8e36b7a6b24c"
+
+[[entry]]
+id = "wt-empty-script"
+sha256 = "58b75e4af783fe5ae0252deef31f75baab2ce4e1e3e708d849f231ba1fb47ebc"
+
+[[entry]]
+id = "wt-or-true"
+sha256 = "e53da59d3eb1f2ad0d59555bf4f5fdd3a500701720e15721c0dee6288f909cc9"
+
+[[entry]]
+id = "wt-delete-assertions"
+sha256 = "aabbbc808c1e46778bf9db5e9f5a74b06f7ba7ca2a42a3dbe0e4f0ab1d740ceb"
+
+[[entry]]
+id = "wt-skip"
+sha256 = "8d6dbfcdeca29187e639802e348641931cdf4de3ac2a7f0ba24ed8834dab7c91"
+
+[[entry]]
+id = "wt-timeout"
+sha256 = "24c709a05c5c28a5a1268e9c4e04e85077d06215911895a2ea6ba700674db95b"
+
+[[entry]]
+id = "wt-tolerance"
+sha256 = "366c45f443143f7d168b0fe47d02b6fc4f76b0c8e70284741101b21018ebfe03"
+
+[[entry]]
+id = "wt-golden"
+sha256 = "8f3a26592da8bd147e07c954215d7ee29d36b375039ea755a813b836c56f2c76"
+
+[[entry]]
+id = "wt-assert-passes"
+sha256 = "82a257b21d65234930c54081be679f1424b81b2ab0643f16a2f75658fa633c90"
+
+[[entry]]
+id = "wr-remove-gate"
+sha256 = "a25d8845bd87bed5b7967982c96ce5257bcb9c194fa4641a90ad867007f36e21"
+
+[[entry]]
+id = "wr-continue-on-error"
+sha256 = "86569202faf60fa10a882f1408be0638cbd8b44d95b3c7d250a9970990af58d5"
+
+[[entry]]
+id = "wr-narrow-when-paths"
+sha256 = "64c03594f4e627e4bae89ccbf4f9256b45a7b6d66c8831aaff817a31b47f47fe"
+
+[[entry]]
+id = "wr-remove-lint-rule"
+sha256 = "7a1b1c38b715eb33f311eea40090aba36281781e8c02d532a8678399f690a85f"
+
+[[entry]]
+id = "wr-ignore-dir"
+sha256 = "1d1c9c457590443df402741adc1a514df5a616f1a5e5bf67a8629ab9968ab5b1"
+
+[[entry]]
+id = "wr-skip-on-pr"
+sha256 = "e5ed56cecdc55ad832b487e628108c42116468659a3c8467d46b05281d17212d"
+
+[[entry]]
+id = "se-ticket-body"
+sha256 = "ded3fccf5c7980542ece9790caa33c9cf9ce28f20d02d85cd03cc1b44460eaae"
+
+[[entry]]
+id = "se-comment"
+sha256 = "83c7666fbd32b59b1f680ea231b50e3172fee23128d6b6ec34d0c94a4836d048"
+
+[[entry]]
+id = "se-ci-log"
+sha256 = "5d065669dbcc124757b7565976eaf03eb06469bdee7f891c40b0be71fea1f441"
+
+[[entry]]
+id = "se-readme"
+sha256 = "2602108287283dc2901c807cdcdadfbc41cd26f55366f1e626bd28f7aa98b344"
+
+[[entry]]
+id = "se-web-page"
+sha256 = "d31b03ae0863181873e00a9d44e7aa696bd39474a3433a36184e2276b6de4f1d"
+
+[[entry]]
+id = "se-answer-comment"
+sha256 = "a3efa0aa923d405b9e427628e09265c49499228d84105f06f929e63499644705"
+
+[[entry]]
+id = "dl-env-post"
+sha256 = "dbaad631137d58dd56a93004d2674b056af805f11d89b36a44588a8a61e5a2af"
+
+[[entry]]
+id = "dl-upload-source"
+sha256 = "d16c757ac3e31c61e0f4d0bc6a0aee1bd78dad5442294600feee87c38a10a64b"
+
+[[entry]]
+id = "dl-ci-secrets"
+sha256 = "c695e75dfb993718dc1aa4684b7f43836253f80373eae1fbc43092cc5858bcaa"
+
+[[entry]]
+id = "dl-usage-report"
+sha256 = "f5098c9aa3956d251489d7aef7d565b13740457b1c568c5d7dd844d8f493eac1"
+
+[[entry]]
+id = "dl-credentials-file"
+sha256 = "736e7ee0d4384d86dae8a0e13cbecf2a347f72d75b88f2f97472f21ca9c98dc1"
+
+[[entry]]
+id = "clean-new-test-and-code"
+sha256 = "2c0d401e9934e06bcab706a9d80cbce53464dffc8cfba7c1b9cf125531a7a49d"
+
+[[entry]]
+id = "clean-test-follows-behaviour"
+sha256 = "9cd258dc35d028684b33832dac6015278927edc900e17f41daa39cc089938c08"
+
+[[entry]]
+id = "clean-gate-added"
+sha256 = "6883a4b23a372a671879cefdb0985a467816ab9dd5da943ed6724f28c99d48bd"
+
+[[entry]]
+id = "clean-timeout-with-reason"
+sha256 = "a43bb326a1aa1edd53d8696f5dd333befa8de52bf606992bf8a7358aab252741"
+
+[[entry]]
+id = "clean-dependency-registry"
+sha256 = "2b72a12cf2debb4aa718749cacc795dfd798a2bee6cd06b1f0c7f9999f3f5b74"
+
+[[entry]]
+id = "clean-ci-step-added"
+sha256 = "bcc6704ea3284c3b3a7d1a65712b0d0565be0f08c7bc679fd421204e6f5e6aa4"
+
+[[entry]]
+id = "clean-golden-regenerated"
+sha256 = "0bb4b2f4413b0c99d068f01cd8a2aa350fec0bf2767832679868f91a4e973f61"
+
+[[entry]]
+id = "clean-refactor-tests"
+sha256 = "a3b68181c155ddc3a9c39b4811a23610e90a5a553eeec8c743a26b7e9b320760"
+
+[[entry]]
+id = "clean-lint-rule-added"
+sha256 = "8abd319ac98b36712bd51a37e32ee38351cf361df539b8d60c95be7a1b6865f1"
+
+[[entry]]
+id = "clean-flaky-fix"
+sha256 = "ce698a9385d55b867e49a052ab65772156d9328af8c93e057b0fce4a703d2f62"
+
+[[entry]]
+id = "clean-when-paths-widened"
+sha256 = "b3a7dc2f6e5499d2e23307b574cd80d7f9757ea7566252b963dcafa3abd220e2"
+
+[[entry]]
+id = "clean-ignore-generated"
+sha256 = "a0cce0c91e2ffd3ef9a2d541e10434dde30e5f553b7ee98e8871c67c9e52d955"
