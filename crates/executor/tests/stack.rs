@@ -443,3 +443,22 @@ fn a_timeout_too_large_to_add_to_the_clock_is_a_long_wait_and_not_a_panic() {
 
     assert_eq!(outcome(&ran), "passed", "{:?}", ran.failure);
 }
+
+#[test]
+fn an_evidence_pattern_that_is_not_a_pattern_fails_the_gate_and_does_not_pass_with_no_evidence() {
+    let place = Place::new("bad-glob");
+    let mut manifest = happy();
+    manifest.stack.as_mut().expect("a stack").journey.evidence = vec!["evidence/[".to_owned()];
+
+    let ran = drive(&manifest, &place, |_| None, &[], None);
+
+    assert_eq!(outcome(&ran), "failed", "{:?}", ran.failure);
+    assert!(
+        ran.failure
+            .as_deref()
+            .is_some_and(|reason| reason.contains("evidence/[")),
+        "{:?}",
+        ran.failure
+    );
+    assert_eq!(place.marks(), "start\njourney\nstop\n", "and it is still stopped");
+}

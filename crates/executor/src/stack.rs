@@ -117,7 +117,10 @@ pub fn run(
                 &mut tick,
             );
             report.journey = Some(journey);
-            report.evidence = evidence(workspace, &stack.journey.evidence);
+            match evidence(workspace, &stack.journey.evidence) {
+                Ok(kept) => report.evidence = kept,
+                Err(reason) => failure = Some(reason),
+            }
             if !matches!(journey, Ended::Exited(0)) {
                 failure = Some(format!("the journey {}", how(journey)));
             }
@@ -137,23 +140,21 @@ pub fn run(
     // Whatever happened, and even when the run was told to stop, the stack is stopped. A command is
     // not started while the run is cancelled, so the flag is put down for the stop and put back
     // after it, and the stop's own heartbeat does not end it.
-    let was_cancelled = heph::process::cancelled();
-    heph::process::reset_cancellation();
-    let mut carry_on = || Go::On;
-    let stopped = phase(
-        &wrap(&stack.stop),
-        workspace,
-        within(stack.timeout_seconds, None),
-        &environment,
-        printed,
-        &mut Tick {
-            every: tick.every,
-            call: &mut carry_on,
-        },
-    );
-    if was_cancelled {
-        heph::process::cancel();
-    }
+    let stopped = {
+        let _flag = CancellationPutDown::new();
+        let mut carry_on = || Go::On;
+        phase(
+            &wrap(&stack.stop),
+            workspace,
+            within(stack.timeout_seconds, None),
+            &environment,
+            printed,
+            &mut Tick {
+                every: tick.every,
+                call: &mut carry_on,
+            },
+        )
+    };
     report.stopped = matches!(stopped, Ended::Exited(0));
     if !report.stopped {
         let said = format!("the stack could not be stopped: it {}", how(stopped));
@@ -172,6 +173,29 @@ pub fn run(
         result.exit_code = None;
     }
     Ran { result, failure }
+}
+
+/// The run's cancellation flag, put down while it is held and put back as it was when it is
+/// dropped, so that a panic while the stack is stopped does not leave a cancelled run looking
+/// as if it was never told to stop.
+struct CancellationPutDown {
+    was_cancelled: bool,
+}
+
+impl CancellationPutDown {
+    fn new() -> Self {
+        let was_cancelled = heph::process::cancelled();
+        heph::process::reset_cancellation();
+        Self { was_cancelled }
+    }
+}
+
+impl Drop for CancellationPutDown {
+    fn drop(&mut self) {
+        if self.was_cancelled {
+            heph::process::cancel();
+        }
+    }
 }
 
 /// Why the machine cannot run the stack, when it cannot: a service it does not provide, or a
@@ -315,22 +339,26 @@ fn reach(
 
 /// The files the journey left that the manifest says are its evidence: each one's name, size and
 /// hash, in name order, at most [`MOST_FILES`] of them.
-fn evidence(workspace: &Path, patterns: &[String]) -> Vec<Value> {
+///
+/// # Errors
+///
+/// A pattern that is not one is why: no evidence is not what a journey with a broken pattern is
+/// taken to have left, so the stack fails and says which.
+fn evidence(workspace: &Path, patterns: &[String]) -> Result<Vec<Value>, String> {
     let mut builder = GlobSetBuilder::new();
     for pattern in patterns {
-        match GlobBuilder::new(pattern).literal_separator(true).build() {
-            Ok(glob) => {
-                builder.add(glob);
-            }
-            Err(_) => return Vec::new(),
-        }
+        let glob = GlobBuilder::new(pattern)
+            .literal_separator(true)
+            .build()
+            .map_err(|e| format!("the evidence pattern {pattern} is not valid: {e}"))?;
+        builder.add(glob);
     }
-    let Ok(set) = builder.build() else {
-        return Vec::new();
-    };
+    let set = builder
+        .build()
+        .map_err(|e| format!("the evidence patterns are not valid: {e}"))?;
     let mut found = BTreeSet::new();
     walk(workspace, workspace, &set, &mut found);
-    found
+    Ok(found
         .into_iter()
         .take(MOST_FILES)
         .filter_map(|relative| {
@@ -345,7 +373,7 @@ fn evidence(workspace: &Path, patterns: &[String]) -> Vec<Value> {
             };
             Some(json!({"path": relative, "bytes": bytes, "sha256": sha256}))
         })
-        .collect()
+        .collect())
 }
 
 fn walk(root: &Path, directory: &Path, set: &globset::GlobSet, found: &mut BTreeSet<String>) {
@@ -372,5 +400,24 @@ fn walk(root: &Path, directory: &Path, set: &globset::GlobSet, found: &mut BTree
                 found.insert(relative);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CancellationPutDown;
+
+    #[test]
+    fn a_panic_while_the_flag_is_down_puts_it_back() {
+        heph::process::cancel();
+        let panicked = std::panic::catch_unwind(|| {
+            let _down = CancellationPutDown::new();
+            assert!(!heph::process::cancelled(), "put down while held");
+            panic!("the stop went wrong");
+        });
+        let back = heph::process::cancelled();
+        heph::process::reset_cancellation();
+        assert!(panicked.is_err());
+        assert!(back, "the cancellation was lost by the panic");
     }
 }
