@@ -51,6 +51,8 @@ describe("the panel for a ticket that needs a person", () => {
     expect(panel).toHaveTextContent("Posted on the issue as you. The next step starts when it lands.");
     const heading = screen.getByRole("heading", { name: "Needs your answer" });
     const others = screen.getAllByRole("heading", { level: 3 }).filter((h) => h !== heading);
+    // A loop over nothing proves nothing: the page has other panels, and each of them is below.
+    expect(others.length).toBeGreaterThanOrEqual(3);
     for (const other of others) {
       expect(heading.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }

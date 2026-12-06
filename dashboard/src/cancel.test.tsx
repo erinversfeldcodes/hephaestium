@@ -45,11 +45,19 @@ describe("the control to cancel a run", () => {
     expect(cancel).toHaveBeenCalledExactlyOnceWith("w-7");
   });
 
-  it("says a queued run ends at once, and a run that goes on is asked to stop", async () => {
+  it("says before it is sent that a queued run ends at once", async () => {
     const user = userEvent.setup();
     control("queued");
     await user.click(screen.getByRole("button", { name: /^Cancel/ }));
     expect(screen.getByRole("group")).toHaveTextContent("It has not started, so it ends at once.");
+  });
+
+  it("says before it is sent that a run that is going on is asked to stop, and does not say it ends at once", async () => {
+    const user = userEvent.setup();
+    control("running");
+    await user.click(screen.getByRole("button", { name: /^Cancel/ }));
+    expect(screen.getByRole("group")).toHaveTextContent("asked to stop");
+    expect(screen.getByRole("group")).not.toHaveTextContent("ends at once");
   });
 
   it("sends nothing when the person keeps the run, and gives the focus back to the control", async () => {

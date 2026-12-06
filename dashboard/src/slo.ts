@@ -18,7 +18,9 @@ export function valueWords(indicator: SloIndicator): string {
 function quantity(unit: string, value: number): string {
   if (unit === "usd") return `$${value.toFixed(2)}`;
   if (unit === "seconds") return `${(value / 3600).toFixed(1)} hours`;
-  return `${Number.isInteger(value) ? value : value.toFixed(1)} ${unit}`;
+  // One of a unit is said in the singular: "1 ticket", "2 tickets".
+  const named = value === 1 && unit.endsWith("s") ? unit.slice(0, -1) : unit;
+  return `${Number.isInteger(value) ? value : value.toFixed(1)} ${named}`;
 }
 
 /** What is left of a budget, or how far over it is, in the unit it is kept in. */

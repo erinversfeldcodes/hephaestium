@@ -16,7 +16,7 @@ describe("the words of an indicator", () => {
   });
 
   it("says what is left of a budget in its own unit, and how far over once burnt", () => {
-    expect(budgetWords(indicator("merge").budget)).toBe("50% left: 1 tickets of 2 tickets used");
+    expect(budgetWords(indicator("merge").budget)).toBe("50% left: 1 ticket of 2 tickets used");
     expect(budgetWords(indicator("waste").budget)).toBe("burnt: 2.0 hours of 1.8 hours used, over by 0.3 hours");
     expect(budgetWords(indicator("spend").budget)).toBe("35% left: $65.00 of $100.00 used");
     expect(budgetWords(null)).toContain("nothing is measured");

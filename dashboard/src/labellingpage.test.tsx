@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { createClient, type Calibration, type LabelItem, type LabelQueue } from "./api";
@@ -84,6 +84,9 @@ describe("the labelling page", () => {
     render(<LabellingPage client={fakeClient({ labelQueue, label })} repository={null} />);
 
     await user.click(await screen.findByRole("button", { name: "Right, it is a problem" }));
+    // The card that was labelled is shown until the next is read, and its buttons are off.
+    expect(screen.getByRole("button", { name: "Right, it is a problem" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Wrong, it is not a problem" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Right, it is a problem" }));
     await user.click(screen.getByRole("button", { name: "Wrong, it is not a problem" }));
     expect(label).toHaveBeenCalledTimes(1);
@@ -91,6 +94,22 @@ describe("the labelling page", () => {
     release(queued(requirement));
     expect(await screen.findByRole("heading", { name: "Is this requirement met?" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Met" })).toBeEnabled();
+  });
+
+  it("sends one label when two presses land before the page has drawn that the first was sent", async () => {
+    const label = vi.fn(async () => ({ ok: true as const, value: null }));
+    render(<LabellingPage client={fakeClient({ labelQueue: async () => queued(finding), label })} repository={null} />);
+
+    const right = await screen.findByRole("button", { name: "Right, it is a problem" });
+    const wrong = screen.getByRole("button", { name: "Wrong, it is not a problem" });
+    // Both are delivered in one batch, before a render can switch the buttons off, so only the page's own
+    // record of what it has sent stands between the two presses and two labels.
+    await act(async () => {
+      fireEvent.click(right);
+      fireEvent.click(wrong);
+    });
+    expect(label).toHaveBeenCalledTimes(1);
+    expect(label).toHaveBeenCalledWith("finding", "w-1:abc", "fail");
   });
 
   it("labels a requirement as met with a pass and as not met with a fail", async () => {
