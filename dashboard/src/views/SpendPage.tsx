@@ -1,4 +1,4 @@
-import type { Client, SpendOverview, TicketSummary } from "../api";
+import type { Client } from "../api";
 import { amount, amounts } from "../format";
 import { RankedBars } from "../RankedBars";
 import { TableScroll } from "../TableScroll";
@@ -27,28 +27,19 @@ export function SpendPage({
   );
 }
 
-interface Everything {
-  readonly overview: SpendOverview;
-  /** The board's tickets, for what a merged one spent; null when they could not be read. */
-  readonly tickets: readonly TicketSummary[] | null;
-}
-
 /**
  * What is spent across every repository at once, from one answer for twice the window, to compare
- * the last 14 days with the 14 before. The tickets are read only for what a merged ticket spent,
- * which the overview does not hold, so the page still shows when they cannot be read.
+ * the last 14 days with the 14 before. What a merged ticket spent is the overview's own figure.
  */
 function AllRepositories({ client, now }: { readonly client: Client; readonly now: number }) {
-  const everything = useRemote<Everything>(async () => {
-    const [overview, tickets] = await Promise.all([client.spendOverview(2 * WINDOW), client.tickets().catch(() => null)]);
-    return { overview, tickets };
-  }, [client]);
+  const everything = useRemote(() => client.spendOverview(2 * WINDOW), [client]);
 
   return (
     <Shown state={everything}>
-      {({ overview, tickets }) => {
+      {(overview) => {
         if (overview.days.length === 0) return <p>{`Nothing was spent in any repository in the last ${2 * WINDOW} days.`}</p>;
-        const figures = headline(overview.days, tickets ?? [], now);
+        const figures = headline(overview.days, now);
+        const merged = overview.mergedTickets;
         const reviews = reviewShare(overview.days, now);
         const perDay = columns(overview.days, now);
         const perRepository = byRepository(overview.days, now);
@@ -62,8 +53,8 @@ function AllRepositories({ client, now }: { readonly client: Client; readonly no
               <Tile name="Today" value={amount("usd", figures.today)} note="spent so far, UTC" />
               <Tile
                 name="Per merged ticket"
-                value={tickets === null ? "not read" : figures.perTicket === null ? "none" : amount("usd", figures.perTicket)}
-                note={tickets === null ? "the tickets could not be read" : figures.merged === 0 ? `none merged in ${WINDOW} days` : `median of ${figures.merged}`}
+                value={merged === null ? "not read" : merged.medianUsd === null ? "none" : amount("usd", merged.medianUsd)}
+                note={merged === null ? "the control plane did not say" : merged.count === 0 ? `none merged in ${WINDOW} days` : `median of ${merged.count}`}
               />
               <Tile
                 name="Reviews"

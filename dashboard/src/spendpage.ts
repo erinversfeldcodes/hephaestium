@@ -1,4 +1,4 @@
-import type { OverviewDay, TicketSummary } from "./api";
+import type { OverviewDay } from "./api";
 
 /** How many days the page looks over, and how many it is compared with. */
 export const WINDOW = 14;
@@ -49,14 +49,6 @@ export function reviewShare(days: readonly OverviewDay[], now: number): number |
   return inWindow.reduce((n, d) => n + (d.byKind["review"]?.["usd"] ?? 0), 0) / all;
 }
 
-/** The middle value of some numbers, or null for none. */
-export function median(values: readonly number[]): number | null {
-  if (values.length === 0) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
-}
-
 export interface Headline {
   /** Spend over the last 14 days, and over the 14 before them. */
   readonly last: number;
@@ -66,17 +58,13 @@ export interface Headline {
   readonly today: number;
   /** How many runs ended today, by the UTC date: none when today has no row. */
   readonly finishedToday: number;
-  /** The median spend of a ticket merged in the last 14 days, and how many that is the median of. */
-  readonly perTicket: number | null;
-  readonly merged: number;
 }
 
 /**
  * The figures at the top: spend over the last 14 days and its change on the 14 before, spend
- * today, and what a ticket merged in the last 14 days spent, as the median of what the board
- * says each spent in all.
+ * today. What a merged ticket spent comes from the control plane, which counts each ticket once.
  */
-export function headline(days: readonly OverviewDay[], tickets: readonly TicketSummary[], now: number): Headline {
+export function headline(days: readonly OverviewDay[], now: number): Headline {
   const recent = new Set(lastDays(now));
   const earlier = new Set(lastDays(now - WINDOW * DAY));
   let last = 0;
@@ -87,15 +75,12 @@ export function headline(days: readonly OverviewDay[], tickets: readonly TicketS
     if (earlier.has(day)) before += usd;
   }
   const todays = days.find((d) => d.day === dayOf(now));
-  const mergedRecently = tickets.filter((t) => t.mergedAt !== null && recent.has(dayOf(Date.parse(t.mergedAt))));
   return {
     last,
     before,
     change: before > 0 ? Math.round(((last - before) / before) * 100) : null,
     today: todays?.totals["usd"] ?? 0,
     finishedToday: todays?.runsFinished ?? 0,
-    perTicket: median(mergedRecently.map((t) => t.spendUsd)),
-    merged: mergedRecently.length,
   };
 }
 

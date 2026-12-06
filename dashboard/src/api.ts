@@ -432,6 +432,14 @@ export interface SpendOverview {
   readonly repositories: Readonly<Record<string, Totals>>;
   readonly byKind: Readonly<Record<string, Totals>>;
   readonly totals: Totals;
+  /** What the tickets that merged in the last 14 days spent, as the control plane worked it out, or null where it did not say. */
+  readonly mergedTickets: MergedTickets | null;
+}
+
+/** How many tickets merged in the window, each counted once, and the median of what each spent in all; null when none merged. */
+export interface MergedTickets {
+  readonly count: number;
+  readonly medianUsd: number | null;
 }
 
 /** What a measure came to for the tickets it is known for, and how many it is not known for. */
@@ -1999,7 +2007,13 @@ function parseOverview(body: unknown): SpendOverview {
     repositories: totalsByName(overview["repositories"]),
     byKind: totalsByName(overview["by_kind"]),
     totals: totals(overview["totals"]),
+    mergedTickets: parseMergedTickets(overview["merged_tickets"]),
   };
+}
+
+function parseMergedTickets(value: unknown): MergedTickets | null {
+  const merged = maybeFields(value);
+  return merged && { count: count(merged["count"]), medianUsd: maybeNumber(merged["median_usd"]) };
 }
 
 function parseStat(value: unknown): Stat {

@@ -20,6 +20,7 @@ import type {
   ReviewEffort,
   LensEffort,
   LensFinding,
+  MergedTickets,
   OutcomeReport,
   OutcomeRow,
   OverviewDay,
@@ -265,7 +266,9 @@ const questionNames: Names<Question> = {
   recommended: "recommended",
 };
 
-const overviewNames: Names<SpendOverview> = { days: "days", repositories: "repositories", byKind: "by_kind", totals: "totals" };
+const overviewNames: Names<SpendOverview> = { days: "days", repositories: "repositories", byKind: "by_kind", totals: "totals", mergedTickets: "merged_tickets" };
+
+const mergedTicketsNames: Names<MergedTickets> = { count: "count", medianUsd: "median_usd" };
 
 const overviewDayNames: Names<OverviewDay> = { day: "day", totals: "totals", byRepository: "by_repository", byKind: "by_kind", runsFinished: "runs_finished" };
 
@@ -957,7 +960,11 @@ export function wireDays(spent: readonly SpendDay[]) {
 }
 
 export function wireOverview(overview: SpendOverview) {
-  return { ...onTheWire(overview, overviewNames), days: overview.days.map((d) => onTheWire(d, overviewDayNames)) };
+  return {
+    ...onTheWire(overview, overviewNames),
+    days: overview.days.map((d) => onTheWire(d, overviewDayNames)),
+    merged_tickets: overview.mergedTickets === null ? null : onTheWire(overview.mergedTickets, mergedTicketsNames),
+  };
 }
 
 /**
@@ -983,6 +990,7 @@ export function recentOverview(count: number, now = Date.now()): SpendOverview {
     repositories: { [repository]: { usd } },
     byKind: { implementation: { usd: usd * 0.8 }, review: { usd: usd * 0.2 } },
     totals: { usd },
+    mergedTickets: { count: 2, medianUsd: 1.5 },
   };
 }
 

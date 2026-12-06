@@ -1,8 +1,8 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { Client, OverviewDay, SpendOverview, Totals, TicketSummary } from "./api";
-import { fakeClient, summary } from "./fixtures";
-import { byRepository, changeWords, columns, dayOf, headline, lastDays, median, reviewShare } from "./spendpage";
+import type { Client, OverviewDay, SpendOverview, Totals } from "./api";
+import { fakeClient } from "./fixtures";
+import { byRepository, changeWords, columns, dayOf, headline, lastDays, reviewShare } from "./spendpage";
 import { SpendPage } from "./views/SpendPage";
 
 const now = Date.parse("2026-11-20T15:00:00Z");
@@ -14,7 +14,7 @@ const usd = (dollars: number): Totals => ({ usd: dollars, tokens: dollars * 1000
 /** The overview of what some repositories spent on some days, and of which kind of step, as the API writes it. */
 function overviewOf(
   spent: ReadonlyMap<string, readonly (readonly [number, number])[]>,
-  options: { readonly review?: number; readonly finished?: Readonly<Record<number, number>> } = {},
+  options: { readonly review?: number; readonly finished?: Readonly<Record<number, number>>; readonly merged?: SpendOverview["mergedTickets"] } = {},
 ): SpendOverview {
   const days = new Map<string, { repos: Record<string, Totals>; usd: number; ago: number }>();
   for (const [repository, rows] of spent) {
@@ -35,7 +35,7 @@ function overviewOf(
       byKind: { implementation: usd(entry.usd * (1 - review)), review: usd(entry.usd * review) },
       runsFinished: options.finished?.[entry.ago] ?? 1,
     }));
-  return { days: rows, repositories: {}, byKind: {}, totals: {} };
+  return { days: rows, repositories: {}, byKind: {}, totals: {}, mergedTickets: options.merged ?? { count: 1, medianUsd: 2.35 } };
 }
 
 // Today, yesterday, a day 5 days ago, and 20 days ago (in the 14 before).
@@ -47,7 +47,6 @@ const spent_ = overviewOf(
   ]),
   { review: 0.25, finished: { 0: 4 } },
 );
-const merged = (n: number, dollars: number, at: string | null): TicketSummary => ({ ...summary, number: n, spendUsd: dollars, mergedAt: at });
 
 describe("the days the page looks over", () => {
   it("are the last 14 up to today, oldest first, and none that has not happened", () => {
@@ -71,7 +70,7 @@ describe("the days the page looks over", () => {
   it("counts a day in one column only, and the days sum to the headline", () => {
     const cols = columns(spent_.days, now);
     expect(new Set(cols.map((c) => c.day)).size).toBe(cols.length);
-    const figures = headline(spent_.days, [], now);
+    const figures = headline(spent_.days, now);
     expect(cols.reduce((n, c) => n + c.usd, 0)).toBeCloseTo(figures.last, 6);
     // Spend 20 days ago is in the 14 before, and in no column.
     expect(cols.some((c) => c.day === day(20))).toBe(false);
@@ -80,39 +79,25 @@ describe("the days the page looks over", () => {
   it("has the repositories summing to the total, largest first", () => {
     const rows = byRepository(spent_.days, now);
     expect(rows.map((r) => r.repository)).toEqual(["o/hephaestium", "o/athenaeum", "o/gazebolang"]);
-    expect(rows.reduce((n, r) => n + r.usd, 0)).toBeCloseTo(headline(spent_.days, [], now).last, 6);
+    expect(rows.reduce((n, r) => n + r.usd, 0)).toBeCloseTo(headline(spent_.days, now).last, 6);
     expect(rows.map((r) => r.usd.toFixed(2))).toEqual(["46.40", "4.20", "1.60"]);
   });
 });
 
 describe("the figures at the top", () => {
   it("are spend over the last 14 days and its change on the 14 before, and spend today", () => {
-    const figures = headline(spent_.days, [], now);
+    const figures = headline(spent_.days, now);
     expect(figures.last).toBeCloseTo(52.2, 6);
     expect(figures.before).toBeCloseTo(50, 6);
     expect(figures.change).toBe(4);
     expect(figures.today).toBeCloseTo(22, 6);
   });
 
-  it("is the median of what a ticket merged in the last 14 days spent, each counted once", () => {
-    const tickets = [
-      merged(1, 1, `${day(2)}T10:00:00Z`),
-      merged(2, 3, `${day(3)}T10:00:00Z`),
-      merged(3, 10, `${day(1)}T10:00:00Z`),
-      merged(4, 100, `${day(30)}T10:00:00Z`),
-      merged(5, 50, null),
-    ];
-    const figures = headline(spent_.days, tickets, now);
-    expect(figures.perTicket).toBe(3);
-    expect(figures.merged).toBe(3);
-    expect(headline(spent_.days, [], now).perTicket).toBeNull();
-  });
-
   it("counts the runs that finished on the day row of today's UTC date, and none for a day with no row", () => {
-    expect(headline(spent_.days, [], now).finishedToday).toBe(4);
+    expect(headline(spent_.days, now).finishedToday).toBe(4);
     // Just before midnight UTC the date is still the 20th; just after, it is the 21st, which has no row yet.
-    expect(headline(spent_.days, [], Date.parse("2026-11-20T23:59:59Z")).finishedToday).toBe(4);
-    expect(headline(spent_.days, [], Date.parse("2026-11-21T00:00:01Z")).finishedToday).toBe(0);
+    expect(headline(spent_.days, Date.parse("2026-11-20T23:59:59Z")).finishedToday).toBe(4);
+    expect(headline(spent_.days, Date.parse("2026-11-21T00:00:01Z")).finishedToday).toBe(0);
   });
 
   it("is the share of the last 14 days' spend that was review, from the ledger's own kinds, and none when nothing was spent", () => {
@@ -125,11 +110,6 @@ describe("the figures at the top", () => {
     expect(reviewShare(overviewOf(new Map([["o/r", [[1, 5]]]])).days, now)).toBe(0);
   });
 
-  it("takes the middle of two for an even number, and nothing for none", () => {
-    expect(median([4, 1, 3, 2])).toBe(2.5);
-    expect(median([])).toBeNull();
-  });
-
   it("says the change in words, and when there is nothing to compare", () => {
     expect([18, -5, 0, null].map(changeWords)).toEqual(["+18% on the 14 before", "−5% on the 14 before", "no change on the 14 before", "nothing was spent in the 14 before"]);
   });
@@ -138,7 +118,6 @@ describe("the figures at the top", () => {
 describe("the spend page", () => {
   const client = (over: Parameters<typeof fakeClient>[0] = {}) =>
     fakeClient({
-      tickets: async () => [{ ...summary, repository: "o/hephaestium", number: 1, mergedAt: `${day(2)}T10:00:00Z`, spendUsd: 2.35 }],
       spendOverview: async () => spent_,
       spendDays: async () => [],
       ...over,
@@ -176,10 +155,18 @@ describe("the spend page", () => {
     expect(tiles).toHaveTextContent("Runs finished today0");
   });
 
-  it("still shows the page when the tickets cannot be read, and says the per-ticket figure is not read", async () => {
-    page({ tickets: async () => Promise.reject(new Error("down")) });
+  it("says the per-ticket figure is not read when the control plane did not serve one, and never reads the tickets for it", async () => {
+    const tickets = vi.fn<Client["tickets"]>(async () => []);
+    page({ tickets, spendOverview: async () => ({ ...spent_, mergedTickets: null }) });
     await screen.findByText("All repositories, last 14 days.");
-    expect(document.querySelector(".tiles")).toHaveTextContent("Per merged ticketnot read");
+    expect(document.querySelector(".tiles")).toHaveTextContent("Per merged ticketnot readthe control plane did not say");
+    expect(tickets).not.toHaveBeenCalled();
+  });
+
+  it("shows the per-ticket figure the control plane served, and says none when no ticket merged", async () => {
+    page({ spendOverview: async () => ({ ...spent_, mergedTickets: { count: 0, medianUsd: null } }) });
+    await screen.findByText("All repositories, last 14 days.");
+    expect(document.querySelector(".tiles")).toHaveTextContent("Per merged ticketnonenone merged in 14 days");
   });
 
   it("draws a column for each day, today's in the accent, each naming its day and amount", async () => {
@@ -219,7 +206,7 @@ describe("the spend page", () => {
   });
 
   it("says when nothing was spent in any repository, and keeps the view of one repository as it was", async () => {
-    const { unmount } = render(<SpendPage client={fakeClient({ spendOverview: async () => ({ days: [], repositories: {}, byKind: {}, totals: {} }) })} repository={null} now={now} />);
+    const { unmount } = render(<SpendPage client={fakeClient({ spendOverview: async () => ({ days: [], repositories: {}, byKind: {}, totals: {}, mergedTickets: null }) })} repository={null} now={now} />);
     expect(await screen.findByText("Nothing was spent in any repository in the last 28 days.")).toBeInTheDocument();
     unmount();
 
@@ -246,8 +233,8 @@ describe("the spend page", () => {
 
     const sum = (rows: readonly { usd: number }[]) => rows.reduce((n, r) => n + r.usd, 0);
     const rows = byRepository(spent_.days, now);
-    expect(sum(rows)).toBeCloseTo(headline(spent_.days, [], now).last, 6);
-    expect(sum(rows.slice(1))).not.toBeCloseTo(headline(spent_.days, [], now).last, 6);
+    expect(sum(rows)).toBeCloseTo(headline(spent_.days, now).last, 6);
+    expect(sum(rows.slice(1))).not.toBeCloseTo(headline(spent_.days, now).last, 6);
   });
 
   it("fails the check on the share when it is taken of all the days and not the last 14, and on the runs when yesterday's row is read", () => {
@@ -255,6 +242,6 @@ describe("the spend page", () => {
     expect(reviewShare(wrongWindow.days, now)).toBeCloseTo(0.5, 6);
     const yesterday = spent_.days.find((d) => d.day === day(1))!.runsFinished;
     expect(yesterday).toBe(1);
-    expect(headline(spent_.days, [], now).finishedToday).not.toBe(yesterday);
+    expect(headline(spent_.days, now).finishedToday).not.toBe(yesterday);
   });
 });

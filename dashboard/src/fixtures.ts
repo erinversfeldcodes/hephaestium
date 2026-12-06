@@ -145,6 +145,7 @@ export const overview: SpendOverview = {
   repositories: { "erinversfeldcodes/gazebolang": { usd: 1.5, tokens: 12345 } },
   byKind: { implementation: { usd: 1.2, tokens: 9876 }, review: { usd: 0.3, tokens: 2469 } },
   totals: { usd: 1.5, tokens: 12345 },
+  mergedTickets: { count: 1, medianUsd: 1.5 },
 };
 
 export const deviceTokens: DeviceToken[] = [
