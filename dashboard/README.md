@@ -18,4 +18,8 @@ They build the dashboard, serve it, and answer the control plane's API from `src
 
 First time only: `npx playwright install chromium`. Then `npm run test:browser`; add `-g "workers, dark-setting, 390px"` to run one. A screenshot of each page, theme and width is written to `browser-screenshots/`, and CI keeps them as the `dashboard-screenshots` artifact. A failed test leaves a trace in `browser-results/`, opened with `npx playwright show-trace`.
 
+A browser run never reuses a server that is already running: it builds the dashboard afresh and serves it on port 4173, or on `DASHBOARD_PORT` where two runs must not meet. A test is not run again on a person's machine, so a flake is seen; on CI it is run once more for the trace, and a test that then passes fails the run as flaky.
+
+`src/contract/` holds what the control plane really sends for each read the dashboard makes, written by `control-plane/test/control_plane/api/contract_test.exs` (`UPDATE_CONTRACT=1 mix test test/control_plane/api/contract_test.exs` writes them again) and read by `src/contract.test.ts` with the client's own parsers. The rest of the dashboard's tests write the answers they expect from their own fixtures, so these are the only ones that can show the control plane and the dashboard disagree.
+
 When you write a ticket, write a requirement about keyboard, a theme or a layout as "a browser test shows ...", so that it can be settled on a named test and not on someone looking. See [the decision](../docs/adr/0040-the-dashboard-is-tested-in-a-real-browser-against-fixture-data.md).
