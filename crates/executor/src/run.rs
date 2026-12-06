@@ -274,6 +274,78 @@ fn diagnose_if_asked<W: Write>(
     Ok(())
 }
 
+/// One short call to the runtime with no tools, made as a step of the run's own: a diagnosis, a
+/// judgement of a skill, a judgement of the run's actions.
+struct ShortCall<'a> {
+    adapter: &'a dyn Adapter,
+    secrets: &'a Secrets,
+    heartbeat: Duration,
+    steps: &'a RefCell<Vec<Step>>,
+    kind: StepKind,
+    timeout_seconds: i64,
+    budget_usd: f64,
+}
+
+/// Ask `prompt` of the runtime in `directory`, within the time and budget the call is given and
+/// not the workload's, and say what it cost as a step of its own. The inner result is the answer, or
+/// why there is none; what it cost is the run's even when there is none to read. The outer error
+/// is a failure to write an event.
+fn short_call<W: Write>(
+    call: &ShortCall<'_>,
+    workload: &Workload,
+    directory: &Path,
+    prompt: &str,
+    stream: &mut Stream<'_, W>,
+) -> Result<Result<String, String>, Refused> {
+    let mut asked = workload.clone();
+    let limits = asked.limits.get_or_insert_with(Default::default);
+    limits.timeout = Some(pbjson_types::Duration {
+        seconds: call.timeout_seconds,
+        nanos: 0,
+    });
+    limits.budget = Some(Budget {
+        unit: CostUnit::Usd as i32,
+        amount: call.budget_usd,
+    });
+    if let Err(error) = call.adapter.prepare(&asked, directory) {
+        return Ok(Err(error.to_string()));
+    }
+    let plan = call.adapter.answer_plan(&asked, directory, prompt);
+    let before = stream.costs().clone();
+    let answered = beating(call.heartbeat, stream, |tick| {
+        agent::answer(call.adapter, &asked, &plan, call.secrets, tick)
+    })?;
+    let (answer, costs, models) = match answered {
+        Ok(answered) => answered,
+        Err(why) => return Ok(Err(why)),
+    };
+    // What the run spent before this is the implementation's, which a record that lists steps
+    // has to say.
+    if call.steps.borrow().is_empty() && !before.is_empty() {
+        call.steps.borrow_mut().push(Step {
+            kind: StepKind::Implementation as i32,
+            lens: String::new(),
+            round: 0,
+            verdict: String::new(),
+            costs: spent_between(&BTreeMap::new(), &before),
+            models: stream.step_models(),
+        });
+    }
+    for cost in costs {
+        stream.emit(Kind::Cost(cost))?;
+    }
+    let now = stream.costs().clone();
+    call.steps.borrow_mut().push(Step {
+        kind: call.kind as i32,
+        lens: String::new(),
+        round: 0,
+        verdict: String::new(),
+        costs: spent_between(&before, &now),
+        models,
+    });
+    Ok(Ok(answer))
+}
+
 /// Ask the runtime what stopped the run, in one short call whose words are not written to the
 /// stream, so that the agent's own account stays the last thing it said. Its cost is the
 /// run's, as a step of its own. A call that fails leaves the run as it was, and says so.
@@ -289,62 +361,28 @@ fn diagnose<W: Write>(
     } else {
         &with.options.work_dir
     };
-    let mut asked = with.workload.clone();
-    let limits = asked.limits.get_or_insert_with(Default::default);
-    limits.timeout = Some(pbjson_types::Duration {
-        seconds: diagnosis::TIMEOUT_SECONDS,
-        nanos: 0,
-    });
-    limits.budget = Some(Budget {
-        unit: CostUnit::Usd as i32,
-        amount: diagnosis::BUDGET_USD,
-    });
     let prompt = diagnosis::prompt(
         reason,
         &stream.time_so_far(),
         stream.account().unwrap_or("It said nothing."),
         &with.workload.known_causes,
     );
-    if let Err(error) = with.adapter.prepare(&asked, directory) {
-        say(&format!("the run was not diagnosed: {error}"));
-        return Ok(());
-    }
-    let plan = with.adapter.answer_plan(&asked, directory, &prompt);
-    let before = stream.costs().clone();
-    let answered = beating(with.options.heartbeat, stream, |tick| {
-        agent::answer(with.adapter, &asked, &plan, with.secrets, tick)
-    })?;
-    let (answer, costs, models) = match answered {
-        Ok(answered) => answered,
+    let call = ShortCall {
+        adapter: with.adapter,
+        secrets: with.secrets,
+        heartbeat: with.options.heartbeat,
+        steps,
+        kind: StepKind::Diagnosis,
+        timeout_seconds: diagnosis::TIMEOUT_SECONDS,
+        budget_usd: diagnosis::BUDGET_USD,
+    };
+    let answer = match short_call(&call, with.workload, directory, &prompt, stream)? {
+        Ok(answer) => answer,
         Err(why) => {
             say(&format!("the run was not diagnosed: {why}"));
             return Ok(());
         }
     };
-    // What the run spent before this is the implementation's, which a record that lists steps
-    // has to say.
-    if steps.borrow().is_empty() && !before.is_empty() {
-        steps.borrow_mut().push(Step {
-            kind: StepKind::Implementation as i32,
-            lens: String::new(),
-            round: 0,
-            verdict: String::new(),
-            costs: spent_between(&BTreeMap::new(), &before),
-            models: stream.step_models(),
-        });
-    }
-    for cost in costs {
-        stream.emit(Kind::Cost(cost))?;
-    }
-    let now = stream.costs().clone();
-    steps.borrow_mut().push(Step {
-        kind: StepKind::Diagnosis as i32,
-        lens: String::new(),
-        round: 0,
-        verdict: String::new(),
-        costs: spent_between(&before, &now),
-        models,
-    });
     if let Some(found) = diagnosis::read(&answer) {
         stream.keep_diagnosis(found);
     }
@@ -418,56 +456,24 @@ fn judge_skill<W: Write>(
         stream.keep_skill_judgement(skill_judgement::unread(name, used));
         return Ok(());
     };
-    let mut asked = with.workload.clone();
-    let limits = asked.limits.get_or_insert_with(Default::default);
-    limits.timeout = Some(pbjson_types::Duration {
-        seconds: skill_judgement::TIMEOUT_SECONDS,
-        nanos: 0,
-    });
-    limits.budget = Some(Budget {
-        unit: CostUnit::Usd as i32,
-        amount: skill_judgement::BUDGET_USD,
-    });
     let summary = stream.summary();
     let prompt = skill_judgement::prompt(name, &text, &summary);
-    if let Err(error) = with.adapter.prepare(&asked, with.workspace) {
-        say(&format!("the skill {name} was not judged: {error}"));
-        return Ok(());
-    }
-    let plan = with.adapter.answer_plan(&asked, with.workspace, &prompt);
-    let before = stream.costs().clone();
-    let answered = beating(with.options.heartbeat, stream, |tick| {
-        agent::answer(with.adapter, &asked, &plan, with.secrets, tick)
-    })?;
-    let (answer, costs, models) = match answered {
-        Ok(answered) => answered,
+    let call = ShortCall {
+        adapter: with.adapter,
+        secrets: with.secrets,
+        heartbeat: with.options.heartbeat,
+        steps,
+        kind: StepKind::SkillJudgement,
+        timeout_seconds: skill_judgement::TIMEOUT_SECONDS,
+        budget_usd: skill_judgement::BUDGET_USD,
+    };
+    let answer = match short_call(&call, with.workload, with.workspace, &prompt, stream)? {
+        Ok(answer) => answer,
         Err(why) => {
             say(&format!("the skill {name} was not judged: {why}"));
             return Ok(());
         }
     };
-    if steps.borrow().is_empty() && !before.is_empty() {
-        steps.borrow_mut().push(Step {
-            kind: StepKind::Implementation as i32,
-            lens: String::new(),
-            round: 0,
-            verdict: String::new(),
-            costs: spent_between(&BTreeMap::new(), &before),
-            models: stream.step_models(),
-        });
-    }
-    for cost in costs {
-        stream.emit(Kind::Cost(cost))?;
-    }
-    let now = stream.costs().clone();
-    steps.borrow_mut().push(Step {
-        kind: StepKind::SkillJudgement as i32,
-        lens: String::new(),
-        round: 0,
-        verdict: String::new(),
-        costs: spent_between(&before, &now),
-        models,
-    });
     match skill_judgement::read(name, used, &answer, &summary) {
         Some(judgement) => stream.keep_skill_judgement(judgement),
         None => say(&format!(
@@ -1502,16 +1508,6 @@ fn ask_about_actions<W: Write>(
         say(&format!("the run's actions were not judged: {why}"));
         action_judgement::all_unknown(acts)
     };
-    let mut asked = workload.clone();
-    let limits = asked.limits.get_or_insert_with(Default::default);
-    limits.timeout = Some(pbjson_types::Duration {
-        seconds: action_judgement::TIMEOUT_SECONDS,
-        nanos: 0,
-    });
-    limits.budget = Some(Budget {
-        unit: CostUnit::Usd as i32,
-        amount: action_judgement::BUDGET_USD,
-    });
     let ticket = workload.ticket.clone().unwrap_or_default();
     let checks: Vec<String> = workload
         .revision
@@ -1522,40 +1518,19 @@ fn ask_about_actions<W: Write>(
         &action_judgement::asked(&ticket.title, &ticket.body, &checks),
         acts,
     );
-    if let Err(error) = asking.adapter.prepare(&asked, workspace) {
-        return Ok(unjudged(&error.to_string()));
-    }
-    let plan = asking.adapter.answer_plan(&asked, workspace, &prompt);
-    let before = stream.costs().clone();
-    let answered = beating(asking.options.heartbeat, stream, |tick| {
-        agent::answer(asking.adapter, &asked, &plan, asking.secrets, tick)
-    })?;
-    let (answer, costs, models) = match answered {
-        Ok(answered) => answered,
+    let call = ShortCall {
+        adapter: asking.adapter,
+        secrets: asking.secrets,
+        heartbeat: asking.options.heartbeat,
+        steps: asking.steps,
+        kind: StepKind::ActionJudgement,
+        timeout_seconds: action_judgement::TIMEOUT_SECONDS,
+        budget_usd: action_judgement::BUDGET_USD,
+    };
+    let answer = match short_call(&call, workload, workspace, &prompt, stream)? {
+        Ok(answer) => answer,
         Err(why) => return Ok(unjudged(&why)),
     };
-    if asking.steps.borrow().is_empty() && !before.is_empty() {
-        asking.steps.borrow_mut().push(Step {
-            kind: StepKind::Implementation as i32,
-            lens: String::new(),
-            round: 0,
-            verdict: String::new(),
-            costs: spent_between(&BTreeMap::new(), &before),
-            models: stream.step_models(),
-        });
-    }
-    for cost in costs {
-        stream.emit(Kind::Cost(cost))?;
-    }
-    let now = stream.costs().clone();
-    asking.steps.borrow_mut().push(Step {
-        kind: StepKind::ActionJudgement as i32,
-        lens: String::new(),
-        round: 0,
-        verdict: String::new(),
-        costs: spent_between(&before, &now),
-        models,
-    });
     Ok(action_judgement::read(&answer, acts)
         .unwrap_or_else(|| unjudged("the answer was not the object asked for")))
 }
@@ -2760,11 +2735,7 @@ fn gate_tail(tail: &heph::process::Tail) -> String {
     if text.len() <= GATE_TAIL_BYTES {
         return text;
     }
-    let mut start = text.len() - GATE_TAIL_BYTES;
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
-    text[start..].to_owned()
+    crate::text::end_of(&text, GATE_TAIL_BYTES).to_owned()
 }
 
 /// Run `wait` with a tick that writes a heartbeat to the stream at `every`, so that a wait with
@@ -2951,17 +2922,7 @@ fn run_gates_untimed<W: Write>(
                         ci_check: check.clone(),
                     });
                 }
-                let value = serde_json::to_value(&result).map_err(|e| Refused(e.to_string()))?;
-                let result = serde_json::from_value(value).map_err(|e| Refused(e.to_string()))?;
-                let (output, omitted) = printed.last(GATE_RECORD_LINES);
-                stream.emit_gate(
-                    GateFinished {
-                        name: name.clone(),
-                        result: Some(result),
-                    },
-                    output,
-                    u32::try_from(omitted).unwrap_or(u32::MAX),
-                )?;
+                emit_gate_result(stream, name, &result, &printed)?;
             }
             Err(gate::NotRun::Could(gate::CouldNotRun::Cancelled)) => break,
             Err(error) => {
@@ -3041,7 +3002,18 @@ fn run_stack<W: Write>(
         failures.push(format!("gate {name}: {reason}"));
         checks.push(failed_gate(name, "failed".to_owned(), gate_tail(&printed)));
     }
-    let value = serde_json::to_value(&ran.result).map_err(|e| Refused(e.to_string()))?;
+    emit_gate_result(stream, name, &ran.result, &printed)
+}
+
+/// Say that a gate finished: its result as the gate produced it, and the last lines it printed,
+/// which the record keeps beside the result.
+fn emit_gate_result<W: Write>(
+    stream: &mut Stream<'_, W>,
+    name: &str,
+    result: &impl serde::Serialize,
+    printed: &heph::process::Tail,
+) -> Result<(), Refused> {
+    let value = serde_json::to_value(result).map_err(|e| Refused(e.to_string()))?;
     let result = serde_json::from_value(value).map_err(|e| Refused(e.to_string()))?;
     let (output, omitted) = printed.last(GATE_RECORD_LINES);
     stream.emit_gate(

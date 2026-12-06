@@ -24,6 +24,7 @@ pub mod secrets;
 pub mod skill_judgement;
 pub mod stack;
 pub mod stream;
+pub mod text;
 pub mod timing;
 pub mod toolenv;
 pub mod transcript;

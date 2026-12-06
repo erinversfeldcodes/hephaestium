@@ -137,13 +137,7 @@ fn fenced(title: &str, body: &str) -> String {
 
 /// A text in a fence longer than any run of backticks inside it, so it cannot close it.
 fn fence(text: &str) -> String {
-    let mut longest = 0;
-    let mut run = 0;
-    for c in text.chars() {
-        run = if c == '`' { run + 1 } else { 0 };
-        longest = longest.max(run);
-    }
-    let fence = "`".repeat((longest + 1).max(3));
+    let fence = crate::text::fence_for(text);
     format!("{fence}text\n{text}\n{fence}\n")
 }
 
@@ -167,11 +161,10 @@ fn within(text: &str, max: usize) -> String {
         return text.to_owned();
     }
     let note = format!("[{} bytes, the start cut]\n", text.len());
-    let mut start = text.len().saturating_sub(max.saturating_sub(note.len()));
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
-    format!("{note}{}", &text[start..])
+    format!(
+        "{note}{}",
+        crate::text::end_of(text, max.saturating_sub(note.len()))
+    )
 }
 
 #[cfg(test)]

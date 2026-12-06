@@ -288,11 +288,13 @@ fn within(text: &str, max: usize, total: usize) -> (String, bool) {
         return (text.to_owned(), false);
     }
     let note = format!("[{total} bytes, the start cut]\n");
-    let mut start = text.len().saturating_sub(max.saturating_sub(note.len()));
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
-    (format!("{note}{}", &text[start..]), true)
+    (
+        format!(
+            "{note}{}",
+            crate::text::end_of(text, max.saturating_sub(note.len()))
+        ),
+        true,
+    )
 }
 
 fn note(ledger: &Path, name: &str, code: u8, bytes: usize, cut: bool) {
