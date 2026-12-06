@@ -21,7 +21,7 @@ defmodule ControlPlane.Calibration do
   default branch.
 
   A judge is below its threshold when its sample is at least the minimum and its agreement is
-  under the minimum agreement. A repository may name (`HEPH_CALIBRATION_GATE`) that a judge below
+  under the minimum agreement: an agreement exactly at the minimum is not below it. A repository may name (`HEPH_CALIBRATION_GATE`) that a judge below
   its threshold, for the model and release it is judging under, can neither block nor approve alone.
   """
 
@@ -49,15 +49,34 @@ defmodule ControlPlane.Calibration do
   def gated?(repository), do: repository in (settings()[:calibration_gate] || [])
 
   @doc """
-  What a workload was judged under: the model it ran and the Athenaeum release its text was read
-  from, as it was when the workload was made.
+  What a workload was judged under: the model that answered and the Athenaeum release its text
+  was read from. The model that answered is the one the runtime said (`modelsAnswered` of the
+  record); where it said none, it is the model the run was asked for, marked `asked:`, because a
+  runtime may answer with another and a figure for one model must not be read as another's.
   """
   @spec made_under(%Workload{}) :: %{model: String.t() | nil, version: String.t() | nil}
   def made_under(%Workload{} = workload) do
     %{
-      model: get_in(workload.workload || %{}, ["runtime", "model"]),
+      model:
+        model_of(
+          get_in(workload.workload || %{}, ["runtime", "model"]),
+          (workload.record || %{})["modelsAnswered"]
+        ),
       version: (workload.provenance || %{})["athenaeumRef"]
     }
+  end
+
+  @doc """
+  The model a judgement is measured under: the models that answered, in one name, or the model
+  asked for with the marker `asked:` where none is known to have answered, or nil with neither.
+  """
+  @spec model_of(String.t() | nil, [String.t()] | nil) :: String.t() | nil
+  def model_of(asked, answered) do
+    case answered |> List.wrap() |> Enum.filter(&(is_binary(&1) and &1 != "")) |> Enum.uniq() do
+      [] when is_binary(asked) and asked != "" -> "asked:" <> asked
+      [] -> nil
+      models -> models |> Enum.sort() |> Enum.join("+")
+    end
   end
 
   @doc """

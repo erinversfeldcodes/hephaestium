@@ -5,7 +5,9 @@ defmodule ControlPlane.Labelling do
   What is offered is what a model judge said that a person can check: each finding a lens
   raised (the judge's call is `fail`: it says something is wrong, and the person says whether it
   is) and each requirement of a completeness verdict (`pass` when it says met, `fail` when it
-  says anything else). The next one offered is the first, in an order that is fixed by a hash of
+  says anything else), and each approval a lens gave (the judge's call is `pass`, and the person
+  says whether the change should have passed, so that an approval that lets a defect through is
+  a false pass, which no finding can show). The next one offered is the first, in an order that is fixed by a hash of
   what it is and so looks random and does not change between visits, that nobody has labelled. A
   labelled one is not offered again, though it may be labelled again by naming it.
   """
@@ -15,6 +17,7 @@ defmodule ControlPlane.Labelling do
 
   alias ControlPlane.{
     ActionJudgements,
+    Calibration,
     Findings,
     JudgeLabel,
     Repo,
@@ -23,7 +26,7 @@ defmodule ControlPlane.Labelling do
     Workloads
   }
 
-  @kinds ~w(finding requirement_verdict skill_followed action_judged)
+  @kinds ~w(finding requirement_verdict skill_followed action_judged lens_approval)
 
   @doc "The kinds of thing a person may label."
   @spec kinds() :: [String.t()]
@@ -145,6 +148,7 @@ defmodule ControlPlane.Labelling do
       under = made_under(repository)
 
       findings(repository, under) ++
+        lens_approvals(repository, under) ++
         requirements(repository, under) ++
         SkillJudgements.subjects(repository, under) ++
         ActionJudgements.subjects(repository, under)
@@ -175,9 +179,57 @@ defmodule ControlPlane.Labelling do
         limit: ^(@looked_through * 4),
         select:
           {w.id, fragment("?->'runtime'->>'model'", w.workload),
+           fragment("?->'modelsAnswered'", w.record),
            fragment("?->>'athenaeumRef'", w.provenance)}
     )
-    |> Map.new(fn {id, model, version} -> {id, %{model: model, version: version}} end)
+    |> Map.new(fn {id, asked, answered, version} ->
+      {id, %{model: Calibration.model_of(asked, answered), version: version}}
+    end)
+  end
+
+  # Each approval a lens gave to a pull request at a commit, newest first. A lens that approves
+  # says nothing a person can see wrong in a list of findings, so the approval itself is offered:
+  # the person judges whether the change should have passed that lens.
+  defp lens_approvals(repository, under) do
+    Repo.all(
+      from w in Workload,
+        where:
+          w.repository == ^repository and review?(w.workload) and w.state == "completed" and
+            fragment("?->'review'->>'verdict' = 'approved'", w.record),
+        order_by: [desc: w.inserted_at],
+        limit: ^@looked_through,
+        select: %{
+          id: w.id,
+          ticket: w.ticket_number,
+          lens: fragment("?->'review'->>'lens'", w.record),
+          pull_request: fragment("?->'review'->>'pullRequestNumber'", w.workload),
+          commit: fragment("?->'review'->>'commit'", w.record)
+        }
+    )
+    |> Enum.map(fn approval ->
+      made = under[approval.id] || %{model: nil, version: nil}
+
+      %{
+        kind: "lens_approval",
+        id: approval.id,
+        workload: approval.id,
+        repository: repository,
+        ticket: approval.ticket,
+        judge: approval.lens,
+        # A lens that approves says the change passes; the person says whether it should have.
+        judge_call: "pass",
+        model: made.model,
+        version: made.version,
+        shown:
+          shown(
+            "Should pull request ##{approval.pull_request} have passed the #{approval.lens} lens?",
+            [
+              {"The lens says", "approved"},
+              {"At commit", approval.commit}
+            ]
+          )
+      }
+    end)
   end
 
   defp findings(repository, under) do

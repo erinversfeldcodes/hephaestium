@@ -41,6 +41,8 @@ defmodule ControlPlane.CalibrationTest do
 
   # A lens's review of pull request 52 at the head commit, made under this release.
   defp review(lens, verdict, findings \\ [], opts \\ []) do
+    answered = Keyword.get(opts, :answered)
+
     {:ok, created} =
       Fixtures.workload()
       |> Map.put("id", Ecto.UUID.generate())
@@ -50,14 +52,16 @@ defmodule ControlPlane.CalibrationTest do
     Repo.update_all(from(w in Workload, where: w.id == ^created.id),
       set: [
         state: "completed",
-        record: %{
-          "review" => %{
-            "verdict" => verdict,
-            "commit" => @sha,
-            "lens" => lens,
-            "findings" => findings
+        record:
+          %{
+            "review" => %{
+              "verdict" => verdict,
+              "commit" => @sha,
+              "lens" => lens,
+              "findings" => findings
+            }
           }
-        }
+          |> then(&if(answered, do: Map.put(&1, "modelsAnswered", answered), else: &1))
       ]
     )
 
@@ -113,7 +117,7 @@ defmodule ControlPlane.CalibrationTest do
         person_call: person_call,
         labelled_by: @person,
         at: DateTime.utc_now(),
-        model: Keyword.get(opts, :model, "claude-opus-4"),
+        model: Keyword.get(opts, :model, "asked:claude-opus-4"),
         version: Keyword.get(opts, :release, "v1")
       })
     end
@@ -137,6 +141,25 @@ defmodule ControlPlane.CalibrationTest do
                  {"requirement_verdict", "completeness", "fail"},
                  {"requirement_verdict", "completeness", "pass"}
                ]
+    end
+
+    test "offers a lens's approval, with the call pass, so that an approval a person finds wrong is a false pass" do
+      review("rust", "approved")
+
+      assert [%{kind: "lens_approval", judge: "rust", judge_call: "pass"} = item] =
+               Labelling.subjects(@repo)
+
+      assert :ok = Labelling.label(item.kind, item.id, "fail", @person)
+
+      assert %{judges: [%{judge: "rust", n: 1, false_pass: 1.0, false_fail: +0.0}]} =
+               Calibration.report(@repo)
+    end
+
+    test "offers a review that reached no verdict, or only asked for a revision, as no approval" do
+      review("rust", "needs_revision")
+      review("spec", "failed")
+
+      assert Enum.filter(Labelling.subjects(@repo), &(&1.kind == "lens_approval")) == []
     end
 
     test "is the same thing until it is labelled, then the next, and never a labelled one" do
@@ -165,7 +188,7 @@ defmodule ControlPlane.CalibrationTest do
 
       assert [
                %{
-                 model: "claude-opus-4",
+                 model: "asked:claude-opus-4",
                  version: "v7",
                  judge: "rust",
                  judge_call: "fail",
@@ -173,6 +196,14 @@ defmodule ControlPlane.CalibrationTest do
                }
              ] =
                Repo.all(JudgeLabel)
+    end
+
+    test "keeps the model that answered where the record says, and the one asked for, marked, where it does not" do
+      review("rust", "approved", [], answered: ["claude-opus-4-1"])
+      review("spec", "approved")
+
+      models = Map.new(Labelling.subjects(@repo), &{&1.judge, &1.model})
+      assert models == %{"rust" => "claude-opus-4-1", "spec" => "asked:claude-opus-4"}
     end
 
     test "refuses what is not on offer and a call that is not pass or fail" do
@@ -222,8 +253,8 @@ defmodule ControlPlane.CalibrationTest do
       %{judges: [rust]} = Calibration.report(@repo)
 
       assert [
-               %{version: "v1", model: "claude-opus-4", n: 4, agreement: 1.0},
-               %{version: "v2", model: "claude-opus-4", n: 3, false_fail: ff}
+               %{version: "v1", model: "asked:claude-opus-4", n: 4, agreement: 1.0},
+               %{version: "v2", model: "asked:claude-opus-4", n: 3, false_fail: ff}
              ] = rust.by_version
 
       assert_in_delta ff, 2 / 3, 1.0e-9
@@ -238,6 +269,18 @@ defmodule ControlPlane.CalibrationTest do
       labels("rust", [{"fail", "pass"}], release: "v1b")
       assert [%{below_threshold: true, enough: true, n: 5}] = Calibration.report(@repo).judges
       assert Calibration.report(@repo).thresholds == %{min_agreement: 0.8, min_sample: 5}
+    end
+
+    test "an agreement exactly at the minimum is not below it, and one label less is" do
+      settle(calibration_min_agreement: 0.8, calibration_min_sample: 5)
+
+      labels("rust", List.duplicate({"fail", "fail"}, 4) ++ [{"fail", "pass"}])
+
+      assert [%{n: 5, agreement: 0.8, enough: true, below_threshold: false}] =
+               Calibration.report(@repo).judges
+
+      labels("rust", [{"fail", "pass"}], release: "v1b")
+      assert [%{n: 6, below_threshold: true}] = Calibration.report(@repo).judges
     end
 
     test "use the stated defaults when nothing is set" do
@@ -326,6 +369,14 @@ defmodule ControlPlane.CalibrationTest do
     test "is trusted under a release nobody has labelled it under" do
       review("rust", "approved", [], release: "v2")
       below("rust", release: "v1")
+
+      assert {:approved, _} = Reviews.assess(parent(), "52", @sha, @asked)
+    end
+
+    test "is trusted exactly at the minimum agreement" do
+      review("rust", "approved")
+      settle(calibration_gate: [@repo], calibration_min_sample: 5, calibration_min_agreement: 0.8)
+      labels("rust", List.duplicate({"fail", "fail"}, 4) ++ [{"fail", "pass"}])
 
       assert {:approved, _} = Reviews.assess(parent(), "52", @sha, @asked)
     end
