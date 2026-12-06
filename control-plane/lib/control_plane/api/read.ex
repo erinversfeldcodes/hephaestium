@@ -105,19 +105,13 @@ defmodule ControlPlane.Api.Read do
   defp approved_at_of([]), do: %{}
 
   defp approved_at_of(keys) do
-    repositories = keys |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
-    numbers = keys |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
-    wanted = MapSet.new(keys)
-
     Repo.all(
-      from w in Workload,
-        where: w.repository in ^repositories and w.ticket_number in ^numbers,
+      from w in Workloads.for_tickets(Workload, keys),
         group_by: [w.repository, w.ticket_number],
         select:
           {w.repository, w.ticket_number,
            max(fragment("?->'approval'->>'approvedAt'", w.workload))}
     )
-    |> Enum.filter(fn {repository, number, _} -> MapSet.member?(wanted, {repository, number}) end)
     |> Map.new(fn {repository, number, at} -> {{repository, number}, at} end)
   end
 
@@ -164,10 +158,8 @@ defmodule ControlPlane.Api.Read do
 
     queued =
       Repo.all(
-        from w in Workload,
-          where:
-            w.repository in ^repositories and w.ticket_number in ^numbers and
-              w.state == "queued" and not review?(w.workload)
+        from w in Workloads.for_tickets(Workload, keys),
+          where: w.state == "queued" and not review?(w.workload)
       )
 
     context = Scheduling.context()
@@ -313,13 +305,8 @@ defmodule ControlPlane.Api.Read do
   defp runs_of([]), do: %{}
 
   defp runs_of(keys) do
-    repositories = keys |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
-    numbers = keys |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
-    wanted = MapSet.new(keys)
-
     Repo.all(
-      from w in Workload,
-        where: w.repository in ^repositories and w.ticket_number in ^numbers,
+      from w in Workloads.for_tickets(Workload, keys),
         order_by: [asc: w.inserted_at, asc: w.id],
         select: %{
           repository: w.repository,
@@ -351,7 +338,6 @@ defmodule ControlPlane.Api.Read do
             )
         }
     )
-    |> Enum.filter(&MapSet.member?(wanted, {&1.repository, &1.number}))
     |> Enum.group_by(&{&1.repository, &1.number}, fn w ->
       %{
         kind: w.kind || "implementation",
@@ -369,17 +355,12 @@ defmodule ControlPlane.Api.Read do
   defp spent_usd([]), do: %{}
 
   defp spent_usd(keys) do
-    repositories = keys |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
-    numbers = keys |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
-    wanted = MapSet.new(keys)
-
     Repo.all(
-      from e in ControlPlane.SpendEntry,
-        where: e.repository in ^repositories and e.ticket_number in ^numbers and e.unit == "usd",
+      from e in Workloads.for_tickets(ControlPlane.SpendEntry, keys),
+        where: e.unit == "usd",
         group_by: [e.repository, e.ticket_number],
         select: {{e.repository, e.ticket_number}, coalesce(sum(e.amount), 0.0)}
     )
-    |> Enum.filter(fn {key, _} -> MapSet.member?(wanted, key) end)
     |> Map.new(fn {key, usd} -> {key, usd * 1.0} end)
   end
 

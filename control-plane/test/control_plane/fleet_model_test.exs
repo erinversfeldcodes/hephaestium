@@ -97,6 +97,18 @@ defmodule ControlPlane.FleetModelTest do
       assert model.cycle_days == nil
     end
 
+    test "takes the dollars a run spent from the runs that reported any, and says how many that was" do
+      reporting = lone_runs(10, 10)
+      silent = lone_runs(10, 10, [usd: nil], 11)
+
+      assert {:ok, model} = FleetModel.fit(observed(reporting ++ silent))
+
+      # A run that reported nothing is not a run that cost nothing.
+      assert_in_delta model.usd_per_run, 1.0, 1.0e-9
+      assert model.usd_runs == 10
+      assert model.runs == 20
+    end
+
     test "measures how much longer a run takes beside others from runs that did share the machine" do
       # Runs alone take 10 minutes; runs two at a time take 20: each other run adds a tenth of what it takes alone... here, all of it.
       alone = lone_runs(10, 10)
@@ -339,6 +351,10 @@ defmodule ControlPlane.FleetModelTest do
 
       assert length(observed.runs) == 4
       assert Enum.all?(observed.runs, &(&1.usd == 2.0))
+
+      # A run with no ledger rows spent nothing that was reported, which is not the same as $0.
+      silent = run(11, 3, 10)
+      assert [%{usd: nil}] = Enum.filter(FleetModel.observe(at(14), @to).runs, &(&1.id == silent))
       assert observed.arrivals == 5
       assert observed.reports_usd
       assert_in_delta observed.days, 14.0, 1.0e-9

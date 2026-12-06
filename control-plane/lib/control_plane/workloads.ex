@@ -333,6 +333,28 @@ defmodule ControlPlane.Workloads do
   end
 
   @doc """
+  Restrict a query of anything that has a `repository` and a `ticket_number` (workloads, the
+  spend ledger) to exactly these tickets, `[{repository, number}]`. Matching the pairs in the
+  database, and not the repositories and the numbers each, is what stops a query returning every
+  repository's ticket 7 when one repository's was asked for.
+  """
+  @spec for_tickets(Ecto.Queryable.t(), [{String.t(), integer()}]) :: Ecto.Query.t()
+  def for_tickets(query, tickets) do
+    repositories = Enum.map(tickets, &elem(&1, 0))
+    numbers = Enum.map(tickets, &elem(&1, 1))
+
+    from r in query,
+      where:
+        fragment(
+          "(?, ?) IN (SELECT t.repository, t.number FROM unnest(?::text[], ?::bigint[]) AS t(repository, number))",
+          r.repository,
+          r.ticket_number,
+          type(^repositories, {:array, :string}),
+          type(^numbers, {:array, :integer})
+        )
+  end
+
+  @doc """
   The workloads of a ticket, oldest first. Workloads made in the same instant are ordered by id,
   so the order is the same on every call rather than whatever the database happens to return.
   """
@@ -1156,15 +1178,9 @@ defmodule ControlPlane.Workloads do
   @doc "Those of these tickets whose newest run that is not a review judges what was merged."
   @spec being_judged([{String.t(), integer()}]) :: MapSet.t({String.t(), integer()})
   def being_judged(tickets) do
-    wanted = MapSet.new(tickets)
-    repositories = tickets |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
-    numbers = tickets |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
-
     latest =
-      from w in Workload,
-        where:
-          w.repository in ^repositories and w.ticket_number in ^numbers and
-            not review?(w.workload),
+      from w in for_tickets(Workload, tickets),
+        where: not review?(w.workload),
         distinct: [w.repository, w.ticket_number],
         order_by: [w.repository, w.ticket_number, desc: w.inserted_at, desc: w.id],
         select: %{
@@ -1175,24 +1191,20 @@ defmodule ControlPlane.Workloads do
 
     from(l in subquery(latest), where: l.judging, select: {l.repository, l.number})
     |> Repo.all()
-    |> Enum.filter(&MapSet.member?(wanted, &1))
     |> MapSet.new()
   end
 
   @doc "Those of these tickets with a run waiting or being worked."
   @spec under_way([{String.t(), integer()}]) :: MapSet.t({String.t(), integer()})
   def under_way(tickets) do
-    wanted = MapSet.new(tickets)
-    numbers = tickets |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
     live = ControlPlane.WorkloadState.active()
 
-    from(w in Workload,
-      where: w.ticket_number in ^numbers and w.state in ^live,
+    from(w in for_tickets(Workload, tickets),
+      where: w.state in ^live,
       distinct: true,
       select: {w.repository, w.ticket_number}
     )
     |> Repo.all()
-    |> Enum.filter(&MapSet.member?(wanted, &1))
     |> MapSet.new()
   end
 

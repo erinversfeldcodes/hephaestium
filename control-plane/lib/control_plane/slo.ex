@@ -234,7 +234,7 @@ defmodule ControlPlane.Slo do
   # ---- the share of runs that deliver
 
   defp delivery(from, to, objectives) do
-    runs = for r <- ended_runs(from, to), r.change, r.state in @change_ended, do: r
+    runs = ended_runs(from, to, changes_only: true)
     sample = length(runs)
     bad = Enum.reject(runs, &(&1.state == "completed"))
 
@@ -570,17 +570,23 @@ defmodule ControlPlane.Slo do
   # ---- the spend for each ticket delivered
 
   defp spend(from, to, objectives) do
-    delivered = merged_tickets(from, to) |> length()
+    delivered = merged_ticket_count(from, to)
 
-    by_ticket =
+    in_window =
+      from e in SpendEntry,
+        where: e.unit == "usd" and e.occurred_at >= ^from and e.occurred_at < ^to
+
+    spent = Repo.one(from e in in_window, select: coalesce(sum(e.amount), 0.0))
+
+    # Only the three costliest tickets are named, so the rest are never read.
+    costliest =
       Repo.all(
-        from e in SpendEntry,
-          where: e.unit == "usd" and e.occurred_at >= ^from and e.occurred_at < ^to,
+        from e in in_window,
           group_by: [e.repository, e.ticket_number],
+          order_by: [desc: sum(e.amount), asc: e.repository, asc: e.ticket_number],
+          limit: 3,
           select: {e.repository, e.ticket_number, sum(e.amount)}
       )
-
-    spent = by_ticket |> Enum.map(&elem(&1, 2)) |> Enum.sum()
 
     attrs =
       if delivered < @min_sample do
@@ -600,9 +606,7 @@ defmodule ControlPlane.Slo do
             "$#{:erlang.float_to_binary(spent * 1.0, decimals: 2)} was spent over #{delivered} tickets delivered, against $#{:erlang.float_to_binary(objectives.spend_usd * delivered, decimals: 2)} allowed"
           ],
           tickets:
-            by_ticket
-            |> Enum.sort_by(fn {repository, number, amount} -> {-amount, repository, number} end)
-            |> Enum.take(3)
+            costliest
             |> Enum.map(fn {repository, number, amount} ->
               %{
                 repository: repository,
@@ -623,15 +627,14 @@ defmodule ControlPlane.Slo do
     )
   end
 
-  # The tickets whose pull request merged in the window.
-  defp merged_tickets(from, to) do
-    Repo.all(
+  # How many tickets had their pull request merge in the window.
+  defp merged_ticket_count(from, to) do
+    Repo.one(
       from p in PullRequest,
         join: w in Workload,
         on: w.repository == p.repository and pr_number(w.record) == p.number,
         where: p.state == "merged" and p.changed_at >= ^from and p.changed_at < ^to,
-        distinct: [w.repository, w.ticket_number],
-        select: {w.repository, w.ticket_number}
+        select: count(fragment("DISTINCT (?, ?)", w.repository, w.ticket_number))
     )
   end
 
@@ -639,11 +642,20 @@ defmodule ControlPlane.Slo do
 
   # The runs that started in the window and have ended: the columns a reading needs, and not the
   # request or the record.
-  defp ended_runs(from, to) do
-    Repo.all(
+  defp ended_runs(from, to, options \\ []) do
+    query =
       from w in Workload,
         where: not is_nil(w.started_at) and w.started_at >= ^from and w.started_at < ^to,
-        where: not is_nil(w.finished_at),
+        where: not is_nil(w.finished_at)
+
+    # The runs that make a change and end for a reason of the work, chosen in the database.
+    query =
+      if options[:changes_only],
+        do: from(w in query, where: change_run?(w.workload) and w.state in ^@change_ended),
+        else: query
+
+    Repo.all(
+      from w in query,
         select: %{
           repository: w.repository,
           ticket_number: w.ticket_number,

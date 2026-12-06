@@ -16,7 +16,7 @@ defmodule ControlPlane.Outcomes do
 
   import Ecto.Query
 
-  alias ControlPlane.{PullRequests, Repo, SpendEntry, Workload}
+  alias ControlPlane.{PullRequests, Repo, SpendEntry, Workload, Workloads}
 
   @groups ~w(skill lens release model)
 
@@ -178,17 +178,12 @@ defmodule ControlPlane.Outcomes do
   defp dollars([]), do: %{}
 
   defp dollars(keys) do
-    repositories = keys |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
-    numbers = keys |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
-    wanted = MapSet.new(keys)
-
     Repo.all(
-      from e in SpendEntry,
-        where: e.repository in ^repositories and e.ticket_number in ^numbers and e.unit == "usd",
+      from e in Workloads.for_tickets(SpendEntry, keys),
+        where: e.unit == "usd",
         group_by: [e.repository, e.ticket_number],
         select: {e.repository, e.ticket_number, sum(e.amount)}
     )
-    |> Enum.filter(fn {repository, number, _} -> MapSet.member?(wanted, {repository, number}) end)
     |> Map.new(fn {repository, number, amount} -> {{repository, number}, amount} end)
   end
 

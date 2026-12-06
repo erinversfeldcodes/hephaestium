@@ -196,15 +196,11 @@ defmodule ControlPlane.PullRequests do
 
   def for_tickets(tickets) do
     repositories = tickets |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
-    numbers = tickets |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
-    wanted = MapSet.new(tickets)
 
     opened =
       Repo.all(
-        from w in Workload,
-          where:
-            w.repository in ^repositories and w.ticket_number in ^numbers and
-              fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
+        from w in Workloads.for_tickets(Workload, tickets),
+          where: fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
           # Not one from before the ticket was last started again.
           where:
             fragment(
@@ -228,7 +224,6 @@ defmodule ControlPlane.PullRequests do
     # The newest workload that opened one wins, so a later pull request replaces an earlier.
     numbered =
       for w <- opened,
-          MapSet.member?(wanted, {w.repository, w.ticket_number}),
           {:ok, number} <- [Workloads.pull_request_number(w.repository, w.url)],
           reduce: %{} do
         acc -> Map.put(acc, {w.repository, w.ticket_number}, String.to_integer(number))

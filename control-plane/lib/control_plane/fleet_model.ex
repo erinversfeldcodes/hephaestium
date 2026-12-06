@@ -14,7 +14,7 @@ defmodule ControlPlane.FleetModel do
   a ticket stays open. Cost is the dollars a recorded run spent, on average, for each run.
 
   It says where it does not know. With fewer than twenty recorded runs it predicts nothing and says
-  how many it had. A figure it has no record for (the dollars of a run when none reported any,
+  how many it had. A figure it has no record for (the dollars of a run when none reported any, taken from the runs that did and said how many,
   the tickets delivered when fewer than three were) is nil, never a guess. The back-test makes the
   prediction as of an earlier time, from only what was recorded before it, and sets it beside
   what happened after, so that the error is a measured one.
@@ -127,7 +127,7 @@ defmodule ControlPlane.FleetModel do
       from: from,
       to: to,
       days: days,
-      runs: Enum.map(runs, &Map.put(&1, :usd, Map.get(spent, &1.id, 0.0))),
+      runs: Enum.map(runs, &Map.put(&1, :usd, Map.get(spent, &1.id))),
       arrivals:
         Repo.aggregate(
           from(w in Workload, where: w.inserted_at >= ^from and w.inserted_at < ^to),
@@ -236,8 +236,8 @@ defmodule ControlPlane.FleetModel do
        cv2: if(mean > 0, do: variance / (mean * mean), else: 0.0),
        failure_share: n_failed(runs) / n,
        wasted_share: if(busy > 0, do: Enum.sum(failed) / busy, else: 0.0),
-       usd_per_run:
-         if(observed.reports_usd, do: Enum.sum(Enum.map(runs, & &1.usd)) / n, else: nil),
+       usd_per_run: usd_per_run(runs, observed.reports_usd),
+       usd_runs: Enum.count(runs, & &1.usd),
        runs_per_ticket: if(tickets >= @min_tickets, do: n / tickets, else: nil),
        cycle_days: if(tickets >= @min_tickets, do: Enum.sum(cycles) / tickets, else: nil),
        delivered_tickets: tickets,
@@ -245,6 +245,15 @@ defmodule ControlPlane.FleetModel do
        idle_seconds: observed.idle_seconds
      }}
   end
+
+  # The dollars a run spent, from the runs that reported any: a run with no ledger row is a run
+  # whose cost is not known, and counting it as nothing would understate what a run costs.
+  defp usd_per_run(runs, true) do
+    reported = for %{usd: usd} when is_number(usd) <- runs, do: usd
+    if reported == [], do: nil, else: Enum.sum(reported) / length(reported)
+  end
+
+  defp usd_per_run(_runs, _reports_usd), do: nil
 
   defp n_failed(runs), do: Enum.count(runs, &(&1.state in ["failed", "timed_out"]))
 
@@ -342,6 +351,7 @@ defmodule ControlPlane.FleetModel do
       :failure_share,
       :wasted_share,
       :usd_per_run,
+      :usd_runs,
       :runs_per_ticket,
       :cycle_days,
       :delivered_tickets,

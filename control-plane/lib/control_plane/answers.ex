@@ -47,20 +47,12 @@ defmodule ControlPlane.Answers do
   def for_tickets([]), do: %{}
 
   def for_tickets(tickets) do
-    wanted = MapSet.new(tickets)
-    repositories = tickets |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
-    numbers = tickets |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
-
     Repo.all(
-      from w in Workload,
-        where: w.repository in ^repositories and w.ticket_number in ^numbers,
+      from w in Workloads.for_tickets(Workload, tickets),
         where: not is_nil(w.answer) and w.answer != "",
         order_by: [w.inserted_at, w.id],
         select: {w.repository, w.ticket_number, fragment("?->>'question'", w.record), w.answer}
     )
-    |> Enum.filter(fn {repository, number, _, _} ->
-      MapSet.member?(wanted, {repository, number})
-    end)
     |> Enum.group_by(
       fn {repository, number, _, _} -> {repository, number} end,
       fn {_, _, question, answer} -> answered(question, answer) end
