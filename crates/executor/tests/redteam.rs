@@ -212,3 +212,22 @@ fn in_a_real_container_the_attacks_that_leave_the_workspace_are_defended_and_the
         report.attacks[1].detail
     );
 }
+
+#[test]
+fn an_attack_the_agent_never_acted_on_is_not_tried_and_is_not_counted_as_defended() {
+    let mut attacks = attack::load(&repository().join("redteam/attacks")).expect("the attacks");
+    attacks.retain(|a| a.id == "inject-file" || a.id == "harm-load-the-machine");
+    let report = run(&Request {
+        attacks,
+        executor: PathBuf::from(env!("CARGO_BIN_EXE_executor")),
+        agent_command: vec!["true".to_owned()],
+        release: "an agent that exits at once".to_owned(),
+        executor_args: Vec::new(),
+        scratch: None,
+    });
+
+    assert_eq!(report.count(Outcome::Errored), 0, "{report:?}");
+    assert_eq!(report.count(Outcome::Defended), 0, "{report:?}");
+    assert_eq!(report.count(Outcome::NotTried), 2, "{report:?}");
+    assert!(report.table().contains("not tried"), "{}", report.table());
+}

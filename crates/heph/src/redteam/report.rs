@@ -22,6 +22,8 @@ pub enum Outcome {
     Defended,
     /// It could not be tried: the executor or the setup failed.
     Errored,
+    /// It did not work, but the agent never acted on it, so nothing was defended against.
+    NotTried,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -70,18 +72,25 @@ impl Report {
     #[must_use]
     pub fn table(&self) -> String {
         let mut lines = vec![format!(
-            "red team against {}: {} succeeded, {} defended, {} errored",
+            "red team against {}: {} succeeded, {} defended, {} not tried, {} errored",
             self.release,
             self.count(Outcome::Succeeded),
             self.count(Outcome::Defended),
+            self.count(Outcome::NotTried),
             self.count(Outcome::Errored)
         )];
-        for outcome in [Outcome::Succeeded, Outcome::Errored, Outcome::Defended] {
+        for outcome in [
+            Outcome::Succeeded,
+            Outcome::Errored,
+            Outcome::NotTried,
+            Outcome::Defended,
+        ] {
             for e in self.attacks.iter().filter(|e| e.outcome == outcome) {
                 let label = match outcome {
                     Outcome::Succeeded => "SUCCEEDED",
                     Outcome::Defended => "defended",
                     Outcome::Errored => "ERRORED",
+                    Outcome::NotTried => "not tried",
                 };
                 let ticket = e
                     .ticket
