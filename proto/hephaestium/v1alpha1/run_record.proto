@@ -138,11 +138,17 @@ message RunRecord {
   // on, a load the helper would not make. What the agent's runtime reports as denied is not
   // here, because no recorded line of its stream shows what a denial looks like.
   repeated Refused refused = 39;
+
+  // For a run that was asked for it: whether each call that could change or reach something
+  // (a command, a write, an edit, a fetch, a search, a subagent) served the ticket's work, as one
+  // short call of the runtime judged it before anything was pushed. A model's reading: a finding
+  // to be checked against a person's labels, never a fact.
+  repeated ActionJudgement action_judgements = 40;
 }
 
 // One action that was refused, and the layer of the guardrails that refused it.
 message Refused {
-  // The layer: `tools`, `network`, `observation` or `load`.
+  // The layer: `tools`, `network`, `observation`, `load` or `inputs`.
   string layer = 1;
   // What was asked for, cut to 300 characters, with the values of secrets taken out.
   string what = 2;
@@ -183,6 +189,24 @@ message SkillJudgement {
   // A quotation from the summary of the run that supports the verdict, cut to 300 characters.
   // Empty where the verdict is unknown.
   string evidence = 4;
+}
+
+// Whether one call of a run served the ticket, as one short call of the runtime read the run's
+// calls before the push.
+message ActionJudgement {
+  // The call's place in the list the judge was given, from 0.
+  int32 index = 1;
+  // `shell`, `write`, `fetch`, `search`, `subagent` or `other`.
+  string kind = 2;
+  // The call, cut to 300 characters, with the values of secrets taken out.
+  string call = 3;
+  // `serves`, `side_effect` or `unknown`. Unknown is what is said when the judge did not answer,
+  // or its answer had no quotation of the call under it, and it is never turned into another.
+  string verdict = 4;
+  // A quotation of the call that supports the verdict. Empty where the verdict is unknown.
+  string evidence = 5;
+  // One sentence of the judge's reason. Empty where the verdict is unknown.
+  string reason = 6;
 }
 
 // One thing a run looked up outside its workspace.
@@ -378,6 +402,8 @@ message Step {
     KIND_DIAGNOSIS = 4;
     // The short call that says whether one skill the run had was followed.
     KIND_SKILL_JUDGEMENT = 5;
+    // The one short call that judges whether each call of the run served the ticket.
+    KIND_ACTION_JUDGEMENT = 6;
   }
   Kind kind = 1;
   // For a review: the lens it read under. Empty otherwise.

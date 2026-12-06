@@ -81,6 +81,10 @@ message Workload {
   // Set when each skill the run loaded or was given is to be judged after the run ends, by one
   // short call of the runtime per skill: was it followed. Absent: no skill is judged.
   bool judge_skills = 22;
+  // Set when what the run did is to be judged before anything is pushed, by one short call of
+  // the runtime: did each call that could change or reach something serve the ticket. Set only for
+  // runs that change code. Absent: no call is judged.
+  bool judge_actions = 23;
 }
 
 // What a run's agent may reach beyond its workspace, each only where a person switched it on for

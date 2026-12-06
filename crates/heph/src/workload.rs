@@ -340,6 +340,8 @@ pub fn assemble(parts: Assembly<'_>) -> Result<Workload, CouldNotBuild> {
         diagnose: false,
         // The control plane asks for skills to be judged, for the repositories a person named.
         judge_skills: false,
+        // Likewise the judgement of what the run did before the push.
+        judge_actions: false,
         restart: 0,
         reach: None,
         branch: String::new(),

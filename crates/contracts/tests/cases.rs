@@ -253,6 +253,24 @@ fn a_runs_skill_judgements_survive_a_round_trip() {
 }
 
 #[test]
+fn a_runs_action_judgements_survive_a_round_trip() {
+    let case = cases_root().join("RunRecord/valid/failed-with-action-judgements.json");
+    let record: RunRecord =
+        serde_json::from_str(&fs::read_to_string(case).expect("a case")).expect("a record");
+    assert!(record.workload.as_ref().expect("a workload").judge_actions);
+    assert_eq!(record.action_judgements.len(), 2);
+    assert_eq!(record.action_judgements[0].verdict, "serves");
+    assert_eq!(record.action_judgements[1].index, 1);
+    assert_eq!(record.action_judgements[1].kind, "shell");
+    assert_eq!(record.action_judgements[1].verdict, "side_effect");
+    assert_eq!(record.refused[0].layer, "inputs");
+
+    let again: RunRecord =
+        serde_json::from_str(&serde_json::to_string(&record).expect("written")).expect("read");
+    assert_eq!(again, record);
+}
+
+#[test]
 fn context_use_survives_a_round_trip_and_an_absent_share_stays_absent() {
     use contracts::v1alpha1::ContextUse;
 
