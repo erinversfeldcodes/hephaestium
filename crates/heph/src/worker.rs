@@ -173,6 +173,14 @@ impl Containment {
                 "--container and --uncontained say opposite things: give one of them".to_owned(),
             );
         }
+        // The executor reads the same variable, so an image in the environment would still run
+        // the agents in a container while the start-up line, and the person, believed there was
+        // none.
+        if self.uncontained && run::environment(CONTAINER_VARIABLE).is_some() {
+            return Err(format!(
+                "--uncontained says there is no container, and {CONTAINER_VARIABLE} names an image: unset one of them"
+            ));
+        }
         if self.image.is_none()
             && (self.network.is_some() || self.proxy.is_some() || self.open_network)
         {
