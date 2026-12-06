@@ -93,12 +93,14 @@ defmodule ControlPlane.Integration do
           {:assembled, Ecto.UUID.t()} | {:skipped, term()}
   def assemble(repository, epic, children, approval) do
     with {:ok, built} <- ControlPlane.Intake.build(repository, epic, approval),
-         {:ok, record} <- Workloads.create(built) do
-      title = "Epic ##{epic}: #{get_in(built, ["ticket", "title"])}"
-
-      :ok =
-        Workloads.keep_assembly(record.id, branch(epic), title, body(repository, epic, children))
-
+         title = "Epic ##{epic}: #{get_in(built, ["ticket", "title"])}",
+         {:ok, record} <-
+           Workloads.create_assembly(
+             built,
+             branch(epic),
+             title,
+             body(repository, epic, children)
+           ) do
       {:assembled, record.id}
     else
       {:could_not_build, message} -> {:skipped, {:could_not_build, message}}

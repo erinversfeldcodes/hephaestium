@@ -898,6 +898,24 @@ defmodule ControlPlane.Workloads do
   end
 
   @doc """
+  Make the delivery workload of an epic's integration branch in one step: it is made and put into
+  `pushed` in one transaction, so it is never in the queue where a worker could claim it, and a
+  failure leaves no workload behind. See `keep_assembly/4`.
+  """
+  @spec create_assembly(map(), String.t(), String.t(), String.t()) ::
+          {:ok, %Workload{}} | {:error, term()}
+  def create_assembly(built, branch, title, body) do
+    Repo.transaction(fn ->
+      with {:ok, record} <- create(built),
+           :ok <- keep_assembly(record.id, branch, title, body) do
+        get(record.id)
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+  end
+
+  @doc """
   Release the claims a control plane that stopped left on pushed workloads, so the next pass
   opens them. Only a claim last made before `started_at` is released.
   """

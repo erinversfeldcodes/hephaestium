@@ -217,9 +217,14 @@ defmodule ControlPlane.Evaluations do
   """
   @spec roll_up_parent(String.t(), %ControlPlane.Ticket{}) :: [result()]
   def roll_up_parent(repository, %ControlPlane.Ticket{} = parent) do
-    if enabled?(repository) and finished_epic?(parent),
-      do: roll_up(repository, parent.key),
-      else: []
+    cond do
+      not finished_epic?(parent) -> []
+      # An epic delivered on its integration branch is carried to the default branch first and
+      # judged once that has merged, whichever way its last child's closing was learned of.
+      Integration.integrated?(repository, parent.labels) -> finish_epic(repository, parent)
+      enabled?(repository) -> roll_up(repository, parent.key)
+      true -> []
+    end
   end
 
   defp look_for_merge(workload) do
@@ -247,7 +252,12 @@ defmodule ControlPlane.Evaluations do
   latest sub-issue Hephaestium worked. A person is the one to judge it complete.
   """
   @spec epics() :: [result()]
-  def epics, do: Enum.flat_map(settings()[:completeness] || [], &epics_of/1)
+  def epics, do: Enum.flat_map(epic_repositories(), &epics_of/1)
+
+  # The repositories whose epics have something to do at their end: judging, where the repository
+  # judges, and delivery, where it delivers its epics on an integration branch.
+  defp epic_repositories,
+    do: Enum.uniq((settings()[:completeness] || []) ++ (settings()[:integration] || []))
 
   defp epics_of(repository) do
     case Tracker.open_epics(repository) do
@@ -277,7 +287,7 @@ defmodule ControlPlane.Evaluations do
         _ -> []
       end
     else
-      roll_up(repository, epic.key)
+      if enabled?(repository), do: roll_up(repository, epic.key), else: []
     end
   end
 

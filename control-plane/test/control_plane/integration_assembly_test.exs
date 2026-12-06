@@ -133,6 +133,51 @@ defmodule ControlPlane.IntegrationAssemblyTest do
     assert opened.record["assembly"] == %{"branch" => "epic/20"}
   end
 
+  test "a repository that chose the branch but not the judging still carries the epic to the default branch",
+       %{gh: gh} do
+    Application.put_env(:control_plane, :settle, integration: [@repo], athenaeum_ref: @ref)
+    epic_is(gh)
+
+    assert [{:assembled, _}] = Evaluations.epics()
+    assert length(assemblies()) == 1
+  end
+
+  test "a ticket closing, told by the webhook, does not get its integrated epic judged before it is delivered",
+       %{gh: gh} do
+    epic_is(gh)
+
+    parent = %ControlPlane.Ticket{
+      key: 20,
+      state: :open,
+      labels: [],
+      progress: %{completed: 2, total: 2}
+    }
+
+    assert [{:assembled, _}] = Evaluations.roll_up_parent(@repo, parent)
+    assert judgements() == [], "the work is only on the branch: nothing to judge yet"
+    assert length(assemblies()) == 1
+  end
+
+  test "the delivery workload is never queued where a worker could claim it, and a failure leaves nothing",
+       %{child: child} do
+    built =
+      workload(Ecto.UUID.generate())
+      |> put_in(["ticket", "number"], "20")
+      |> put_in(["approval"], child.workload["approval"])
+
+    assert {:ok, record} =
+             Workloads.create_assembly(built, "epic/20", "Epic #20: x", "body")
+
+    assert record.state == "pushed"
+    assert record.record["assembly"] == %{"branch" => "epic/20"}
+
+    # The same id again is refused whole: no second row, and the first is untouched.
+    assert {:error, :already_exists} =
+             Workloads.create_assembly(built, "epic/20", "Epic #20: x", "body")
+
+    assert Workloads.get(record.id).state == "pushed"
+  end
+
   test "an epic that says per-child by its label is judged as before, and assembles nothing", %{
     gh: gh
   } do
