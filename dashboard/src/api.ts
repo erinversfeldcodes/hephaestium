@@ -1404,7 +1404,7 @@ function parseTrace(body: unknown): TicketTrace {
     notRecorded: list(trace["not_recorded"]).map(text),
     diagnosis: {
       category: text(diagnosis["category"]),
-      rule: maybeCount(diagnosis["rule"]),
+      rule: maybeNumber(diagnosis["rule"]),
       said: text(diagnosis["said"]),
       cites: list(diagnosis["cites"]).map((raw) => {
         const cite = fields(raw);
@@ -1461,7 +1461,7 @@ function parseSlo(body: unknown): SloReport {
         cannotKnow: text(row["cannot_know"]),
         status: oneOf(row["status"], sloStatuses),
         unknown: maybeText(row["unknown"]),
-        value: maybeCount(row["value"]),
+        value: maybeNumber(row["value"]),
         sample: count(row["sample"]),
         sampleUnit: text(row["sample_unit"]),
         budget: budget && {
@@ -1486,10 +1486,6 @@ function repositoryQuery(repository: string | null): string {
   return repository === null ? "" : `?repository=${encodeURIComponent(repository)}`;
 }
 
-function maybeShare(value: unknown): number | null {
-  return value === null || value === undefined ? null : count(value);
-}
-
 function flag(value: unknown): boolean {
   if (typeof value === "boolean") return value;
   throw shapeError();
@@ -1499,9 +1495,9 @@ function parseAgreement(raw: unknown): Agreement {
   const row = fields(raw);
   return {
     n: count(row["n"]),
-    agreement: maybeShare(row["agreement"]),
-    falsePass: maybeShare(row["false_pass"]),
-    falseFail: maybeShare(row["false_fail"]),
+    agreement: maybeNumber(row["agreement"]),
+    falsePass: maybeNumber(row["false_pass"]),
+    falseFail: maybeNumber(row["false_fail"]),
     enough: flag(row["enough"]),
     belowThreshold: flag(row["below_threshold"]),
   };
@@ -1547,7 +1543,7 @@ function parseCalibration(body: unknown): Calibration {
           model: maybeText(fields(version)["model"]),
           version: maybeText(fields(version)["version"]),
         })),
-        flip: { inputs: count(flip["inputs"]), flipped: count(flip["flipped"]), rate: maybeShare(flip["rate"]) },
+        flip: { inputs: count(flip["inputs"]), flipped: count(flip["flipped"]), rate: maybeNumber(flip["rate"]) },
       };
     }),
   };
@@ -1794,10 +1790,6 @@ function parseAgentText(body: unknown): AgentText {
   };
 }
 
-function maybeCount(value: unknown): number | null {
-  return value === null || value === undefined ? null : count(value);
-}
-
 function parseGates(body: unknown): readonly Gate[] {
   return list(fields(body)["gates"]).map((raw) => {
     const gate = fields(raw);
@@ -1806,10 +1798,10 @@ function parseGates(body: unknown): readonly Gate[] {
       outcome: maybeText(gate["outcome"]),
       reason: maybeText(gate["reason"]),
       ciCheck: maybeText(gate["ci_check"]),
-      durationMs: maybeCount(gate["duration_ms"]),
-      exitCode: maybeCount(gate["exit_code"]),
+      durationMs: maybeNumber(gate["duration_ms"]),
+      exitCode: maybeNumber(gate["exit_code"]),
       output: maybeText(gate["output"]),
-      omittedLines: maybeCount(gate["omitted_lines"]) ?? 0,
+      omittedLines: maybeNumber(gate["omitted_lines"]) ?? 0,
     };
   });
 }
@@ -1895,7 +1887,7 @@ function parseOwed(value: unknown): readonly OwedItem[] {
 
 function parsePlace(value: unknown): Place | null {
   const place = maybeFields(value);
-  return place && { path: text(place["path"]), line: maybeCount(place["line"]) };
+  return place && { path: text(place["path"]), line: maybeNumber(place["line"]) };
 }
 
 function parseReviewEffort(body: unknown): ReviewEffort {
@@ -1926,7 +1918,7 @@ function parseReviewEffort(body: unknown): ReviewEffort {
             revision: maybeText(finding["revision"]),
             raisedRound: count(finding["raised_round"]),
             rounds: list(finding["rounds"]).map(count),
-            fixedRound: maybeCount(finding["fixed_round"]),
+            fixedRound: maybeNumber(finding["fixed_round"]),
             commentUrl: maybeText(finding["comment_url"]),
           };
         }),
