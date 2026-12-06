@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Client, RunDetail } from "../api";
 import { when } from "../format";
 import { TableScroll } from "../TableScroll";
@@ -35,10 +35,17 @@ export function RunPage({
   const [failed, setFailed] = useState(false);
   const [reads, setReads] = useState(0);
   const gates = useRemote(() => client.gates(id), [client, id, reads]);
+  const shown = useRef(id);
 
   // The run is read when the page opens, and again whenever an event moves it on. A read that
   // fails after one has succeeded leaves what was shown.
   useEffect(() => {
+    // Another run is another page: what was read of the one before is not shown while this is read.
+    if (shown.current !== id) {
+      shown.current = id;
+      setRun(undefined);
+      setFailed(false);
+    }
     let current = true;
     client.workload(id).then(
       (value) => {
@@ -93,7 +100,7 @@ export function RunPage({
       <p>
         <Link to={ticketPath(run.repository, run.ticket)}>{`${run.repository} #${run.ticket}`}</Link>
       </p>
-      <CancelRun client={client} runId={run.id} state={run.state} label={`${run.kind} run`} onChanged={() => setReads((n) => n + 1)} />
+      <CancelRun key={run.id} client={client} runId={run.id} state={run.state} label={`${run.kind} run`} onChanged={() => setReads((n) => n + 1)} />
       <p>
         Started {when(run.startedAt)}, finished {when(run.finishedAt)}
       </p>

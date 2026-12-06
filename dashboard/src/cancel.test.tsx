@@ -193,3 +193,31 @@ describe("the client's cancel", () => {
     expect(result.ok).toBe(false);
   });
 });
+
+describe("a run's page when the run it shows changes", () => {
+  it("shows nothing of the run before until the next one is read, and does not say the next one was cancelled", async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => undefined;
+    const second = new Promise<void>((resolve) => (release = resolve));
+    const client = fakeClient({
+      workload: async (id) => {
+        if (id === "w-b") await second;
+        return { ...runDetail, id, kind: id === "w-a" ? "implementation" : "review", state: "running" };
+      },
+    });
+    const view = render(<RunPage client={client} id="w-a" follow={never} />);
+
+    await user.click(await screen.findByRole("button", { name: /^Cancel/ }));
+    await user.click(screen.getByRole("button", { name: "Yes, cancel it" }));
+    expect(await screen.findByText("Cancelled.")).toBeVisible();
+
+    view.rerender(<RunPage client={client} id="w-b" follow={never} />);
+    expect(screen.queryByText("Cancelled.")).toBeNull();
+    expect(screen.queryByRole("heading", { name: /implementation/ })).toBeNull();
+
+    release();
+    expect(await screen.findByRole("heading", { name: /review/ })).toBeVisible();
+    expect(screen.queryByText("Cancelled.")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Cancel/ })).toBeVisible();
+  });
+});
