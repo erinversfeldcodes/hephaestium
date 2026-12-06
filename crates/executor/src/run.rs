@@ -793,15 +793,17 @@ fn resume_delivery<W: Write>(
     let Some(token) = secrets.get(secrets::GITHUB_TOKEN) else {
         return failed("there is no token to deliver with".to_owned());
     };
+    // The branch is named as it was in the run that made it: by the manifest's template.
+    let manifest = match read_manifest(workload, workspace) {
+        Ok(manifest) => manifest,
+        Err(reason) => return failed(reason),
+    };
+    let workload = &with_branch(workload, &manifest);
     let committed = match deliverable(workload, workspace) {
         Ok(committed) => committed,
         Err(reason) => return failed(reason),
     };
     // Build output is dropped when a run ends without completing, so the setup runs again.
-    let manifest = match read_manifest(workload, workspace) {
-        Ok(manifest) => manifest,
-        Err(reason) => return failed(reason),
-    };
     if let Err(reason) = set_up_tools(options, workload, workspace, &manifest, stream)? {
         return failed(reason);
     }

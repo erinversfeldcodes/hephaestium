@@ -206,3 +206,28 @@ fn a_workspace_on_a_branch_that_is_not_the_runs_is_refused_and_says_which() {
     assert!(reason.contains("someone-elses"), "{reason}");
     assert!(reason.contains("not the run's"), "{reason}");
 }
+
+#[test]
+fn a_delivery_resumed_in_a_repository_with_a_branch_template_stays_on_the_templated_branch() {
+    let manifest_text = format!(
+        "{}\n[branch]\ntemplate = \"team/{{key}}-{{slug}}\"\n",
+        manifest(&[])
+    );
+    let first = first_with("resume-template", &manifest_text, true);
+    let checkout = checkout(&first);
+    let before = git(&checkout, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    let before = before.trim().to_owned();
+    assert!(before.starts_with("team/"), "the first run is on {before}");
+
+    let ran = resume(first);
+
+    let (outcome, reason) = finished(&ran.events());
+    assert_eq!(outcome, Outcome::Completed, "{reason}");
+    let after = git(&checkout, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    assert_eq!(after.trim(), before);
+    let default_named = git(&checkout, &["branch", "--list", "heph/*"]);
+    assert!(
+        default_named.trim().is_empty(),
+        "the default-named branch was made: {default_named}"
+    );
+}
