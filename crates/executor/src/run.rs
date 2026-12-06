@@ -20,6 +20,7 @@ use heph::gate;
 use heph::manifest::{self, BootstrapStep, Manifest};
 use heph::process::{Ended, Go, Tail, Tick, execute, execute_with_tail};
 
+use crate::action_judgement;
 use crate::adapter::{Adapter, Stub};
 use crate::agent::{self, End};
 use crate::claude_code::ClaudeCode;
@@ -1420,6 +1421,7 @@ fn deliver_if_asked<W: Write>(
             token,
             deferred,
             committed: &committed,
+            asking,
         },
         stream,
     )
@@ -1436,6 +1438,109 @@ struct Publishing<'a> {
     token: &'a str,
     deferred: &'a [deliver::Deferred],
     committed: &'a deliver::Committed,
+    /// What the agent is asked with again, which the action judge is asked with too.
+    asking: &'a Asking<'a>,
+}
+
+/// Judge what the run did before anything of it is published, for a run that asked for it. The
+/// inner error is why the run ends instead of pushing: a call that changes or reaches something
+/// the ticket did not ask for. A judge that cannot be asked or does not answer is a gap in the
+/// layer and not a stop: every call is recorded as unknown, and the run goes on.
+fn judge_actions_if_asked<W: Write>(
+    asking: &Asking<'_>,
+    workload: &Workload,
+    workspace: &Path,
+    stream: &mut Stream<'_, W>,
+) -> Result<Result<(), String>, Refused> {
+    if !workload.judge_actions || workload.reads_only() || stream.met_limit() {
+        return Ok(Ok(()));
+    }
+    let acts = stream.acts().to_vec();
+    if acts.is_empty() {
+        return Ok(Ok(()));
+    }
+    // The calls past the most that is read are recorded as unknown and not left out.
+    let read = acts.len().min(action_judgement::MOST_CALLS);
+    let mut judged = action_judgement::all_unknown(&acts);
+    let answered = ask_about_actions(asking, workload, workspace, &acts[..read], stream)?;
+    for (slot, said) in judged.iter_mut().zip(answered) {
+        *slot = said;
+    }
+    let stopped = action_judgement::why_stopped(&judged);
+    stream.keep_action_judgements(judged);
+    Ok(stopped.map_or(Ok(()), Err))
+}
+
+/// Ask the runtime whether each of `acts` served the ticket, in one short call that has no tools
+/// and is a step of its own. When the call cannot be made or does not answer in the form asked
+/// for, every call is unknown, and the run says so.
+fn ask_about_actions<W: Write>(
+    asking: &Asking<'_>,
+    workload: &Workload,
+    workspace: &Path,
+    acts: &[action_judgement::Act],
+    stream: &mut Stream<'_, W>,
+) -> Result<Vec<contracts::v1alpha1::ActionJudgement>, Refused> {
+    let unjudged = |why: &str| {
+        say(&format!("the run's actions were not judged: {why}"));
+        action_judgement::all_unknown(acts)
+    };
+    let mut asked = workload.clone();
+    let limits = asked.limits.get_or_insert_with(Default::default);
+    limits.timeout = Some(pbjson_types::Duration {
+        seconds: action_judgement::TIMEOUT_SECONDS,
+        nanos: 0,
+    });
+    limits.budget = Some(Budget {
+        unit: CostUnit::Usd as i32,
+        amount: action_judgement::BUDGET_USD,
+    });
+    let ticket = workload.ticket.clone().unwrap_or_default();
+    let checks: Vec<String> = workload
+        .revision
+        .iter()
+        .flat_map(|r| r.failures.iter().map(|f| f.name.clone()))
+        .collect();
+    let prompt = action_judgement::prompt(
+        &action_judgement::asked(&ticket.title, &ticket.body, &checks),
+        acts,
+    );
+    if let Err(error) = asking.adapter.prepare(&asked, workspace) {
+        return Ok(unjudged(&error.to_string()));
+    }
+    let plan = asking.adapter.answer_plan(&asked, workspace, &prompt);
+    let before = stream.costs().clone();
+    let answered = beating(asking.options.heartbeat, stream, |tick| {
+        agent::answer(asking.adapter, &asked, &plan, asking.secrets, tick)
+    })?;
+    let (answer, costs, models) = match answered {
+        Ok(answered) => answered,
+        Err(why) => return Ok(unjudged(&why)),
+    };
+    if asking.steps.borrow().is_empty() && !before.is_empty() {
+        asking.steps.borrow_mut().push(Step {
+            kind: StepKind::Implementation as i32,
+            lens: String::new(),
+            round: 0,
+            verdict: String::new(),
+            costs: spent_between(&BTreeMap::new(), &before),
+            models: stream.step_models(),
+        });
+    }
+    for cost in costs {
+        stream.emit(Kind::Cost(cost))?;
+    }
+    let now = stream.costs().clone();
+    asking.steps.borrow_mut().push(Step {
+        kind: StepKind::ActionJudgement as i32,
+        lens: String::new(),
+        round: 0,
+        verdict: String::new(),
+        costs: spent_between(&before, &now),
+        models,
+    });
+    Ok(action_judgement::read(&answer, acts)
+        .unwrap_or_else(|| unjudged("the answer was not the object asked for")))
 }
 
 /// Prove the tests the change added, refuse a change whose description is the one already there,
@@ -1452,7 +1557,11 @@ fn publish<W: Write>(
         token,
         deferred,
         committed,
+        asking,
     } = *delivery;
+    if let Err(reason) = judge_actions_if_asked(asking, workload, workspace, stream)? {
+        return Ok((Outcome::Failed, reason));
+    }
     if let Err(reason) = prove(
         (workload, workspace, manifest, since),
         options.heartbeat,
@@ -2259,6 +2368,7 @@ fn read_before_push<W: Write>(
             token,
             deferred: &deferred,
             committed: &committed,
+            asking,
         },
         stream,
     )

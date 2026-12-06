@@ -7,6 +7,7 @@ compile_error!(
      started, and so supports only Unix"
 );
 
+pub mod action_judge;
 pub mod apply;
 pub mod apply_settings;
 pub mod baseline;

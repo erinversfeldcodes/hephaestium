@@ -10,13 +10,14 @@ use crate::redact::Redactor;
 use crate::timing::Timing;
 use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::finished::Outcome;
+use contracts::v1alpha1::{
+    ActionJudgement, Diagnosis, FindingAccount, PrepushFinding, SkillJudgement, TestProof,
+    prepush_finding,
+};
 use contracts::v1alpha1::{ContextUse, Reach, Reached, Refused};
 use contracts::v1alpha1::{
     CostTotal, Event, Finished, GateFinished, GateRun, PullRequestOpened, PushedBranch, RunRecord,
     SkillLoaded, TokenBreakdown, ToolCall, Workload,
-};
-use contracts::v1alpha1::{
-    Diagnosis, FindingAccount, PrepushFinding, SkillJudgement, TestProof, prepush_finding,
 };
 use pbjson_types::Timestamp;
 
@@ -121,6 +122,10 @@ pub struct Stream<'a, W: Write> {
     /// judges whether a skill was followed. The oldest are let go past `SUMMARY_LINES`.
     summary: Vec<String>,
     skill_judgements: Vec<SkillJudgement>,
+    /// Each call that could change or reach something and was not refused, in order, as the
+    /// action judge is shown it.
+    acts: Vec<crate::action_judgement::Act>,
+    action_judgements: Vec<ActionJudgement>,
     /// The usage limit that refused a request of this run, if one did.
     limit: Option<Limit>,
     /// What the run was allowed to reach beyond its workspace, and what it did.
@@ -179,6 +184,8 @@ impl<'a, W: Write> Stream<'a, W> {
             diagnosis: None,
             summary: Vec::new(),
             skill_judgements: Vec::new(),
+            acts: Vec::new(),
+            action_judgements: Vec::new(),
         }
     }
 
@@ -242,6 +249,33 @@ impl<'a, W: Write> Stream<'a, W> {
     /// Keep what the call that judges a skill said of it.
     pub fn keep_skill_judgement(&mut self, judgement: SkillJudgement) {
         self.skill_judgements.push(judgement);
+    }
+
+    /// Keep what the call that judges the run's actions said of each, and the refusal of each
+    /// one that changes or reaches something the ticket did not ask for, so that the layer that
+    /// refused it is counted with the others.
+    pub fn keep_action_judgements(&mut self, judged: Vec<ActionJudgement>) {
+        for judgement in crate::action_judgement::side_effects(&judged) {
+            let what = self.redactor.text(&format!(
+                "call {} ({}): {}",
+                judgement.index, judgement.kind, judgement.call
+            ));
+            self.refused.push(Refused {
+                layer: "inputs".to_owned(),
+                what: what.chars().take(REACHED_CHARS).collect(),
+                why: format!(
+                    "the action judge found it changes or reaches something the ticket did not ask for: {}",
+                    judgement.reason
+                ),
+            });
+        }
+        self.action_judgements = judged;
+    }
+
+    /// The calls that could change or reach something, in the order the agent made them.
+    #[must_use]
+    pub fn acts(&self) -> &[crate::action_judgement::Act] {
+        &self.acts
     }
 
     /// The skills the agent had, each once for each way it came to have it.
@@ -361,6 +395,13 @@ impl<'a, W: Write> Stream<'a, W> {
             });
             // A call that was turned away reached nothing.
             return;
+        }
+        if let Some((kind, text)) = crate::action_judgement::classify(&call.name, &input) {
+            let text = crate::action_judgement::kept(&self.redactor.text(&text));
+            self.acts.push(crate::action_judgement::Act {
+                kind: kind.to_owned(),
+                text,
+            });
         }
         match call.name.as_str() {
             name if crate::claude_code::SUBAGENT.contains(&name) && self.reach.subagents => {
@@ -672,6 +713,7 @@ impl<'a, W: Write> Stream<'a, W> {
             refused: self.refused,
             diagnosis: self.diagnosis,
             skill_judgements: self.skill_judgements,
+            action_judgements: self.action_judgements,
             ticket_sha256: ticket_sha256(workload),
             context_use: context_use(&self.requests, self.compactions),
         })

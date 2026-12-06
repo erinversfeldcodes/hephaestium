@@ -1,6 +1,7 @@
 //! The Hephaestium executor: runs one workload in a workspace of its own and
 //! says everything it does as events.
 
+pub mod action_judgement;
 pub mod adapter;
 pub mod agent;
 pub mod attempts;
