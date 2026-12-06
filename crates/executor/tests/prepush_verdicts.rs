@@ -99,7 +99,7 @@ fn finding(blocking: bool, title: &str) -> Value {
     clippy::unnecessary_wraps,
     reason = "a reading is a Result, and this is what one that left a verdict is"
 )]
-fn verdict(kind: &str, findings: &[Value]) -> Result<Value, String> {
+fn verdict(kind: &str, findings: &[Value]) -> Result<Value, prepush::NoVerdict> {
     Ok(json!({
         "schema_version": 0,
         "lens": "rust",
@@ -155,7 +155,8 @@ fn a_failed_verdict_is_revised_by_what_it_names_and_is_no_approval_when_it_names
 
 #[test]
 fn a_reader_that_left_no_verdict_is_unread_and_never_approves() {
-    let said: Result<Value, String> = Err("the review left no verdict".to_owned());
+    let said: Result<Value, prepush::NoVerdict> =
+        Err(prepush::NoVerdict::unusable("the review left no verdict"));
 
     let Outcome::Unread(reason) = prepush::outcome(&said) else {
         panic!("approved without a verdict");

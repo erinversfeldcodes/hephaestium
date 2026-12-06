@@ -322,7 +322,9 @@ impl Credential<'_> {
         } else {
             format!("{what}: the run holds no GitHub token for the credential helper to give")
         };
-        run_ticking(&command, directory, token, &what, tick).map(|_| ())
+        run_ticking(&command, directory, token, &what, tick)
+            .map(|_| ())
+            .map_err(String::from)
     }
 }
 
@@ -363,7 +365,7 @@ fn run(command: &[&str], directory: &Path, token: &str, what: &str) -> Result<Ve
         every: TIMEOUT,
         call: &mut nothing,
     };
-    run_ticking(command, directory, token, what, &mut idle)
+    run_ticking(command, directory, token, what, &mut idle).map_err(String::from)
 }
 
 /// [`run`] for a command that reaches the network. `tick` is called at its interval while the
@@ -374,7 +376,7 @@ fn run_ticking(
     token: &str,
     what: &str,
     tick: &mut Tick<'_>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, Failure> {
     let command: Vec<String> = command.iter().map(|word| (*word).to_owned()).collect();
     let lines = RefCell::new(Vec::new());
     let tail = Tail::new(STDERR_LINES);
@@ -392,24 +394,74 @@ fn run_ticking(
         say,
         Some(&tail),
     )
-    .map_err(|error| format!("{what}: {error}"))?;
+    .map_err(|error| Failure::refused(format!("{what}: {error}")))?;
     match ended {
         Streamed::Exited(0) => Ok(lines.into_inner()),
         Streamed::Exited(code) => {
             let said = host_said(&tail.text(), token);
-            if said.is_empty() {
-                Err(format!("{what}: exited with code {code}"))
+            // Whether it passes is read from what the command itself printed, once, here: what
+            // this function adds to it, such as the branch's name, is never read for it.
+            let passing = output_passes(&tail.text());
+            let reason = if said.is_empty() {
+                format!("{what}: exited with code {code}")
             } else {
-                Err(format!("{what}: exited with code {code}: {said}"))
-            }
+                format!("{what}: exited with code {code}: {said}")
+            };
+            Err(Failure { reason, passing })
         }
-        Streamed::TimedOut => Err(format!("{what}: timed out")),
-        Streamed::Stopped => Err(format!("{what}: was stopped")),
-        Streamed::Cancelled => Err(format!("{what}: cancelled")),
-        Streamed::NotRun(_) => Err(format!("{what}: could not be started")),
-        Streamed::InputFailed(reason) => {
-            Err(format!("{what}: its input could not be written: {reason}"))
+        // A command that did not end in its time is a connection that went quiet: it passes.
+        Streamed::TimedOut => Err(Failure::passing(format!("{what}: timed out"))),
+        Streamed::Stopped => Err(Failure::refused(format!("{what}: was stopped"))),
+        Streamed::Cancelled => Err(Failure::refused(format!("{what}: cancelled"))),
+        Streamed::NotRun(_) => Err(Failure::refused(format!("{what}: could not be started"))),
+        Streamed::InputFailed(reason) => Err(Failure::refused(format!(
+            "{what}: its input could not be written: {reason}"
+        ))),
+    }
+}
+
+/// A command that failed, and whether the failure passes by itself: the host answering 5xx, or a
+/// connection that timed out or was reset. A refusal (401, 403, 404, 422) says the same again, so
+/// it does not. Whether it passes is settled where the command's own output is read, and kept
+/// with the reason, so that rewording the reason never changes what is retried.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub reason: String,
+    pub passing: bool,
+}
+
+impl Failure {
+    fn refused(reason: String) -> Self {
+        Self {
+            reason,
+            passing: false,
         }
+    }
+
+    fn passing(reason: String) -> Self {
+        Self {
+            reason,
+            passing: true,
+        }
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
+}
+
+/// A reason that was made by this crate and not read from a command is a refusal.
+impl From<String> for Failure {
+    fn from(reason: String) -> Self {
+        Self::refused(reason)
+    }
+}
+
+impl From<Failure> for String {
+    fn from(failure: Failure) -> Self {
+        failure.reason
     }
 }
 
@@ -833,6 +885,7 @@ fn current_description(
         )
     })
     .map(|lines| lines.join("\n"))
+    .map_err(String::from)
 }
 
 /// Refuse a revision whose only delivery is a description that is the pull request's own,
@@ -1258,8 +1311,8 @@ pub fn push_and_open(
                     title: message.lines().next().unwrap_or_default().to_owned(),
                     body,
                 },
-                passing: is_passing(&why),
-                why,
+                passing: why.passing,
+                why: why.reason,
             })
         }
     }
@@ -1323,8 +1376,10 @@ fn push_branch(
         )
     }) {
         Ok(_) => return Ok(()),
-        Err(reason) if merge_what_it_gained && is_non_fast_forward(&reason) => reason,
-        Err(reason) => return Err(reason),
+        Err(failure) if merge_what_it_gained && is_non_fast_forward(&failure.reason) => {
+            failure.reason
+        }
+        Err(failure) => return Err(failure.reason),
     };
     let remote = format!("refs/remotes/origin/{branch}");
     let refspec = format!("+refs/heads/{branch}:{remote}");
@@ -1368,7 +1423,7 @@ fn push_branch(
             token,
             "git merge --abort",
         );
-        let conflicted = cause.to_lowercase().contains("conflict");
+        let conflicted = cause.reason.to_lowercase().contains("conflict");
         let what = if conflicted {
             "the commits it gained conflict with this run's".to_owned()
         } else {
@@ -1396,6 +1451,7 @@ fn push_branch(
         )
     })
     .map(|_| ())
+    .map_err(String::from)
 }
 
 /// How many times a step that talks to the code host after the work is done is tried in all.
@@ -1410,20 +1466,16 @@ fn host_retry_unit() -> u64 {
         .unwrap_or(2_000)
 }
 
-/// Whether a failure is one that passes by itself: the host answering 5xx, or a connection that
-/// timed out or was reset. A refusal (401, 403, 404, 422) says the same again, so it is not.
-fn is_passing(reason: &str) -> bool {
-    let lower = reason.to_lowercase();
-    let server_error = lower.match_indices("http 5").any(|(at, _)| {
-        lower[at + 5..]
-            .chars()
-            .take(2)
-            .filter(char::is_ascii_digit)
-            .count()
-            == 2
-    }) || lower.contains("error: 5")
-        || lower.contains("returned error: 5");
-    server_error
+/// Whether what a failed command printed says its failure passes by itself. The host's own
+/// status settles it when there is one: a 5xx passes and anything else does not, whatever else
+/// the output quotes, such as a title that mentions a timeout. With no status the words of a
+/// dropped connection decide.
+fn output_passes(output: &str) -> bool {
+    let lower = output.to_lowercase();
+    if let Some(status) = http_status(&lower) {
+        return (500..600).contains(&status);
+    }
+    lower.contains("error: 5")
         || lower.contains("timed out")
         || lower.contains("timeout")
         || lower.contains("connection reset")
@@ -1433,16 +1485,33 @@ fn is_passing(reason: &str) -> bool {
         || lower.contains("gateway time-out")
 }
 
+/// The first `HTTP nnn` status in `lower`, which is already in lower case.
+fn http_status(lower: &str) -> Option<u16> {
+    lower.match_indices("http ").find_map(|(at, _)| {
+        let digits: String = lower[at + 5..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        (digits.len() == 3).then(|| digits.parse().ok()).flatten()
+    })
+}
+
 /// Try a step that talks to the code host up to [`HOST_TRIES`] times in all, waiting 2 seconds
 /// and then 8 between tries, when it fails in a way that passes. The work is already done by
 /// then, and a blip of the host must not fail a run that has finished it. `step` is given how
 /// many tries came before, so one that is not safe to repeat blindly can look first. A failure
 /// that is not passing, or the last try's, is returned.
-fn retrying<T>(what: &str, mut step: impl FnMut(u32) -> Result<T, String>) -> Result<T, String> {
+fn retrying<T>(
+    what: &str,
+    mut step: impl FnMut(u32) -> Result<T, Failure>,
+) -> Result<T, Failure> {
     let mut before = 0;
     loop {
         match step(before) {
-            Err(reason) if is_passing(&reason) && before + 1 < HOST_TRIES => {
+            Err(Failure {
+                reason,
+                passing: true,
+            }) if before + 1 < HOST_TRIES => {
                 let wait = host_retry_unit() * if before == 0 { 1 } else { 4 };
                 say(&format!(
                     "{what} failed in a way that passes ({reason}); trying again in {wait} ms, try {} of {HOST_TRIES}",
@@ -1544,7 +1613,7 @@ fn open_pull_request(
     branch: &str,
     description: &Description<'_>,
     tick: &mut Tick<'_>,
-) -> Result<PullRequestOpened, String> {
+) -> Result<PullRequestOpened, Failure> {
     let subject = description.message.lines().next().unwrap_or_default();
     let repository = workload.repository.as_ref().expect("checked when read");
     let body_path = write_body(workload, workspace, description)?;
@@ -1582,7 +1651,7 @@ fn open_pull_request(
         )
     })?;
 
-    opened_from(&lines, branch)
+    Ok(opened_from(&lines, branch)?)
 }
 
 /// For a ticket the base already fixes: a draft pull request that changes nothing, saying what

@@ -2292,9 +2292,9 @@ fn read_before_push<W: Write>(
                 );
                 marked = now;
                 let again = match &said {
-                    Err(reason) => {
+                    Err(none) => {
                         tries < prepush::TRIES
-                            && prepush::retryable(reason)
+                            && none.retryable()
                             && !heph::process::cancelled()
                     }
                     Ok(_) => false,
