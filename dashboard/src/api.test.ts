@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, createClient } from "./api";
+import { ApiError, createClient, webUrl } from "./api";
 
 function respond(status: number, body: unknown): typeof fetch {
   return vi.fn(async () => new Response(JSON.stringify(body), { status }));
@@ -1057,5 +1057,56 @@ describe("what ran a run", () => {
     await expect(read(undefined)).rejects.toBeInstanceOf(ApiError);
     await expect(read({ control_plane: { known: false } })).rejects.toBeInstanceOf(ApiError);
     await expect(read({ control_plane: { known: false }, executor: { known: true, skills: "tdd", lenses: [] } })).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+describe("a link the control plane sends", () => {
+  const unsafe = "javascript:alert(1)";
+  const run = {
+    id: "a",
+    kind: "implementation",
+    state: "completed",
+    approved_by: "o",
+    created_at: "2026-12-01T00:00:00Z",
+    started_at: null,
+    finished_at: null,
+    spend: { usd: 0, tokens: 0, tokens_by_kind: { input: 0, output: 0, cache_creation: 0, cache_read: 0 }, running: false },
+    provenance: {
+      control_plane: { known: false },
+      executor: { known: true, athenaeum_tag: "v1", skills: [], lenses: [], release_url: unsafe, skill_files: [{ name: "tdd", sha256: null, use: null, url: unsafe }] },
+    },
+    branch: { name: "heph/1", url: unsafe },
+    pushed: { sha: "a".repeat(40), url: unsafe },
+  };
+  const ticket = {
+    repository: "o/r",
+    number: 1,
+    title: "T",
+    url: unsafe,
+    pull_request: { number: 5, url: unsafe, state: "open", checks: "none" },
+    workloads: [run],
+    spend: { totals: {}, by_kind: {}, workloads: 0 },
+  };
+
+  it("is kept when it is a web address and dropped to none when it is not one", () => {
+    expect(webUrl("https://github.com/o/r/pull/5")).toBe("https://github.com/o/r/pull/5");
+    expect(webUrl("http://localhost:4000/x")).toBe("http://localhost:4000/x");
+    for (const bad of [unsafe, "data:text/html,x", "/relative", "not a url", "", 5, null, undefined]) expect(webUrl(bad)).toBeNull();
+  });
+
+  it("is none on a ticket, its pull request, its branch, its commit, its release and its skills when it is not a web address", async () => {
+    const read = (await createClient(respond(200, ticket)).ticket("o/r", 1))!;
+    const [first] = read.workloads;
+    expect(read.url).toBeNull();
+    expect(read.pullRequest).toEqual({ number: 5, url: null, state: "open", checks: "none" });
+    expect(first?.branch).toEqual({ name: "heph/1", url: null });
+    expect(first?.pushed).toEqual({ sha: "a".repeat(40), url: null });
+    expect(first?.provenance.executor).toMatchObject({ releaseUrl: null, skillFiles: [{ name: "tdd", url: null }] });
+  });
+
+  it("is none on a finding's comment when it is not a web address", async () => {
+    const body = { local_rounds: 0, reviews: 1, revisions: 0, lenses: [{ lens: "security", reviews: 1, found: 1, resolved: 0, remaining: 1, findings: [{ title: "t", severity: "high", blocking: true, state: "remaining", location: null, evidence: null, revision: null, raised_round: 1, rounds: [1], fixed_round: null, comment_url: unsafe }] }] };
+    const effort = await createClient(respond(200, body)).reviewEffort("o/r", 1);
+    expect(effort.lenses[0]?.findings[0]?.commentUrl).toBeNull();
   });
 });

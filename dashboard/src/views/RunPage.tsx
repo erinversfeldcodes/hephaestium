@@ -99,7 +99,7 @@ export function RunPage({
       </p>
 
       {run.failedGate !== null && <p>{`Failed at the gate ${run.failedGate}.`}</p>}
-      {run.branch !== null && (
+      {run.branch?.url != null && (
         <p>
           <a href={run.branch.url} rel="noreferrer noopener">
             Open the branch ↗

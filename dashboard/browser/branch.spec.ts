@@ -16,7 +16,7 @@ for (const theme of themes) {
 
         await expect(page.getByText(`Failed at the gate ${failedRunDetail.failedGate}.`)).toBeVisible();
         const link = page.getByRole("link", { name: /Open the branch/ });
-        await expect(link).toHaveAttribute("href", failedRunDetail.branch!.url);
+        await expect(link).toHaveAttribute("href", failedRunDetail.branch!.url!);
         await link.focus();
         await expect(link).toBeFocused();
         await checkTheme(page, theme.shows);

@@ -14,6 +14,7 @@ import { gateHistories, historyWords } from "../lenses";
 import { trackOf, stageWords } from "../track";
 import { stateOf } from "../ticketstate";
 import { TableScroll } from "../TableScroll";
+import { ExternalLink } from "../ExternalLink";
 import { Link } from "../Link";
 import { Tile } from "../Tile";
 import { runPath } from "../route";
@@ -106,12 +107,12 @@ function Header({ detail, now, settled }: { readonly detail: TicketDetail; reado
       </div>
       <div className="actions">
         {detail.url !== null && (
-          <a className="chip" href={detail.url}>
+          <a className="chip" href={detail.url} rel="noreferrer noopener">
             On GitHub ↗
           </a>
         )}
         {pull !== null && (
-          <a className="chip pull-request" href={pull.url} rel="noreferrer noopener">
+          <ExternalLink className="chip pull-request" href={pull.url}>
             <span
               className="checks-dot"
               data-checks={live ? pull.checks : undefined}
@@ -119,7 +120,7 @@ function Header({ detail, now, settled }: { readonly detail: TicketDetail; reado
               aria-label={live ? `checks ${pull.checks}, pull request ${pull.state}` : `pull request ${pull.state}`}
             />
             {live ? `PR #${pull.number} · checks ${pull.checks} ↗` : `PR #${pull.number} · ${pull.state} ↗`}
-          </a>
+          </ExternalLink>
         )}
       </div>
     </div>

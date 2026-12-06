@@ -284,12 +284,12 @@ function WhatYouCanDo({ detail, lead }: { readonly detail: TicketDetail; readonl
       <ul className="steps">
         <li>
           Fix it by hand on the branch and push; the checks run again.{" "}
-          {branch !== null && (
+          {branch?.url != null && (
             <a href={branch.url} rel="noreferrer noopener">
               Open the branch ↗
             </a>
           )}{" "}
-          {detail.pullRequest !== null && (
+          {detail.pullRequest?.url != null && (
             <a href={detail.pullRequest.url} rel="noreferrer noopener">
               Open the pull request ↗
             </a>

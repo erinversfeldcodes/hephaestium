@@ -28,7 +28,8 @@ export type Totals = Readonly<Record<string, number>>;
 /** A ticket's pull request as the control plane last recorded it, never read from the code host. */
 export interface PullRequest {
   readonly number: number;
-  readonly url: string;
+  /** Where the code host shows it, or null where the address sent is not a web address. */
+  readonly url: string | null;
   readonly state: "open" | "merged" | "closed";
   readonly checks: "passing" | "failing" | "pending" | "none";
 }
@@ -286,13 +287,13 @@ export interface SkillJudgement {
 /** The branch a run pushed, and where the code host shows it. */
 export interface Branch {
   readonly name: string;
-  readonly url: string;
+  readonly url: string | null;
 }
 
 /** The commit a run put on its branch, and where the code host shows it. */
 export interface Pushed {
   readonly sha: string;
-  readonly url: string;
+  readonly url: string | null;
 }
 
 export interface Run {
@@ -1147,6 +1148,20 @@ function count(value: unknown): number {
   throw shapeError();
 }
 
+/**
+ * A web address the page may link to, or null. A string is not enough: a `javascript:` or `data:`
+ * address in an `href` runs when it is followed, so only an http or https one is kept.
+ */
+export function webUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const { protocol } = new URL(value);
+    return protocol === "http:" || protocol === "https:" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 function maybeText(value: unknown): string | null {
   return value === null || value === undefined ? null : text(value);
 }
@@ -1184,7 +1199,7 @@ function parsePullRequest(value: unknown): PullRequest | null {
   const state = pullStates.find((s) => s === pull["state"]);
   const checks = pullChecks.find((c) => c === pull["checks"]);
   if (state === undefined || checks === undefined) throw new Error("a pull request has a state or checks that is not known");
-  return { number: count(pull["number"]), url: text(pull["url"]), state, checks };
+  return { number: count(pull["number"]), url: webUrl(text(pull["url"])), state, checks };
 }
 
 function parseTickets(body: unknown): readonly TicketSummary[] {
@@ -1614,7 +1629,7 @@ function parseTicket(body: unknown): TicketDetail {
     repository: text(ticket["repository"]),
     number: count(ticket["number"]),
     title: maybeText(ticket["title"]),
-    url: maybeText(ticket["url"]),
+    url: webUrl(maybeText(ticket["url"])),
     pullRequest: parsePullRequest(ticket["pull_request"]),
     approvedAt: maybeText(ticket["approved_at"]),
     mergedAt: maybeText(ticket["merged_at"]),
@@ -1673,12 +1688,12 @@ function parseTrigger(value: unknown): Trigger | null {
 
 function parsePushed(value: unknown): Pushed | null {
   const pushed = maybeFields(value);
-  return pushed && { sha: text(pushed["sha"]), url: text(pushed["url"]) };
+  return pushed && { sha: text(pushed["sha"]), url: webUrl(text(pushed["url"])) };
 }
 
 function parseBranch(value: unknown): Branch | null {
   const branch = maybeFields(value);
-  return branch && { name: text(branch["name"]), url: text(branch["url"]) };
+  return branch && { name: text(branch["name"]), url: webUrl(text(branch["url"])) };
 }
 
 function parseProvenance(value: unknown): Provenance {
@@ -1697,7 +1712,7 @@ function parseProvenance(value: unknown): Provenance {
             commitTime: maybeText(executor["commit_time"]),
             skills: list(executor["skills"]).map(text),
             lenses: list(executor["lenses"]).map(text),
-            releaseUrl: maybeText(executor["release_url"]),
+            releaseUrl: webUrl(maybeText(executor["release_url"])),
             skillFiles: list(executor["skill_files"] ?? []).map(parseSkillFile),
           }
         : { known: false },
@@ -1713,7 +1728,7 @@ function parseSkillFile(value: unknown): SkillFile {
     name: text(file["name"]),
     sha256: maybeText(file["sha256"]),
     use: use ?? null,
-    url: maybeText(file["url"]),
+    url: webUrl(maybeText(file["url"])),
     judgement: judged === null ? null : { verdict: oneOf(judged["verdict"], skillVerdicts), evidence: maybeText(judged["evidence"]) },
   };
 }
@@ -1919,7 +1934,7 @@ function parseReviewEffort(body: unknown): ReviewEffort {
             raisedRound: count(finding["raised_round"]),
             rounds: list(finding["rounds"]).map(count),
             fixedRound: maybeNumber(finding["fixed_round"]),
-            commentUrl: maybeText(finding["comment_url"]),
+            commentUrl: webUrl(maybeText(finding["comment_url"])),
           };
         }),
       };

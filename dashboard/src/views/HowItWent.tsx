@@ -3,6 +3,7 @@ import { AgentSaid } from "../AgentSaid";
 import type { Client } from "../api";
 import type { History, HistoryFinding, HistoryStep, StepBody } from "../history";
 import { runPath } from "../route";
+import { ExternalLink } from "../ExternalLink";
 import { Link } from "../Link";
 
 /**
@@ -94,9 +95,7 @@ function Body({ client, body }: { readonly client: Client; readonly body: StepBo
           <p className="links-line">
             <AgentSaid client={client} runId={body.run.id} />
             {body.commit !== null && (
-              <a href={body.commit.url} rel="noreferrer noopener">
-                {`Commit ${body.commit.sha.slice(0, 7)} ↗`}
-              </a>
+              <ExternalLink href={body.commit.url}>{`Commit ${body.commit.sha.slice(0, 7)} ↗`}</ExternalLink>
             )}
             <Link to={runPath(body.run.id)}>Open the run</Link>
           </p>
@@ -142,9 +141,7 @@ function Body({ client, body }: { readonly client: Client; readonly body: StepBo
       return (
         <p>
           {body.sentence}{" "}
-          <a href={body.pullRequest.url} rel="noreferrer noopener">
-            {`Pull request #${body.pullRequest.number} ↗`}
-          </a>
+          <ExternalLink href={body.pullRequest.url}>{`Pull request #${body.pullRequest.number} ↗`}</ExternalLink>
         </p>
       );
   }

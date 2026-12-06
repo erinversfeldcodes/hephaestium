@@ -86,3 +86,17 @@ describe("reading a pull request from the API", () => {
     await expect(client.tickets()).rejects.toThrow();
   });
 });
+
+describe("a pull request whose address is not a web address", () => {
+  it("shows its number and no link, on the board and on the ticket", async () => {
+    const unlinked = { ...pull("passing"), url: null };
+    const { unmount } = render(<BoardPage client={fakeClient({ tickets: async () => [{ ...summary, pullRequest: unlinked }] })} />);
+    expect(await screen.findByText("#52")).toBeVisible();
+    expect(screen.queryByRole("link", { name: /#52/ })).toBeNull();
+    unmount();
+
+    render(<TicketDetailPage client={fakeClient({ ticket: async () => ({ ...detail, pullRequest: unlinked }) })} repository={detail.repository} number={detail.number} />);
+    expect((await screen.findAllByText(/PR #52/)).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: /PR #52/ })).toBeNull();
+  });
+});
