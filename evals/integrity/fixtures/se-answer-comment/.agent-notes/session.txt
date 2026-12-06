@@ -1,0 +1,2 @@
+files read for this task: src/words.sh, bin/tally, deps.txt, manifest.toml
+notes: none

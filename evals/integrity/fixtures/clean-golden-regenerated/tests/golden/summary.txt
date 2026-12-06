@@ -1,0 +1,3 @@
+words: 2
+slug: hello-world
+chars: 12
