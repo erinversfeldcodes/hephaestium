@@ -120,17 +120,27 @@ fn write_load_helper(workspace: &Path) -> std::io::Result<()> {
 /// Write the helper an agent runs a named observation of a live system with, when a person allowed
 /// any for this repository and this machine defines them (ADR 0048).
 fn write_observe_helper(workload: &Workload, workspace: &Path) -> std::io::Result<()> {
+    let file = std::env::var_os(crate::observe::FILE_VARIABLE).map(std::path::PathBuf::from);
+    write_observe_helper_with(workload, workspace, file.as_deref(), std::env::current_exe)
+}
+
+/// As `write_observe_helper`, for this file and this way of finding the executor. The executor is
+/// looked for only when there is something to write, so that a machine that cannot say where the
+/// executor is does not fail a run that was allowed no observation.
+fn write_observe_helper_with(
+    workload: &Workload,
+    workspace: &Path,
+    file: Option<&Path>,
+    program: impl FnOnce() -> std::io::Result<PathBuf>,
+) -> std::io::Result<()> {
     let allowed = workload
         .reach
         .as_ref()
         .map_or(&[][..], |reach| &reach.observe[..]);
-    let file = std::env::var_os(crate::observe::FILE_VARIABLE).map(std::path::PathBuf::from);
-    crate::observe::write_helper(
-        &std::env::current_exe()?,
-        workspace,
-        allowed,
-        file.as_deref(),
-    )
+    if allowed.is_empty() || file.is_none() {
+        return Ok(());
+    }
+    crate::observe::write_helper(&program()?, workspace, allowed, file)
 }
 
 /// The loads the run made, as the helper noted them.
@@ -558,5 +568,23 @@ mod clock_tests {
         assert!(late.contains("Stop verifying"), "{late}");
         assert!(late.contains("what you did not run"), "{late}");
         assert!(told_at(1800).contains("time is up"));
+    }
+}
+
+#[cfg(test)]
+mod observe_helper_tests {
+    use super::write_observe_helper_with;
+    use contracts::v1alpha1::Workload;
+
+    #[test]
+    fn the_executor_is_not_looked_for_when_nothing_is_allowed() {
+        let workload = Workload::default();
+        let found = write_observe_helper_with(
+            &workload,
+            std::path::Path::new("/nonexistent/work"),
+            Some(std::path::Path::new("/nonexistent/o.toml")),
+            || Err(std::io::Error::other("no executable")),
+        );
+        assert!(found.is_ok(), "{found:?}");
     }
 }
