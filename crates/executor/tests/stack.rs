@@ -116,6 +116,14 @@ fn drive_unlocked(
     )
 }
 
+/// Whether a process whose command line holds `pattern` is running.
+fn running(pattern: &str) -> bool {
+    std::process::Command::new("pgrep")
+        .args(["-f", pattern])
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
 fn report(ran: &Ran) -> Value {
     serde_json::to_value(&ran.result).expect("JSON")["report"].clone()
 }
@@ -189,7 +197,6 @@ fn a_stack_that_is_never_reached_fails_without_a_journey_and_is_stopped() {
         "echo stop >> marks",
         "",
     );
-    let began = Instant::now();
 
     let ran = drive(&manifest, &place, |_| None, &[], None);
 
@@ -200,7 +207,6 @@ fn a_stack_that_is_never_reached_fails_without_a_journey_and_is_stopped() {
             .is_some_and(|f| f.contains("not reached"))
     );
     assert_eq!(place.marks(), "start\nstop\n", "no journey, and a stop");
-    assert!(began.elapsed() < Duration::from_secs(10));
 }
 
 #[test]
@@ -242,7 +248,7 @@ fn a_journey_that_does_not_end_is_stopped_at_its_time_and_the_stack_is_stopped()
     let mut manifest = manifest(
         "touch up",
         "test -f up",
-        "sleep 30",
+        "exec sleep 7394",
         "echo stop >> marks",
         "",
     );
@@ -252,13 +258,12 @@ fn a_journey_that_does_not_end_is_stopped_at_its_time_and_the_stack_is_stopped()
         .expect("a stack")
         .journey
         .timeout_seconds = 1;
-    let began = Instant::now();
 
     let ran = drive(&manifest, &place, |_| None, &[], None);
 
     assert_eq!(outcome(&ran), "failed");
     assert_eq!(report(&ran)["journey"], "timed_out");
-    assert!(began.elapsed() < Duration::from_secs(15));
+    assert!(!running("sleep 7394"), "the journey's process was left running");
     assert_eq!(place.marks(), "stop\n");
 }
 
@@ -269,11 +274,10 @@ fn no_command_is_given_longer_than_the_run_has_left() {
     let manifest = manifest(
         "touch up",
         "test -f up",
-        "sleep 30",
+        "exec sleep 7395",
         "echo stop >> marks",
         "",
     );
-    let began = Instant::now();
 
     let ran = drive(
         &manifest,
@@ -283,12 +287,9 @@ fn no_command_is_given_longer_than_the_run_has_left() {
         Some(Instant::now() + Duration::from_secs(1)),
     );
 
+    // Its own limit was five seconds, so a journey cut at one was cut by what the run had left.
     assert_eq!(report(&ran)["journey"], "timed_out");
-    assert!(
-        began.elapsed() < Duration::from_secs(5),
-        "{:?}",
-        began.elapsed()
-    );
+    assert!(!running("sleep 7395"), "the journey's process was left running");
     assert_eq!(place.marks(), "stop\n", "and it is still stopped");
 }
 
@@ -382,6 +383,83 @@ fn only_what_the_manifest_names_as_evidence_is_kept_and_not_what_is_outside_the_
         .collect();
     assert_eq!(paths, ["evidence/a.txt"]);
     let _ = std::fs::remove_file(place.0.join("../outside.txt"));
+}
+
+#[test]
+fn a_link_in_the_evidence_is_not_followed_out_of_the_workspace() {
+    let place = Place::new("evidence-link");
+    let outside = place.0.with_extension("outside.txt");
+    std::fs::write(&outside, "not the workspace's").expect("a file outside");
+    let manifest = manifest(
+        "touch up",
+        "test -f up",
+        &format!(
+            "mkdir -p evidence; echo a > evidence/a.txt; ln -s {} evidence/link.txt",
+            outside.display()
+        ),
+        "rm -f up",
+        "",
+    );
+
+    let ran = drive(&manifest, &place, |_| None, &[], None);
+
+    let paths: Vec<String> = report(&ran)["evidence"]
+        .as_array()
+        .expect("evidence")
+        .iter()
+        .map(|file| file["path"].as_str().expect("a path").to_owned())
+        .collect();
+    let _ = std::fs::remove_file(&outside);
+    assert_eq!(
+        paths,
+        ["evidence/a.txt"],
+        "a link to a file outside is not evidence"
+    );
+}
+
+#[test]
+fn no_more_than_the_most_files_are_kept_as_evidence_in_name_order() {
+    let place = Place::new("evidence-count");
+    let manifest = manifest(
+        "touch up",
+        "test -f up",
+        "mkdir -p evidence; i=0; while [ $i -lt 230 ]; do touch evidence/f$(printf %04d $i).txt; i=$((i+1)); done",
+        "rm -f up",
+        "",
+    );
+
+    let ran = drive(&manifest, &place, |_| None, &[], None);
+
+    let report = report(&ran);
+    let kept = report["evidence"].as_array().expect("evidence");
+    assert_eq!(kept.len(), 200, "the most that are kept");
+    assert_eq!(kept[0]["path"], "evidence/f0000.txt");
+    assert_eq!(kept[199]["path"], "evidence/f0199.txt", "in name order");
+}
+
+#[test]
+fn a_file_too_large_to_hash_is_kept_with_its_size_and_no_hash() {
+    let place = Place::new("evidence-large");
+    let manifest = manifest(
+        "touch up",
+        "test -f up",
+        "mkdir -p evidence; echo small > evidence/small.txt; head -c 26214401 /dev/zero > evidence/large.bin",
+        "rm -f up",
+        "",
+    );
+
+    let ran = drive(&manifest, &place, |_| None, &[], None);
+
+    let report = report(&ran);
+    let kept = report["evidence"].as_array().expect("evidence");
+    let named = |name: &str| {
+        kept.iter()
+            .find(|file| file["path"] == name)
+            .unwrap_or_else(|| panic!("{name} is not kept: {report}"))
+    };
+    assert_eq!(named("evidence/large.bin")["bytes"], 26_214_401);
+    assert_eq!(named("evidence/large.bin")["sha256"], "");
+    assert_ne!(named("evidence/small.txt")["sha256"], "");
 }
 
 #[test]

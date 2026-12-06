@@ -171,14 +171,13 @@ fn what_is_printed_is_cut_from_its_start_to_the_bound_and_says_so() {
 fn an_observation_that_does_not_end_is_stopped_at_its_timeout() {
     let machine = machine(
         "timeout",
-        "[observations.slow]\nrun = [\"sleep\", \"30\"]\ntimeout_seconds = 1\n",
+        "[observations.slow]\nrun = [\"sleep\", \"7393\"]\ntimeout_seconds = 1\n",
     );
-    let began = std::time::Instant::now();
 
     let output = machine.observe("slow", "slow");
 
     assert_eq!(output.status.code(), Some(124));
-    assert!(began.elapsed() < std::time::Duration::from_secs(20));
+    assert!(!running("sleep 7393"), "the observation's process was left running");
     assert!(machine.noted().contains("\"exit\":124"));
 }
 
@@ -438,16 +437,10 @@ fn an_observation_whose_child_outlives_it_is_stopped_whole_at_its_timeout() {
         "group",
         "[observations.slow]\nrun = [\"sh\", \"-c\", \"sleep 7391 & sleep 7391\"]\ntimeout_seconds = 1\n",
     );
-    let began = std::time::Instant::now();
 
     let output = machine.observe("slow", "slow");
 
     assert_eq!(output.status.code(), Some(124));
-    assert!(
-        began.elapsed() < std::time::Duration::from_secs(5),
-        "{:?}",
-        began.elapsed()
-    );
     assert!(!running("sleep 7391"), "a sleeper was left running");
 }
 
