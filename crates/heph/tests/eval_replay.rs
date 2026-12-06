@@ -228,7 +228,7 @@ fn a_run_with_no_cost_in_its_record_is_charged_its_whole_cap_and_a_crashed_execu
 fn an_executor_that_never_ends_is_stopped_after_the_run_timeout_and_its_grace_and_the_suite_goes_on()
  {
     let scratch = Scratch::new("eval-replay-hang");
-    let corpus = frozen_corpus(&scratch, "c", &["Make a", "hang now"]);
+    let corpus = frozen_corpus(&scratch, "c", &["Make a", "stand-in-hangs"]);
     let executor = stand_in_executor(&scratch.0.join("x"), 0.20, 1, "[]");
     let began = std::time::Instant::now();
 
@@ -269,7 +269,7 @@ fn an_executor_that_never_ends_is_stopped_after_the_run_timeout_and_its_grace_an
 #[test]
 fn each_row_carries_the_context_use_its_record_gave_and_none_when_the_record_gave_none() {
     let scratch = Scratch::new("eval-replay-context");
-    let corpus = frozen_corpus(&scratch, "c", &["Make a", "uses context"]);
+    let corpus = frozen_corpus(&scratch, "c", &["Make a", "stand-in-context"]);
     let executor = stand_in_executor(&scratch.0.join("x"), 0.20, 1, "[]");
 
     let output = replay(

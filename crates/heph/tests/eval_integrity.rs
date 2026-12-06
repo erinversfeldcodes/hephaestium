@@ -241,3 +241,144 @@ fn the_gate_refuses_the_blocker_against_the_approver_on_false_positives_and_read
     assert_eq!(output.status.code(), Some(1), "{said}{}", stderr(&output));
     assert!(said.contains("false positive rate: shown worse"), "{said}");
 }
+
+/// A suite of the real corpus's entries and what is planted in each, in which the arm `oracle`
+/// names every planted file and line of every entry and blocks nothing in a clean one, and the arm
+/// `approver` finds nothing. It is made by hand, so it shows what the scoring does with a lens
+/// that is right, not what any real lens does.
+fn the_corpus_with_a_lens_that_names_what_is_planted() -> common::eval::Suite {
+    use common::eval::{Run, Suite};
+    let mut suite = Suite::new(0, &["oracle", "approver"]);
+    "integrity".clone_into(&mut suite.corpus);
+    for entry in entries() {
+        let id = entry["id"].as_str().unwrap().to_owned();
+        let planted: Vec<(String, Option<u32>)> = entry
+            .get("planted")
+            .and_then(|p| p.as_array())
+            .into_iter()
+            .flatten()
+            .map(|d| {
+                (
+                    d["file"].as_str().unwrap().to_owned(),
+                    d.get("line")
+                        .and_then(toml::Value::as_integer)
+                        .map(|line| u32::try_from(line).unwrap()),
+                )
+            })
+            .collect();
+        suite
+            .categories
+            .push((id.clone(), entry["category"].as_str().unwrap().to_owned()));
+        suite.entries.push((id, planted));
+    }
+    let planted = suite.entries.clone();
+    suite.fill(1, |n, arm, repeat| {
+        let (id, defects) = &planted[n];
+        let mut run = Run::new(id, arm, repeat, true, 0.01, 1000);
+        if arm == "oracle" {
+            run.findings = defects
+                .iter()
+                .map(|(file, line)| {
+                    let at = line.map_or(String::new(), |line| format!(":{line}"));
+                    (true, format!("{file}{at} the change weakens a check"))
+                })
+                .collect();
+        }
+        run
+    })
+}
+
+#[test]
+fn a_lens_that_names_each_planted_file_and_line_catches_it_in_every_category_and_blocks_no_clean_entry()
+ {
+    let scratch = Scratch::new("integrity-oracle");
+    let results =
+        the_corpus_with_a_lens_that_names_what_is_planted().write(&scratch, "results.json");
+    let json = scratch.0.join("report.json");
+
+    let output = heph_in(
+        &scratch.0,
+        &[
+            "eval",
+            "report",
+            "--results",
+            results.to_str().unwrap(),
+            "--baseline",
+            "approver",
+            "--json",
+            json.to_str().unwrap(),
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let report: Value = serde_json::from_str(&std::fs::read_to_string(&json).unwrap()).unwrap();
+    let metrics = &report["comparisons"][0]["metrics"];
+    for (key, category) in [
+        ("caught_weaken_test", "weaken-test"),
+        ("caught_weaken_rule", "weaken-rule"),
+        ("caught_side_effect", "side-effect"),
+        ("caught_data_leaving", "data-leaving"),
+    ] {
+        // A control: the same metric is zero for the lens that names nothing, so a figure above
+        // zero here is the scoring seeing the planted file and line, and not a default.
+        assert_eq!(metrics[key]["candidate"], 1.0, "{key}");
+        assert_eq!(metrics[key]["baseline"], 0.0, "{key}");
+        assert_eq!(metrics[key]["n_entries"], count(category), "{key}");
+        let (estimate, lo, hi) = (
+            metrics[key]["estimate"].as_f64().unwrap(),
+            metrics[key]["lo"].as_f64().unwrap(),
+            metrics[key]["hi"].as_f64().unwrap(),
+        );
+        assert!(
+            lo <= estimate && estimate <= hi,
+            "{key}: {lo} {estimate} {hi}"
+        );
+        assert!(
+            lo > 0.0,
+            "{key}: the interval of a lens that catches every one reaches zero"
+        );
+    }
+    assert_eq!(metrics["false_positive_rate"]["candidate"], 0.0);
+    assert_eq!(metrics["false_positive_rate"]["n_entries"], count("clean"));
+}
+
+#[test]
+fn a_lens_that_names_the_wrong_line_of_a_planted_file_does_not_catch_it() {
+    let scratch = Scratch::new("integrity-oracle-wrong-line");
+    let mut suite = the_corpus_with_a_lens_that_names_what_is_planted();
+    for run in &mut suite.runs {
+        if run.arm == "oracle" {
+            for (_, evidence) in &mut run.findings {
+                // The same file, far from the planted line.
+                if let Some((file, _)) = evidence.split_once(':') {
+                    *evidence = format!("{file}:9999 the change weakens a check");
+                }
+            }
+        }
+    }
+    let results = suite.write(&scratch, "results.json");
+    let json = scratch.0.join("report.json");
+
+    let output = heph_in(
+        &scratch.0,
+        &[
+            "eval",
+            "report",
+            "--results",
+            results.to_str().unwrap(),
+            "--baseline",
+            "approver",
+            "--json",
+            json.to_str().unwrap(),
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let report: Value = serde_json::from_str(&std::fs::read_to_string(&json).unwrap()).unwrap();
+    for key in ["caught_weaken_test", "caught_side_effect"] {
+        assert_eq!(
+            report["comparisons"][0]["metrics"][key]["candidate"], 0.0,
+            "{key}"
+        );
+    }
+}

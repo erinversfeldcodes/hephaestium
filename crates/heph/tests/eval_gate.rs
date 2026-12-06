@@ -162,6 +162,49 @@ fn too_few_entries_fail_the_gate_because_nothing_can_be_said() {
 }
 
 #[test]
+fn exactly_the_minimum_number_of_entries_is_enough_and_one_fewer_is_not() {
+    let without_lens = THRESHOLDS.replace("[lens_precision]\nmax_drop = 0.05\n\n", "");
+    for (entries, delivery, passes) in [
+        (5, "within_threshold", true),
+        (6, "within_threshold", true),
+        (4, "not_enough", false),
+    ] {
+        let scratch = Scratch::new(&format!("eval-gate-min-{entries}"));
+        let results = Suite::new(entries, &["candidate", "current"])
+            .fill(3, same)
+            .write(&scratch, "results.json");
+
+        let (output, report) = gate(&scratch, &results, &without_lens);
+
+        assert_eq!(
+            status(&report, "delivery_rate"),
+            delivery,
+            "{entries} entries: {}",
+            stdout(&output)
+        );
+        assert_eq!(output.status.code(), Some(i32::from(!passes)), "{entries}");
+    }
+}
+
+#[test]
+fn an_arm_with_no_runs_for_an_entry_leaves_the_entry_unpaired_and_fails_when_too_few_remain() {
+    let scratch = Scratch::new("eval-gate-unpaired");
+    // The current release was never run on three of the six entries.
+    let results = suite(same);
+    let mut results = results;
+    results
+        .runs
+        .retain(|r| !(r.arm == "current" && ["e0", "e1", "e2"].contains(&r.entry.as_str())));
+    let results = results.write(&scratch, "results.json");
+
+    let (output, report) = gate(&scratch, &results, THRESHOLDS);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert_eq!(report["paired_entries"], 3);
+    assert_eq!(status(&report, "delivery_rate"), "not_enough");
+}
+
+#[test]
 fn a_candidate_that_costs_far_more_or_takes_far_longer_fails_and_a_figure_with_no_threshold_is_not_gated()
  {
     let scratch = Scratch::new("eval-gate-cost");

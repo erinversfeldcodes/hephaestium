@@ -233,6 +233,52 @@ fn freeze_writes_a_hash_for_each_entry_and_for_the_whole_and_the_date_it_was_fro
 }
 
 #[test]
+fn a_corpus_that_is_not_toml_or_repeats_an_id_or_points_outside_itself_is_refused_by_freeze() {
+    let entry =
+        "[[entry]]\nid = \"a\"\ntitle = \"A\"\nbody = \"Do a.\"\nrepository = \"acme/widgets\"\n";
+    for (name, corpus, said) in [
+        (
+            "malformed",
+            "schema_version = 0\nname = \n".to_owned(),
+            "corpus.toml",
+        ),
+        (
+            "repeated",
+            format!(
+                "schema_version = 0\nname = \"t\"\n\n{entry}base_files = \"fixtures/a\"\n\n{entry}base_files = \"fixtures/a\"\n"
+            ),
+            "used twice",
+        ),
+        (
+            "outside",
+            format!("schema_version = 0\nname = \"t\"\n\n{entry}base_files = \"../elsewhere\"\n"),
+            "inside the corpus",
+        ),
+        (
+            "absolute",
+            format!("schema_version = 0\nname = \"t\"\n\n{entry}base_files = \"/etc\"\n"),
+            "inside the corpus",
+        ),
+    ] {
+        let scratch = Scratch::new(&format!("eval-freeze-refused-{name}"));
+        scratch.write("c/corpus.toml", &corpus);
+        scratch.write("c/fixtures/a/README.md", "a\n");
+        scratch.write("elsewhere/README.md", "outside\n");
+        let dir = scratch.0.join("c").to_string_lossy().into_owned();
+
+        let output = heph(&scratch, &["eval", "corpus", "freeze", &dir]);
+
+        assert_ne!(output.status.code(), Some(0), "{name}");
+        assert!(
+            stderr(&output).contains(said),
+            "{name}: {}",
+            stderr(&output)
+        );
+        assert!(!scratch.exists("c/frozen.toml"), "{name}: it froze");
+    }
+}
+
+#[test]
 fn check_refuses_a_corpus_whose_entry_or_fixture_changed_after_it_was_frozen_and_says_which() {
     let scratch = Scratch::new("eval-frozen-check");
     let corpus = tiny_corpus(&scratch);

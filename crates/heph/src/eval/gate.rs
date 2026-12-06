@@ -328,6 +328,65 @@ pub fn judge(
 mod tests {
     use super::*;
 
+    /// A figure whose change is `estimate` with an interval of no width, so that the decision
+    /// is settled by the threshold alone.
+    fn cmp(estimate: f64) -> Cmp {
+        Cmp {
+            n_entries: 6,
+            candidate: Some(0.5),
+            baseline: Some(0.5),
+            change: "difference",
+            estimate: Some(estimate),
+            lo: Some(estimate),
+            hi: Some(estimate),
+            enough: true,
+            note: String::new(),
+        }
+    }
+
+    fn limit(drop: f64) -> Limit {
+        Limit {
+            max_drop: Some(drop),
+            max_increase: None,
+        }
+    }
+
+    #[test]
+    fn a_drop_exactly_at_the_threshold_is_within_it_and_one_past_it_is_shown_worse() {
+        let delivery = &METRICS[0];
+        assert!(delivery.higher_is_better);
+        let at = decide(delivery, &cmp(-0.25), Some(&limit(0.25)));
+        assert_eq!(at.status, Status::WithinThreshold, "{}", at.said);
+        let past = decide(delivery, &cmp(-0.250_001), Some(&limit(0.25)));
+        assert_eq!(past.status, Status::ShownWorse, "{}", past.said);
+        let better = decide(delivery, &cmp(0.3), Some(&limit(0.25)));
+        assert_eq!(better.status, Status::WithinThreshold, "{}", better.said);
+    }
+
+    #[test]
+    fn a_figure_with_no_estimate_is_no_data_with_no_entries_and_not_enough_with_some() {
+        let delivery = &METRICS[0];
+        let missing = |entries: usize| Cmp {
+            n_entries: entries,
+            estimate: None,
+            lo: None,
+            hi: None,
+            enough: false,
+            note: "not enough".to_owned(),
+            ..cmp(0.0)
+        };
+        assert_eq!(
+            decide(delivery, &missing(0), Some(&limit(0.1))).status,
+            Status::NoData
+        );
+        assert_eq!(
+            decide(delivery, &missing(4), Some(&limit(0.1))).status,
+            Status::NotEnough
+        );
+        // Without a limit, a figure that cannot be measured is not gated, and so does not fail.
+        assert_eq!(decide(delivery, &missing(0), None).status, Status::NotGated);
+    }
+
     #[test]
     fn a_key_that_is_no_figure_has_no_limit() {
         let thresholds = Thresholds::parse(
