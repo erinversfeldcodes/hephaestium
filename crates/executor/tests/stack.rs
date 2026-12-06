@@ -429,3 +429,17 @@ fn a_stack_is_stopped_even_when_the_run_was_cancelled_and_the_cancellation_still
     assert_eq!(report(&ran)["stopped"], true);
     assert!(still_cancelled, "the cancellation was lost");
 }
+
+#[test]
+fn a_timeout_too_large_to_add_to_the_clock_is_a_long_wait_and_not_a_panic() {
+    let place = Place::new("huge-timeouts");
+    let mut huge = happy();
+    let stack = huge.stack.as_mut().expect("a stack");
+    stack.timeout_seconds = u64::MAX;
+    stack.ready_timeout_seconds = u64::MAX;
+    stack.journey.timeout_seconds = u64::MAX;
+
+    let ran = drive(&huge, &place, |_| None, &[], None);
+
+    assert_eq!(outcome(&ran), "passed", "{:?}", ran.failure);
+}

@@ -303,7 +303,7 @@ fn reach(
     printed: &Tail,
     tick: &mut Tick<'_>,
 ) -> bool {
-    let until = Instant::now() + allowed;
+    let until = heph::process::after(allowed);
     loop {
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() || heph::process::cancelled() {

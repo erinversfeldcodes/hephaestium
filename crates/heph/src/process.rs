@@ -329,7 +329,7 @@ pub fn execute_with_tail(
         })
     });
 
-    let deadline = Instant::now() + timeout;
+    let deadline = after(timeout);
     let mut next_tick = tick.as_ref().map(|tick| Instant::now() + tick.every);
     let ended = loop {
         match child.try_wait() {
@@ -380,6 +380,17 @@ fn code_of(status: ExitStatus) -> i32 {
         .code()
         .or_else(|| status.signal().map(|signal| KILLED_BY_SIGNAL + signal))
         .unwrap_or(KILLED_BY_SIGNAL)
+}
+
+/// The longest a wait is taken to be: a timeout past it is a day, which no run lives to see.
+pub const LONGEST_WAIT: Duration = Duration::from_hours(24);
+
+/// The moment `wait` from now, with a wait too long to be added to the clock (or past a day) taken
+/// to be a day, so that a huge timeout in a manifest is a long wait and not a panic.
+#[must_use]
+pub fn after(wait: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(wait.min(LONGEST_WAIT)).unwrap_or(now)
 }
 
 /// Send a kill to the command's process group, which holds the command and
@@ -613,7 +624,7 @@ fn run_streaming(
     let (lines, reader) = read_lines(standard_output);
     let tee = tail.and_then(|tail| child.stderr.take().map(|output| tee(output, tail.clone())));
 
-    let end_at = Instant::now() + deadline;
+    let end_at = after(deadline);
     let mut next_tick = Instant::now() + tick;
     let mut exit: Option<ExitStatus> = None;
     let ended = loop {
