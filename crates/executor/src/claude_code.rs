@@ -31,7 +31,8 @@ use crate::adapter::{Adapter, ContextSample, Limit};
 const ALLOWED_TOOLS: &str = "Read Edit Write Glob Grep Bash Skill";
 
 /// The tools that reach beyond the workspace, each refused by name unless it was switched on.
-const SUBAGENT: &str = "Task";
+/// The runtime has named the subagent tool both ways, so both are allowed, denied and counted.
+pub const SUBAGENT: [&str; 2] = ["Task", "Agent"];
 const SEARCH: &str = "WebSearch";
 const FETCH: &str = "WebFetch";
 
@@ -41,7 +42,7 @@ fn allowed_tools(reach: Option<&Reach>) -> String {
     let mut tools = vec![ALLOWED_TOOLS.to_owned()];
     if let Some(reach) = reach {
         if reach.subagents {
-            tools.push(SUBAGENT.to_owned());
+            tools.extend(SUBAGENT.map(str::to_owned));
         }
         if reach.search {
             tools.push(SEARCH.to_owned());
@@ -62,7 +63,7 @@ fn refused_tools(reach: Option<&Reach>) -> Vec<String> {
         .map(|name| format!("Bash({name}:*)"))
         .to_vec();
     if !reach.is_some_and(|reach| reach.subagents) {
-        refused.push(SUBAGENT.to_owned());
+        refused.extend(SUBAGENT.map(str::to_owned));
     }
     if !reach.is_some_and(|reach| reach.search) {
         refused.push(SEARCH.to_owned());
@@ -81,7 +82,7 @@ fn refused_tools(reach: Option<&Reach>) -> Vec<String> {
 #[must_use]
 pub fn refusal(name: &str, input: &Value, reach: &Reach) -> Option<(&'static str, String)> {
     match name {
-        SUBAGENT if !reach.subagents => Some((
+        name if SUBAGENT.contains(&name) && !reach.subagents => Some((
             "tools",
             "subagents are not switched on for this repository".to_owned(),
         )),

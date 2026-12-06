@@ -363,7 +363,9 @@ impl<'a, W: Write> Stream<'a, W> {
             return;
         }
         match call.name.as_str() {
-            "Task" if self.reach.subagents => self.subagents_started += 1,
+            name if crate::claude_code::SUBAGENT.contains(&name) && self.reach.subagents => {
+                self.subagents_started += 1;
+            }
             "WebSearch" if self.reach.search => reached("search", "query"),
             "WebFetch" if self.reach.search && !self.reach.fetch_domains.is_empty() => {
                 reached("fetch", "url");

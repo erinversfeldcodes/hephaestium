@@ -361,6 +361,7 @@ fn pkill_and_killall_are_refused_and_the_agent_is_told_why() {
             "Bash(while ::*)",
             "Bash(until false:*)",
             "Task",
+            "Agent",
             "WebSearch",
             "WebFetch"
         ])

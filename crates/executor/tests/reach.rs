@@ -277,3 +277,40 @@ fn a_page_refused_for_its_host_is_not_noted_as_reached() {
     let reached: Vec<&str> = record.reached.iter().map(|r| r.target.as_str()).collect();
     assert_eq!(reached, ["https://hexdocs.pm/ecto/Ecto.html"]);
 }
+
+#[test]
+fn a_subagent_is_counted_and_refused_under_either_name_the_runtime_gives_the_tool() {
+    let counted = ran(
+        "reach-agent-name",
+        Some(json!({"subagents": true})),
+        &[
+            call("Task", &json!({"description": "read the parser"})),
+            call("Agent", &json!({"description": "read the lexer"})),
+        ],
+    );
+    assert_eq!(counted.record().subagents_started, 2);
+
+    let refused = ran(
+        "reach-agent-name-off",
+        None,
+        &[call("Agent", &json!({"description": "read the lexer"}))],
+    );
+    assert_eq!(refused.record().subagents_started, 0);
+    assert_eq!(refused.record().refused.len(), 1);
+
+    let mut workload = common::parsed_workload(|_| {});
+    let (allowed, settings) = tools_of(&workload);
+    for tool in ["Task", "Agent"] {
+        assert!(denied(&settings).iter().any(|d| d == tool), "{tool}");
+        assert!(!allowed.split_whitespace().any(|t| t == tool), "{tool}");
+    }
+    workload.reach = Some(Reach {
+        subagents: true,
+        ..Reach::default()
+    });
+    let (allowed, settings) = tools_of(&workload);
+    for tool in ["Task", "Agent"] {
+        assert!(allowed.split_whitespace().any(|t| t == tool), "{tool}");
+        assert!(!denied(&settings).iter().any(|d| d == tool), "{tool}");
+    }
+}
