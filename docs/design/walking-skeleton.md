@@ -36,8 +36,8 @@ added without changing the parts it builds.
 ### Executor (Rust, a binary beside `heph`)
 
 - Takes one workload specification, creates the workspace (a clone at the base
-  commit), puts the goal documents in it read-only, runs the repository's
-  bootstrap command, starts the agent runtime through its adapter, and relays
+  commit, which holds the goal documents because they are committed), runs the
+  repository's bootstrap command, starts the agent runtime through its adapter, and relays
   the adapter's events as it goes.
 - Enforces the workload's timeout and budget, and stops everything it started,
   as `heph gate run` already does.

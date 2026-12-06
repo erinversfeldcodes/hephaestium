@@ -34,7 +34,7 @@ Each is a mechanism the runtime can own.
 | Feedback logs designed and never written: 10 files, 0 entries | `docs/agents/feedback/` | A diagnosis is recorded automatically for every failed run and every `NEEDS_REVISION` |
 | Phantom `#NNN` references and unbacked DoD boxes | `completion-bar.md` items 9 and 10 | Tickets are GitHub issues, so a number either resolves or does not; evidence is a link to a run or check, not a regex match |
 | Mutation probes colliding in one working tree and a shared scratchpad | `staff-engineer-agent.md` parallelism constraints | Each run has its own workspace and run directory |
-| Worktrees lose the gitignored `notes/` | same | The manifest names goal documents and the runtime mounts them read-only into every workspace |
+| Worktrees lose the gitignored `notes/` | same | Goal documents are committed to the repository, so every workspace has them; the runtime mounts nothing |
 | "Do not modify the tests" is an instruction to the implementer | `orchestrator-agent.md` 2A-iii | Tests are written by one run and mounted read-only into the next |
 | Failing-test evidence is pasted output that the orchestrator reads | 2A-ii, reviewer Axis 0 | The runtime runs the new tests itself and requires assertion failures before it starts the implementation run |
 
@@ -378,7 +378,7 @@ product documents.
 One at a time, each proved against the replay corpus before the next:
 
 1. Run records, transcripts and cost for every workload.
-2. Workspace creation, with goal documents mounted read-only.
+2. Workspace creation; goal documents are committed to the repository, so the workspace has them.
 3. Review fan-out by touched paths, pinned to a commit, with required lenses.
 4. The red-first check run by the runtime.
 5. Test custody: tests from one run mounted read-only into the next.

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. Superseded in part by [0051](0051-an-epic-is-delivered-per-child-or-on-an-integration-branch.md): an epic is delivered per child by default, and on an integration branch only where its repository or its own label chooses it.
 
 ## Context
 

@@ -56,8 +56,8 @@ either loaded it or did not.
 _Avoid_: prompt, role file
 
 **Pack**:
-The content that is true for any repository on one stack, such as Elixir or
-Postgres, or for one cross-cutting concern, such as privacy.
+The content that is true for any repository in one language or framework, such
+as Elixir or Postgres, or for one cross-cutting concern, such as privacy.
 
 **Contract**:
 The fixed shape of something that crosses a boundary: a specialist's
@@ -68,9 +68,11 @@ A unit of buildable work, held as a GitHub issue with dependencies.
 _Avoid_: issue file, task
 
 **Epic**:
-A parent ticket whose child tickets are delivered together on one integration
-branch. A ticket is an epic when the tracker records sub-issues under it. A
-person, not Hephaestium, judges an epic complete.
+A parent ticket whose child tickets are delivered each on its own pull request
+by default, or together on one integration branch where the repository or the
+epic's label says so. A ticket is an epic when the tracker records sub-issues
+under it. Where Hephaestium judges an epic complete it is a judgement and a
+person may overrule it.
 _Avoid_: campaign, wave
 
 **Workload**:
@@ -80,7 +82,8 @@ _Avoid_: job, session
 
 **Workspace**:
 The checkout a workload works in, created by Hephaestium and bootstrapped by
-the command the manifest names. Goal documents are mounted into it read-only.
+the command the manifest names. Goal documents are in it because they are
+committed to the repository; nothing is mounted into it from the machine.
 _Avoid_: worktree, sandbox
 
 **Run record**:
@@ -122,7 +125,8 @@ _Avoid_: staff engineer
 **Evidence**:
 What backs a claim: a named test, a command and its output, an observed result,
 or a link to a run record. A regular expression matching a line of text is not
-evidence.
+evidence. A judgement also carries a quotation of what it read, which supports
+the call and is not itself the proof of it.
 
 **Replay corpus**:
 A frozen set of past tickets, each pinned to its base commit with the tests
@@ -136,3 +140,66 @@ cause.
 **Maintainer**:
 A person with write access to a managed repository, and so the only kind of
 person Hephaestium takes direction from.
+
+**Judge**, **judgement**:
+A model reading a thing and returning a call on it: a lens on a diff, a
+completeness evaluation of a ticket, whether a skill was followed, whether a
+call served the ticket. A judgement is a call, a quotation and the model and
+release that made it; it is not a person's decision. "Evaluation" and
+"completeness" name the one judgement of whether a ticket's goal was met.
+_Avoid_: "a person judges" for anything a person decides: say decides
+
+**Calibration**:
+The measure of how often a judge agrees with a person's labels. A judge whose
+agreement is below its threshold, once it has enough labels, cannot block or
+approve alone.
+
+**Observation**:
+A named, read-only command a person defined on a machine for a repository, which
+a run may make to see a live system. A run is never given a connection.
+
+**Reach**, **reached**:
+What a run's agent may touch beyond its workspace, each off until a person
+lists the repository: subagents, search, the hosts a page may be fetched from,
+and observations. _Reach_ is the permission, set before the run. _Reached_ is
+what the run's record says it did reach.
+
+**Layer**:
+One of the seven kinds of guardrail: the inputs a run is given, its tools, its
+filesystem and processes, its network, its secrets, its output, and the merge
+that follows. Each is stated with what it does not stop.
+
+**Refused**:
+An action the executor knows was refused, with its layer, kept on the run's
+record. The count is a floor: it is what the executor knew, not everything the
+agent's runtime denied.
+
+**Delivery**:
+Getting a ticket's change to its repository's default branch: the push and the
+pull request (the executor's step of that name), and, for an epic, per child or
+on an integration branch. The delivery objective of the service levels is the
+share of runs that ended in a change.
+
+**Integration**, **assembly**:
+An epic is delivered _on an integration branch_ when its children's pull
+requests go to `epic/<number>`. The _assembly_ is the one workload, run with no
+agent, that makes that branch ready for the single pull request of the whole.
+
+**Stack**:
+The services a repository's manifest says to start in order to prove a change by
+using it, and how to reach and stop them. It is a gate. It is not a language
+pack.
+
+**Journey**:
+The one path through a started stack that the manifest names, which leaves
+evidence the run keeps.
+
+**Alert**:
+A condition that is true or not at a moment, evaluated from stored data or
+probed from outside, with a runbook, and told to a person once a day while it
+stays true. A budget of the service levels is told once for its window.
+
+**Trace**:
+A ticket's life as one tree of spans built from stored data: its approvals,
+runs, pushes and pull requests. It exists for every ticket whether or not spans
+are exported.

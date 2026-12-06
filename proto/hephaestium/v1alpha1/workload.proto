@@ -16,8 +16,9 @@ message Workload {
   Repository repository = 3;
   AgentRuntime runtime = 4;
   Limits limits = 5;
-  // Documents mounted into the workspace read-only: the ticket's spec and the
-  // repository's goals.
+  // Documents the run reads: the ticket's spec and the repository's goals. They
+  // are committed to the repository the run clones; nothing is mounted into the
+  // workspace from the machine.
   repeated GoalDocument goal_documents = 6;
   Approval approval = 7;
   // Set when this workload fixes the failing checks of a pull request an earlier

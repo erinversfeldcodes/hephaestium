@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. This replaces the decision that every child ticket of an epic opens its own pull request to the default branch, which ticket #498 calls "ADR 0042". No file with that number was ever committed to `docs/adr`; this is the first record of the choice.
+Accepted. Supersedes in part [0021](0021-an-epic-is-an-integration-branch-with-a-pull-request-for-each-child.md), which made every epic an integration branch with a pull request for each child: that is now one of two ways, and per child is the default. The ticket that asked for this called the earlier decision "ADR 0042"; no file with that number was ever committed to `docs/adr`, and this is the first record of the choice.
 
 ## Context
 

@@ -250,7 +250,7 @@ mix deps.get
 mix test
 ```
 
-Tests that run at the same time (two worktrees, two agents) need databases of their own, because
+Tests that run at the same time (two workspaces, two agents) need databases of their own, because
 one test truncates tables: `MIX_TEST_PARTITION=2 mix test` uses `hephaestium_test2`, made and
 migrated by the `test` alias.
 

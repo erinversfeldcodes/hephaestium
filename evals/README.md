@@ -55,7 +55,7 @@ expected_outcome = "completed"       # how it is known to end; "blocked" for a t
 tests = ["path/to/test"]             # the test files the change added or changed
 test_command = ["cargo", "test", "-q", "-p", "heph", "--test", "run"]
 test_workdir = "dashboard"           # where the command runs, if not the root
-needs = ["postgres"]                 # what a sandbox lacks: verify does not run such an entry
+needs = ["postgres"]                 # what a workspace lacks: verify does not run such an entry
 verified = false                     # set by `corpus verify`, never by hand
 verified_note = "..."
 

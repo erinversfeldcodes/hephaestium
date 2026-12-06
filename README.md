@@ -48,7 +48,7 @@ flowchart TB
     repo -- "pins a revision of" --> athenaeum
     heph -- "polls tickets, opens pull requests" --> repo
     heph -- "loads skills from the pinned revision" --> athenaeum
-    heph -- "runs, sandboxed" --> runtime
+    heph -- "runs, isolated" --> runtime
 ```
 
 - **[Athenaeum](https://github.com/erinversfeldcodes/athenaeum) is content.**
@@ -243,7 +243,7 @@ that no run owns, which it leaves alone.
 This needs the Postgres server installed, not only its client: name the directory holding `pg_ctl`,
 `initdb`, `postgres` and `psql` in `HEPH_POSTGRES_BIN` if it is not on `PATH` or in a usual place.
 Without it a run has no database and is told so. A review or an evaluation is given none. This
-keeps a run's mistakes away from your own databases; it is not a sandbox, since a run is a process
+keeps a run's mistakes away from your own databases; it is not isolation, since a run is a process
 of yours and can connect to any server that trusts you.
 With `--deliver`, a workload whose gates passed is committed on a branch of its own,
 pushed, and opened as a pull request; that step alone holds the token that can push
@@ -424,7 +424,7 @@ lost, not resumed, when it is stopped.
 | Part | Choice | Why |
 |---|---|---|
 | Control plane | Elixir, OTP, Oban, Postgres | A workload is a supervised process; dispatch, revision and settlement are durable jobs. |
-| Executor and command-line tool | Rust | One small binary that sets up the sandbox, runs gates and streams events. |
+| Executor and command-line tool | Rust | One small binary that sets up the workspace, runs gates and streams events. |
 | Replay and evaluation | Python | Replays the corpus and reports paired results with cost. |
 | Contracts | Protobuf and buf | One schema for transcript events, gate results and the adapter contract, generated into every language. |
 | Dashboard | TypeScript and React | A read-only client of the same API, with a generated client and a streaming transcript. |
@@ -466,7 +466,7 @@ script so that it can run on a machine that has no `heph` yet. See [ADR-0008](./
 
 [Forge](https://github.com/rameezk/forge) by Rameez Khan is the closest
 existing system and the reason this one has the shape it does. Hephaestium
-takes several ideas from it: workloads in a sandbox, a per-run configuration
+takes several ideas from it: isolated workloads, a per-run configuration
 fingerprint, skills held in their own repository and synced with a lock file,
 and reviews pinned to a commit. No Forge code is included here.
 
