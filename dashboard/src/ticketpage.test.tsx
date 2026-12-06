@@ -64,6 +64,23 @@ describe("the ticket page's header", () => {
     expect(where).toHaveTextContent("Failed at gates, format-rust");
   });
 
+  it("counts the ticket's age and its elapsed time from the approval the control plane served, not from the first run", async () => {
+    const approved = new Date(T0 - 3 * 3_600_000).toISOString();
+    page({ ticket: async () => ({ ...detail, approvedAt: approved, workloads: [run("a", "implementation", "completed", 0, 30)] }) });
+    await screen.findByRole("heading", { name: "Teach the parser about guards" });
+    // Approved 3 h before the run was made, and now is 5 h after the run was made.
+    expect(screen.getByText(/approved by octocat · 8 h ago/)).toBeInTheDocument();
+    const figures = screen.getByLabelText("Figures");
+    // From the approval to the end of the last run: 3 h and 30 min.
+    expect(within(within(figures).getByText("Elapsed").parentElement!).getByText(/3 h/)).toBeInTheDocument();
+  });
+
+  it("falls back to the first run's start when the approval is not held", async () => {
+    page({ ticket: async () => ({ ...detail, approvedAt: null, workloads: [run("a", "implementation", "completed", 0, 30)] }) });
+    await screen.findByRole("heading", { name: "Teach the parser about guards" });
+    expect(screen.getByText(/approved by octocat · 5 h ago/)).toBeInTheDocument();
+  });
+
   it("has no pull request link when there is no pull request", async () => {
     page();
     await screen.findByRole("link", { name: /On GitHub/ });

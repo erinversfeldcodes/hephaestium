@@ -30,6 +30,14 @@ function reviewRounds(effort: ReviewEffort): number {
   return effort.localRounds + (effort.reviews > 0 ? effort.revisions + 1 : 0);
 }
 
+/** When the ticket was approved, in milliseconds: as the control plane served it, else when its first run was made; null with neither. */
+function approvalOf(detail: TicketDetail): number | null {
+  const served = detail.approvedAt === null ? Number.NaN : Date.parse(detail.approvedAt);
+  if (!Number.isNaN(served)) return served;
+  const first = detail.workloads[0];
+  return first === undefined ? null : Date.parse(first.createdAt);
+}
+
 function Figures({
   detail,
   effort,
@@ -41,10 +49,10 @@ function Figures({
 }) {
   const runs = detail.workloads;
   const running = runs.filter((run) => isActive(run.state)).length;
-  const first = runs[0];
+  const began = approvalOf(detail);
   const live = runs.some((run) => run.finishedAt === null);
   const last = Math.max(...runs.map((run) => Date.parse(run.finishedAt ?? run.createdAt)));
-  const elapsed = first === undefined ? null : (live ? now : last) - Date.parse(first.createdAt);
+  const elapsed = began === null ? null : (live ? now : last) - began;
   const usd = detail.spend.totals["usd"];
   const tokens = Object.entries(detail.spend.totals).filter(([unit]) => unit !== "usd");
   const found = effort.kind === "loaded" ? effort.value.lenses.reduce((n, l) => n + l.found, 0) : 0;
@@ -81,7 +89,7 @@ function Figures({
 }
 
 function Header({ detail, now, settled }: { readonly detail: TicketDetail; readonly now: number; readonly settled: boolean }) {
-  const first = detail.workloads[0];
+  const began = approvalOf(detail);
   const approver = detail.workloads.find((run) => run.approvedBy !== null)?.approvedBy ?? null;
   const pull = detail.pullRequest;
   // Checks are the pull request's own only while it is open; after that they say nothing.
@@ -102,7 +110,7 @@ function Header({ detail, now, settled }: { readonly detail: TicketDetail; reado
           </span>
           {` ${detail.repository} #${detail.number}`}
           {approver !== null && ` · approved by ${approver}`}
-          {first !== undefined && ` · ${approver === null ? "approved " : ""}${ago(Date.parse(first.createdAt), now)}`}
+          {began !== null && ` · ${approver === null ? "approved " : ""}${ago(began, now)}`}
         </p>
       </div>
       <div className="actions">
