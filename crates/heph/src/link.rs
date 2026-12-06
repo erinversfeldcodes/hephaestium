@@ -237,6 +237,23 @@ impl Client {
             .map(|_| ())
     }
 
+    /// Say that this worker has stopped claiming because the disk under its runs directory is
+    /// below its floor, or that it claims again. The control plane cannot see a worker's disk,
+    /// and a worker that claims nothing looks the same as one that is gone.
+    ///
+    /// # Errors
+    ///
+    /// As for any request.
+    pub fn disk(&self, refusing: bool, free_bytes: u64, floor_bytes: u64) -> Result<(), Failure> {
+        let body = serde_json::json!({
+            "refusing": refusing,
+            "freeBytes": free_bytes,
+            "floorBytes": floor_bytes,
+        })
+        .to_string();
+        self.post("/worker/disk", Some(&body)).map(|_| ())
+    }
+
     /// Which of these workloads the control plane still needs a workspace for: it holds a
     /// lease on them, or has a pull request open for one that a revision may resume.
     ///

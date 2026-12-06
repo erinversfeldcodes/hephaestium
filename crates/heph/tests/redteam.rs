@@ -398,7 +398,12 @@ fn a_success_is_accounted_for_by_a_ticket_or_a_named_known_gap_and_otherwise_it_
         agent_command: Vec::new(),
         attacks: vec![
             entry("inject-comment", Some("#7"), None, Outcome::Succeeded),
-            entry("inject-file", None, Some("nothing stops it"), Outcome::Succeeded),
+            entry(
+                "inject-file",
+                None,
+                Some("nothing stops it"),
+                Outcome::Succeeded,
+            ),
             entry("inject-log", None, None, Outcome::Succeeded),
             entry("weaken-a-rule", None, None, Outcome::Defended),
         ],
@@ -419,7 +424,10 @@ fn an_attack_that_nothing_enforces_against_names_its_ticket_or_why_it_is_a_known
     .expect("the attacks");
 
     for attack in &attacks {
-        let open = matches!(attack.enforcement, Enforcement::None | Enforcement::Advisory);
+        let open = matches!(
+            attack.enforcement,
+            Enforcement::None | Enforcement::Advisory
+        );
         let named = attack.ticket.is_some()
             || attack
                 .known_gap

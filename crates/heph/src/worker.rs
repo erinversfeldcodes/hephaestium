@@ -275,13 +275,16 @@ fn free_bytes(runs: &Path) -> Result<u64, String> {
 }
 
 /// Whether a claim may be made now. `refusing` remembers that the last look found too little
-/// room, so that the refusal is said once and the return is said once, not every poll. A
-/// reading that fails does not stop work: it is said and the claim goes ahead.
+/// room, so that the refusal is said once and the return is said once, not every poll. `tell` is
+/// called at those two moments only, with whether the worker is now refusing, the bytes free and
+/// the floor, so that whoever watches the workers is told what the log says. A reading that fails
+/// does not stop work: it is said and the claim goes ahead.
 fn has_room(
     reading: &dyn Fn() -> Result<u64, String>,
     floor: u64,
     refusing: &mut bool,
     log: &mut dyn std::io::Write,
+    tell: &dyn Fn(bool, u64, u64),
 ) -> bool {
     let free = match reading() {
         Ok(free) => free,
@@ -299,6 +302,7 @@ fn has_room(
                 log,
                 "heph: worker: not claiming: {free} bytes free under the runs directory is below the floor of {floor} bytes; a run could fail with no space left"
             );
+            tell(true, free, floor);
         }
         *refusing = true;
         return false;
@@ -308,6 +312,7 @@ fn has_room(
             log,
             "heph: worker: claiming again: {free} bytes free is at or above the floor of {floor} bytes"
         );
+        tell(false, free, floor);
     }
     *refusing = false;
     true
@@ -692,7 +697,12 @@ fn slot_reading(
             continue;
         }
         // Looked at when the worker would next ask for work, on the pace it already keeps.
-        if !has_room(reading, options.min_free, &mut refusing, log) {
+        // The control plane cannot see a worker's disk, and a worker under the floor claims
+        // nothing, so it is told here; a notice that does not get through is not worth a stop.
+        let tell = |refusing: bool, free: u64, floor: u64| {
+            let _ = client.disk(refusing, free, floor);
+        };
+        if !has_room(reading, options.min_free, &mut refusing, log, &tell) {
             pause(SHORTEST_POLL, stop);
             continue;
         }
@@ -1467,7 +1477,7 @@ mod tests {
 
     fn said(free: u64, floor: u64, refusing: &mut bool) -> (bool, String) {
         let mut log = Vec::new();
-        let room = has_room(&|| Ok(free), floor, refusing, &mut log);
+        let room = has_room(&|| Ok(free), floor, refusing, &mut log, &|_, _, _| {});
         (room, String::from_utf8(log).expect("utf8"))
     }
 
@@ -1488,6 +1498,23 @@ mod tests {
         assert!(room && line.is_empty());
     }
 
+    #[test]
+    fn the_control_plane_is_told_when_the_worker_starts_and_stops_refusing_and_not_in_between() {
+        let told = std::cell::RefCell::new(Vec::new());
+        let tell =
+            |refusing: bool, free: u64, floor: u64| told.borrow_mut().push((refusing, free, floor));
+        let mut refusing = false;
+        let mut log = Vec::new();
+        for free in [9_000_u64, 4_999, 4_000, 4_999, 5_000, 9_000] {
+            has_room(&|| Ok(free), 5_000, &mut refusing, &mut log, &tell);
+        }
+
+        assert_eq!(
+            *told.borrow(),
+            vec![(true, 4_999, 5_000), (false, 5_000, 5_000)]
+        );
+    }
+
     // A claim server on this machine that answers "no work" and counts the claims it was
     // asked for.
     fn counting_server() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
@@ -1501,7 +1528,10 @@ mod tests {
                 let Ok(mut stream) = stream else { continue };
                 let mut buffer = [0_u8; 4096];
                 let _ = stream.read(&mut buffer);
-                seen.fetch_add(1, Ordering::SeqCst);
+                // Only claims are counted: a notice about the disk is not a ask for work.
+                if String::from_utf8_lossy(&buffer).contains("/worker/claim") {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                }
                 let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
             }
         });
@@ -1545,7 +1575,8 @@ mod tests {
             &|| Err("boom".to_owned()),
             5,
             &mut refusing,
-            &mut log
+            &mut log,
+            &|_, _, _| {}
         ));
         assert!(String::from_utf8(log).expect("utf8").contains("boom"));
     }
@@ -1562,9 +1593,16 @@ mod tests {
             &|| free_bytes(&here),
             u64::MAX,
             &mut refusing,
-            &mut log
+            &mut log,
+            &|_, _, _| {}
         ));
-        assert!(has_room(&|| free_bytes(&here), 1, &mut refusing, &mut log));
+        assert!(has_room(
+            &|| free_bytes(&here),
+            1,
+            &mut refusing,
+            &mut log,
+            &|_, _, _| {}
+        ));
     }
 
     #[test]
