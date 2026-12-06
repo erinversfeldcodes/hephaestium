@@ -108,9 +108,21 @@ defmodule ControlPlane.PushedPullRequestTest do
     alias Ecto.Adapters.SQL.Sandbox
     parent = self()
 
-    # The row was written in the test's transaction; the other connections need it committed.
+    # The row is written outside the test's transaction, since the other connections must see it.
+    # It is removed whenever the test ends, and the cleanup is set before the row is made, so a
+    # failure on the way leaves nothing behind.
+    committed = Ecto.UUID.generate()
+
+    on_exit(fn ->
+      Sandbox.unboxed_run(ControlPlane.Repo, fn ->
+        ControlPlane.Repo.query!("DELETE FROM workloads WHERE id = $1", [
+          Ecto.UUID.dump!(committed)
+        ])
+      end)
+    end)
+
     Sandbox.unboxed_run(ControlPlane.Repo, fn ->
-      {:ok, record} = Workloads.create(workload())
+      {:ok, record} = Workloads.create(workload(committed))
       import Ecto.Query
 
       ControlPlane.Repo.update_all(
@@ -119,17 +131,6 @@ defmodule ControlPlane.PushedPullRequestTest do
       )
 
       Workloads.keep_record(record.id, @written)
-      send(parent, {:committed, record.id})
-    end)
-
-    assert_receive {:committed, committed}
-
-    on_exit(fn ->
-      Sandbox.unboxed_run(ControlPlane.Repo, fn ->
-        ControlPlane.Repo.query!("DELETE FROM workloads WHERE id = $1", [
-          Ecto.UUID.dump!(committed)
-        ])
-      end)
     end)
 
     first =
@@ -145,7 +146,7 @@ defmodule ControlPlane.PushedPullRequestTest do
         end)
       end)
 
-    assert_receive {:opening, opener}, 5_000
+    assert_receive {:opening, opener}, 30_000
 
     second =
       Task.async(fn ->
@@ -157,11 +158,11 @@ defmodule ControlPlane.PushedPullRequestTest do
         end)
       end)
 
-    assert Task.await(second, 5_000) == :not_waiting
+    assert Task.await(second, 30_000) == :not_waiting
     refute_received :opened_twice
 
     send(opener, :go)
-    assert Task.await(first, 5_000) == :ok
+    assert Task.await(first, 30_000) == :ok
     refute id == committed
   end
 

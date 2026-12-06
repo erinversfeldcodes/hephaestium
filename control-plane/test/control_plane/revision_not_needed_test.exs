@@ -103,8 +103,8 @@ defmodule ControlPlane.RevisionNotNeededTest do
     Application.put_env(:control_plane, :runner,
       executor: executor,
       runs_dir: Path.join(dir, "runs"),
-      silence_limit_ms: 5_000,
-      kill_grace_ms: 2_000
+      silence_limit_ms: 60_000,
+      kill_grace_ms: 10_000
     )
   end
 

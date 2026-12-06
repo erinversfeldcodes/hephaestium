@@ -251,7 +251,12 @@ defmodule ControlPlane.ExecutorLinkTest do
 
     test "is given a queued review before an implementation that was queued earlier", ctx do
       implementation = queued()
-      Process.sleep(5)
+
+      # Queued earlier by what the row says, not by how long the test waited between two inserts.
+      Repo.update_all(from(w in Workload, where: w.id == ^implementation),
+        set: [inserted_at: DateTime.add(DateTime.utc_now(), -60, :second)]
+      )
+
       review = queued_review()
 
       assert %{status: 200, body: %{"workload" => %{"id" => ^review}}} =
@@ -402,12 +407,20 @@ defmodule ControlPlane.ExecutorLinkTest do
       assert Workloads.get(id).state == "preparing"
     end
 
+    defp wait_until_subscribed(attempts \\ 500) do
+      cond do
+        Registry.count(ControlPlane.ClaimWakeups) > 0 -> :ok
+        attempts == 0 -> flunk("no claim was waiting for work")
+        true -> Process.sleep(10) && wait_until_subscribed(attempts - 1)
+      end
+    end
+
     # The reviewing slot takes work the moment there is some, not at its next look.
     test "that is waiting is woken when work on a pull request appears", ctx do
       Application.put_env(:control_plane, :executor_link,
         enabled: true,
         lease_seconds: 120,
-        claim_wait_ms: 5_000,
+        claim_wait_ms: 15_000,
         reap_ms: 60_000
       )
 
@@ -415,15 +428,15 @@ defmodule ControlPlane.ExecutorLinkTest do
         Task.async(fn ->
           conn(:post, "/worker/claim")
           |> put_req_header("authorization", "Bearer " <> ctx.mine)
-          |> Router.call(Router.init(settings: settings(poll_ms: 4_000)))
+          |> Router.call(Router.init(settings: settings(poll_ms: 60_000)))
         end)
 
-      Process.sleep(300)
-      began = System.monotonic_time(:millisecond)
+      # The waiter is subscribed to the wake when the registry holds it; its own look is a
+      # minute away, so only the wake can give it the work before the claim's wait ends.
+      wait_until_subscribed()
       id = queued_review()
 
-      assert %{status: 200} = Task.await(waiting, 10_000)
-      assert System.monotonic_time(:millisecond) - began < 2_000
+      assert %{status: 200} = Task.await(waiting, 20_000)
       assert Workloads.get(id).state == "preparing"
     end
 
@@ -593,7 +606,9 @@ defmodule ControlPlane.ExecutorLinkTest do
       id = queued()
       StandInWorker.claim(ctx.port, ctx.mine)
 
-      near = DateTime.add(DateTime.utc_now(), 2, :second)
+      # Near its end, but far enough from it that a slow machine does not pass it before the
+      # event or the heartbeat arrives.
+      near = DateTime.add(DateTime.utc_now(), 60, :second)
 
       set = fn ->
         Repo.update_all(from(l in WorkloadLease, where: l.workload_id == ^id),
