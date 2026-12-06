@@ -74,6 +74,24 @@ describe("the labelling page", () => {
     expect(label).toHaveBeenLastCalledWith("finding", "w-1:abc", "pass");
   });
 
+  it("sends one label for a thing, however many times it is pressed before the next thing is read", async () => {
+    const label = vi.fn(async () => ({ ok: true as const, value: null }));
+    let release: (queue: LabelQueue) => void = () => {};
+    const reads = [Promise.resolve(queued(finding)), new Promise<LabelQueue>((resolve) => (release = resolve))];
+    const labelQueue = vi.fn(async () => reads.shift() ?? queued(requirement));
+    const user = userEvent.setup();
+    render(<LabellingPage client={fakeClient({ labelQueue, label })} repository={null} />);
+
+    await user.click(await screen.findByRole("button", { name: "Right, it is a problem" }));
+    await user.click(screen.getByRole("button", { name: "Right, it is a problem" }));
+    await user.click(screen.getByRole("button", { name: "Wrong, it is not a problem" }));
+    expect(label).toHaveBeenCalledTimes(1);
+
+    release(queued(requirement));
+    expect(await screen.findByRole("heading", { name: "Is this requirement met?" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Met" })).toBeEnabled();
+  });
+
   it("labels a requirement as met with a pass and as not met with a fail", async () => {
     const label = vi.fn(async () => ({ ok: true as const, value: null }));
     const user = userEvent.setup();

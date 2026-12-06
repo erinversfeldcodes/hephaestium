@@ -38,7 +38,14 @@ export function LabellingPage({ client, repository }: { readonly client: Client;
   const [queue, reloadQueue] = useReloadable(() => client.labelQueue(repository), [client, repository]);
   const [calibration, reloadCalibration] = useReloadable(() => client.calibration(repository), [client, repository]);
   const [said, setSaid] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
+  // The thing a label was sent for is the queue as it was read then. The buttons stay off until a
+  // newer read replaces it: the card that was labelled is shown until then, and a second press
+  // would label it again over the first call. Being off by what is shown, and not by a flag set
+  // later, means the next card's buttons are on in the same render that shows it, so the keyboard
+  // can be handed to one.
+  const [sentFor, setSentFor] = useState<unknown>(null);
+  const sent = useRef<unknown>(null);
+  const sending = sentFor === queue;
   const card = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   // After a label the next thing is read, and the keyboard's place is handed to it: the decision
@@ -52,15 +59,18 @@ export function LabellingPage({ client, repository }: { readonly client: Client;
   }, [queue]);
 
   async function decide(item: LabelItem, call: Call): Promise<void> {
-    setSending(true);
+    if (sent.current === queue) return;
+    sent.current = queue;
+    setSentFor(queue);
     const answer = await client.label(item.kind, item.id, call);
-    setSending(false);
     if (answer.ok) {
       setSaid("Labelled.");
       handOver.current = true;
       reloadQueue();
       reloadCalibration();
     } else {
+      sent.current = null;
+      setSentFor(null);
       setSaid(`Not labelled: ${answer.error}`);
     }
   }
