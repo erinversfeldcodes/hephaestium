@@ -326,7 +326,6 @@ secrets_line=$(grep "secrets set" "$CALLS")
 for name in HEPH_ATHENAEUM_REF HEPH_REVISIONS HEPH_RERUNS HEPH_REVIEWS HEPH_COMPLETENESS HEPH_CLOSURES \
   HEPH_AUTOMERGE HEPH_OPEN_LIMIT_MULTIPLIER HEPH_PROVEN_SLOTS HEPH_SUBAGENTS HEPH_SEARCH HEPH_FETCH_DOMAINS HEPH_OBSERVE HEPH_INTEGRATION \
   HEPH_SLO_NOTICE_REPOSITORY HEPH_SLO_OBJECTIVES HEPH_OTEL_ENDPOINT \
-  HEPH_CALIBRATION_GATE HEPH_CALIBRATION_MIN_AGREEMENT HEPH_CALIBRATION_MIN_SAMPLE \
   HEPH_CALIBRATION_GATE HEPH_CALIBRATION_MIN_AGREEMENT HEPH_CALIBRATION_MIN_SAMPLE HEPH_SKILL_JUDGEMENT \
   HEPH_REVIEW_APP_ID HEPH_REVIEW_APP_KEY; do
   [[ $secrets_line != *"${name}="* ]]
@@ -342,6 +341,16 @@ echo hephaestium-control-plane >>"$FIXTURES/apps-existing"
 )
 ! grep -q '^deployed ' "$scratch/out" && grep -q "HEPH_REVIEWS names x/y" "$scratch/out" && ! grep -q "secrets set" "$CALLS"
 expect "a list naming a repository outside HEPH_REPOSITORIES stops the deploy before anything is set" $?
+
+reset
+echo hephaestium-control-plane >>"$FIXTURES/apps-existing"
+(
+  # shellcheck disable=SC2031
+  export HEPH_OBSERVE="o/r=statements+logs, x/y=page"
+  run deploy-control-plane.sh production
+)
+! grep -q '^deployed ' "$scratch/out" && grep -q "HEPH_OBSERVE names x/y" "$scratch/out" && ! grep -q "secrets set" "$CALLS"
+expect "a repository named in HEPH_OBSERVE, before its observations, must be one HEPH_REPOSITORIES takes in" $?
 
 # ---- cleanup --------------------------------------------------------------------------------
 reset

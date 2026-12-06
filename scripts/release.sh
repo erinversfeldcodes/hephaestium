@@ -219,7 +219,7 @@ check_override() {
 check_report() {
   local target=$1 tag=$2 candidate frozen path ok=1 thresholds
   if [[ ! -f $REPORT ]]; then
-    echo "no gate report: run the evaluation and commit $REPORT, or record an override in $OVERRIDES/$tag.toml" >&2
+    echo "no gate report: run the evaluation and commit $REPORT, or record an override in $OVERRIDES/$tag.toml (a GitHub login, a reason of at least ten characters and a date: see evals/README.md)" >&2
     return 1
   fi
   if ! jq -e '.passed == true' "$REPORT" >/dev/null 2>&1; then

@@ -42,7 +42,7 @@
 #                     HEPH_SUBAGENTS      repositories whose runs may start subagents (none)
 #                     HEPH_SEARCH         repositories whose runs may search the web (none)
 #                     HEPH_FETCH_DOMAINS  hosts a run may fetch a page from, where it may search (none)
-#                     HEPH_OBSERVE        owner/name=one+two: named read-only observations a run may make (none)
+#                     HEPH_OBSERVE        owner/name=one+two: named read-only observations a run may make (none); the repository must be in HEPH_REPOSITORIES
 #                     HEPH_SLO_NOTICE_REPOSITORY  the one repository a burnt service-level budget is told in (none: nothing is raised)
 #                     HEPH_SLO_OBJECTIVES key=value,key=value: the objectives of the service levels (the defaults)
 #                     HEPH_OTEL_ENDPOINT  where spans of each run are sent as OTLP over HTTP, an http(s) address (none: nothing is sent)
@@ -134,13 +134,15 @@ case $mode in
     fi
     # A setting that names repositories may name only ones the control plane takes in: any other
     # would be a repository that is reviewed or merged but whose tickets never arrive.
-    for list in HEPH_REVIEWS HEPH_COMPLETENESS HEPH_CLOSURES HEPH_AUTOMERGE HEPH_INTEGRATION HEPH_SUBAGENTS HEPH_SEARCH HEPH_SLO_NOTICE_REPOSITORY HEPH_CALIBRATION_GATE HEPH_SKILL_JUDGEMENT; do
+    for list in HEPH_REVIEWS HEPH_COMPLETENESS HEPH_CLOSURES HEPH_AUTOMERGE HEPH_INTEGRATION HEPH_SUBAGENTS HEPH_SEARCH HEPH_SLO_NOTICE_REPOSITORY HEPH_CALIBRATION_GATE HEPH_SKILL_JUDGEMENT HEPH_OBSERVE; do
       [[ -n ${!list:-} ]] || continue
       outside=()
       IFS=, read -ra named <<<"${!list}"
       IFS=, read -ra taken <<<"$HEPH_REPOSITORIES"
       for repo in ${named[@]+"${named[@]}"}; do
         repo=$(echo "$repo" | tr -d '[:space:]')
+        # HEPH_OBSERVE writes `owner/name=one+two`: it is the repository before the `=` that counts.
+        repo=${repo%%=*}
         [[ -n $repo ]] || continue
         found=0
         for in_list in ${taken[@]+"${taken[@]}"}; do

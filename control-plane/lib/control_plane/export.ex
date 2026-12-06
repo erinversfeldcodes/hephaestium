@@ -645,8 +645,9 @@ defmodule ControlPlane.Export do
 
   # A cell that a spreadsheet would read as a formula is written with a leading apostrophe, so
   # that text an agent wrote cannot run when a person opens the file.
-  defp quote_cell(<<first, _::binary>> = text) when first in [?=, ?+, ?-, ?@, ?\t, ?\r],
-    do: quote_cell("'" <> text)
+  defp quote_cell(<<first, _::binary>> = text) when first in [?=, ?+, ?-, ?@, ?\t, ?\r] do
+    if text =~ ~r/\A-?[0-9]+(\.[0-9]+)?\z/, do: text, else: quote_cell("'" <> text)
+  end
 
   defp quote_cell(text) do
     if String.contains?(text, [",", "\"", "\n", "\r"]),

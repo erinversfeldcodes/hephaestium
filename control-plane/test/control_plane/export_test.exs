@@ -233,6 +233,18 @@ defmodule ControlPlane.ExportTest do
       assert [%{"reason" => reason}] = table(get_export("?table=runs&include=agent_text"))
       assert reason == "'=HYPERLINK(\"http://x\")"
     end
+
+    test "leave a negative number as a number, and still guard text that only begins like one" do
+      run(12, state: "failed", reason: "-5")
+      run(13, state: "failed", reason: "-1+cmd|' /C calc'!A0")
+
+      reasons =
+        for %{"reason" => reason} <- table(get_export("?table=runs&include=agent_text")),
+            do: reason
+
+      assert "-5" in reasons
+      assert "'-1+cmd|' /C calc'!A0" in reasons
+    end
   end
 
   describe "skills, findings, verdicts and spend" do

@@ -20,8 +20,11 @@ defmodule ControlPlane.Trace.Otlp do
   def export(spans, endpoint) do
     Task.start(fn ->
       case send_spans(spans, endpoint) do
-        :ok -> :ok
-        {:error, reason} -> Logger.warning("could not send spans to #{endpoint}: #{reason}")
+        :ok ->
+          :ok
+
+        {:error, reason} ->
+          Logger.warning("could not send spans to #{where(endpoint)}: #{reason}")
       end
     end)
 
@@ -122,4 +125,13 @@ defmodule ControlPlane.Trace.Otlp do
   defp inspect_reason({:failed_connect, _}), do: "the connection failed"
   defp inspect_reason(:timeout), do: "it timed out"
   defp inspect_reason(_), do: "the request failed"
+
+  # Only where the spans go, never what the address carries with it (a user name and password, a
+  # token in a query): a log line is read by more people than the setting is.
+  defp where(endpoint) do
+    case URI.parse(endpoint) do
+      %URI{host: host} when is_binary(host) and host != "" -> host
+      _ -> "the configured endpoint"
+    end
+  end
 end
