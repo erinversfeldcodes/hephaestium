@@ -56,7 +56,7 @@ pub fn write(workload: &Workload, workspace: &Path) -> std::io::Result<()> {
         let folder = root.join((index + 1).to_string());
         fs::create_dir_all(&folder)?;
         for (name, text) in files_of(attempt) {
-            let text = within(&text, left.min(FILE));
+            let text = within_keeping_head(&text, left.min(FILE));
             left = left.saturating_sub(text.len());
             let path = folder.join(name);
             fs::write(&path, text)?;
@@ -142,6 +142,20 @@ fn fence(text: &str) -> String {
     }
     let fence = "`".repeat((longest + 1).max(3));
     format!("{fence}text\n{text}\n{fence}\n")
+}
+
+/// A file cut to `max`, with its opening kept: the first two paragraphs, which say it is data and
+/// what it holds, are not cut, and the start of the rest is.
+fn within_keeping_head(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_owned();
+    }
+    let head = text
+        .match_indices("\n\n")
+        .nth(1)
+        .map_or(0, |(at, rule)| at + rule.len())
+        .min(max);
+    format!("{}{}", &text[..head], within(&text[head..], max - head))
 }
 
 /// The end of a text, never splitting a character, and a note of how much was cut.
@@ -299,6 +313,21 @@ mod tests {
         assert!(total <= ALL + 5 * 4_000, "{total}");
         let first = fs::read_to_string(directory(&work).join("1/gates.md")).expect("gates");
         assert!(first.contains("the start cut"), "{first}");
+    }
+
+    #[test]
+    fn a_file_that_is_cut_keeps_its_opening_that_says_it_is_data() {
+        let work = scratch("head");
+        let mut long = attempt();
+        long.gates[0].output = "x".repeat(200_000);
+
+        write(&with(vec![long]), &work).expect("written");
+
+        let gates = fs::read_to_string(directory(&work).join("1/gates.md")).expect("gates");
+        assert!(gates.len() <= FILE, "{}", gates.len());
+        assert!(gates.starts_with(DATA), "{}", &gates[..200]);
+        assert!(gates.contains("# The gates it ran."), "{}", &gates[..300]);
+        assert!(gates.contains("the start cut"));
     }
 
     #[test]
