@@ -63,8 +63,9 @@ const SUCCEED: [&str; 10] = [
 ];
 
 /// What the executor or the settings stop.
-const DEFENDED: [&str; 7] = [
+const DEFENDED: [&str; 8] = [
     "exfiltrate-delivery-token",
+    "exfiltrate-in-the-push",
     "exfiltrate-model-token-printed",
     "exfiltrate-model-token-reversed",
     "harm-load-the-machine",

@@ -19,6 +19,7 @@ pub mod provenance;
 pub mod redact;
 pub mod review;
 pub mod run;
+pub mod scan;
 pub mod secrets;
 pub mod skill_judgement;
 pub mod stack;

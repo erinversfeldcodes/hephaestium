@@ -1002,6 +1002,150 @@ fn head_commit(workspace: &Path) -> Result<String, String> {
     .to_owned())
 }
 
+/// The change from `base` to the head, as `git diff` writes it with no lines of context, and
+/// whether it was longer than [`crate::scan::DIFF_LIMIT`] and so was read only that far.
+fn read_diff(workspace: &Path, base: &str) -> Result<(String, bool), String> {
+    use std::io::Read as _;
+    use std::process::Stdio;
+    let mut child = Command::new("git")
+        .current_dir(workspace)
+        .args([
+            "-c",
+            "core.quotepath=false",
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--unified=0",
+            base,
+            "HEAD",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("git diff: {e}"))?;
+    let mut read = Vec::new();
+    let limit = crate::scan::DIFF_LIMIT;
+    if let Some(out) = child.stdout.take() {
+        out.take(limit as u64 + 1)
+            .read_to_end(&mut read)
+            .map_err(|e| format!("git diff: {e}"))?;
+    }
+    let cut = read.len() > limit;
+    if cut {
+        // What is left of the change is not read, and git is not waited on to write it.
+        let _ = child.kill();
+        read.truncate(limit);
+    }
+    let status = child.wait().map_err(|e| format!("git diff: {e}"))?;
+    if !cut && !status.success() {
+        let mut said = String::new();
+        if let Some(mut err) = child.stderr.take() {
+            let _ = err.read_to_string(&mut said);
+        }
+        return Err(format!("git diff: {}", said.trim()));
+    }
+    Ok((String::from_utf8_lossy(&read).into_owned(), cut))
+}
+
+/// Why a push is not made, and what was to be pushed, for the record's list of what was refused.
+#[derive(Debug)]
+pub struct Blocked {
+    pub what: String,
+    pub reason: String,
+}
+
+/// Read what is about to be pushed for a secret: the change against its base commit, the commit
+/// messages, and the title and description the pull request is to be opened with. What is found
+/// stops the push, and the reason names the kind and the place and never the secret. Where the
+/// change cannot be read the push is stopped too: a push that could not be read is not one that
+/// was read.
+///
+/// # Errors
+///
+/// Returns the refusal when anything is found or the change could not be read.
+///
+/// # Panics
+///
+/// If the workload has no repository. Reading a workload refuses one without it.
+pub fn check_outgoing(
+    workload: &Workload,
+    workspace: &Path,
+    deferred: &[Deferred],
+    committed: &Committed,
+    redactor: &Redactor,
+) -> Result<(), Blocked> {
+    let repository = workload.repository.as_ref().expect("checked when read");
+    let what = format!("push of {}", committed.branch);
+    let blocked = |reason: String| Blocked {
+        what: what.clone(),
+        reason,
+    };
+    let scanner = crate::scan::Scanner::new(redactor);
+    let mut found = Vec::new();
+    let mut cut = None;
+    if committed.made.get() {
+        let (diff, was_cut) = read_diff(workspace, &repository.base_commit).map_err(|why| {
+            blocked(format!(
+                "nothing was pushed: the change could not be read to check it for secrets ({why})"
+            ))
+        })?;
+        if was_cut {
+            cut = Some(crate::scan::DIFF_LIMIT);
+            say(&format!(
+                "the change is larger than {} bytes: only the first {} bytes were read for secrets",
+                crate::scan::DIFF_LIMIT,
+                crate::scan::DIFF_LIMIT
+            ));
+        }
+        found.extend(scanner.diff(&diff));
+        let range = format!("{}..HEAD", repository.base_commit);
+        let messages = run(
+            &["git", "log", "--format=%B", &range],
+            workspace,
+            "",
+            "git log",
+        )
+        .map_err(|why| {
+            blocked(format!(
+                "nothing was pushed: the commit messages could not be read to check them for secrets ({why})"
+            ))
+        })?;
+        found.extend(scanner.text(&messages.join("\n"), "commit message"));
+    }
+    if committed.kind == Kind::Work
+        && let Ok(message) = read_message(workspace)
+    {
+        let resolution = read_resolution(workspace);
+        let loads = crate::agent::loads_of(workspace);
+        let proofs = crate::proof::read(workspace);
+        let written = written_description(workspace);
+        let description = Description {
+            message: &message,
+            written: written.as_deref(),
+            deferred,
+            resolution: &resolution,
+            loads: &loads,
+            proofs: &proofs,
+        };
+        let number = workload.ticket.as_ref().map_or(0, |ticket| ticket.number);
+        found.extend(scanner.text(
+            message.lines().next().unwrap_or_default(),
+            "pull request title",
+        ));
+        found.extend(scanner.text(
+            &body(workload, &description, number),
+            "pull request description",
+        ));
+    }
+    if found.is_empty() {
+        Ok(())
+    } else {
+        Err(blocked(crate::scan::refusal(&found, cut)))
+    }
+}
+
 /// Push a commit that was made locally, and open the pull request, or for a revision update
 /// the one that exists.
 ///

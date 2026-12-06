@@ -835,6 +835,13 @@ fn resume_delivery<W: Write>(
             Err(reason) => return failed(reason),
         },
     };
+    if let Some(reason) = refuse_a_secret(
+        (workload, workspace, &deferred, &committed),
+        secrets,
+        stream,
+    ) {
+        return failed(reason);
+    }
     stream.emit(Kind::DeliveryBegan(DeliveryBegan {}))?;
     let delivered = beating(options.heartbeat, stream, |tick| {
         deliver::push_and_open(
@@ -1422,6 +1429,7 @@ fn deliver_if_asked<W: Write>(
             deferred,
             committed: &committed,
             asking,
+            secrets,
         },
         stream,
     )
@@ -1440,6 +1448,8 @@ struct Publishing<'a> {
     committed: &'a deliver::Committed,
     /// What the agent is asked with again, which the action judge is asked with too.
     asking: &'a Asking<'a>,
+    /// What the executor holds, so that what is pushed can be read for it.
+    secrets: &'a Secrets,
 }
 
 /// Judge what the run did before anything of it is published, for a run that asked for it. The
@@ -1558,6 +1568,7 @@ fn publish<W: Write>(
         deferred,
         committed,
         asking,
+        secrets,
     } = *delivery;
     if let Err(reason) = judge_actions_if_asked(asking, workload, workspace, stream)? {
         return Ok((Outcome::Failed, reason));
@@ -1584,6 +1595,11 @@ fn publish<W: Write>(
     if let Err(reason) = worth_delivering {
         return Ok((Outcome::Failed, reason));
     }
+    if let Some(reason) =
+        refuse_a_secret((workload, workspace, deferred, committed), secrets, stream)
+    {
+        return Ok((Outcome::Failed, reason));
+    }
     // Said before the push and not after it: a run whose executor is lost from here on may have
     // published, and must not be started again, however the push went.
     stream.emit(Kind::DeliveryBegan(DeliveryBegan {}))?;
@@ -1603,6 +1619,31 @@ fn publish<W: Write>(
         Ok(delivered) => finish_delivery(delivered, stream),
         Err(reason) => Ok((Outcome::Failed, reason)),
     }
+}
+
+/// Read what is about to be pushed for a secret. Where one is found nothing is pushed: the
+/// refusal is recorded against the output layer, and the reason, which never holds the secret, is
+/// what the run ends on.
+fn refuse_a_secret<W: Write>(
+    (workload, workspace, deferred, committed): (
+        &Workload,
+        &Path,
+        &[deliver::Deferred],
+        &deliver::Committed,
+    ),
+    secrets: &Secrets,
+    stream: &mut Stream<'_, W>,
+) -> Option<String> {
+    let blocked = deliver::check_outgoing(
+        workload,
+        workspace,
+        deferred,
+        committed,
+        &secrets.redactor(),
+    )
+    .err()?;
+    stream.refuse("output", &blocked.what, &blocked.reason);
+    Some(blocked.reason)
 }
 
 /// Run the red-first check on what the run is about to deliver, and keep what it found in the
@@ -2369,6 +2410,7 @@ fn read_before_push<W: Write>(
             deferred: &deferred,
             committed: &committed,
             asking,
+            secrets,
         },
         stream,
     )

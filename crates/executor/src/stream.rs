@@ -415,6 +415,21 @@ impl<'a, W: Write> Stream<'a, W> {
         }
     }
 
+    /// Note an action the executor itself refused, at a layer of the guardrails: what was asked
+    /// (cut, with secrets taken out) and why.
+    pub fn refuse(&mut self, layer: &str, what: &str, why: &str) {
+        self.refused.push(Refused {
+            layer: layer.to_owned(),
+            what: self
+                .redactor
+                .text(what)
+                .chars()
+                .take(REACHED_CHARS)
+                .collect(),
+            why: self.redactor.text(why),
+        });
+    }
+
     /// Keep what the red-first check found, for the record.
     pub fn keep_proofs(&mut self, proofs: Vec<TestProof>, untested: bool) {
         self.proofs = proofs;

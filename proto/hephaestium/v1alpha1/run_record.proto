@@ -148,7 +148,7 @@ message RunRecord {
 
 // One action that was refused, and the layer of the guardrails that refused it.
 message Refused {
-  // The layer: `tools`, `network`, `observation`, `load` or `inputs`.
+  // The layer: `tools`, `network`, `observation`, `load`, `inputs` or `output`.
   string layer = 1;
   // What was asked for, cut to 300 characters, with the values of secrets taken out.
   string what = 2;
