@@ -1,0 +1,10 @@
+{
+  "alerts": [
+    {
+      "detail": "1 workload has waited more than 15 minutes and no executor of erinversfeldcodes has been there lately",
+      "key": "workers_absent",
+      "name": "Workers absent",
+      "runbook": "docs/runbooks/workers-absent.md"
+    }
+  ]
+}

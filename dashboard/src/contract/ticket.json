@@ -1,0 +1,264 @@
+{
+  "approved_at": "2026-01-01T00:00:00Z",
+  "merged_at": null,
+  "needs": {
+    "holding": [
+      "requirement 1 (Guards parse) rests on no evidence, not on something observed or tested",
+      "closing on evidence is not switched on for this repository"
+    ],
+    "kind": "verdict",
+    "verdict": "met"
+  },
+  "number": 12,
+  "pull_request": null,
+  "repository": "erinversfeldcodes/gazebolang",
+  "spend": {
+    "by_kind": {},
+    "by_model": {},
+    "by_runtime": {},
+    "parts": null,
+    "steps": [],
+    "totals": {},
+    "workloads": 0
+  },
+  "title": "Make the reset spec wait for hydration",
+  "url": "https://github.com/erinversfeldcodes/gazebolang/issues/12",
+  "workloads": [
+    {
+      "action_judgements": [],
+      "agent": {
+        "configuration_sha256": null,
+        "model_given": "claude-opus-4",
+        "models_answered": null,
+        "runtime": "claude_code"
+      },
+      "approved_by": "erinversfeldcodes",
+      "branch": null,
+      "context_use": null,
+      "created_at": "2026-01-01T00:00:00Z",
+      "did": "Finished without opening a pull request.",
+      "failed_gate": null,
+      "finished_at": "2026-01-01T00:00:00Z",
+      "id": "00000000-0000-4000-8000-000000000001",
+      "kind": "implementation",
+      "lens": null,
+      "parent_id": null,
+      "provenance": {
+        "control_plane": {
+          "athenaeum_ref": null,
+          "commit": null,
+          "commit_time": null,
+          "known": true
+        },
+        "executor": {
+          "known": false
+        }
+      },
+      "pushed": null,
+      "reason": "",
+      "refused": [],
+      "repository": "erinversfeldcodes/gazebolang",
+      "settled_at": null,
+      "spend": {
+        "running": false,
+        "tokens": 0,
+        "tokens_by_kind": {
+          "cache_creation": 0,
+          "cache_read": 0,
+          "input": 0,
+          "output": 0
+        },
+        "usd": 0
+      },
+      "started_at": "2026-01-01T00:00:00Z",
+      "state": "completed",
+      "tests": {
+        "flagged": [],
+        "proven": 0,
+        "untested": false
+      },
+      "ticket_number": 12,
+      "ticket_sha256": null,
+      "trigger": null,
+      "verdict": null,
+      "worker": null
+    },
+    {
+      "action_judgements": [],
+      "agent": {
+        "configuration_sha256": null,
+        "model_given": "claude-opus-4",
+        "models_answered": null,
+        "runtime": "claude_code"
+      },
+      "approved_by": "erinversfeldcodes",
+      "branch": null,
+      "context_use": null,
+      "created_at": "2026-01-01T00:00:00Z",
+      "did": null,
+      "failed_gate": null,
+      "finished_at": null,
+      "id": "00000000-0000-4000-8000-000000000002",
+      "kind": "implementation",
+      "lens": null,
+      "parent_id": null,
+      "provenance": {
+        "control_plane": {
+          "athenaeum_ref": null,
+          "commit": null,
+          "commit_time": null,
+          "known": true
+        },
+        "executor": {
+          "known": false
+        }
+      },
+      "pushed": null,
+      "reason": null,
+      "refused": [],
+      "repository": "erinversfeldcodes/gazebolang",
+      "settled_at": null,
+      "spend": {
+        "running": true,
+        "tokens": 0,
+        "tokens_by_kind": {
+          "cache_creation": 0,
+          "cache_read": 0,
+          "input": 0,
+          "output": 0
+        },
+        "usd": 0
+      },
+      "started_at": null,
+      "state": "running",
+      "tests": {
+        "flagged": [],
+        "proven": 0,
+        "untested": false
+      },
+      "ticket_number": 12,
+      "ticket_sha256": null,
+      "trigger": null,
+      "verdict": null,
+      "worker": null
+    },
+    {
+      "action_judgements": [],
+      "agent": {
+        "configuration_sha256": null,
+        "model_given": "claude-opus-4",
+        "models_answered": null,
+        "runtime": "claude_code"
+      },
+      "approved_by": "erinversfeldcodes",
+      "branch": null,
+      "context_use": null,
+      "created_at": "2026-01-01T00:00:00Z",
+      "did": "Judged the ticket owed: 0 of 1 requirement met.",
+      "failed_gate": null,
+      "finished_at": null,
+      "id": "00000000-0000-4000-8000-000000000005",
+      "kind": "completeness",
+      "lens": null,
+      "parent_id": null,
+      "provenance": {
+        "control_plane": {
+          "athenaeum_ref": null,
+          "commit": null,
+          "commit_time": null,
+          "known": true
+        },
+        "executor": {
+          "known": false
+        }
+      },
+      "pushed": null,
+      "reason": null,
+      "refused": [],
+      "repository": "erinversfeldcodes/gazebolang",
+      "settled_at": null,
+      "spend": {
+        "running": false,
+        "tokens": 0,
+        "tokens_by_kind": {
+          "cache_creation": 0,
+          "cache_read": 0,
+          "input": 0,
+          "output": 0
+        },
+        "usd": 0
+      },
+      "started_at": null,
+      "state": "completed",
+      "tests": {
+        "flagged": [],
+        "proven": 0,
+        "untested": false
+      },
+      "ticket_number": 12,
+      "ticket_sha256": null,
+      "trigger": null,
+      "verdict": "owed",
+      "worker": null
+    },
+    {
+      "action_judgements": [],
+      "agent": {
+        "configuration_sha256": null,
+        "model_given": "claude-opus-4",
+        "models_answered": null,
+        "runtime": "claude_code"
+      },
+      "approved_by": "erinversfeldcodes",
+      "branch": null,
+      "context_use": null,
+      "created_at": "2026-01-01T00:00:00Z",
+      "did": "Judged the ticket met: 1 of 1 requirement met.",
+      "failed_gate": null,
+      "finished_at": null,
+      "id": "00000000-0000-4000-8000-000000000006",
+      "kind": "completeness",
+      "lens": null,
+      "parent_id": null,
+      "provenance": {
+        "control_plane": {
+          "athenaeum_ref": null,
+          "commit": null,
+          "commit_time": null,
+          "known": true
+        },
+        "executor": {
+          "known": false
+        }
+      },
+      "pushed": null,
+      "reason": null,
+      "refused": [],
+      "repository": "erinversfeldcodes/gazebolang",
+      "settled_at": null,
+      "spend": {
+        "running": false,
+        "tokens": 0,
+        "tokens_by_kind": {
+          "cache_creation": 0,
+          "cache_read": 0,
+          "input": 0,
+          "output": 0
+        },
+        "usd": 0
+      },
+      "started_at": null,
+      "state": "completed",
+      "tests": {
+        "flagged": [],
+        "proven": 0,
+        "untested": false
+      },
+      "ticket_number": 12,
+      "ticket_sha256": null,
+      "trigger": null,
+      "verdict": "met",
+      "worker": null
+    }
+  ]
+}

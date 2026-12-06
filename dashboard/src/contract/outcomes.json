@@ -1,0 +1,144 @@
+{
+  "all": {
+    "change_sizes": {
+      "large": 0,
+      "medium": 0,
+      "small": 0,
+      "unknown": 3
+    },
+    "cost_usd": {
+      "known": 0,
+      "mean": null,
+      "median": null,
+      "unknown": 3
+    },
+    "delivery": {
+      "delivered": 0,
+      "not_delivered": 0,
+      "open": 3,
+      "rate": null
+    },
+    "hours_to_merge": {
+      "known": 0,
+      "mean": null,
+      "median": null,
+      "unknown": 3
+    },
+    "later_fixes": null,
+    "name": "all",
+    "post_merge": {
+      "met": 0,
+      "not_met": 0,
+      "other": 0,
+      "owed": 0,
+      "rate": null,
+      "unjudged": 0
+    },
+    "review_rounds": {
+      "known": 0,
+      "mean": null,
+      "median": null,
+      "unknown": 3
+    },
+    "rework": {
+      "known": 3,
+      "mean": 0.0,
+      "median": 0.0,
+      "unknown": 0
+    },
+    "ticket_sizes": {
+      "epic": 0,
+      "large": 0,
+      "medium": 0,
+      "small": 3,
+      "unknown": 0
+    },
+    "tickets": 3
+  },
+  "bands": {
+    "change": {
+      "large": "500 lines or more",
+      "measured_by": "lines added plus lines deleted, of the pull request as first opened",
+      "medium": "100 to 499 lines",
+      "small": "fewer than 100 lines",
+      "unknown": "no size was recorded"
+    },
+    "ticket": {
+      "epic": "the tracker records sub-issues under it, whatever its length",
+      "large": "4000 characters or more",
+      "measured_by": "characters in the ticket's body as it was approved",
+      "medium": "1000 to 3999 characters",
+      "small": "fewer than 1000 characters",
+      "unknown": "the body was not recorded"
+    }
+  },
+  "days": 28,
+  "filters": {
+    "change_size": null,
+    "ticket_size": null
+  },
+  "group": "skill",
+  "groups": [
+    {
+      "change_sizes": {
+        "large": 0,
+        "medium": 0,
+        "small": 0,
+        "unknown": 3
+      },
+      "cost_usd": {
+        "known": 0,
+        "mean": null,
+        "median": null,
+        "unknown": 3
+      },
+      "delivery": {
+        "delivered": 0,
+        "not_delivered": 0,
+        "open": 3,
+        "rate": null
+      },
+      "hours_to_merge": {
+        "known": 0,
+        "mean": null,
+        "median": null,
+        "unknown": 3
+      },
+      "later_fixes": null,
+      "name": "unknown",
+      "post_merge": {
+        "met": 0,
+        "not_met": 0,
+        "other": 0,
+        "owed": 0,
+        "rate": null,
+        "unjudged": 0
+      },
+      "review_rounds": {
+        "known": 0,
+        "mean": null,
+        "median": null,
+        "unknown": 3
+      },
+      "rework": {
+        "known": 3,
+        "mean": 0.0,
+        "median": 0.0,
+        "unknown": 0
+      },
+      "ticket_sizes": {
+        "epic": 0,
+        "large": 0,
+        "medium": 0,
+        "small": 3,
+        "unknown": 0
+      },
+      "tickets": 3
+    }
+  ],
+  "later_fixes": {
+    "status": "not_measured"
+  },
+  "since": "2026-01-01T00:00:00Z",
+  "tickets": 3
+}

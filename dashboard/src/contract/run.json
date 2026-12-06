@@ -1,0 +1,47 @@
+{
+  "action_judgements": [],
+  "agent": {
+    "configuration_sha256": null,
+    "model_given": "claude-opus-4",
+    "models_answered": null,
+    "runtime": "claude_code"
+  },
+  "approved_by": "erinversfeldcodes",
+  "branch": null,
+  "context_use": null,
+  "created_at": "2026-01-01T00:00:00Z",
+  "did": "Finished without opening a pull request.",
+  "failed_gate": null,
+  "finished_at": "2026-01-01T00:00:00Z",
+  "id": "00000000-0000-4000-8000-000000000001",
+  "kind": "implementation",
+  "lens": null,
+  "parent_id": null,
+  "provenance": {
+    "control_plane": {
+      "athenaeum_ref": null,
+      "commit": null,
+      "commit_time": null,
+      "known": true
+    },
+    "executor": {
+      "known": false
+    }
+  },
+  "pushed": null,
+  "reason": "",
+  "refused": [],
+  "repository": "erinversfeldcodes/gazebolang",
+  "settled_at": null,
+  "started_at": "2026-01-01T00:00:00Z",
+  "state": "completed",
+  "tests": {
+    "flagged": [],
+    "proven": 0,
+    "untested": false
+  },
+  "ticket_number": 12,
+  "ticket_sha256": null,
+  "trigger": null,
+  "verdict": null
+}

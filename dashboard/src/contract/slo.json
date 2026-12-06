@@ -1,0 +1,83 @@
+{
+  "from": "2026-01-01T00:00:00Z",
+  "indicators": [
+    {
+      "budget": null,
+      "cannot_know": "A run that completed is counted as delivering though its change may later be rejected; whether it was merged is the merge indicator. A run a person cancelled, or the usage limit stopped, says nothing of the work and is left out.",
+      "key": "delivery",
+      "look_at": [],
+      "measures": "The share of runs that make a change (an implementation or a revision) and end for a reason of the work that end completed, not failed, timed out or pushed a branch with no pull request.",
+      "name": "Runs delivering",
+      "objective": "At least 80% of those runs deliver.",
+      "sample": 1,
+      "sample_unit": "runs",
+      "status": "unknown",
+      "tickets": [],
+      "unknown": "1 runs that make a change ended in the window, and at least 5 are needed to say",
+      "value": null
+    },
+    {
+      "budget": null,
+      "cannot_know": "Approval is read from the first run queued, which follows the label by the time intake takes to see it. A pull request that merges an epic's integration branch is not tied to the tickets under it, so those tickets are never counted as merged.",
+      "key": "merge",
+      "look_at": [],
+      "measures": "The share of tickets approved in the window that were merged within 24 hours of approval. Approval is when the first run of the ticket was queued; merge is when its pull request merged. A ticket still unmerged after those hours counts as missed; one closed without a merge, or not yet old enough, is left out.",
+      "name": "Approval to merge",
+      "objective": "At least 80% of those tickets merge within 24 hours.",
+      "sample": 3,
+      "sample_unit": "tickets",
+      "status": "unknown",
+      "tickets": [],
+      "unknown": "3 tickets approved in it are merged or overdue in the window, and at least 5 are needed to say",
+      "value": null
+    },
+    {
+      "budget": null,
+      "cannot_know": "Time in a run that went on to succeed is counted as not wasted though some of it may have been lost to a retry inside the run. The time a worker stood idle is not worker time here.",
+      "key": "waste",
+      "look_at": [],
+      "measures": "The share of the time workers spent on runs that ended for a reason other than success: failed, timed out, lost, collided over what runs share, cancelled or stopped by the usage limit. Each run's time is its start to its end, so time a run waited is not worker time. Divided by the cause.",
+      "name": "Worker time wasted",
+      "objective": "No more than 35% of worker time is wasted.",
+      "sample": 1,
+      "sample_unit": "runs",
+      "status": "unknown",
+      "tickets": [],
+      "unknown": "1 runs ended in the window, and at least 5 are needed to say",
+      "value": null
+    },
+    {
+      "budget": null,
+      "cannot_know": "This is seen from inside: a control plane that was running but could not be reached from outside (a network or login fault, a dashboard that would not load) still leaves its marks and counts as available. Nothing is known until the job that writes the marks has run.",
+      "key": "availability",
+      "look_at": [],
+      "measures": "The share of five-minute marks present, from the first mark in the window to its end. The control plane writes one mark every five minutes while it runs, so a missing mark is a time it was not running.",
+      "name": "Control plane availability",
+      "objective": "At least 99% of marks are present.",
+      "sample": 0,
+      "sample_unit": "marks",
+      "status": "unknown",
+      "tickets": [],
+      "unknown": "no mark that the control plane was running has been recorded yet, so nothing is said",
+      "value": null
+    },
+    {
+      "budget": null,
+      "cannot_know": "Only dollars are counted: a unit is never converted, so a run that reports tokens only costs nothing here. A ticket delivered through an epic's integration branch is not counted as delivered.",
+      "key": "spend",
+      "look_at": [],
+      "measures": "The dollars the spend ledger records in the window, on every ticket and every kind of run, divided by the number of tickets whose pull request merged in the window. What was spent on work that failed, or on tickets not yet merged, counts: it is the cost of what was delivered.",
+      "name": "Spend for each ticket delivered",
+      "objective": "No more than $10.00 for each ticket delivered.",
+      "sample": 0,
+      "sample_unit": "tickets",
+      "status": "unknown",
+      "tickets": [],
+      "unknown": "0 tickets were delivered in the window and at least 5 are needed to say; $0.00 was spent",
+      "value": null
+    }
+  ],
+  "min_sample": 5,
+  "to": "2026-01-01T00:00:00Z",
+  "window_days": 28
+}

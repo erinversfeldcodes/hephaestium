@@ -1,0 +1,122 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { createClient, type Client } from "./api";
+
+// What the control plane really sends, kept by its own test in `contract/` (the Elixir test
+// `ControlPlane.Api.ContractTest`), read here with the client's own parsers. The rest of this suite
+// writes the answers it expects from the fixtures, so it can only agree with itself; these files are
+// the control plane's, so a field the control plane renames or drops, or a type it changes, fails
+// here and not on a page.
+
+const directory = join(__dirname, "contract");
+const kept = (name: string): unknown => JSON.parse(readFileSync(join(directory, `${name}.json`), "utf8"));
+
+const repository = "erinversfeldcodes/gazebolang";
+const implementation = "00000000-0000-4000-8000-000000000001";
+const review = "00000000-0000-4000-8000-000000000002";
+
+/** A fetch that answers each address with the file kept for it, and a write with the token it was given. */
+function control(files: Readonly<Record<string, string>>): typeof fetch {
+  return async (input, init) => {
+    const path = new URL(String(input), "http://control.test").pathname;
+    if (init?.method === "POST") return new Response("{}", { status: 200 });
+    const name = files[path];
+    if (name === undefined) return new Response(JSON.stringify({ error: `no file is kept for ${path}` }), { status: 404 });
+    return new Response(JSON.stringify(kept(name)), { status: 200 });
+  };
+}
+
+const files: Readonly<Record<string, string>> = {
+  "/api/session": "session",
+  "/api/tickets": "tickets",
+  [`/api/tickets/${repository}/12`]: "ticket",
+  "/api/queue": "queue",
+  [`/api/tickets/${repository}/12/findings`]: "findings",
+  "/api/labels/queue": "label_queue",
+  "/api/calibration": "calibration",
+  "/api/schedule": "schedule",
+  "/api/slo": "slo",
+  "/api/alerts": "alerts",
+  [`/api/tickets/${repository}/12/trace`]: "trace",
+  [`/api/tickets/${repository}/12/attempts/diff`]: "attempt_diff",
+  "/api/fleet": "fleet",
+  [`/api/workloads/${implementation}`]: "run",
+  "/api/spend/days": "spend_days",
+  "/api/spend/overview": "spend_overview",
+  "/api/outcomes": "outcomes",
+  "/api/questions": "questions",
+  [`/api/workloads/${implementation}/account`]: "account",
+  [`/api/workloads/${implementation}/gates`]: "gates",
+  [`/api/tickets/${repository}/12/verdicts`]: "verdicts",
+  [`/api/tickets/${repository}/12/review-effort`]: "review_effort",
+  "/api/device-tokens": "device_tokens",
+  "/api/csrf": "csrf",
+};
+
+const client: Client = createClient(control(files));
+
+/** Each file, the read of the client that parses it, and what must have come through that read from the seeded data. */
+const reads: readonly (readonly [string, () => Promise<unknown>, (value: any) => void])[] = [
+  ["session", () => client.session(), (v) => expect(v.login).toBe("octocat")],
+  ["tickets", () => client.tickets(), (v) => expect(v.map((t: { number: number }) => t.number)).toContain(12)],
+  ["ticket", () => client.ticket(repository, 12), (v) => expect(v.workloads.length).toBeGreaterThan(0)],
+  ["queue", () => client.queue(), (v) => expect(v[0].id).toBe("00000000-0000-4000-8000-000000000004")],
+  ["findings", () => client.findings(repository, 12), (v) => expect(Array.isArray(v)).toBe(true)],
+  ["label_queue", () => client.labelQueue(null), (v) => expect(v.item).not.toBeUndefined()],
+  ["calibration", () => client.calibration(null), (v) => expect(v).toBeDefined()],
+  ["schedule", () => client.schedule(), (v) => expect(typeof v.limit).toBe("number")],
+  ["slo", () => client.slo(null), (v) => expect(v.indicators.length).toBeGreaterThan(0)],
+  ["alerts", () => client.alerts(), (v) => expect(Array.isArray(v)).toBe(true)],
+  ["trace", () => client.trace(repository, 12), (v) => expect(v.diagnosis).toBeDefined()],
+  ["attempt_diff", () => client.attemptDiff(repository, 12, implementation, review), (v) => expect(v.a.id).toBe(implementation)],
+  ["fleet", () => client.fleet(null), (v) => expect(v).toBeDefined()],
+  ["run", () => client.workload(implementation), (v) => expect(v.id).toBe(implementation)],
+  ["spend_days", () => client.spendDays(repository, 14), (v) => expect(Array.isArray(v)).toBe(true)],
+  ["spend_overview", () => client.spendOverview(28), (v) => expect(Array.isArray(v.days)).toBe(true)],
+  ["outcomes", () => client.outcomes("skill", 28, { changeSize: null, ticketSize: null }), (v) => expect(v.group).toBe("skill")],
+  ["questions", () => client.questions(), (v) => expect(v[0].question).toMatch(/database/)],
+  ["account", () => client.agentText(implementation), (v) => expect(v.account).toMatch(/parser/)],
+  ["gates", () => client.gates(implementation), (v) => expect(v[0].name).toBe("format")],
+  ["verdicts", () => client.verdicts(repository, 12), (v) => expect(v.length).toBe(2)],
+  ["review_effort", () => client.reviewEffort(repository, 12), (v) => expect(Array.isArray(v.lenses)).toBe(true)],
+  ["device_tokens", () => client.deviceTokens(), (v) => expect(v[0].name).toBe("laptop")],
+];
+
+describe("what the control plane really sends, read by the dashboard's own parsers", () => {
+  it.each(reads)("reads the kept %s", async (_name, read, check) => {
+    check(await read());
+  });
+
+  it("reads the token the control plane gave for a write, and sends the write with it", async () => {
+    const sent: { path: string; token: string | null }[] = [];
+    const fetcher: typeof fetch = async (input, init) => {
+      const path = new URL(String(input), "http://control.test").pathname;
+      if (init?.method === "POST") {
+        sent.push({ path, token: new Headers(init.headers).get("x-csrf-token") });
+        return new Response("{}", { status: 200 });
+      }
+      return new Response(JSON.stringify(kept("csrf")), { status: 200 });
+    };
+    const result = await createClient(fetcher).label("finding", "w-1:abc", "pass");
+    expect(result.ok).toBe(true);
+    expect(sent).toEqual([{ path: "/api/labels", token: "a-signed-token" }]);
+  });
+
+  it("keeps a file for every read, and reads every file that is kept", () => {
+    const onDisk = readdirSync(directory)
+      .filter((file) => file.endsWith(".json"))
+      .map((file) => file.slice(0, -".json".length))
+      .sort();
+    const read = [...reads.map(([name]) => name), "csrf"].sort();
+    expect(onDisk).toEqual(read);
+  });
+
+  it("refuses a file in which a field has the wrong type, so that a parser that read anything would be seen", async () => {
+    const broken = createClient(async () => {
+      const ticket = kept("ticket") as { number: unknown };
+      return new Response(JSON.stringify({ ...ticket, number: "twelve" }), { status: 200 });
+    });
+    await expect(broken.ticket(repository, 12)).rejects.toThrow();
+  });
+});

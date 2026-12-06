@@ -1,0 +1,16 @@
+{
+  "waiting": [
+    {
+      "created_at": "2026-01-01T00:00:00Z",
+      "due_at": "2026-01-01T00:00:00Z",
+      "id": "00000000-0000-4000-8000-000000000004",
+      "kind": "implementation",
+      "lens": null,
+      "pinned": false,
+      "repository": "erinversfeldcodes/gazebolang",
+      "ticket": 40,
+      "title": "Make the reset spec wait for hydration",
+      "waits_for": "a free worker"
+    }
+  ]
+}

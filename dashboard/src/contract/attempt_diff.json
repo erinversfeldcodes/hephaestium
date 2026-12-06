@@ -1,0 +1,96 @@
+{
+  "a": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "kind": "implementation",
+    "started_at": "2026-01-01T00:00:00Z",
+    "state": "completed"
+  },
+  "b": {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "kind": "implementation",
+    "started_at": null,
+    "state": "running"
+  },
+  "differences": [
+    {
+      "a": [
+        "completed"
+      ],
+      "b": [
+        "running"
+      ],
+      "field": "state",
+      "label": "How it ended"
+    },
+    {
+      "a": [
+        "format: passed"
+      ],
+      "b": [],
+      "field": "gates",
+      "label": "Its gates"
+    }
+  ],
+  "same": [
+    {
+      "field": "ticket_text",
+      "label": "The ticket's text, as a hash"
+    },
+    {
+      "field": "earlier_attempts",
+      "label": "The earlier attempts it was told of"
+    },
+    {
+      "field": "answers",
+      "label": "A person's answers it was given"
+    },
+    {
+      "field": "trigger",
+      "label": "What started it"
+    },
+    {
+      "field": "failures",
+      "label": "The checks it was made to fix"
+    },
+    {
+      "field": "model_asked",
+      "label": "The model asked for"
+    },
+    {
+      "field": "configuration",
+      "label": "The configuration, as a hash"
+    },
+    {
+      "field": "harness",
+      "label": "The Athenaeum release and the base commit"
+    },
+    {
+      "field": "limits",
+      "label": "The time and the budget it was given"
+    },
+    {
+      "field": "reason",
+      "label": "Why it ended so"
+    },
+    {
+      "field": "findings",
+      "label": "The blocking findings its reading made"
+    },
+    {
+      "field": "models_answered",
+      "label": "The model or models that answered"
+    },
+    {
+      "field": "pushed",
+      "label": "The commit it pushed"
+    },
+    {
+      "field": "skills",
+      "label": "The skills it loaded"
+    },
+    {
+      "field": "cost",
+      "label": "What it cost"
+    }
+  ]
+}
