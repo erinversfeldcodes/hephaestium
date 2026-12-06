@@ -992,7 +992,9 @@ defmodule ControlPlane.ReviewApprovalTest do
     } do
       for pack <- @packs, do: ended(id, pack, "completed", said(pack, "approved", [], @other))
 
-      refute match?({:waiting, "approv" <> _}, result(id))
+      assert {:failed, lenses, why} = result(id)
+      assert Enum.sort(lenses) == Enum.sort(@packs)
+      assert why =~ "it completed with no verdict in its record. That is no approval."
       assert approvals(gh) == []
       refute "labels[]=heph:done" in labels(gh)
     end
@@ -1001,7 +1003,8 @@ defmodule ControlPlane.ReviewApprovalTest do
       approve(id, Enum.reject(@packs, &(&1 == "sql")))
       ended(id, "sql", "completed")
 
-      refute match?(:done, result(id))
+      assert {:failed, ["sql"], why} = result(id)
+      assert why =~ "sql: it completed with no verdict in its record. That is no approval."
       assert approvals(gh) == []
       refute "labels[]=heph:done" in labels(gh)
     end

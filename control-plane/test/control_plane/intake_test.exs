@@ -112,7 +112,7 @@ defmodule ControlPlane.IntakeTest do
 
   defp results, do: Run.run(@repo)
 
-  describe "an epic's integration branch (ADR 0051)" do
+  describe "an epic's integration branch" do
     setup %{gh: gh} do
       previous = Application.get_env(:control_plane, :settle)
       on_exit(fn -> Application.put_env(:control_plane, :settle, previous) end)
@@ -172,19 +172,24 @@ defmodule ControlPlane.IntakeTest do
       assert StandInGitHub.writes(gh) == []
     end
 
-    test "a ticket with no epic, or a repository that chose nothing, is delivered per child",
+    test "a ticket with no epic is delivered per child, in a repository that chose the branch",
          %{gh: gh} do
       integration([@repo])
+
       assert [%{ticket: 12, result: :started}] = results()
       assert [call] = StandInGitHub.heph_calls(gh)
       refute call =~ "--base-branch"
+      assert StandInGitHub.writes(gh) == []
+    end
 
+    test "a child of an epic in a repository that chose nothing is delivered per child", %{gh: gh} do
       integration([])
       child_of(gh, 7)
-      Repo.delete_all(ControlPlane.Workload)
-      File.rm(Path.join(gh.dir, "heph-calls.log"))
-      assert [%{ticket: 12}] = results()
-      refute Enum.any?(StandInGitHub.heph_calls(gh), &(&1 =~ "--base-branch"))
+
+      assert [%{ticket: 12, result: :started}] = results()
+      assert [call] = StandInGitHub.heph_calls(gh)
+      refute call =~ "--base-branch"
+      assert StandInGitHub.writes(gh) == []
     end
 
     test "a branch that could not be made is no workload, and is said", %{gh: gh} do

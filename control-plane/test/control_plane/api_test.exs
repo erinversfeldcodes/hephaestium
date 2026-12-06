@@ -1844,7 +1844,9 @@ defmodule ControlPlane.ApiTest do
 
       assert json(get_as("/api/alerts")) == %{"alerts" => []}
 
-      Backpressure.forget_quota()
+      # The memory of a refusal is the whole application's, so it is let go when the test ends
+      # however it ends.
+      on_exit(&Backpressure.forget_quota/0)
 
       Backpressure.failed(%Postgrex.Error{
         postgres: %{code: :insufficient_resources, severity: "FATAL", message: "over quota"}
@@ -1855,7 +1857,6 @@ defmodule ControlPlane.ApiTest do
       assert alert["name"] == "Database over its quota"
       assert alert["runbook"] == "docs/runbooks/database-quota.md"
       assert is_binary(alert["detail"])
-      Backpressure.forget_quota()
     end
 
     test "a ticket's trace is read behind the login, with its diagnosis, and without any exporter" do

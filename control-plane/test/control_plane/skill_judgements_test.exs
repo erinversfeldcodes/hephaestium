@@ -73,6 +73,12 @@ defmodule ControlPlane.SkillJudgementsTest do
       refute Map.has_key?(made().workload, "judgeSkills")
     end
 
+    test "is asked of a revision too, which changes code as an implementation does" do
+      settle(skill_judgement: [@repo])
+
+      assert made(%{"revision" => %{"attempt" => 1}}).workload["judgeSkills"] == true
+    end
+
     test "is not asked of runs that only read, and what an earlier run asked is not carried on" do
       settle(skill_judgement: [@repo])
 
@@ -160,7 +166,7 @@ defmodule ControlPlane.SkillJudgementsTest do
 
       assert %{label: "Its quotation of the run", text: "I wrote the test first."} in item.shown.details
 
-      assert item.model == "claude-opus-4"
+      assert item.model == "asked:claude-opus-4"
       assert item.version == "v1"
     end
 

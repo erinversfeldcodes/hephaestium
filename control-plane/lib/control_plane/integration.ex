@@ -1,6 +1,6 @@
 defmodule ControlPlane.Integration do
   @moduledoc """
-  How an epic is delivered (ADR 0051). By default each child ticket's pull request goes to the
+  How an epic is delivered. By default each child ticket's pull request goes to the
   default branch. A repository can choose, with `HEPH_INTEGRATION`, that the children of an epic
   go to a branch of the epic's own, `epic/<number>`, and that one pull request then carries the
   whole epic to the default branch. An epic can choose either way for itself, with the label

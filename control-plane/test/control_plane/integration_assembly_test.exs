@@ -1,6 +1,6 @@
 defmodule ControlPlane.IntegrationAssemblyTest do
   @moduledoc """
-  The end of an epic that is delivered on its integration branch (ADR 0051): when every child has
+  The end of an epic that is delivered on its integration branch: when every child has
   closed, one pull request carries the branch to the default branch, and the epic is judged only
   once that has merged, because only then is what the children built where the judgement looks.
   """

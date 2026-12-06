@@ -234,6 +234,28 @@ defmodule ControlPlane.ExportTest do
       assert reason == "'=HYPERLINK(\"http://x\")"
     end
 
+    test "guard each character a spreadsheet reads as the start of a formula, not only the first two" do
+      # Written straight to the CSV: a tab or a return at the start of agent text is trimmed
+      # before it gets here, but a cell that reaches the writer is guarded whatever it starts with.
+      starts = ["@SUM(1+1)", "+1+cmd", "\tcmd", "\rcmd", "=1+1", "-1+cmd"]
+
+      csv =
+        ControlPlane.Export.csv(%{columns: [:cell], rows: Enum.map(starts, &%{cell: &1})})
+        |> IO.iodata_to_binary()
+
+      for text <- starts do
+        guarded = "'" <> text
+        quoted = if String.contains?(guarded, "\r"), do: "\"" <> guarded <> "\"", else: guarded
+        assert csv =~ quoted, "#{inspect(text)} was not guarded"
+      end
+    end
+
+    test "guard a formula in a cell that also needs quoting for its comma" do
+      run(12, state: "failed", reason: "=A1,B1")
+
+      assert [%{"reason" => "'=A1,B1"}] = table(get_export("?table=runs&include=agent_text"))
+    end
+
     test "leave a negative number as a number, and still guard text that only begins like one" do
       run(12, state: "failed", reason: "-5")
       run(13, state: "failed", reason: "-1+cmd|' /C calc'!A0")
@@ -364,7 +386,9 @@ defmodule ControlPlane.ExportTest do
 
     test "dates give the range, the last day included" do
       old = run(12, ago: 10 * 86_400)
-      day = DateTime.utc_now() |> DateTime.add(-10 * 86_400) |> DateTime.to_date() |> to_string()
+      # The day is the one the run was made on, read back, and not worked out again from a later
+      # clock that midnight may have moved past.
+      day = ControlPlane.Workloads.get(old).inserted_at |> DateTime.to_date() |> to_string()
 
       assert [%{"workload_id" => ^old}] = table(get_export("?table=runs&from=#{day}&to=#{day}"))
     end
@@ -398,6 +422,24 @@ defmodule ControlPlane.ExportTest do
       assert Enum.sort(seen) == Enum.sort(ids)
       assert length(pages) == 3
       assert List.last(pages)["next"] == nil
+    end
+
+    test "a cap exactly the rows there are says nothing was left" do
+      for n <- 1..3, do: run(n)
+
+      body = json(get_export("?table=runs&limit=3&format=json"))
+
+      assert length(body["rows"]) == 3
+      assert body["next"] == nil
+
+      conn = get_export("?table=runs&limit=3")
+      assert get_resp_header(conn, "x-next-cursor") == []
+    end
+
+    test "a cap one less than the rows there are says where to go on" do
+      for n <- 1..3, do: run(n)
+
+      assert is_binary(json(get_export("?table=runs&limit=2&format=json"))["next"])
     end
 
     test "a CSV says the same in a header" do

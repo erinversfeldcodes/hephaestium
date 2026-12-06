@@ -7,7 +7,13 @@ defmodule ControlPlane.StandInGitHubLogin do
   @behaviour ControlPlane.Api.GitHubLogin
 
   @doc "The codes this stand-in accepts, and the login each one signs in as."
-  def accept(codes), do: Application.put_env(:control_plane, :stand_in_logins, codes)
+  def accept(codes) do
+    Application.put_env(:control_plane, :stand_in_logins, codes)
+
+    # What a test accepts is its own: the codes are the whole application's setting, and the next
+    # test must not find them.
+    ExUnit.Callbacks.on_exit(fn -> Application.delete_env(:control_plane, :stand_in_logins) end)
+  end
 
   @impl true
   def exchange_code(code, _redirect_uri, _settings) do

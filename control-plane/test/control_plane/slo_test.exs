@@ -92,6 +92,64 @@ defmodule ControlPlane.SloTest do
     end
   end
 
+  describe "the edges of the window and of the objectives" do
+    test "a run that started in the first instant of the window is in it, and one that started in the last is not" do
+      for n <- 1..5, do: ran(n, 5, 10)
+      ran(6, 14 * 24, 10, "failed")
+      ran(7, 0, 10, "failed")
+
+      delivery = indicator(report(%{delivery: 0.8}), "delivery")
+
+      assert delivery.sample == 6
+      assert delivery.budget.used == 1
+    end
+
+    test "a ticket merged exactly at the hours is met, and one a second after is missed" do
+      for n <- 1..5, do: merged(n, 100, 24)
+      merged(6, 100, 24.0003)
+
+      merge = indicator(report(%{merge: 0.8, merge_hours: 24}), "merge")
+
+      assert merge.sample == 6
+      assert merge.budget.used == 1
+      assert [%{number: 6}] = merge.tickets
+    end
+
+    test "a ticket approved exactly the hours before the window's end and not merged is not yet overdue, and one a second older is" do
+      for n <- 1..5, do: merged(n, 100, 3)
+      ran(6, 24, 10)
+      ran(7, 24.0003, 10)
+
+      merge = indicator(report(%{merge: 0.8, merge_hours: 24}), "merge")
+
+      assert merge.sample == 6
+      assert [%{number: 7}] = merge.tickets
+    end
+
+    test "worker time wasted exactly at the objective is within it, and a second more is not" do
+      for n <- 1..8, do: ran(n, 10, 10)
+      for n <- 9..10, do: ran(n, 10, 10, "failed", reason: "the tests failed")
+
+      # 1200 of 6000 seconds.
+      assert %{status: "ok", budget: %{allowed: 1200.0, used: 1200}} =
+               indicator(report(%{waste: 0.2}), "waste")
+
+      assert %{status: "burnt"} = indicator(report(%{waste: 0.1999}), "waste")
+    end
+
+    test "a budget of nothing left is all used by one failure, and not by none" do
+      for n <- 1..5, do: ran(n, 5, 10)
+
+      assert %{status: "ok", budget: %{allowed: +0.0, remaining_share: 1.0}} =
+               indicator(report(%{delivery: 1.0}), "delivery")
+
+      ran(6, 5, 10, "failed", reason: "the tests failed")
+
+      assert %{status: "burnt", budget: %{remaining_share: -1.0}} =
+               indicator(report(%{delivery: 1.0}), "delivery")
+    end
+  end
+
   describe "the time from approval to merge" do
     defp merged(ticket, approved_ago, merged_after_hours, options \\ []) do
       id = ran(ticket, approved_ago, 10, "completed", options)
