@@ -115,10 +115,10 @@ pub fn run(
     let spent = Cell::new(0.0_f64);
     // When the run began, so that asking the agent again is held to the time the run has left.
     let started = Instant::now();
-    set_deadline(&workload, started);
+    let deadline = deadline_of(&workload, started);
     // Which agents the run started and what each spent, when it reads its own change.
     let steps = RefCell::new(Vec::<Step>::new());
-    let (outcome, reason) = match begin(options, &workload, &workspace, secrets, &mut stream)? {
+    let (outcome, reason) = match begin(options, &workload, &workspace, secrets, deadline, &mut stream)? {
         Begun::Ready {
             manifest,
             since,
@@ -170,6 +170,7 @@ pub fn run(
                         spent: &spent,
                         steps: &steps,
                         started,
+                        deadline,
                         asked: Cell::new(false),
                     };
                     finish_first_run(
@@ -727,21 +728,15 @@ fn finish_failed(
     write_record(&options.record, &record, redactor)
 }
 
-/// Tell the stack runner when the run's own time is up.
-fn set_deadline(workload: &Workload, started: Instant) {
-    if let Some(timeout) = workload
-        .limits
-        .as_ref()
-        .and_then(|limits| limits.timeout.as_ref())
-    {
-        crate::stack::set_deadline(
-            started
-                + Duration::new(
-                    u64::try_from(timeout.seconds).unwrap_or(0),
-                    u32::try_from(timeout.nanos).unwrap_or(0),
-                ),
-        );
-    }
+/// When the run's own time is up, if the workload gave it any: what a stack is held to, so that
+/// no command of it is given longer than is left. It belongs to the run that was started, and is
+/// passed to what needs it.
+fn deadline_of(workload: &Workload, started: Instant) -> Option<Instant> {
+    let timeout = workload.limits.as_ref()?.timeout.as_ref()?;
+    started.checked_add(Duration::new(
+        u64::try_from(timeout.seconds).unwrap_or(0),
+        u32::try_from(timeout.nanos).unwrap_or(0),
+    ))
 }
 
 /// What a run begins with: a workspace made ready for an agent, or how the run ended before there
@@ -762,10 +757,11 @@ fn begin<W: Write>(
     workload: &Workload,
     workspace: &Path,
     secrets: &Secrets,
+    deadline: Option<Instant>,
     stream: &mut Stream<'_, W>,
 ) -> Result<Begun, Refused> {
     if options.resume_delivery {
-        let (outcome, reason) = resume_delivery(options, workload, workspace, secrets, stream)?;
+        let (outcome, reason) = resume_delivery(options, workload, workspace, secrets, deadline, stream)?;
         stream.resumed(&workload.id);
         return Ok(Begun::Ended(outcome, reason));
     }
@@ -789,6 +785,7 @@ fn resume_delivery<W: Write>(
     workload: &Workload,
     workspace: &Path,
     secrets: &Secrets,
+    deadline: Option<Instant>,
     stream: &mut Stream<'_, W>,
 ) -> Result<(Outcome, String), Refused> {
     let failed = |reason: String| Ok((Outcome::Failed, reason));
@@ -820,6 +817,7 @@ fn resume_delivery<W: Write>(
         &since,
         secrets,
         options.heartbeat,
+        deadline,
         stream,
     )? {
         Ok(deferred) => deferred,
@@ -1779,6 +1777,8 @@ struct Asking<'a> {
     steps: &'a RefCell<Vec<Step>>,
     /// When the run began.
     started: Instant,
+    /// When the run's time is up, if it has a limit.
+    deadline: Option<Instant>,
     /// Whether the agent has already been asked for a commit message in this run: it is asked
     /// once, however many times the message is read afterwards.
     asked: Cell<bool>,
@@ -1845,6 +1845,7 @@ fn finish_first_run<W: Write>(
         &since,
         secrets,
         options.heartbeat,
+        asking.deadline,
         stream,
     )? {
         Ok(deferred) => deliver_if_asked(
@@ -2175,6 +2176,7 @@ fn read_before_push<W: Write>(
             since,
             secrets,
             options.heartbeat,
+            asking.deadline,
             stream,
         )? {
             Ok(deferred) => break deferred,
@@ -2372,6 +2374,7 @@ fn read_before_push<W: Write>(
                     since,
                     secrets,
                     options.heartbeat,
+                    asking.deadline,
                     stream,
                 )? {
                     Ok(still_deferred) => {
@@ -2866,10 +2869,13 @@ fn run_gates<W: Write>(
     since: &str,
     secrets: &Secrets,
     heartbeat: Duration,
+    deadline: Option<Instant>,
     stream: &mut Stream<'_, W>,
 ) -> Result<Result<Vec<deliver::Deferred>, GatesFailed>, Refused> {
     let began = Instant::now();
-    let ran = run_gates_untimed(manifest, workspace, since, secrets, heartbeat, stream);
+    let ran = run_gates_untimed(
+        manifest, workspace, since, secrets, heartbeat, deadline, stream,
+    );
     stream.add_time(Phase::Gates, began);
     ran
 }
@@ -2880,6 +2886,7 @@ fn run_gates_untimed<W: Write>(
     since: &str,
     secrets: &Secrets,
     heartbeat: Duration,
+    deadline: Option<Instant>,
     stream: &mut Stream<'_, W>,
 ) -> Result<Result<Vec<deliver::Deferred>, GatesFailed>, Refused> {
     let changed = match changed_files(workspace, since) {
@@ -2970,6 +2977,7 @@ fn run_gates_untimed<W: Write>(
         workspace,
         secrets,
         heartbeat,
+        deadline,
         stream,
         (&mut failures, &mut checks),
     )?;
@@ -2994,6 +3002,7 @@ fn run_stack<W: Write>(
     workspace: &Path,
     secrets: &Secrets,
     heartbeat: Duration,
+    deadline: Option<Instant>,
     stream: &mut Stream<'_, W>,
     (failures, checks): (&mut Vec<String>, &mut Vec<contracts::v1alpha1::FailedCheck>),
 ) -> Result<(), Refused> {
@@ -3021,7 +3030,7 @@ fn run_stack<W: Write>(
                     .or_else(|| environment(variable))
             },
             &crate::stack::provided(),
-            crate::stack::deadline(),
+            deadline,
             &printed,
             tick.reborrow(),
         )

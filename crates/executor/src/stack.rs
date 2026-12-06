@@ -34,20 +34,6 @@ const LARGEST_HASHED: u64 = 25 * 1024 * 1024;
 const READY_CHECK: Duration = Duration::from_secs(15);
 const READY_EVERY: Duration = Duration::from_secs(1);
 
-static DEADLINE: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-
-/// Say when the run's own time is up, so that no command of a stack is given longer than is left.
-/// Said once, when the run begins.
-pub fn set_deadline(deadline: Instant) {
-    let _ = DEADLINE.set(deadline);
-}
-
-/// When the run's time is up, if it was said.
-#[must_use]
-pub fn deadline() -> Option<Instant> {
-    DEADLINE.get().copied()
-}
-
 /// The variable that says which services this machine provides, as a comma-separated list.
 pub const SERVICES_VARIABLE: &str = "HEPH_STACK_SERVICES";
 
