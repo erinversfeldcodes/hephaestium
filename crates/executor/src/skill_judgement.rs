@@ -30,6 +30,9 @@ const KEPT_LINE: usize = 300;
 /// The most of a quotation that is kept.
 const EVIDENCE: usize = 300;
 
+/// The least a quotation may be to count as evidence: a word or two is found in any summary.
+const LEAST_EVIDENCE: usize = 12;
+
 /// What the runtime is asked.
 #[must_use]
 pub fn prompt(name: &str, skill: &str, summary: &str) -> String {
@@ -73,7 +76,7 @@ pub fn read(name: &str, used: &str, answer: &str, summary: &str) -> Option<Skill
     let verdict = object["verdict"].as_str()?.trim();
     let quoted = object["evidence"].as_str().unwrap_or("").trim();
     let found = matches!(verdict, "followed" | "not_followed")
-        && !quoted.is_empty()
+        && squeezed(quoted).chars().count() >= LEAST_EVIDENCE
         && squeezed(summary).contains(&squeezed(quoted));
     let (verdict, evidence) = match verdict {
         "followed" | "not_followed" if found => (verdict, quoted),
@@ -130,6 +133,16 @@ mod tests {
             .expect("a judgement");
         assert_eq!(found.verdict, "unknown");
         assert_eq!(found.evidence, "");
+    }
+
+    #[test]
+    fn a_quotation_too_short_to_show_anything_is_no_evidence() {
+        let found = said(r#"{"verdict":"followed","evidence":"test"}"#).expect("a judgement");
+        assert_eq!(found.verdict, "unknown");
+        assert_eq!(found.evidence, "");
+        let found =
+            said(r#"{"verdict":"followed","evidence":"Bash cargo test"}"#).expect("a judgement");
+        assert_eq!(found.verdict, "followed");
     }
 
     #[test]
