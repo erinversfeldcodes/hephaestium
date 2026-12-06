@@ -96,9 +96,12 @@ approves.
    | `CONTROL_PLANE_GH_TOKEN` | `production`, until the App is set | the machine account's fine-grained token, see above. Set on Fly as `GH_TOKEN`; delete it once a ticket has opened a pull request as the App. |
    | `HEPH_REVIEW_APP_KEY` | `production`, optional | the review App's private key, only if it is to approve from the hosted control plane. Set with `HEPH_REVIEW_APP_ID` (a variable, below). Never printed. |
 
-   Variables (not secrets), environment `production`: `HEPH_API_ALLOWED_LOGINS` (the logins that may
-   sign in, comma-separated) and `HEPH_REPOSITORIES` (`erinversfeldcodes/hephaestium`, and others
-   comma-separated).
+   Variables (not secrets), environment `production`, which the deploy requires:
+
+   | Variable | What it is |
+   | --- | --- |
+   | `HEPH_API_ALLOWED_LOGINS` | the logins that may sign in, comma-separated |
+   | `HEPH_REPOSITORIES` | the repositories whose tickets are taken in, `erinversfeldcodes/hephaestium` and others, comma-separated |
 
    Variables, environment `production`, each optional and passed to the control plane only when
    set, so a deployment that leaves one out behaves as it did without it:
@@ -114,25 +117,30 @@ approves.
    | `HEPH_INTEGRATION` | repositories whose epics are delivered on an integration branch, `epic/<number>`, with one pull request for the whole epic (ADR 0051); an epic's own label `heph:integration` or `heph:per-child` overrides it |
    | `HEPH_SLO_NOTICE_REPOSITORY`, `HEPH_SLO_OBJECTIVES` | the service levels (ADR 0053): the one repository (the deploy script checks it is within `HEPH_REPOSITORIES`) where a burnt budget is told as a ticket (off until named), and `key=value,key=value` objectives that replace the defaults one by one |
    | `HEPH_OTEL_ENDPOINT` | where the spans of each run (a workload and its steps and gates, with what each cost) are sent as OTLP over HTTP, such as `https://collector.example:4318`; nothing is sent until it is set, and a collector that is down loses spans and nothing else (ADR 0062) |
-| `HEPH_OBSERVE` | the read-only observations of live systems a run may make, named per repository as `owner/name=one+two` (ADR 0048); each is defined, with its own least-privilege identity, on the machine that runs work, in the file `HEPH_OBSERVATIONS_FILE` names |
+   | `HEPH_OBSERVE` | the read-only observations of live systems a run may make, named per repository as `owner/name=one+two` (ADR 0048); each is defined, with its own least-privilege identity, on the machine that runs work, in the file `HEPH_OBSERVATIONS_FILE` names |
    | `HEPH_OPEN_LIMIT_MULTIPLIER`, `HEPH_PROVEN_SLOTS` | optional variables: open tickets as a multiple of the slots (1.5), and the most slots a worker is counted at (1) until a soak has passed at more |
    | `HEPH_REVISIONS` | how many revisions a pull request gets |
+   | `HEPH_WORKLOAD_TIMEOUT` | seconds a workload may run, 60 to 14400 (3600) |
+   | `HEPH_DIAGNOSE` | `off` stops failed runs being diagnosed |
+   | `HEPH_HARNESS_REPOSITORY` | the repository a cause that stops several tickets is proposed in |
    | `HEPH_RERUNS` | how many times a cancelled check is re-run |
    | `HEPH_REVIEWS` | repositories whose pull requests are reviewed under lenses |
    | `HEPH_COMPLETENESS` | repositories whose merged tickets are judged |
-   | `HEPH_CLOSURES` | repositories where a ticket is closed when its verdict is met (also list them in `HEPH_COMPLETENESS`) |
+   | `HEPH_CLOSURES` | repositories where a ticket is closed when its verdict is met (each must also be in `HEPH_COMPLETENESS`; the deploy refuses one that is not) |
    | `HEPH_AUTOMERGE` | repositories whose green, approved pull requests are merged |
 
    One more variable is read by no deploy: `HEPH_PROBE_URL`, a repository variable that
    `.github/workflows/probe.yml` asks every fifteen minutes (the production host when unset), with
    `scripts/check-control-plane.sh`, see [control plane down](runbooks/control-plane-down.md).
 
-   The settings that name repositories (`HEPH_REVIEWS`, `HEPH_COMPLETENESS`, `HEPH_CLOSURES`,
-   `HEPH_AUTOMERGE`, `HEPH_INTEGRATION`, `HEPH_SUBAGENTS`, `HEPH_SEARCH`,
-   `HEPH_SLO_NOTICE_REPOSITORY`, `HEPH_CALIBRATION_GATE`, `HEPH_SKILL_JUDGEMENT`,
-   `HEPH_ACTION_JUDGEMENT` and, before the `=`,
-   `HEPH_OBSERVE`) may name only repositories in `HEPH_REPOSITORIES`; the deploy stops before
-   changing anything if one names another. The control plane does not check this at start.
+   Every setting, with its kind and default, is listed once in `deploy/settings.txt`. The deploy checks
+   each one that is set by its kind and range, and the settings that name repositories (the
+   [control plane's README](../control-plane/README.md#settings) says which) may name only
+   repositories in `HEPH_REPOSITORIES`; the deploy stops before changing anything if one is not
+   right, naming the variable and never its value. `scripts/check-settings.sh` fails in CI when this
+   section, that README, `runtime.exs` or `deploy-production.yml` disagrees with the file. The
+   settings that are set on the machine and not by a deploy (the database pool, the log level,
+   the lease and the like) are in the README's table and not here.
 
    Create the two environments, `production` and `preview`, under Settings, Environments. Put a
    required reviewer on `production` if you want a pause before it deploys.
@@ -350,8 +358,9 @@ the production branch in place discards what was written since.
   deploy; deliveries between the two are `401` and are redelivered by hand from the App's
   Advanced tab.
 - `HEPH_API_SECRET_KEY_BASE`: signs everyone out and breaks every sealed user-token cookie.
-- The App's private key: only the review App uses it; make a new key, set `HEPH_REVIEW_APP_KEY`,
-  deploy, delete the old key in the App.
+- An App's private key (the control plane's own, `HEPH_APP_KEY`, or the review App's,
+  `HEPH_REVIEW_APP_KEY`): make a new key in that App, set the secret, deploy, delete the old key in
+  the App.
 
 ## The Postgres version
 

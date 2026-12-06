@@ -294,9 +294,9 @@ end
 # revisions a failing pull request gets, and the repositories whose green pull
 # requests are merged (none of any unless set).
 integer = fn name ->
-  case System.get_env(name) do
-    value when value in [nil, ""] -> []
-    value -> [{name, String.to_integer(value)}]
+  case whole_number.(name, 0..1_000_000) do
+    nil -> []
+    count -> [{name, count}]
   end
 end
 
@@ -386,6 +386,14 @@ list = fn name ->
   |> Enum.reject(&(&1 == ""))
 end
 
+# The hosts a page may be fetched from are names, not addresses: no scheme, path or space.
+fetch_domains = list.("HEPH_FETCH_DOMAINS")
+
+for host <- fetch_domains,
+    not Regex.match?(~r/\A[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\z/, host) do
+  raise "HEPH_FETCH_DOMAINS must be host names, comma-separated, with no scheme or path, not #{inspect(host)}"
+end
+
 # Read-only observations of live systems (ADR 0048): `owner/name=statements+logs, other/repo=page`.
 observe =
   for entry <- list.("HEPH_OBSERVE"),
@@ -398,7 +406,7 @@ observe =
 reach = [
   subagents: list.("HEPH_SUBAGENTS"),
   search: list.("HEPH_SEARCH"),
-  fetch_domains: list.("HEPH_FETCH_DOMAINS"),
+  fetch_domains: fetch_domains,
   observe: observe
 ]
 
