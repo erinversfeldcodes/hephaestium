@@ -19,7 +19,7 @@ for (const theme of themes) {
         await expect(panel).toContainText("3 of 4 requirements met");
         const unmet = panel.locator("#req-2");
         await expect(unmet).toContainText("The error names the function but not the line.");
-        await expect(unmet).toContainText("not met");
+        await expect(unmet.locator(".ev")).not.toContainText("not met");
         await expect(panel.locator("#req-3")).toContainText("newly met");
         // The row that is not met is told from the others by more than its colour: a cross, the words, and its detail.
         await expect(unmet.getByRole("img", { name: "not met" })).toHaveText("✕");

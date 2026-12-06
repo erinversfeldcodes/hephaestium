@@ -96,6 +96,7 @@ function Row({
       </span>
       <span className="req">{requirement.text ?? "A requirement with no text"}</span>
       <span className="ev">
+        {/* The edge says what the judge found, never the status: the mark names that. */}
         {met ? (
           <>
             {tag !== null && <b>{`${tag} · `}</b>}
@@ -103,7 +104,7 @@ function Row({
           </>
         ) : (
           <>
-            {statusWords(requirement)}
+            {evidence}
             {tag !== null && <b>{` · ${tag}`}</b>}
           </>
         )}

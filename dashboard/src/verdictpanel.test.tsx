@@ -79,7 +79,9 @@ describe("the verdict, calmly", () => {
     expect(rows[0]!.querySelector("dl")).toBeNull();
     // The one that is not met says what was missing and what was looked at.
     const unmet = rows[1]!;
-    expect(unmet).toHaveTextContent("not met");
+    // Its edge holds the evidence, as a met row's does, and no status word: the mark names the status.
+    expect(unmet.querySelector(".ev")).toHaveTextContent(/^code · parser\/guards\.rs:88/);
+    expect(unmet.querySelector(".ev")).not.toHaveTextContent("not met");
     expect(within(unmet).getByText("Missing").nextElementSibling).toHaveTextContent("The error names the function but not the line.");
     expect(within(unmet).getByText("Looked at").nextElementSibling).toHaveTextContent("code · parser/guards.rs:88");
     expect(unmet.id).toBe("req-2");
@@ -110,12 +112,14 @@ describe("the verdict, calmly", () => {
         changes: null,
       },
     ]);
-    const [owed, cannot] = [...document.querySelectorAll(".vrow")] as HTMLElement[];
-    expect(owed).toHaveTextContent("owed");
+    const [owed, cannot] = [...document.querySelectorAll(".vrow")] as [HTMLElement, HTMLElement];
+    expect(owed.querySelector(".ev")).not.toHaveTextContent("owed");
+    expect(within(owed).getByRole("img", { name: "owed" })).toBeInTheDocument();
     expect(within(owed!).getByText("Waits on").nextElementSibling).toHaveTextContent("a person");
     expect(within(owed!).getByText("Next").nextElementSibling).toHaveTextContent("Run the soak test once the deploy is a day old.");
     expect(within(cannot!).getByText("Waits on").nextElementSibling).toHaveTextContent("time");
-    expect(cannot).toHaveTextContent("cannot judge");
+    expect(cannot.querySelector(".ev")).toHaveTextContent("test · The_goal_is_a_measurement_passes");
+    expect(within(cannot).getByRole("img", { name: "cannot judge" })).toBeInTheDocument();
   });
 
   describe("what is owed", () => {
@@ -204,7 +208,7 @@ describe("the verdict, calmly", () => {
     const rows = [...past.querySelectorAll(".vrow")] as HTMLElement[];
     expect(rows).toHaveLength(4);
     // The same rows as the current verdict, tagged for what became of each, and not repeating the addresses.
-    expect(rows[1]).toHaveTextContent("still not met");
+    expect(rows[1]!.querySelector(".ev")).toHaveTextContent(/code · parser\/guards\.rs · still not met/);
     expect(rows[2]).toHaveTextContent("met in the latest");
     expect(rows[2]!.id).toBe("");
     expect(within(rows[2]!).getByText("Missing").nextElementSibling).toHaveTextContent("Guards ran in hash order.");
