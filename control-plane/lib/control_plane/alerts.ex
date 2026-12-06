@@ -4,11 +4,14 @@ defmodule ControlPlane.Alerts do
   itself. Each alert is a condition that is true or not at a moment, with a runbook that says
   what it means, how to confirm it, what to do and how to know it is fixed.
 
-  Five conditions are named and four are evaluated here:
+  Six conditions are named and five are evaluated here:
 
     * `workers_absent`: work has waited in the queue for longer than the wait and no executor of
       the person who approved it has been there lately. A worker that refuses claims because its
       disk is under its floor is seen the same way: it says nothing to the control plane.
+    * `pull_request_not_opened`: a branch was pushed and no pull request has been opened for it
+      past the wait. A run's branch, and an epic's delivery to the default branch, wait in that
+      state until the code host accepts the pull request; nothing else tells that it is not.
     * `database_quota`: the database refused for its account's or project's quota lately
       (`ControlPlane.Backpressure`). It can be told only once the database answers again.
     * `disk`: the disk the control plane's own runs write to has less free space than its floor.
@@ -27,11 +30,16 @@ defmodule ControlPlane.Alerts do
   # is a stretch in which a restarting worker is back. It is chosen, not measured.
   @absent_minutes 15
 
+  # How long a pushed branch may wait for its pull request. A pass tries every few minutes, so a
+  # branch still waiting after this has been refused over and over. It is chosen, not measured.
+  @unopened_minutes 30
+
   @alerts %{
     "control_plane_down" => "Control plane down",
     "database_quota" => "Database over its quota",
     "disk" => "Disk without room",
     "workers_absent" => "Workers absent",
+    "pull_request_not_opened" => "Pull request not opened",
     "runs_failing" => "Runs failing past their objective"
   }
 
@@ -61,6 +69,7 @@ defmodule ControlPlane.Alerts do
       {"workers_absent", workers_absent(now)},
       {"database_quota", database_quota(now)},
       {"disk", disk()},
+      {"pull_request_not_opened", pull_request_not_opened(now)},
       {"runs_failing", runs_failing(now)}
     ]
     |> Enum.flat_map(fn
@@ -96,6 +105,29 @@ defmodule ControlPlane.Alerts do
         total = absent |> Enum.map(&elem(&1, 1)) |> Enum.sum()
 
         "#{total} #{plural(total, "workload has", "workloads have")} waited more than #{@absent_minutes} minutes and no executor of #{Enum.map_join(absent, ", ", &elem(&1, 0))} has been there lately"
+    end
+  end
+
+  defp pull_request_not_opened(now) do
+    since = DateTime.add(now, -@unopened_minutes * 60, :second)
+
+    waiting =
+      Repo.all(
+        from w in Workload,
+          where: w.state in ["pushed", "opening"] and w.finished_at <= ^since,
+          order_by: [w.finished_at, w.id],
+          select: {w.repository, w.ticket_number}
+      )
+
+    case waiting do
+      [] ->
+        nil
+
+      waiting ->
+        names =
+          Enum.map_join(waiting, ", ", fn {repository, number} -> "#{repository}##{number}" end)
+
+        "#{plural(length(waiting), "a branch is", "branches are")} pushed and #{plural(length(waiting), "its", "their")} pull request has not been opened for more than #{@unopened_minutes} minutes: #{names}"
     end
   end
 

@@ -10,7 +10,7 @@ defmodule ControlPlane.IntegrationAssemblyTest do
   import Ecto.Query
   import ControlPlane.Fixtures
 
-  alias ControlPlane.{Evaluations, PullRequest, StandInGitHub, Workload, Workloads}
+  alias ControlPlane.{Evaluations, Integration, PullRequest, StandInGitHub, Workload, Workloads}
 
   @repo "erinversfeldcodes/gazebolang"
   @ref "v0.26.0"
@@ -78,7 +78,7 @@ defmodule ControlPlane.IntegrationAssemblyTest do
   end
 
   defp of_the_epic, do: Workloads.for_ticket(@repo, 20)
-  defp assemblies, do: Enum.filter(of_the_epic(), &is_map(&1.record && &1.record["assembly"]))
+  defp assemblies, do: Enum.filter(of_the_epic(), &is_binary(&1.assembly_branch))
 
   defp judgements,
     do: Enum.filter(of_the_epic(), &is_map(&1.workload["completeness"]))
@@ -130,7 +130,7 @@ defmodule ControlPlane.IntegrationAssemblyTest do
     opened = Workloads.get(id)
     assert opened.state == "completed"
     assert opened.record["pullRequest"]["number"] == 91
-    assert opened.record["assembly"] == %{"branch" => "epic/20"}
+    assert opened.assembly_branch == "epic/20"
   end
 
   test "a repository that chose the branch but not the judging still carries the epic to the default branch",
@@ -169,13 +169,62 @@ defmodule ControlPlane.IntegrationAssemblyTest do
              Workloads.create_assembly(built, "epic/20", "Epic #20: x", "body")
 
     assert record.state == "pushed"
-    assert record.record["assembly"] == %{"branch" => "epic/20"}
+    assert record.assembly_branch == "epic/20"
+
+    refute Map.has_key?(record.record, "assembly"),
+           "the record holds only what the run record contract names"
 
     # The same id again is refused whole: no second row, and the first is untouched.
     assert {:error, :already_exists} =
              Workloads.create_assembly(built, "epic/20", "Epic #20: x", "body")
 
     assert Workloads.get(record.id).state == "pushed"
+  end
+
+  test "a second delivery of one epic is refused by the database, and is told as skipped", %{
+    gh: gh,
+    child: child
+  } do
+    epic_is(gh)
+    assert [{:assembled, first}] = Evaluations.epics()
+
+    # What the second pass builds is another workload, with an id of its own.
+    StandInGitHub.heph_prints(
+      gh,
+      workload(Ecto.UUID.generate())
+      |> put_in(["ticket", "number"], "20")
+      |> put_in(["repository", "baseCommit"], @tip)
+    )
+
+    approval = %{
+      login: child.workload["approval"]["approvedBy"],
+      text: child.workload["approval"]["approvedAt"]
+    }
+
+    assert {:skipped, :already_assembled} =
+             Integration.assemble(@repo, 20, [%{key: 12}], approval)
+
+    assert [only] = assemblies()
+    assert only.id == first
+  end
+
+  test "an epic with both labels is delivered per child: the choice not to wins", %{gh: gh} do
+    epic_is(gh, ["heph:integration", "heph:per-child"])
+
+    assert [{:started, _}] = Evaluations.epics()
+    assert assemblies() == []
+
+    assert Integration.integrated?(@repo, ["heph:per-child", "heph:integration"]) == false
+    assert Integration.integrated?(@repo, ["heph:integration", "heph:per-child"]) == false
+  end
+
+  test "an epic with both labels is delivered per child in a repository that did not choose it either",
+       %{gh: gh} do
+    Application.put_env(:control_plane, :settle, completeness: [@repo], athenaeum_ref: @ref)
+    epic_is(gh, ["heph:integration", "heph:per-child"])
+
+    assert [{:started, _}] = Evaluations.epics()
+    assert assemblies() == []
   end
 
   test "an epic that says per-child by its label is judged as before, and assembles nothing", %{
@@ -239,7 +288,6 @@ defmodule ControlPlane.IntegrationAssemblyTest do
             state: "completed",
             settled_at: DateTime.utc_now(),
             record: %{
-              "assembly" => %{"branch" => "epic/20"},
               "pullRequest" => %{
                 "number" => 91,
                 "url" => "https://github.com/#{@repo}/pull/91",

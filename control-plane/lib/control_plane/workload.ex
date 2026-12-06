@@ -30,6 +30,8 @@ defmodule ControlPlane.Workload do
     field :unread_logs, :map, default: %{}
     field :parent_id, :binary_id
     field :answer, :string
+    # The branch an epic's delivery workload carries to the default branch; nil for every other.
+    field :assembly_branch, :string
 
     timestamps(type: :utc_datetime_usec)
   end

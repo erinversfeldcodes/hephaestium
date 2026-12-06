@@ -887,9 +887,9 @@ defmodule ControlPlane.Workloads do
         started_at: now,
         finished_at: now,
         updated_at: now,
+        assembly_branch: branch,
         record: %{
           "outcome" => "OUTCOME_COMPLETED",
-          "assembly" => %{"branch" => branch},
           "pushedBranch" => %{"branch" => branch, "title" => title, "body" => body}
         }
       ]
@@ -914,6 +914,17 @@ defmodule ControlPlane.Workloads do
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
+  rescue
+    # The database allows one delivery for an epic. Two passes that both saw nothing to deliver
+    # race to make it, and the one that loses is told so, whole: its workload is not kept.
+    error in Postgrex.Error ->
+      case error.postgres do
+        %{code: :unique_violation, constraint: "workloads_one_delivery_per_epic"} ->
+          {:error, :already_assembled}
+
+        _ ->
+          reraise error, __STACKTRACE__
+      end
   end
 
   @doc """

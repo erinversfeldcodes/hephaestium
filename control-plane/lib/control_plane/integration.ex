@@ -4,7 +4,13 @@ defmodule ControlPlane.Integration do
   default branch. A repository can choose, with `HEPH_INTEGRATION`, that the children of an epic
   go to a branch of the epic's own, `epic/<number>`, and that one pull request then carries the
   whole epic to the default branch. An epic can choose either way for itself, with the label
-  `heph:integration` or `heph:per-child`, whatever its repository chose.
+  `heph:integration` or `heph:per-child`, whatever its repository chose. An epic with both labels
+  is delivered per child: the choice to keep to the default behaviour wins, since it is the one
+  that cannot strand work on a branch nobody merges.
+
+  An epic has one delivery, ever: the database refuses a second, so two passes that both find
+  nothing delivered make one workload and the other is told it was already made. A delivery whose
+  pull request is refused stays waiting, and the alert `pull_request_not_opened` says so.
   """
 
   alias ControlPlane.{CodeHost, PullRequests, Tracker, Workload, Workloads}
@@ -59,7 +65,7 @@ defmodule ControlPlane.Integration do
   """
   @spec stage(String.t(), integer()) :: :assemble | :wait | :judge | :stopped
   def stage(repository, epic) do
-    case repository |> Workloads.for_ticket(epic) |> Enum.filter(&assembly?/1) do
+    case repository |> Workloads.for_ticket(epic, []) |> Enum.filter(&assembly?/1) do
       [] ->
         :assemble
 
@@ -74,8 +80,7 @@ defmodule ControlPlane.Integration do
     end
   end
 
-  defp assembly?(%Workload{record: %{"assembly" => %{}}}), do: true
-  defp assembly?(_), do: false
+  defp assembly?(%Workload{assembly_branch: branch}), do: is_binary(branch)
 
   defp merged?(repository, epic),
     do:
@@ -104,6 +109,7 @@ defmodule ControlPlane.Integration do
       {:assembled, record.id}
     else
       {:could_not_build, message} -> {:skipped, {:could_not_build, message}}
+      {:error, :already_assembled} -> {:skipped, :already_assembled}
       other -> {:skipped, {:unexpected, inspect(other)}}
     end
   end

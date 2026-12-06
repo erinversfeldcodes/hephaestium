@@ -124,6 +124,53 @@ defmodule ControlPlane.AlertsTest do
     end
   end
 
+  describe "a pull request that cannot be opened" do
+    defp pushed(minutes_ago, state \\ "pushed", number \\ 20) do
+      {:ok, created} =
+        workload()
+        |> put_in(["ticket", "number"], Integer.to_string(number))
+        |> Map.put("id", Ecto.UUID.generate())
+        |> Workloads.create()
+
+      Repo.update_all(from(w in Workload, where: w.id == ^created.id),
+        set: [state: state, finished_at: DateTime.add(@now, -minutes_ago * 60, :second)]
+      )
+
+      created
+    end
+
+    test "a branch pushed long ago whose pull request is still not open is an alert, and the ticket is named" do
+      pushed(45)
+      assert "pull_request_not_opened" in keys()
+
+      assert [%{detail: detail}] =
+               Enum.filter(Alerts.evaluate(@now), &(&1.key == "pull_request_not_opened"))
+
+      assert detail =~ "#20"
+    end
+
+    test "a branch pushed a moment ago, and one whose pull request is open, are not" do
+      pushed(5)
+      pushed(120, "completed", 21)
+      refute "pull_request_not_opened" in keys()
+    end
+
+    test "a pull request claimed for opening and not finished is waiting too" do
+      pushed(45, "opening")
+      assert "pull_request_not_opened" in keys()
+    end
+
+    test "it is told as a ticket like the others, once a day" do
+      pushed(45)
+      StandInSystems.answer(:tracker, :create_ticket, {:ok, %Ticket{key: 73}})
+
+      assert {:raised, "73", ["pull_request_not_opened"]} = Alerts.Notice.raise_true(@now)
+      assert [[@repo, _title, body]] = created()
+      assert body =~ "docs/runbooks/pull-request-not-opened.md"
+      assert Alerts.Notice.raise_true(DateTime.add(@now, 3600, :second)) == :none
+    end
+  end
+
   describe "database quota" do
     test "a refusal for the quota, seen lately, is an alert, and an ordinary failure is not" do
       Backpressure.failed(%DBConnection.ConnectionError{message: "connection not available"})
