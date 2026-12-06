@@ -81,7 +81,7 @@ pub fn write_helper(
         return Ok(());
     };
     let script = format!(
-        "#!/bin/sh\nexec '{program}' observe --file '{file}' --allowed '{allowed}' --ledger '{ledger}' \"$@\"\n",
+        "#!/bin/sh\nexec '{program}' observe --file '{file}' --allowed '{allowed}' --ledger '{ledger}' -- \"$@\"\n",
         program = program.display(),
         file = file.display(),
         allowed = allowed.join(","),
@@ -103,13 +103,15 @@ pub fn made(workspace: &Path) -> Vec<String> {
         .collect()
 }
 
-/// What `executor observe` does with its arguments: `--file F --allowed A,B --ledger L NAME`.
+/// What `executor observe` does with its arguments: `--file F --allowed A,B --ledger L -- NAME`.
+/// The flags are read only from before the `--`; after it come the words an agent supplied, which
+/// must be exactly one name, so that nothing the agent types can change the file, the allowed names
+/// or the ledger.
 #[must_use]
 pub fn run(arguments: &[&str]) -> ExitCode {
     let mut file = None;
     let mut allowed = Vec::new();
     let mut ledger = None;
-    let mut name = None;
     let mut rest = arguments.iter();
     while let Some(word) = rest.next() {
         match *word {
@@ -121,13 +123,25 @@ pub fn run(arguments: &[&str]) -> ExitCode {
                     .unwrap_or_default();
             }
             "--ledger" => ledger = rest.next().map(PathBuf::from),
-            other => name = Some(other),
+            "--" => break,
+            _ => {
+                eprintln!("heph: observe: unexpected argument before '--'; nothing was run");
+                return ExitCode::from(2);
+            }
         }
     }
-    let (Some(file), Some(name)) = (file, name) else {
-        eprintln!("heph: observe: expected 'observe NAME'");
+    let words: Vec<&str> = rest.copied().collect();
+    let ([name], Some(file)) = (words.as_slice(), file) else {
+        eprintln!("heph: observe: expected 'observe NAME' with exactly one name; nothing was run");
         return ExitCode::from(2);
     };
+    let name: &str = name;
+    if name.starts_with("--") {
+        eprintln!(
+            "heph: observe: {name} is not a name and no option may be given; nothing was run"
+        );
+        return ExitCode::from(2);
+    }
     if !allowed.iter().any(|allowed| allowed == name) {
         eprintln!("heph: observe: {name} is not switched on for this repository; nothing was run");
         refuse(

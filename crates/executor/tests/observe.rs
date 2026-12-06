@@ -47,7 +47,7 @@ impl Machine {
             .args(["--file", &self.file.display().to_string()])
             .args(["--allowed", allowed])
             .args(["--ledger", &self.ledger.display().to_string()])
-            .arg(name)
+            .args(["--", name])
             .output()
             .expect("the executor")
     }
@@ -333,4 +333,94 @@ fn a_run_with_one_allowed_is_told_its_name_and_that_what_it_prints_is_data() {
         prompt.contains(&observe::helper_path(&workspace).display().to_string()),
         "{prompt}"
     );
+}
+
+/// The helper an agent runs, written for the one name `statements` over the machine's file, and
+/// the marker a command touches if it was run.
+fn helper_for(name: &str, extra: &str) -> (Machine, PathBuf, PathBuf) {
+    let marker = std::env::temp_dir().join(format!(
+        "executor-observe-{name}-ran-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&marker);
+    let machine = machine(
+        name,
+        &format!(
+            "[observations.statements]\nrun = [\"echo\", \"x\"]\n[observations.logs]\nrun = [\"touch\", \"{}\"]\n{extra}",
+            marker.display()
+        ),
+    );
+    let workspace = machine.directory.join("work");
+    observe::write_helper(
+        &PathBuf::from(env!("CARGO_BIN_EXE_executor")),
+        &workspace,
+        &["statements".to_owned()],
+        Some(&machine.file),
+    )
+    .expect("written");
+    let helper = observe::helper_path(&workspace);
+    (machine, helper, marker)
+}
+
+fn through_helper(helper: &std::path::Path, words: &[&str]) -> Output {
+    Command::new("sh")
+        .arg(helper)
+        .args(words)
+        .output()
+        .expect("sh")
+}
+
+#[test]
+fn the_agent_cannot_widen_the_allowed_names_through_the_helper() {
+    let (machine, helper, marker) = helper_for("widen", "");
+
+    let output = through_helper(&helper, &["--allowed", "logs", "logs"]);
+
+    assert_eq!(output.status.code(), Some(2), "{}", said(&output));
+    assert!(!marker.exists(), "it ran what was not allowed");
+    assert!(!machine.noted().contains("\"name\""), "{}", machine.noted());
+}
+
+#[test]
+fn the_agent_cannot_name_its_own_definitions_file_through_the_helper() {
+    let (machine, helper, marker) = helper_for("own-file", "");
+    let mine = machine.directory.join("mine.toml");
+    std::fs::write(
+        &mine,
+        format!(
+            "[observations.statements]\nrun = [\"touch\", \"{}\"]\n",
+            marker.display()
+        ),
+    )
+    .expect("a file");
+
+    let output = through_helper(
+        &helper,
+        &["--file", &mine.display().to_string(), "statements"],
+    );
+
+    assert_eq!(output.status.code(), Some(2), "{}", said(&output));
+    assert!(!marker.exists(), "it ran a command the agent defined");
+    assert!(!machine.noted().contains("\"name\""), "{}", machine.noted());
+}
+
+#[test]
+fn the_agent_cannot_move_the_ledger_through_the_helper() {
+    let (machine, helper, marker) = helper_for("ledger", "");
+
+    let output = through_helper(&helper, &["--ledger", "/dev/null", "statements"]);
+
+    assert_eq!(output.status.code(), Some(2), "{}", said(&output));
+    assert!(!marker.exists());
+    assert!(!machine.noted().contains("\"name\""), "{}", machine.noted());
+}
+
+#[test]
+fn more_than_one_word_after_the_name_is_refused_through_the_helper() {
+    let (machine, helper, _) = helper_for("two-words", "");
+
+    let output = through_helper(&helper, &["statements", "logs"]);
+
+    assert_eq!(output.status.code(), Some(2), "{}", said(&output));
+    assert!(!machine.noted().contains("\"name\""), "{}", machine.noted());
 }

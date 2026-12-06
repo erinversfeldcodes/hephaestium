@@ -133,7 +133,7 @@ fn an_observation_that_was_not_switched_on_is_refused_and_the_run_records_it() {
         .args(["--file", &scratch.write("o.toml", "").display().to_string()])
         .args(["--allowed", "statements"])
         .args(["--ledger", &ledger.display().to_string()])
-        .arg("logs")
+        .args(["--", "logs"])
         .output()
         .expect("the executor");
 
