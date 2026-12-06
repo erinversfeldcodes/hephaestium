@@ -62,10 +62,11 @@ pub fn has_database(lookup: impl Fn(&str) -> Option<String>) -> bool {
     lookup(URL_VARIABLE).is_some_and(|url| !url.is_empty())
 }
 
-/// What the agent is told it can run in this workspace, and how, from the repository's own
-/// manifest: the setup that has already run, and for each component the command that runs the
-/// tests of only the files changed. A repository with no manifest to read is told only to run what
-/// it changes. Whether the run has a database changes what a test can do, so the text says which.
+/// What the agent is told it can run in this workspace, from the repository's own manifest: the
+/// setup that has already run. Whether the run has a database changes what a test can do, so the
+/// text says which. What it is told of running tests, and the command of each component that
+/// runs the tests of only the files changed, is said once, by the prompt's testing section, and
+/// not here.
 #[must_use]
 pub fn prompt_section(manifest: Option<&Manifest>, has_database: bool) -> String {
     let database = if has_database {
@@ -87,29 +88,6 @@ pub fn prompt_section(manifest: Option<&Manifest>, has_database: bool) -> String
                 steps.join(", ")
             );
         }
-        let commands: Vec<String> = manifest
-            .components
-            .iter()
-            .filter_map(|(name, component)| {
-                component.test_changed.as_ref().map(|words| {
-                    format!(
-                        "for the {name} component, run `{} <the paths of the changed test files>` from `{}`",
-                        words.join(" "),
-                        component.root
-                    )
-                })
-            })
-            .collect();
-        if !commands.is_empty() {
-            let _ = write!(
-                text,
-                "Run only the tests of what you change, and leave the whole suites to CI: {}. ",
-                commands.join("; ")
-            );
-        }
-    }
-    if text.is_empty() {
-        text.push_str("Run only the tests of what you change, and leave the whole suites to CI. ");
     }
     format!(
         "{text}{database} Quote the last lines of what you ran in the description, as the proof of it.\n\n"
@@ -157,8 +135,6 @@ timeout_seconds = 60
     fn a_repository_of_another_layout_is_told_nothing_about_this_one() {
         let text = prompt_section(Some(&of(ANOTHER_LAYOUT)), true);
 
-        assert!(text.contains("sh run-one.sh"), "{text}");
-        assert!(text.contains("`site`"), "{text}");
         assert!(text.contains("make deps"), "{text}");
         for ours in ["control-plane", "dashboard", "mix", "npm", "npx", "vitest"] {
             assert!(!text.contains(ours), "it names {ours}: {text}");
@@ -166,21 +142,18 @@ timeout_seconds = 60
     }
 
     #[test]
-    fn this_repository_is_told_its_own_commands_from_its_manifest() {
+    fn this_repository_is_told_its_own_setup_from_its_manifest() {
         let text = prompt_section(Some(&of(THIS_REPOSITORY)), true);
 
-        assert!(text.contains("scripts/test-changed.sh"), "{text}");
-        assert!(text.contains("`control-plane`"), "{text}");
+        assert!(text.contains("mix deps.get"), "{text}");
+        assert!(text.contains("npm ci"), "{text}");
     }
 
     #[test]
-    fn with_no_manifest_the_agent_is_told_only_to_run_what_it_changes() {
+    fn with_no_manifest_the_agent_is_told_only_about_its_database() {
         let text = prompt_section(None, false);
 
-        assert!(
-            text.contains("Run only the tests of what you change"),
-            "{text}"
-        );
+        assert!(!text.contains("setup"), "{text}");
         assert!(text.contains("No database was given"), "{text}");
         for ours in ["control-plane", "mix", "npx"] {
             assert!(!text.contains(ours), "{text}");

@@ -560,6 +560,11 @@ fn the_prompt_tells_the_agent_to_run_the_tests_its_change_affects_with_the_manif
         prompt.contains("`cargo test-changed --quiet`") && prompt.contains("`mix test --stale`"),
         "the prompt must hold each component's own command from the manifest: {prompt}"
     );
+    assert_eq!(
+        prompt.matches("mix test --stale").count(),
+        1,
+        "a command is said in one place only: {prompt}"
+    );
     assert!(
         prompt.contains("control-plane"),
         "the command is run from the component's root, so the prompt says which: {prompt}"
@@ -605,8 +610,8 @@ fn this_repositorys_own_manifest_names_a_command_for_each_stack_and_the_prompt_h
         .collect();
     assert_eq!(
         commands.len(),
-        2,
-        "the Rust crates and the control plane each say how to test what changed: {commands:?}"
+        3,
+        "the Rust crates, the control plane and the dashboard each say how to test what changed: {commands:?}"
     );
 
     let scratch = common::Scratch::new("affected-tests-own");
@@ -615,7 +620,11 @@ fn this_repositorys_own_manifest_names_a_command_for_each_stack_and_the_prompt_h
     let prompt = &plan.stdin;
 
     for command in &commands {
-        assert!(prompt.contains(command), "{command} is not in: {prompt}");
+        assert_eq!(
+            prompt.matches(command.trim_matches('`')).count(),
+            1,
+            "{command} is said once, in one place: {prompt}"
+        );
     }
 }
 
