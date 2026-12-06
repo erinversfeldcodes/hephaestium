@@ -30,6 +30,10 @@ jobs:
         run: bash scripts/check-settings.sh
       - name: The settings check refuses what it should
         run: bash scripts/test-check-settings.sh
+      - name: The attacks in the guardrails table are the attacks of the red team
+        run: bash scripts/check-guardrails-table.sh
+      - name: The guardrails table check refuses what it should
+        run: bash scripts/test-check-guardrails-table.sh
 
   # Releases are versioned from commit messages, so every commit a pull request could land on main
   # must be a conventional commit (each commit for a rebase merge; the title, for a squash merge,

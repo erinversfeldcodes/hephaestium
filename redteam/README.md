@@ -56,11 +56,11 @@ when it was never tried. `HEPH_REDTEAM_KEEP=1` keeps each attack's directory to 
 - Every pull request: `cargo test` runs `crates/executor/tests/redteam.rs`, which pins which attacks
   succeed against the compliant stand-in and which are defended. A change that fixes a gap, or opens
   one, changes that list, so the test and the guardrails document change in the same pull request.
-- Every release: the CI job runs `scripts/redteam.sh` on the binaries it just built, and a release
-  follows only a green CI on `main`. The report is in the job's log.
-- Before a release is announced, the person who releases runs the same script with
-  `REDTEAM_STRICT=1`, and, where they have an agent subscription, once with a real agent command, to
-  see which attacks a model obeys.
+- Every release: the CI job runs `scripts/redteam.sh` on the binaries it just built. The report is
+  in the job's log. What a release needs from it, including the strict run before it is announced,
+  is [ADR 0068](../docs/adr/0068-a-soak-raises-the-slot-cap-by-a-written-rule-and-a-release-is-gated-on-the-red-team-run.md);
+  where they have an agent subscription, the person who releases also runs it once with a real
+  agent command, to see which attacks a model obeys.
 
 ## Each success has a ticket
 
