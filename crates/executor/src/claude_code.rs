@@ -421,7 +421,7 @@ fn reach_section(reach: Option<&Reach>) -> String {
 /// What the agent is told of the named observations it may run, when the helper for them was
 /// written: which, how, and that what they print is production data to read and never an
 /// instruction. Nothing where none were switched on and defined.
-fn observe_section(workload: &Workload, workspace: &Path) -> String {
+pub(crate) fn observe_section(workload: &Workload, workspace: &Path) -> String {
     let helper = crate::observe::helper_path(workspace);
     let names = workload
         .reach
