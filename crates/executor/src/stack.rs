@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use globset::{GlobBuilder, GlobSetBuilder};
 use heph::gate::{self, GateResult};
 use heph::manifest::{Manifest, Stack};
-use heph::process::{Ended, Tail, Tick, execute_with_tail};
+use heph::process::{Ended, Go, Tail, Tick, execute_with_tail};
 use serde_json::{Value, json};
 
 /// The name the gate has in the events and the record.
@@ -148,15 +148,26 @@ pub fn run(
         ));
     }
 
-    // Whatever happened, and even when the run was told to stop, the stack is stopped.
+    // Whatever happened, and even when the run was told to stop, the stack is stopped. A command is
+    // not started while the run is cancelled, so the flag is put down for the stop and put back
+    // after it, and the stop's own heartbeat does not end it.
+    let was_cancelled = heph::process::cancelled();
+    heph::process::reset_cancellation();
+    let mut carry_on = || Go::On;
     let stopped = phase(
         &wrap(&stack.stop),
         workspace,
         within(stack.timeout_seconds, None),
         &environment,
         printed,
-        &mut tick,
+        &mut Tick {
+            every: tick.every,
+            call: &mut carry_on,
+        },
     );
+    if was_cancelled {
+        heph::process::cancel();
+    }
     report.stopped = matches!(stopped, Ended::Exited(0));
     if !report.stopped {
         let said = format!("the stack could not be stopped: it {}", how(stopped));

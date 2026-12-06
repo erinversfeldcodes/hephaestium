@@ -74,7 +74,24 @@ fn happy() -> Manifest {
     )
 }
 
+/// The cancellation flag belongs to the whole process: a test that sets it holds this for writing,
+/// and every other test that runs a stack holds it for reading, so none runs while it is set.
+static FLAG: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 fn drive(
+    manifest: &Manifest,
+    place: &Place,
+    lookup: impl Fn(&str) -> Option<String>,
+    services: &[&str],
+    deadline: Option<Instant>,
+) -> Ran {
+    let _flag = FLAG
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    drive_unlocked(manifest, place, lookup, services, deadline)
+}
+
+fn drive_unlocked(
     manifest: &Manifest,
     place: &Place,
     lookup: impl Fn(&str) -> Option<String>,
@@ -391,3 +408,24 @@ fn the_toolchain_wrapper_is_put_in_front_of_each_command() {
 
 #[allow(dead_code)]
 fn _uses(_: &Path) {}
+
+#[test]
+fn a_stack_is_stopped_even_when_the_run_was_cancelled_and_the_cancellation_still_stands() {
+    let _flag = FLAG
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let place = Place::new("cancelled");
+    heph::process::cancel();
+
+    let ran = drive_unlocked(&happy(), &place, |_| None, &[], None);
+    let still_cancelled = heph::process::cancelled();
+    heph::process::reset_cancellation();
+
+    assert!(
+        place.marks().contains("stop"),
+        "the stop command was not run: {:?}",
+        place.marks()
+    );
+    assert_eq!(report(&ran)["stopped"], true);
+    assert!(still_cancelled, "the cancellation was lost");
+}
