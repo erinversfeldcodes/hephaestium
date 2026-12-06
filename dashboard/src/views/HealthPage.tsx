@@ -1,6 +1,6 @@
 import type { Alert, Client, SloIndicator, SloReport } from "../api";
 import { Link } from "../Link";
-import { ticketPath } from "../route";
+import { healthPath, ticketPath } from "../route";
 import { budgetWords, meterValue, runbookUrl, statusWords, valueWords, windowWords } from "../slo";
 import { Shown, useRemote } from "../useRemote";
 
@@ -9,6 +9,9 @@ import { Shown, useRemote } from "../useRemote";
  * is left, and how many events stand behind it. A budget that is burnt says what to look at.
  * An indicator that cannot be said says why, and shows no figure.
  */
+/** The windows a person can ask for: each is read by the control plane, which refuses more than 90 days. */
+const WINDOWS = [7, 14, 28, 90] as const;
+
 export function HealthPage({ client, days }: { readonly client: Client; readonly days: number | null }) {
   const report = useRemote(() => client.slo(days), [client, days]);
   const alerts = useRemote(() => client.alerts(), [client]);
@@ -16,6 +19,14 @@ export function HealthPage({ client, days }: { readonly client: Client; readonly
   return (
     <section aria-labelledby="health-heading">
       <h2 id="health-heading">Health</h2>
+      <nav aria-label="Window">
+        <span>Window </span>
+        {WINDOWS.map((each) => (
+          <span key={each}>
+            <Link to={healthPath(each)} current={each === (report.kind === "loaded" ? report.value.windowDays : days)}>{`${each} days`}</Link>{" "}
+          </span>
+        ))}
+      </nav>
       <Shown state={alerts}>{(value) => <Alerts alerts={value} />}</Shown>
       <Shown state={report}>{(value) => <Report report={value} />}</Shown>
     </section>

@@ -16,6 +16,25 @@ for (const size of sizes) {
       await expect(page).toHaveURL(/\/tickets\/erinversfeldcodes\/gazebolang\/12$/);
     });
 
+    test("the window is chosen from the keyboard with links, keeps the keyboard's place, and says which one is shown", async ({ page }) => {
+      const shown = await prepare(page, origin, themes[0]);
+      await shown.open("/health", "Runs delivering");
+
+      const choices = page.getByRole("navigation", { name: "Window" });
+      await expect(choices.getByRole("link", { name: "28 days" })).toHaveAttribute("aria-current", "page");
+      const week = choices.getByRole("link", { name: "7 days" });
+      await week.focus();
+      await page.keyboard.press("Enter");
+
+      await expect(page).toHaveURL(/\/health\?days=7$/);
+      await expect(page.getByText(/the last 7 days/).first()).toBeVisible();
+      await expect(week).toHaveAttribute("aria-current", "page");
+      await expect(week).toBeFocused();
+      await expect(choices.getByRole("link", { name: "28 days" })).not.toHaveAttribute("aria-current", "page");
+      for (const days of ["14 days", "90 days"]) await expect(choices.getByRole("link", { name: days })).toBeVisible();
+      expect(shown.answers.unanswered).toEqual([]);
+    });
+
     test("the runbook of an alert that is true is reached by Tab and points at its document", async ({ page }) => {
       const shown = await prepare(page, origin, themes[0]);
       await shown.open("/health", "Runs delivering");

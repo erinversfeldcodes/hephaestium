@@ -82,6 +82,11 @@ export function spendPath(repository: string | null): string {
   return repository === null ? "/spend" : `/spend?repository=${encodeURIComponent(repository)}`;
 }
 
+/** The health page, over its own window where one is named. */
+export function healthPath(days: number | null): string {
+  return days === null ? "/health" : `/health?days=${days}`;
+}
+
 export function fleetPath(slots: number | null): string {
   return slots === null ? "/fleet" : `/fleet?slots=${slots}`;
 }

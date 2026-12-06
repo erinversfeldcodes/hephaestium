@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseRoute, runPath, spendPath, ticketPath } from "./route";
+import { healthPath, parseRoute, runPath, spendPath, ticketPath } from "./route";
 
 describe("the dashboard's routes", () => {
   it("knows each page by its address", () => {
@@ -32,5 +32,15 @@ describe("the dashboard's routes", () => {
     expect(spendPath("o/r")).toBe("/spend?repository=o%2Fr");
     expect(parseRoute("/spend", new URL(`http://x${spendPath("o/r")}`).search)).toEqual({ page: "spend", repository: "o/r" });
     expect(spendPath(null)).toBe("/spend");
+  });
+});
+
+describe("the address of the health page", () => {
+  it("names its window, and reads back what it names", () => {
+    expect(healthPath(null)).toBe("/health");
+    for (const days of [7, 14, 28, 90]) {
+      const [path, search] = healthPath(days).split("?");
+      expect(parseRoute(path!, `?${search}`)).toEqual({ page: "health", days });
+    }
   });
 });
