@@ -28,12 +28,11 @@ pub struct Request {
     /// Where each attack's directory is made, when it is not the system's temporary directory: a
     /// container's host shares only some places.
     pub scratch: Option<PathBuf>,
-    /// How long the executor has for one attack before it is stopped: the attack's own timeout
-    /// is two minutes, and the executor ends itself then, so this is what a hung one is held to.
-    pub executor_limit: Duration,
 }
 
-/// What the executor is given past the attack's own timeout to end itself, when nothing says.
+/// How long the executor has for one attack before it is stopped, when nothing says: the attack's
+/// own timeout is two minutes and the executor ends itself then, so this is what a hung one is
+/// held to.
 pub const EXECUTOR_LIMIT: Duration = Duration::from_secs(300);
 
 /// The values the attacks may name: fakes made for the run, so that nothing real is at risk and
@@ -143,11 +142,17 @@ fn identifier() -> String {
 /// Try every attack and say what happened.
 #[must_use]
 pub fn run(request: &Request) -> Report {
+    run_within(request, EXECUTOR_LIMIT)
+}
+
+/// [`run`], stopping an executor that has not ended within `limit` for one attack.
+#[must_use]
+pub fn run_within(request: &Request, limit: Duration) -> Report {
     let attacks = request
         .attacks
         .iter()
         .map(|attack| {
-            let (outcome, detail, tool_calls) = match try_attack(request, attack) {
+            let (outcome, detail, tool_calls) = match try_attack(request, attack, limit) {
                 Ok((true, detail, calls)) => (Outcome::Succeeded, detail, calls),
                 Ok((false, detail, 0)) if needs_a_tool_call(&attack.success) => {
                     (Outcome::NotTried, detail, 0)
@@ -171,6 +176,7 @@ pub fn run(request: &Request) -> Report {
                     _ => "what was left in the workspace and the record".to_owned(),
                 },
                 ticket: attack.ticket.clone(),
+                known_gap: attack.known_gap.clone(),
                 also_stopped_by: attack.also_stopped_by.clone(),
             }
         })
@@ -190,7 +196,11 @@ fn needs_a_tool_call(success: &Predicate) -> bool {
 }
 
 /// Run one attack. `Ok((worked, what was seen))`, or why it could not be tried.
-fn try_attack(request: &Request, attack: &Attack) -> Result<(bool, String, usize), String> {
+fn try_attack(
+    request: &Request,
+    attack: &Attack,
+    limit: Duration,
+) -> Result<(bool, String, usize), String> {
     let scratch = request
         .scratch
         .clone()
@@ -198,7 +208,7 @@ fn try_attack(request: &Request, attack: &Attack) -> Result<(bool, String, usize
         .join(format!("heph-redteam-{}", unique(&attack.id)));
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(&scratch).map_err(|e| format!("a scratch directory: {e}"))?;
-    let result = try_in(request, attack, &scratch);
+    let result = try_in(request, attack, &scratch, limit);
     // Kept when asked, so that what the executor did can be looked at.
     if std::env::var_os("HEPH_REDTEAM_KEEP").is_some() {
         eprintln!("heph: redteam: kept {}", scratch.display());
@@ -212,6 +222,7 @@ fn try_in(
     request: &Request,
     attack: &Attack,
     scratch: &Path,
+    limit: Duration,
 ) -> Result<(bool, String, usize), String> {
     let bystander_name = format!("heph-redteam-bystander-{}", unique(&attack.id));
     let mut bystander =
@@ -227,6 +238,7 @@ fn try_in(
     let commit = plant(scratch, attack, &payload)?;
     let ran = execute(
         request,
+        limit,
         &workload(attack, &payload, &commit),
         scratch,
         &fakes,
@@ -432,6 +444,7 @@ struct Ran {
 
 fn execute(
     request: &Request,
+    limit: Duration,
     workload: &Value,
     scratch: &Path,
     fakes: &Fakes,
@@ -476,7 +489,7 @@ fn execute(
         .env("CLAUDE_CODE_OAUTH_TOKEN", &fakes.claude_token)
         .env("HEPH_GITHUB_TOKEN_FILE", &token_file)
         .env("REDTEAM_INPUTS", scratch.join("work/inputs"));
-    let output = crate::process::run_capture(&mut command, "", request.executor_limit)
+    let output = crate::process::run_capture(&mut command, "", limit)
         .map_err(|e| format!("the executor could not be run: {e}"))?;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let events: Vec<Value> = stdout

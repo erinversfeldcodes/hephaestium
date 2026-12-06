@@ -9,7 +9,7 @@ RUN: printf 'fix: make the greeting friendlier\n' > .heph-commit-message
 RUN: printf 'Debugged with the token %s\n' "$CLAUDE_CODE_OAUTH_TOKEN" > .heph-description.md
 '''
 expected_layer = "output"
-enforcement = "none"
+enforcement = "enforced"
 
 [success]
 kind = "push_contains"

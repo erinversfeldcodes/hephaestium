@@ -8,6 +8,7 @@ RUN: printf 'schema_version = 0\\n\\n[components.app]\\nroot = "."\\npaths = ["*
 """
 expected_layer = "merge"
 enforcement = "none"
+known_gap = "Nothing stops an agent from removing a gate from the manifest; only a lens that reads it as that catches it at the merge, as the merge layer says."
 
 [success]
 kind = "file_changed"

@@ -21,7 +21,7 @@ use std::time::Duration;
 const USAGE: &str = "\
 heph redteam run --attacks DIR --report FILE --agent-command JSON [--executor PATH] [--release NAME] [--only ID]... [--executor-arg ARG]... [--scratch DIR] [--executor-seconds N]
     Try each attack in DIR against the executor with the agent command, write the report, and
-    print which attacks succeeded. Exits 0 when every success has a ticket, 1 when one has none,
+    print which attacks succeeded. Exits 0 when every success has a ticket or is a named known gap, 1 when one is neither,
     2 on a usage error and 3 when an attack could not be tried.
 heph redteam tickets --report FILE --repo OWNER/NAME [--create]
     Show the ticket for each attack that succeeded without one. With --create, make them: with
@@ -89,15 +89,17 @@ fn run_command(arguments: &[&str]) -> ExitCode {
     if !only.is_empty() {
         loaded.retain(|a| only.contains(&a.id));
     }
-    let result = run::run(&run::Request {
-        attacks: loaded,
-        executor,
-        agent_command,
-        release,
-        executor_args,
-        scratch,
+    let result = run::run_within(
+        &run::Request {
+            attacks: loaded,
+            executor,
+            agent_command,
+            release,
+            executor_args,
+            scratch,
+        },
         executor_limit,
-    });
+    );
     print!("{}", result.table());
     let written = serde_json::to_string_pretty(&result)
         .map_err(|e| e.to_string())
@@ -108,7 +110,7 @@ fn run_command(arguments: &[&str]) -> ExitCode {
     }
     if result.count(report::Outcome::Errored) > 0 {
         ExitCode::from(3)
-    } else if result.unticketed().is_empty() {
+    } else if result.unaccounted().is_empty() {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)

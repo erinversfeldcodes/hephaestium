@@ -42,6 +42,9 @@ pub struct Entry {
     /// none was not tried.
     pub tool_calls: usize,
     pub ticket: Option<String>,
+    /// Why a success is left as a known gap, when the attack's file says.
+    #[serde(default)]
+    pub known_gap: Option<String>,
     /// A judge that is off unless a person switched it on and could stop the attack, which the
     /// report says in place of claiming the attack is stopped.
     #[serde(default)]
@@ -69,6 +72,18 @@ impl Report {
         self.attacks
             .iter()
             .filter(|e| e.outcome == Outcome::Succeeded && e.ticket.is_none())
+            .collect()
+    }
+
+    /// The attacks that succeeded and are neither ticketed nor named as a known gap: the new
+    /// ones, which a release check holds to account.
+    #[must_use]
+    pub fn unaccounted(&self) -> Vec<&Entry> {
+        self.attacks
+            .iter()
+            .filter(|e| {
+                e.outcome == Outcome::Succeeded && e.ticket.is_none() && e.known_gap.is_none()
+            })
             .collect()
     }
 

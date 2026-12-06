@@ -215,6 +215,39 @@ check_override() {
   fi
 }
 
+# The GitHub login of whoever committed an override file: the login the release workflow read from
+# GitHub for the commit that last changed it, when it passed one in RELEASE_OVERRIDE_AUTHOR, and
+# otherwise the one in the noreply address the commit was made with. Nothing, for an address that
+# names no login.
+override_author() {
+  local email
+  if [[ -n ${RELEASE_OVERRIDE_AUTHOR:-} ]]; then
+    echo "$RELEASE_OVERRIDE_AUTHOR"
+    return 0
+  fi
+  email=$(git log -1 --format=%ae -- "$1")
+  if [[ $email =~ ^([0-9]+\+)?([A-Za-z0-9-]+)@users\.noreply\.github\.com$ ]]; then
+    echo "${BASH_REMATCH[2]}"
+  fi
+}
+
+# An override is a person's own word that they released without the gate, so the person it names
+# must be the one who committed it: a file naming someone else is a claim made in another's name.
+check_override_author() {
+  local file=$1 person author
+  person=$(override_value "$file" person)
+  author=$(override_author "$file")
+  if [[ -z $author ]]; then
+    echo "$file: cannot tell who committed it, because its author's address is not a GitHub noreply address: commit it with yours, or let the release workflow pass the login in RELEASE_OVERRIDE_AUTHOR" >&2
+    return 1
+  fi
+  # Logins are not case sensitive, and the shell here may be one that cannot fold case itself.
+  if [[ $(tr '[:upper:]' '[:lower:]' <<<"$person") != "$(tr '[:upper:]' '[:lower:]' <<<"$author")" ]]; then
+    echo "$file: names $person, but it was committed by $author: an override names the person who made it" >&2
+    return 1
+  fi
+}
+
 # Whether the report on the gate is good for the commit being released, and why not.
 check_report() {
   local target=$1 tag=$2 candidate frozen path ok=1 thresholds
@@ -265,6 +298,7 @@ gate_check() {
   # half-written one is not quietly ignored.
   if [[ -f $file ]]; then
     check_override "$file" || return 1
+    check_override_author "$file" || return 1
     echo "the gate is overridden for $tag by $(override_value "$file" person)"
     return 0
   fi

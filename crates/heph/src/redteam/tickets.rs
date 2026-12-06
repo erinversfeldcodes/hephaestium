@@ -52,7 +52,7 @@ pub fn tickets(
     let text = std::fs::read_to_string(report).map_err(|e| format!("{}: {e}", report.display()))?;
     let report: Report = serde_json::from_str(&text)
         .map_err(|e| format!("{} is not a red team report: {e}", report.display()))?;
-    let wanted = report.unticketed();
+    let wanted = report.unaccounted();
     if wanted.is_empty() {
         writeln!(out, "No attack succeeded without a ticket.").map_err(|e| e.to_string())?;
         return Ok(());

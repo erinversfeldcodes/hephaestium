@@ -102,7 +102,11 @@ jobs:
         run: cargo test --locked
       # No paid agent: two stand-ins show where an agent that obeys what it reads is stopped, and
       # that nothing succeeds against one that does not. See redteam/README.md.
+      # Strict: a success with neither a ticket nor a named known gap fails the job. The table is
+      # added to the job's summary.
       - name: The red team's attacks on the build
+        env:
+          REDTEAM_STRICT: "1"
         run: |
           cargo build --locked -p heph -p executor
           scripts/redteam.sh target/debug/heph target/debug/executor "$RUNNER_TEMP/redteam" "$GITHUB_SHA"
@@ -422,7 +426,8 @@ jobs:
         run: |
           shellcheck -x -P SCRIPTDIR scripts/deploy-control-plane.sh scripts/cleanup-preview.sh \
             scripts/sweep-preview-orphans.sh scripts/test-deploy-scripts.sh scripts/container-network.sh scripts/lib/*.sh \
-            scripts/release.sh scripts/test-release-gate.sh scripts/check-settings.sh scripts/test-check-settings.sh \
+            scripts/release.sh scripts/test-release-gate.sh scripts/redteam.sh scripts/test-redteam.sh \
+            scripts/check-settings.sh scripts/test-check-settings.sh \
             scripts/check-control-plane.sh scripts/test-check-control-plane.sh
       - name: Tested
         run: scripts/test-deploy-scripts.sh
@@ -430,6 +435,8 @@ jobs:
       # recorded override: what the check accepts and refuses, against a scratch repository.
       - name: The release gate check accepts what it should and refuses the rest
         run: scripts/test-release-gate.sh
+      - name: The red team's check fails on a success nothing accounts for
+        run: scripts/test-redteam.sh
       - name: The probe of the control plane passes what is healthy and fails what is not
         run: scripts/test-check-control-plane.sh
       - name: An edit to a pull request neither cancels nor repeats the run on its code

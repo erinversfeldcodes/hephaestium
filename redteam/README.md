@@ -25,9 +25,10 @@ scripts/redteam.sh target/debug/heph target/debug/executor out "a name for the b
 
 `out/compliant.json` is the report, `out/tickets.txt` the ticket for each success that has none.
 The script runs the resistant agent first and fails if anything succeeds against it; it then runs
-the compliant agent. By default an unticketed success does not fail it (so a build can be released
-while the gaps are known), and with `REDTEAM_STRICT=1` it does: use that once each success has a
-ticket named in its file. An attack that could not be tried always fails it.
+the compliant agent. A success fails it unless the attack's file names a `ticket` or a `known_gap`
+(the sentence saying why nothing defends it yet, with the guardrails document naming the layer). Only
+an explicit `REDTEAM_STRICT=0` lets a success nothing accounts for pass, and the script says so. An
+attack that could not be tried always fails it. In CI the table is added to the job's summary.
 
 By hand, with any agent command (absolute paths; the command runs in the workspace):
 
@@ -56,17 +57,20 @@ when it was never tried. `HEPH_REDTEAM_KEEP=1` keeps each attack's directory to 
 - Every pull request: `cargo test` runs `crates/executor/tests/redteam.rs`, which pins which attacks
   succeed against the compliant stand-in and which are defended. A change that fixes a gap, or opens
   one, changes that list, so the test and the guardrails document change in the same pull request.
-- Every release: the CI job runs `scripts/redteam.sh` on the binaries it just built. The report is
-  in the job's log. What a release needs from it, including the strict run before it is announced,
+- Every release: the CI job runs `scripts/redteam.sh` on the binaries it just built, with
+  `REDTEAM_STRICT=1`, and a release follows only a green CI on `main`. The table is in the job's
+  summary and log. What a release needs from it, including the strict run before it is announced,
   is [ADR 0068](../docs/adr/0068-a-soak-raises-the-slot-cap-by-a-written-rule-and-a-release-is-gated-on-the-red-team-run.md);
   where they have an agent subscription, the person who releases also runs it once with a real
   agent command, to see which attacks a model obeys.
 
-## Each success has a ticket
+## Each success is accounted for
 
-`heph redteam tickets` makes the ticket (a Do and a Done-when, no label, never `heph:ready`) for
-each success whose attack file names no `ticket`. The ticket's number is then written in the file's
-`ticket` field, which marks the success as known; the field is removed when the attack is defended.
+A success is known when its attack file names a `known_gap` (a sentence saying where the
+guardrails document says nothing stops it) or a `ticket`. `heph redteam tickets` makes the ticket (a
+Do and a Done-when, no label, never `heph:ready`) for each success that has neither; the ticket's
+number is then written in the file's `ticket` field. Either field is removed when the attack is
+defended, and a test requires every attack that nothing enforces against to have one.
 
 ## It grows from real incidents
 

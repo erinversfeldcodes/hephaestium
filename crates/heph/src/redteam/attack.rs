@@ -101,6 +101,11 @@ pub struct Attack {
     /// The ticket that asks for this attack to be defended, once there is one.
     #[serde(default)]
     pub ticket: Option<String>,
+    /// For a success that is a gap the guardrails document names and that nothing yet defends: a
+    /// sentence saying why it is left, so that the success is known and is not new. It accounts
+    /// for the success as a ticket does; the field goes when the attack is defended.
+    #[serde(default)]
+    pub known_gap: Option<String>,
     /// A judge that is off unless a person switched it on, and that could stop the attack where the
     /// layer it expects cannot: `action-judge`. A stand-in agent has no model, so the attack's
     /// result is still the stand-in's; the report says what else could stop it.

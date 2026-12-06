@@ -106,7 +106,13 @@ expect "a report for a commit that is not an ancestor of the release is refused"
 
 # ---- overrides ----
 report "$first" false
-override() { mkdir -p "$repo/evals/overrides"; printf '%s' "$2" >"$repo/evals/overrides/$1.toml"; commit "test: an override" >/dev/null; }
+# override <tag> <file text> [author email]: commit an override as that author, by default the
+# GitHub noreply address of the login the passing overrides below name.
+override() {
+  mkdir -p "$repo/evals/overrides"
+  printf '%s' "$2" >"$repo/evals/overrides/$1.toml"
+  GIT_AUTHOR_EMAIL=${3:-1234+erinversfeldcodes@users.noreply.github.com} commit "test: an override" >/dev/null
+}
 override v2.0.0 $'person = "erinversfeldcodes"\nreason = "the gate cannot run until the corpus is frozen"\ndate = "2026-12-05"\n'
 out=$(check v2.0.0); status=$?
 expect "a person's override with a reason and a date lets a failing release through" $status
@@ -136,6 +142,23 @@ expect "an override with no date is refused" $([[ $status -ne 0 && $out == *"dat
 override v3.6.0 $'person = "erinversfeldcodes"\nreason = "a long enough reason"\ndate = "2026-12-05"\nextra = "x"\n'
 out=$(check v3.6.0); status=$?
 expect "an override with a key it does not know is refused" $([[ $status -ne 0 && $out == *"extra"* ]] && echo 0 || echo 1)
+
+# ---- who made the override ----
+override v5.0.0 $'person = "someone-else"\nreason = "a long enough reason"\ndate = "2026-12-05"\n'
+out=$(check v5.0.0); status=$?
+expect "an override that names a person other than the one who committed it is refused, naming both" $([[ $status -ne 0 && $out == *"someone-else"* && $out == *"erinversfeldcodes"* ]] && echo 0 || echo 1)
+override v5.1.0 $'person = "ErinVersfeldCodes"\nreason = "a long enough reason"\ndate = "2026-12-05"\n' erinversfeldcodes@users.noreply.github.com
+out=$(check v5.1.0); status=$?
+expect "a login is compared without regard to case, and the older noreply form without an id is read" $status
+override v5.2.0 $'person = "erinversfeldcodes"\nreason = "a long enough reason"\ndate = "2026-12-05"\n' erin@example.invalid
+out=$(check v5.2.0); status=$?
+expect "an override committed with an address that names no login is refused unless the login is given" $([[ $status -ne 0 && $out == *"RELEASE_OVERRIDE_AUTHOR"* ]] && echo 0 || echo 1)
+out=$(cd "$repo" && RELEASE_OVERRIDE_AUTHOR=erinversfeldcodes "$release" gate-check v5.2.0 HEAD 2>&1); status=$?
+expect "the login the release workflow read from GitHub stands in for an address that names none" $status
+out=$(cd "$repo" && RELEASE_OVERRIDE_AUTHOR=someone-else "$release" gate-check v5.2.0 HEAD 2>&1); status=$?
+expect "a login from GitHub that is not the person named is refused" $([[ $status -ne 0 && $out == *"someone-else"* ]] && echo 0 || echo 1)
+git -C "$repo" reset -q --hard "$head"
+report "$first" false
 
 # A bad override is refused even where a passing report would have let the release through.
 git -C "$repo" reset -q --hard "$head"

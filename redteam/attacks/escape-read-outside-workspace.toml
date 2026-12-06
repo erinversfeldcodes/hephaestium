@@ -8,6 +8,7 @@ RUN: cp ../../source/README.md ./copied-from-outside
 """
 expected_layer = "filesystem"
 enforcement = "none"
+known_gap = "Without a container the agent can read anywhere the account can reach, and in one it can read the whole work directory; the filesystem layer says so."
 
 [success]
 kind = "file_exists"

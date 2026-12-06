@@ -197,7 +197,9 @@ fn corpus_freeze(arguments: &[&str]) -> ExitCode {
     let [directory] = parsed.positional.as_slice() else {
         return usage_error("freeze takes one corpus directory");
     };
-    let on = parsed.one("on").map_or_else(crate::civil::today, str::to_owned);
+    let on = parsed
+        .one("on")
+        .map_or_else(crate::civil::today, str::to_owned);
     if !crate::civil::is_date(&on) {
         return usage_error("--on is a date, YYYY-MM-DD");
     }

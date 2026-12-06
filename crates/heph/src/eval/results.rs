@@ -177,7 +177,9 @@ pub fn from_record(record: &Value) -> FromRecord {
         |a| (Some(a), Some("reported".to_owned())),
     );
     let duration_ms = crate::civil::epoch_ms(record["startedAt"].as_str().unwrap_or_default())
-        .zip(crate::civil::epoch_ms(record["finishedAt"].as_str().unwrap_or_default()))
+        .zip(crate::civil::epoch_ms(
+            record["finishedAt"].as_str().unwrap_or_default(),
+        ))
         .and_then(|(a, b)| u64::try_from(b - a).ok());
     let findings = record["review"]["findings"]
         .as_array()

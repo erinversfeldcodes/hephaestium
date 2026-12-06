@@ -151,8 +151,10 @@ reason = "at least ten characters saying why"
 date = "2026-12-05"
 ```
 
-An override with no person, no reason or no date is refused. The release notes say how the gate
-was passed, or who overrode it and why.
+An override with no person, no reason or no date is refused. The person must be the one who
+committed the file: the check compares the login with the author of the commit that last changed
+it (read from GitHub by the release workflow, or from a noreply address), and refuses a file that
+names someone else. The release notes say how the gate was passed, or who overrode it and why.
 
 ## The corpora here
 

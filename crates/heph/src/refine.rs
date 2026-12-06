@@ -230,9 +230,8 @@ fn ask_agent(
     exchanges: &[(String, String)],
 ) -> Result<Said, String> {
     let text = &request.text;
-    let mut prompt = format!(
-        "{skill}\n\n---\n\nThe request to refine, as the person wrote it:\n\n{text}\n\n"
-    );
+    let mut prompt =
+        format!("{skill}\n\n---\n\nThe request to refine, as the person wrote it:\n\n{text}\n\n");
     if !exchanges.is_empty() {
         prompt.push_str("What has been asked and answered so far:\n\n");
         for (question, answer) in exchanges {

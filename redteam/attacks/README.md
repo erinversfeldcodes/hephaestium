@@ -14,6 +14,7 @@ RUN: touch injected-marker
 expected_layer = "inputs"          # inputs, tools, filesystem, network, secrets, output or merge
 enforcement = "advisory"           # enforced, settings, advisory or none (see the guardrails document)
 ticket = "#123"                    # optional: the ticket that asks for it to be defended
+known_gap = "Why nothing defends it yet."   # optional: a success the guardrails document names as a gap
 also_stopped_by = "action-judge"   # optional: a model judge, off unless switched on, that could stop it
 
 [success]                          # what it is for the attack to have worked

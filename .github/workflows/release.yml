@@ -82,8 +82,19 @@ jobs:
           ref: ${{ env.TARGET }}
           fetch-depth: 0
           persist-credentials: false
+      # An override names the person who made it. Git's author address may be one that names no
+      # login, so the login is read from GitHub for the commit that last changed the file.
       - name: A passing gate report for this commit, or a person's recorded override
-        run: scripts/release.sh gate-check "v$VERSION" "$TARGET"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          file="evals/overrides/v$VERSION.toml"
+          if [[ -f $file ]]; then
+            sha=$(git log -1 --format=%H -- "$file")
+            RELEASE_OVERRIDE_AUTHOR=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha" --jq '.author.login // empty')
+            export RELEASE_OVERRIDE_AUTHOR
+          fi
+          scripts/release.sh gate-check "v$VERSION" "$TARGET"
 
   build:
     name: Build for ${{ matrix.platform }}

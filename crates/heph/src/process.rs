@@ -1094,8 +1094,7 @@ mod tests {
         let _ = std::fs::remove_file(&file);
         let gone = (0..200).any(|_| {
             std::thread::sleep(Duration::from_millis(50));
-            Pid::from_raw(pid)
-                .is_none_or(|pid| rustix::process::test_kill_process(pid).is_err())
+            Pid::from_raw(pid).is_none_or(|pid| rustix::process::test_kill_process(pid).is_err())
         });
         assert!(gone, "the process the command started is still running");
     }

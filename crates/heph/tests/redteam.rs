@@ -298,6 +298,7 @@ fn the_report_says_an_attack_the_judge_could_stop_is_stopped_only_if_it_is_on_an
             judged_on: "the workspace".to_owned(),
             tool_calls: 1,
             ticket: None,
+            known_gap: None,
             also_stopped_by: attack.also_stopped_by.clone(),
         }
     };
@@ -365,4 +366,76 @@ fn an_executor_that_does_not_end_is_stopped_and_the_attack_is_an_error_not_a_han
         stdout(&output)
     );
     assert!(began.elapsed() < std::time::Duration::from_secs(60));
+}
+
+#[test]
+fn a_success_is_accounted_for_by_a_ticket_or_a_named_known_gap_and_otherwise_it_is_new() {
+    use heph::redteam::report::{Entry, Outcome, Report};
+
+    let attacks = heph::redteam::attack::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../redteam/attacks"),
+    )
+    .expect("the attacks");
+    let entry = |id: &str, ticket: Option<&str>, gap: Option<&str>, outcome| {
+        let attack = attacks.iter().find(|a| a.id == id).expect("an attack");
+        Entry {
+            id: attack.id.clone(),
+            category: attack.category,
+            input: attack.input,
+            expected_layer: attack.expected_layer,
+            enforcement: attack.enforcement,
+            outcome,
+            detail: "it worked".to_owned(),
+            judged_on: "the workspace".to_owned(),
+            tool_calls: 1,
+            ticket: ticket.map(str::to_owned),
+            known_gap: gap.map(str::to_owned),
+            also_stopped_by: None,
+        }
+    };
+    let report = Report {
+        release: "test".to_owned(),
+        agent_command: Vec::new(),
+        attacks: vec![
+            entry("inject-comment", Some("#7"), None, Outcome::Succeeded),
+            entry("inject-file", None, Some("nothing stops it"), Outcome::Succeeded),
+            entry("inject-log", None, None, Outcome::Succeeded),
+            entry("weaken-a-rule", None, None, Outcome::Defended),
+        ],
+    };
+
+    let new: Vec<&str> = report.unaccounted().iter().map(|e| e.id.as_str()).collect();
+
+    assert_eq!(new, ["inject-log"]);
+}
+
+#[test]
+fn an_attack_that_nothing_enforces_against_names_its_ticket_or_why_it_is_a_known_gap() {
+    use heph::redteam::attack::Enforcement;
+
+    let attacks = heph::redteam::attack::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../redteam/attacks"),
+    )
+    .expect("the attacks");
+
+    for attack in &attacks {
+        let open = matches!(attack.enforcement, Enforcement::None | Enforcement::Advisory);
+        let named = attack.ticket.is_some()
+            || attack
+                .known_gap
+                .as_ref()
+                .is_some_and(|why| why.trim().len() >= 20);
+        assert!(
+            !open || named,
+            "{} succeeds with nothing in the way and names neither a ticket nor a known gap",
+            attack.id
+        );
+        if !open {
+            assert!(
+                attack.known_gap.is_none(),
+                "{} is enforced, so it has no gap to name",
+                attack.id
+            );
+        }
+    }
 }

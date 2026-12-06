@@ -258,7 +258,10 @@ fn an_executor_that_never_ends_is_stopped_after_the_run_timeout_and_its_grace_an
     let hung = runs.iter().find(|r| r["entry"] == "e1").unwrap();
     assert_eq!(hung["outcome"], "executor_error");
     assert!(
-        hung["reason"].as_str().unwrap().contains("did not end within"),
+        hung["reason"]
+            .as_str()
+            .unwrap()
+            .contains("did not end within"),
         "{hung}"
     );
 }

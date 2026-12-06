@@ -601,7 +601,9 @@ fn done_within(command: &mut Command, failed: &str, limit: Duration) -> Result<(
                 .spawn()
         })
         .map_err(|e| format!("{failed}: {e}"))
-        .and_then(|mut child| process::wait_within(&mut child, limit).map_err(|e| format!("{failed}: {e}")));
+        .and_then(|mut child| {
+            process::wait_within(&mut child, limit).map_err(|e| format!("{failed}: {e}"))
+        });
     let text = std::fs::read_to_string(&said).unwrap_or_default();
     // A file left in the temporary directory is cleared by the system.
     let _ = std::fs::remove_file(&said);
@@ -711,8 +713,8 @@ mod tests {
     fn a_command_that_never_reads_what_it_is_given_is_not_an_error_of_ours() {
         let big = "x".repeat(1 << 20);
 
-        let said =
-            process::run_capture(&mut Command::new("true"), &big, Duration::from_secs(30)).expect("it ended");
+        let said = process::run_capture(&mut Command::new("true"), &big, Duration::from_secs(30))
+            .expect("it ended");
 
         assert!(said.status.success());
     }
