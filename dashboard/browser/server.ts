@@ -1,13 +1,14 @@
 // Stands in for the control plane: every request the dashboard makes is answered here from the
 // fixtures, so no control plane, database or login is needed. A request nothing here answers is
 // recorded, and a test fails on it, so a page cannot quietly show an error where data belongs.
-import type { Page, Route } from "@playwright/test";
+import type { Page, Request, Route } from "@playwright/test";
 import type { DeviceToken, Finding, QueueEntry } from "../src/api";
 import { gates, outcomes, reviewEffort, runDetail, verdicts } from "../src/fixtures";
 import {
   closedPullRequest,
   closedTicket,
   endedRun,
+  queuedRun,
   eventStream,
   failedDetail,
   failedRunDetail,
@@ -58,9 +59,13 @@ import {
 } from "./wire";
 
 export interface Answers {
-  /** The requests nothing answered. */
+  /** The requests nothing answered, and the writes refused for a missing or stale token. */
   readonly unanswered: string[];
-  /** Resolves once the page has gone quiet: nothing is being answered and nothing has been asked for a moment. */
+  /** Starts the world again from the fixtures, and refuses any write that carries a token from before. */
+  reset(): void;
+  /** From now on every request is refused as a person who is not signed in is. */
+  signOut(): void;
+  /** Resolves once nothing the page asked for is still being answered, and the page has had its turn to ask for more. */
   quiet(): Promise<void>;
 }
 
@@ -97,10 +102,29 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
   let marks = new Map<string, Finding["wrong"]>();
   // How many of the things a judge said have been labelled; the queue offers the next.
   let labelled = 0;
-  let lastAsked = Date.now();
+  // The runs that were cancelled; a run that was is served as cancelled from then on.
+  let cancelled = new Set<string>();
+  // Which load of the world this is. A write carries the token it was given, which names the load, so a
+  // write that was sent before a reset and lands after it is refused and not applied to the world that replaced it.
+  let load = 0;
+  let signedOut = false;
+  // What the page has asked for and not yet had an answer to, counted from the page's side so that
+  // a request the stand-in has not yet seen is counted too.
+  const outstanding = new Set<Request>();
+  page.on("request", (request) => outstanding.add(request));
+  page.on("requestfinished", (request) => outstanding.delete(request));
+  page.on("requestfailed", (request) => outstanding.delete(request));
+
+  function reset() {
+    load += 1;
+    tokens = [...world.tokens];
+    queue = [...world.queue];
+    marks = new Map();
+    labelled = 0;
+    cancelled = new Set();
+  }
 
   await page.route(/.*/, async (route: Route) => {
-    lastAsked = Date.now();
     const request = route.request();
     const url = new URL(request.url());
 
@@ -111,19 +135,19 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
       return route.abort();
     }
     if (!url.pathname.startsWith("/api/")) {
-      // Loading the page again starts from the fixtures again, as a control plane that was reset would.
-      if (request.resourceType() === "document") {
-        tokens = [...world.tokens];
-        queue = [...world.queue];
-        marks = new Map();
-        labelled = 0;
-      }
       return route.continue();
     }
 
     const parts = url.pathname.split("/").slice(2).map(decodeURIComponent);
     const post = request.method() === "POST";
     const [head, a, b, c, d] = parts;
+
+    if (signedOut) return route.fulfill(json({ error: "sign in" }, 401));
+    // A write is the signed-in person's own: the control plane refuses one without the token it gave out.
+    if (post && request.headers()["x-csrf-token"] !== `csrf-${load}`) {
+      unanswered.push(`refused ${request.method()} ${url.pathname}: the token is missing or from an earlier load`);
+      return route.fulfill(json({ error: "the CSRF token is missing or not valid" }, 403));
+    }
 
     if (head === "session") return route.fulfill(json({ login: "octocat" }));
     if (head === "queue") return route.fulfill(json(wireQueue(queue)));
@@ -136,8 +160,12 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
       return route.fulfill(json({ moved: true }));
     }
     if (head === "workloads" && b === "cancel" && post) {
-      // A run an agent is working on is asked to stop; one that has ended cannot be.
+      // A run an agent is working on is asked to stop; one that is still queued ends at once; one that has ended cannot be.
       // The run `endedRun` is shown as running, and the control plane answers that it ended after the page was read.
+      if (a === queuedRun) {
+        cancelled.add(queuedRun);
+        return route.fulfill(json({ state: "cancelled" }, 200));
+      }
       return a === "w-2" ? route.fulfill(json({ state: "cancelling" }, 202)) : route.fulfill(json({ error: "the workload has ended already" }, 409));
     }
     if (head === "findings" && a === "mark" && post) {
@@ -151,14 +179,19 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
     if (head === "fleet") return route.fulfill(json(wireFleet(fleetFor(Number(url.searchParams.get("slots") ?? "2")))));
     if (head === "labels" && a === "queue") return route.fulfill(json(wireLabelQueue(labelled)));
     if (head === "labels" && a === undefined && post) {
-      const { id, call } = request.postDataJSON() as { id: string; call: string };
-      if (id !== labelItems[labelled]?.id || (call !== "pass" && call !== "fail")) return route.fulfill(json({ error: "that is not on offer" }, 404));
+      // A label names the kind of thing, which one, and the call; a body without all three is not one.
+      const { kind, id, call } = request.postDataJSON() as { kind?: string; id?: string; call?: string };
+      if (typeof kind !== "string" || typeof id !== "string" || typeof call !== "string") {
+        return route.fulfill(json({ error: "a label names a kind and a thing, and says pass or fail" }, 400));
+      }
+      if (call !== "pass" && call !== "fail") return route.fulfill(json({ error: "a call is pass or fail" }, 400));
+      if (id !== labelItems[labelled]?.id || kind !== labelItems[labelled]?.kind) return route.fulfill(json({ error: "that is not on offer" }, 404));
       labelled += 1;
       return route.fulfill(json({ labelled: true }));
     }
     if (head === "calibration") return route.fulfill(json(wireCalibration(calibrationFixture)));
     if (head === "schedule") return route.fulfill(json(wireSchedule(world.schedule)));
-    if (head === "csrf") return route.fulfill(json({ csrfToken: "csrf-token" }));
+    if (head === "csrf") return route.fulfill(json({ csrfToken: `csrf-${load}` }));
     if (head === "tickets" && parts.length === 1) return route.fulfill(json(wireTickets(world.tickets)));
     if (head === "tickets" && a && b && c !== undefined) {
       if (d === undefined) {
@@ -205,8 +238,15 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
     if (head === "workloads" && a && b === "gates") return route.fulfill(json(wireGates(
             a === failedRun ? failedGates : a === "r-a" ? revisedGates : a === "r-b" || a === "r-e" ? revisedPassedGates : a?.startsWith("r-") ? [] : gates,
           )));
-    if (head === "workloads" && (a === "w-2" || a === endedRun || a === failedRun)) {
-      if (b === undefined) return route.fulfill(json(wireRun(a === endedRun ? { ...runDetail, id: endedRun } : a === failedRun ? failedRunDetail : runDetail)));
+    if (head === "workloads" && (a === "w-2" || a === endedRun || a === failedRun || a === queuedRun)) {
+      if (b === undefined) {
+        const shown =
+          a === endedRun ? { ...runDetail, id: endedRun }
+          : a === failedRun ? failedRunDetail
+          : a === queuedRun ? { ...runDetail, id: queuedRun, state: cancelled.has(queuedRun) ? "cancelled" : "queued", startedAt: null }
+          : runDetail;
+        return route.fulfill(json(wireRun(shown)));
+      }
       if (b === "account") return route.fulfill(json({ account: "Guards now parse.", question: null, diagnosis: null, findings: [] }));
       if (b === "events") return route.fulfill({ status: 200, contentType: "text/event-stream", body: eventStream() });
     }
@@ -237,11 +277,28 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
     return route.fulfill(json({ error: "no fixture answers this" }, 404));
   });
 
+  // The browser's own idle: whatever the page had queued to do runs before this answers.
+  const turn = () => page.evaluate(() => new Promise<void>((done) => setTimeout(done, 0)));
+
   return {
     unanswered,
+    reset,
+    signOut() {
+      signedOut = true;
+    },
     async quiet() {
-      // A page asks for a token, then sends what it was asked to; the wait is longer than that gap.
-      while (Date.now() - lastAsked < 300) await page.waitForTimeout(50);
+      // A control that writes asks for a token and then sends what it was asked to, so nothing in flight is
+      // not yet quiet: the page is given its turn, and is quiet only when it has asked for nothing more.
+      // No time is waited for, so a slow machine takes longer and is never wrong.
+      for (let calm = 0; calm < 2; ) {
+        if (outstanding.size > 0) {
+          calm = 0;
+          await page.waitForTimeout(10);
+          continue;
+        }
+        await turn();
+        calm = outstanding.size === 0 ? calm + 1 : 0;
+      }
     },
   };
 }

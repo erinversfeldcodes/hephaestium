@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { checkAccessible, checkNoSideScroll, checkTheme } from "./checks";
-import { endedRun } from "./wire";
+import { endedRun, queuedRun } from "./wire";
 import { origin, prepare, sizes, themes } from "./pages";
 
 // Cancelling a run asks first, in the page, and is done from the keyboard: the focus goes to the
@@ -69,6 +69,26 @@ for (const theme of themes) {
         await expect(page.getByText("Asked to stop")).toHaveCount(0);
         await expect(state).toHaveAttribute("data-state", "running");
         await expect(state).toHaveText("running");
+        await checkTheme(page, theme.shows);
+        await checkNoSideScroll(page);
+        await checkAccessible(page);
+        expect(shown.answers.unanswered).toEqual([]);
+      });
+
+      test("says a run no worker had taken ended at once, and shows the run as cancelled", async ({ page }) => {
+        const shown = await prepare(page, origin, theme);
+        await shown.open(`/runs/${queuedRun}`, "Review");
+        const state = page.locator(".state");
+        await expect(state).toHaveAttribute("data-state", "queued");
+
+        await page.getByRole("button", { name: "Cancel review run" }).click();
+        await page.getByRole("button", { name: "Yes, cancel it" }).click();
+        const answer = page.getByRole("status").filter({ hasText: "Cancelled." });
+        await expect(answer).toBeVisible();
+        await expect(answer).toBeFocused();
+        // It ended at once, so it is not asked to stop, and the page reads the run as it now is.
+        await expect(page.getByText("Asked to stop")).toHaveCount(0);
+        await expect(state).toHaveAttribute("data-state", "cancelled");
         await checkTheme(page, theme.shows);
         await checkNoSideScroll(page);
         await checkAccessible(page);

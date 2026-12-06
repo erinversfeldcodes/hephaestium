@@ -1,7 +1,10 @@
-import type { Page } from "@playwright/test";
+import { test, type Page } from "@playwright/test";
 import { answerFromFixtures, type Answers } from "./server";
 
-export const origin = "http://127.0.0.1:4173";
+/** The port the built dashboard is served on: a run that must not meet another's sets DASHBOARD_PORT. */
+export const port = Number(process.env["DASHBOARD_PORT"] ?? "4173");
+
+export const origin = `http://127.0.0.1:${port}`;
 
 export const pages = [
   { name: "board", path: "/", ready: "Board" },
@@ -34,6 +37,7 @@ export const sizes = [
 ] as const;
 
 export type Theme = (typeof themes)[number];
+export type Size = (typeof sizes)[number];
 
 export interface Opened {
   readonly answers: Answers;
@@ -70,11 +74,33 @@ export async function prepare(page: Page, origin: string, theme: Theme, options:
   return {
     answers,
     async open(path, ready) {
+      // Each opening starts the world from the fixtures, once what was sent before has been answered.
+      await answers.quiet();
+      answers.reset();
       await page.goto(path);
       await page.getByText(ready, { exact: false }).first().waitFor();
       // Controls arrive with the data, so the page is ready once nothing on it is still loading.
       await page.getByText("Loading", { exact: true }).waitFor({ state: "detached" });
-      await page.waitForLoadState("networkidle");
+      await answers.quiet();
     },
   };
+}
+
+/**
+ * A describe block for each theme and width, each with its viewport set. The body is given the theme
+ * and the size, so that a test names what it checks from them.
+ */
+export function eachThemeAndSize(
+  title: string,
+  body: (theme: Theme, size: Size) => void,
+  use: Parameters<typeof test.use>[0] = {},
+): void {
+  for (const theme of themes) {
+    for (const size of sizes) {
+      test.describe(`${title}, ${theme.name}, ${size.name}px`, () => {
+        test.use({ viewport: { width: size.width, height: size.height }, ...use });
+        body(theme, size);
+      });
+    }
+  }
 }

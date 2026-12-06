@@ -94,6 +94,11 @@ a:hover {
   text-decoration: underline;
 }
 
+/* A link inside a sentence is told from the text round it by more than its colour. */
+main p a {
+  text-decoration: underline;
+}
+
 /* Text keeps the foreground colour; the accent appears when a link is pointed at. */
 td a {
   color: var(--fg);
