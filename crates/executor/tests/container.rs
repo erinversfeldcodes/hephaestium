@@ -456,3 +456,70 @@ fn in_a_real_container_the_agent_reaches_the_work_directory_and_nothing_the_work
         "the worker's token is not in the agent's environment"
     );
 }
+
+#[test]
+fn a_run_that_must_be_contained_and_has_no_image_ends_failed_with_why_and_runs_no_agent() {
+    let rig = a_rig("container-required-none", &manifest(&[]));
+    let marker = rig.scratch.path("agent-ran");
+    let script = format!("touch {}; {}", marker.display(), agent_script(""));
+
+    let ran = run_extra(rig, &script, true, &["--require-container"], &[]);
+
+    assert_eq!(ran.code(), 0, "{}", ran.stderr());
+    let (outcome, reason) = common::finished(&ran.events());
+    assert_eq!(outcome, Outcome::Failed, "{reason}");
+    assert_eq!(
+        reason,
+        "this worker runs agents only in a container; start it with --container IMAGE or, knowing there is no boundary, with --uncontained"
+    );
+    assert!(!marker.exists(), "the agent was started");
+    assert!(
+        !kinds(&ran.events()).contains(&"pull_request_opened"),
+        "nothing was delivered"
+    );
+}
+
+#[test]
+fn a_run_that_must_be_contained_and_has_an_image_runs_its_agent_in_it() {
+    let rig = a_rig("container-required-image", &manifest(&[]));
+    let (bin, _) = stand_in_docker(&rig.scratch);
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").expect("a PATH")
+    );
+    let mut flags = FLAGS.to_vec();
+    flags.push("--require-container");
+
+    let ran = run_extra(rig, &agent_script(""), true, &flags, &[("PATH", &path)]);
+
+    assert_eq!(ran.code(), 0, "{}", ran.stderr());
+    let (outcome, reason) = common::finished(&ran.events());
+    assert_eq!(outcome, Outcome::Completed, "{reason}");
+    let ran_in_docker = calls_of(&ran.scratch.path("docker-calls.log"))
+        .iter()
+        .any(|call| call.first().is_some_and(|word| word == "run"));
+    assert!(ran_in_docker, "the agent was not run in a container");
+}
+
+#[test]
+fn the_image_the_environment_names_satisfies_the_requirement_too() {
+    let rig = a_rig("container-required-env", &manifest(&[]));
+    let (bin, _) = stand_in_docker(&rig.scratch);
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").expect("a PATH")
+    );
+
+    let ran = run_extra(
+        rig,
+        &agent_script(""),
+        true,
+        &["--require-container", "--container-open-network"],
+        &[("PATH", &path), ("HEPH_CONTAINER", "test-image")],
+    );
+
+    let (outcome, reason) = common::finished(&ran.events());
+    assert_eq!(outcome, Outcome::Completed, "{reason}\n{}", ran.stderr());
+}

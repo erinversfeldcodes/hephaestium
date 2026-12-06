@@ -936,6 +936,9 @@ fn set_up_tools<W: Write>(
     })
 }
 
+/// Why a run is not started where the worker requires a container and none is set.
+pub const NO_CONTAINER: &str = "this worker runs agents only in a container; start it with --container IMAGE or, knowing there is no boundary, with --uncontained";
+
 /// Make the workspace and run the manifest's bootstrap steps in it.
 ///
 /// Returns why the workload cannot go on, as the reason it ends failed.
@@ -946,6 +949,9 @@ fn prepare<W: Write>(
     secrets: &Secrets,
     stream: &mut Stream<'_, W>,
 ) -> Result<(Manifest, String, Option<Merge>), String> {
+    if options.container.required && options.container.image.is_none() {
+        return Err(NO_CONTAINER.to_owned());
+    }
     // The clone and the merge of the base can take minutes on a large repository, and the
     // bootstrap steps longer, so each is waited for with a heartbeat written at the interval.
     let (commit, conflict, continued) = beating(options.heartbeat, stream, |tick| {

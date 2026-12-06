@@ -137,6 +137,92 @@ pub struct Options {
     pub keep_runs_for: Duration,
     /// The free space, in bytes, under the runs directory below which no claim is made.
     pub min_free: u64,
+    /// Where agents run.
+    pub containment: Containment,
+}
+
+/// Where a worker's agents run: in a container, which is what the executor is told to require, or
+/// with no boundary, which the worker's operator must say.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Containment {
+    /// The image the agent, the setup and the gates run in, when the environment does not name one.
+    pub image: Option<String>,
+    /// The internal Docker network, and the proxy on it that allows what a run needs.
+    pub network: Option<String>,
+    pub proxy: Option<String>,
+    /// Said by the operator: the container's network is not limited.
+    pub open_network: bool,
+    /// Said by the operator: agents run with no container, and so with no filesystem or network
+    /// boundary.
+    pub uncontained: bool,
+}
+
+/// The variable that names the container image, which the executor reads too.
+const CONTAINER_VARIABLE: &str = "HEPH_CONTAINER";
+
+impl Containment {
+    /// Whether what was said can be a worker's.
+    ///
+    /// # Errors
+    ///
+    /// Says that an image and `--uncontained` were both given, or that a container's network
+    /// was given without an image.
+    pub fn check(&self) -> Result<(), String> {
+        if self.image.is_some() && self.uncontained {
+            return Err(
+                "--container and --uncontained say opposite things: give one of them".to_owned(),
+            );
+        }
+        if self.image.is_none()
+            && (self.network.is_some() || self.proxy.is_some() || self.open_network)
+        {
+            return Err(
+                "--container-network, --container-proxy and --container-open-network go with --container IMAGE"
+                    .to_owned(),
+            );
+        }
+        Ok(())
+    }
+
+    /// The image agents run in: the flag's, else the environment's the executor reads.
+    fn image(&self) -> Option<String> {
+        self.image
+            .clone()
+            .or_else(|| run::environment(CONTAINER_VARIABLE))
+    }
+
+    /// What the executor is given: the container flags, and that it must have a container unless
+    /// the worker was told there is none.
+    fn arguments(&self) -> Vec<String> {
+        let mut words = Vec::new();
+        for (flag, value) in [
+            ("--container", &self.image),
+            ("--container-network", &self.network),
+            ("--container-proxy", &self.proxy),
+        ] {
+            if let Some(value) = value {
+                words.extend([flag.to_owned(), value.clone()]);
+            }
+        }
+        if self.open_network {
+            words.push("--container-open-network".to_owned());
+        }
+        if !self.uncontained {
+            words.push("--require-container".to_owned());
+        }
+        words
+    }
+
+    /// What the worker says when it starts, so that how it was started shows in its log.
+    fn start_up_line(&self) -> String {
+        match (self.image(), self.uncontained) {
+            (Some(image), _) => {
+                format!("heph: worker: agents run only in a container (image {image})")
+            }
+            (None, true) => "heph: worker: started --uncontained: agents run with no container, so with no filesystem or network boundary".to_owned(),
+            (None, false) => "heph: worker: agents run only in a container, and no image is set: every workload will fail before its agent starts until the worker is started with --container IMAGE or, knowing there is no filesystem or network boundary, with --uncontained".to_owned(),
+        }
+    }
 }
 
 /// The variable that sets the free-space floor in gigabytes, when no flag does.
@@ -485,6 +571,7 @@ pub fn run(
     }
 
     drop_stray_databases(&run::runs_dir(options.runs_dir.as_deref())?);
+    println!("{}", options.containment.start_up_line());
 
     // Set when one slot finds the worker cannot go on, which ends the others too.
     let halted = AtomicBool::new(false);
@@ -846,6 +933,7 @@ fn serve_in(
         log,
         own,
     );
+    command.args(options.containment.arguments());
     let mut child = command.spawn().map_err(|error| {
         format!(
             "could not start the executor ({}): {error}",
@@ -1373,6 +1461,7 @@ mod tests {
             workloads: 1,
             keep_runs_for: Duration::from_hours(168),
             min_free: 0,
+            containment: Containment::default(),
         }
     }
 

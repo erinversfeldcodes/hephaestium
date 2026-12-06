@@ -300,10 +300,18 @@ Against production, in this order. Each step names what a pass looks like.
    and the `heph worker` command. Reload: the token is not shown again.
 6. **`heph worker` enrols and makes a first claim**:
    `heph worker --control-plane https://<host>`. It prints nothing and stays running with no
-   error; a `204` claim every 25 seconds is normal; the Workers page shows the token
+   error apart from one start-up line that says where agents run; a `204` claim every 25 seconds is normal; the Workers page shows the token
    connected now. A wrong token ends with "does not accept the device token".
 
-   Two things about the machine the worker runs on:
+   Three things about the machine the worker runs on:
+
+   - A worker runs agents only in a container (ADR 0064). Start it with
+     `heph worker --control-plane https://<host> --container IMAGE` (or set `HEPH_CONTAINER`;
+     `HEPH_CONTAINER_NETWORK` and `HEPH_CONTAINER_PROXY`, or `--container-open-network`, say what
+     the container can reach), or, knowing that the agent then has no filesystem or network
+     boundary, with `--uncontained`. With neither, the start-up line says no image is set and
+     every workload fails at once with "this worker runs agents only in a container". The start-up
+     line is the first line of the worker's log; `--uncontained` is named in it.
 
    - If the worker will work on a private repository, run `gh auth setup-git` once first, so
      that `git` uses `gh`'s credentials for clones and pushes; without it the worker's `git`

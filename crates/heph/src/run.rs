@@ -212,6 +212,11 @@ pub fn run(options: &Options) -> Result<Ended, String> {
     std::fs::write(&workload_file, text + "\n")
         .map_err(|e| format!("could not write {}: {e}", workload_file.display()))?;
 
+    if environment("HEPH_CONTAINER").is_none() {
+        eprintln!(
+            "heph: warning: no container is set (HEPH_CONTAINER), so the agent runs with no filesystem or network boundary: it can read and write what this account can and reach any host"
+        );
+    }
     Ran {
         directory: &directory,
         id: &workload.id,

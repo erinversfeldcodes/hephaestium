@@ -28,7 +28,8 @@ under the floor (it says nothing to the control plane then, so it looks the same
 
 - Not running: `heph worker --control-plane https://<host>` with the token saved to
   `~/.config/hephaestium/worker-token` (the hosted runbook, "heph worker enrols and makes a
-  first claim"). If the worker will use a private repository, `gh auth setup-git` has been run on
+  first claim", which also says where its agents run: `--container IMAGE`, or `--uncontained`; a
+  worker with neither claims work and fails every workload at once). If the worker will use a private repository, `gh auth setup-git` has been run on
   the machine.
 - Token refused: make a new one on the Workers page; it is shown once.
 - Disk: free space as in [disk](disk.md).

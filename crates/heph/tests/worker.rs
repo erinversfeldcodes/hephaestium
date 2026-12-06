@@ -2059,3 +2059,92 @@ fn a_run_given_again_to_the_worker_that_lost_it_starts_from_its_own_checkout() {
     );
     worker.stops();
 }
+
+/// What the executor was started with for the one workload a worker was given, and what the worker
+/// said when it started, with these arguments to `heph worker`.
+fn executor_args_given(name: &str, extra: &[&str]) -> (Vec<String>, String) {
+    let rig = Rig::new(name);
+    let server = gives_once(FIRST, 1);
+    let mut worker = rig.start_with(&server.address, &Executor::Completes, extra);
+    server.wait_for("the record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+    let args = std::fs::read_to_string(rig.seen().join(format!("args-{FIRST}"))).expect("a file");
+    assert!(worker.stops().success(), "{}", worker.output());
+    (args.lines().map(str::to_owned).collect(), worker.output())
+}
+
+#[test]
+fn a_worker_tells_its_executor_to_run_agents_only_in_a_container_unless_it_was_told_otherwise() {
+    let (args, said) = executor_args_given("contained-default", &[]);
+
+    assert!(args.iter().any(|a| a == "--require-container"), "{args:?}");
+    assert!(!args.iter().any(|a| a == "--container"), "{args:?}");
+    assert!(
+        said.contains("agents run only in a container") && said.contains("no image"),
+        "the start-up line says there is none: {said}"
+    );
+}
+
+#[test]
+fn a_worker_started_uncontained_does_not_require_one_and_says_so_when_it_starts() {
+    let (args, said) = executor_args_given("contained-off", &["--uncontained"]);
+
+    assert!(!args.iter().any(|a| a == "--require-container"), "{args:?}");
+    assert!(
+        said.contains("--uncontained") && said.contains("no filesystem or network boundary"),
+        "the start-up line shows it: {said}"
+    );
+}
+
+#[test]
+fn a_worker_given_an_image_passes_it_and_what_goes_with_it_and_still_requires_one() {
+    let (args, said) = executor_args_given(
+        "contained-image",
+        &[
+            "--container",
+            "agent-image",
+            "--container-network",
+            "heph-run",
+            "--container-proxy",
+            "http://allowlist:3128",
+        ],
+    );
+
+    let value_of = |flag: &str| {
+        let at = args
+            .iter()
+            .position(|a| a == flag)
+            .unwrap_or_else(|| panic!("{flag}: {args:?}"));
+        args[at + 1].clone()
+    };
+    assert_eq!(value_of("--container"), "agent-image");
+    assert_eq!(value_of("--container-network"), "heph-run");
+    assert_eq!(value_of("--container-proxy"), "http://allowlist:3128");
+    assert!(args.iter().any(|a| a == "--require-container"), "{args:?}");
+    assert!(said.contains("agent-image"), "{said}");
+}
+
+#[test]
+fn a_worker_started_with_both_an_image_and_uncontained_is_refused_before_anything_is_claimed() {
+    let rig = Rig::new("contained-both");
+    let server = gives_once(FIRST, 1);
+    let mut worker = rig.start_with(
+        &server.address,
+        &Executor::Completes,
+        &["--container", "agent-image", "--uncontained"],
+    );
+
+    let status = worker.ends();
+    assert!(!status.success(), "{}", worker.output());
+    assert!(
+        worker.output().contains("--uncontained"),
+        "{}",
+        worker.output()
+    );
+    assert!(
+        server.to("/worker/claim").is_empty(),
+        "something was claimed"
+    );
+}

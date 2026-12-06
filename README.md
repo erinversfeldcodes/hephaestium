@@ -184,7 +184,8 @@ given the same version.
 `heph worker --control-plane URL` is the same run for a control plane that is hosted
 somewhere else (the control plane's README says how to turn that on). The worker opens every
 connection and listens on none: it asks for a workload approved by you, runs the executor on it
-exactly as `heph run` does, sends the executor's events and then its record back, and asks
+exactly as `heph run` does (but its agents run only in a container, from `--container IMAGE`
+or `HEPH_CONTAINER`, unless it is started `--uncontained`), sends the executor's events and then its record back, and asks
 again. Your model keys, your GitHub token and the repository's scripts stay on this machine; the
 executor takes secrets out of every event it writes, and the worker sends only what the
 executor wrote. The device token you copy from the control plane is `HEPH_WORKER_TOKEN`, or

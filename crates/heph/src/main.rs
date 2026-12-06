@@ -116,6 +116,8 @@ Commands:
 
   worker --control-plane URL [--runs-dir PATH] [--executor PATH]
          [--workloads N] [--keep-runs-hours HOURS] [--min-free-gb GB]
+         [--container IMAGE [--container-network NAME --container-proxy URL |
+          --container-open-network] | --uncontained]
                          Do the work a hosted control plane gives this machine:
                          ask it for a workload, run the executor on it as `run`
                          does, send the events and the run record back, and ask
@@ -145,7 +147,16 @@ Commands:
                          under the runs directory [default:
                          HEPH_WORKER_MIN_FREE_GB, or 5] it takes no new claim,
                          says so with the free space and the floor, and goes
-                         on when there is room; 0 turns this off. Exits 0 when
+                         on when there is room; 0 turns this off. Agents run only in a
+                         container: --container IMAGE (or HEPH_CONTAINER, and
+                         HEPH_CONTAINER_NETWORK and HEPH_CONTAINER_PROXY) names
+                         the image, with --container-network and
+                         --container-proxy, or --container-open-network to say the
+                         network is not limited, and the executor fails a workload
+                         before its agent starts when there is no image.
+                         --uncontained says, knowing there is no filesystem or
+                         network boundary, that agents run with none; it is shown
+                         in the start-up line. Exits 0 when
                          stopped, 2 on a usage error and 3 if it could not go
                          on.
 
@@ -1199,6 +1210,8 @@ struct Worker {
     /// The flag that took days was given, which is refused rather than read as hours.
     former_keep_flag: bool,
     min_free_gb: Option<String>,
+    /// Where agents run, and the explicit statement that there is no container.
+    containment: worker::Containment,
 }
 
 impl Worker {
@@ -1212,8 +1225,20 @@ impl Worker {
         let mut keep_runs_for = None;
         let mut former_keep_flag = false;
         let mut min_free_gb = None;
+        let mut containment = worker::Containment::default();
         let mut remaining = arguments.iter();
         while let Some(argument) = remaining.next() {
+            match *argument {
+                "--uncontained" => {
+                    containment.uncontained = true;
+                    continue;
+                }
+                "--container-open-network" => {
+                    containment.open_network = true;
+                    continue;
+                }
+                _ => {}
+            }
             let value = (*remaining.next()?).to_owned();
             match *argument {
                 "--min-free-gb" => min_free_gb = Some(value),
@@ -1223,6 +1248,9 @@ impl Worker {
                 "--workloads" => workloads = Some(value),
                 "--keep-runs-hours" => keep_runs_for = Some(value),
                 "--keep-runs-for" => former_keep_flag = true,
+                "--container" => containment.image = Some(value),
+                "--container-network" => containment.network = Some(value),
+                "--container-proxy" => containment.proxy = Some(value),
                 _ => return None,
             }
         }
@@ -1234,13 +1262,14 @@ impl Worker {
             keep_runs_for,
             former_keep_flag,
             min_free_gb,
+            containment,
         })
     }
 }
 
 fn worker_usage_error() -> ExitCode {
     eprintln!(
-        "heph: expected 'worker --control-plane URL [--runs-dir PATH] [--executor PATH] [--workloads N] [--keep-runs-hours HOURS] [--min-free-gb GB]'\n\n{USAGE}"
+        "heph: expected 'worker --control-plane URL [--runs-dir PATH] [--executor PATH] [--workloads N] [--keep-runs-hours HOURS] [--min-free-gb GB] [--container IMAGE | --uncontained]'\n\n{USAGE}"
     );
     ExitCode::from(USAGE_ERROR)
 }
@@ -1280,7 +1309,11 @@ fn run_worker(request: &Worker) -> ExitCode {
         runs_dir: request.runs_dir.as_ref().map(std::path::PathBuf::from),
         executor: request.executor.as_ref().map(std::path::PathBuf::from),
         workloads,
+        containment: request.containment.clone(),
     };
+    if let Err(message) = options.containment.check() {
+        return could_not_run(&message);
+    }
     match worker::run(&options, token, &heph::process::cancelled) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => could_not_run(&message),
