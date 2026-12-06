@@ -444,6 +444,58 @@ fn a_timeout_too_large_to_add_to_the_clock_is_a_long_wait_and_not_a_panic() {
     assert_eq!(outcome(&ran), "passed", "{:?}", ran.failure);
 }
 
+/// A port nothing is listening on, found by asking the system for one and giving it back.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("a port")
+        .local_addr()
+        .expect("an address")
+        .port()
+}
+
+#[test]
+fn a_journey_through_a_stand_in_http_app_is_driven_over_the_network_and_the_app_is_gone_after() {
+    let place = Place::new("http-app");
+    std::fs::write(place.0.join("served.txt"), "what the app serves\n").expect("a file");
+    let port = free_port();
+    let url = format!("http://127.0.0.1:{port}");
+    let manifest = manifest(
+        // The app leaves the start command's process group, as a container daemon's does: what
+        // stays in the group is stopped when the command ends.
+        &format!(
+            "python3 -c 'import subprocess, sys; p = subprocess.Popen([\"python3\", \"-m\", \"http.server\", sys.argv[1], \"--bind\", \"127.0.0.1\"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True); open(\"app.pid\", \"w\").write(str(p.pid))' {port}"
+        ),
+        &format!("curl -sf {url}/served.txt >/dev/null"),
+        &format!("mkdir -p evidence; curl -sf {url}/served.txt > evidence/page.txt"),
+        "kill $(cat app.pid)",
+        "",
+    );
+
+    let ran = drive(&manifest, &place, |_| None, &[], None);
+
+    assert_eq!(outcome(&ran), "passed", "{:?}", ran.failure);
+    let report = report(&ran);
+    assert_eq!(report["reached"], true);
+    let evidence = report["evidence"].as_array().expect("evidence");
+    assert_eq!(evidence.len(), 1, "{report}");
+    assert_eq!(evidence[0]["path"], "evidence/page.txt");
+    assert_eq!(
+        evidence[0]["sha256"],
+        executor::stream::sha256_hex(b"what the app serves\n"),
+        "the evidence is what the app served over the network"
+    );
+    // After the stop the app no longer answers: nothing is left running.
+    let mut gone = false;
+    for _ in 0..50 {
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            gone = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(gone, "the app still answers on {port} after the stack was stopped");
+}
+
 #[test]
 fn an_evidence_pattern_that_is_not_a_pattern_fails_the_gate_and_does_not_pass_with_no_evidence() {
     let place = Place::new("bad-glob");

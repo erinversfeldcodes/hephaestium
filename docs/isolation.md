@@ -14,11 +14,24 @@ is isolated or bounded now, and where that is shown. What a day of running shows
 | **Branches** | A ticket has one implementation or revision queued or running at a time, and a newer request replaces the queued one; its branch is its own (`heph/<ticket>-…`, and `-restart-<n>` when it is started again), pushed plain, never forced, so a branch that has moved is refused and merged in. | `control-plane/test/control_plane/scheduling_test.exs`, `resume_test.exs`; `crates/executor/tests/deliver*.rs` |
 | **What is open**: how many tickets are in hand | New tickets start only within a limit on open ones (a multiple of the connected slots, `HEPH_OPEN_LIMIT_MULTIPLIER`), nothing starves, and a person's move is respected. | ADR 0046; `scheduling_test.exs` |
 | **The network** | Layer 4 of [the guardrails](guardrails.md#4-network) states the internal network and its proxy. | the guardrails document; `scripts/container-network.sh` |
-| **Where an agent runs** | An unattended worker runs agents only in a container unless it was started `--uncontained` ([ADR 0064](adr/0064-an-unattended-worker-runs-agents-only-in-a-container-unless-told-otherwise.md)); layers 3 and 4 of [the guardrails](guardrails.md) say what a container holds. | ADR 0064 |
+| **Where an agent runs** | An unattended worker runs agents only in a container unless it was started `--uncontained` ([ADR 0064](adr/0064-an-unattended-worker-runs-agents-only-in-a-container-unless-told-otherwise.md)); it starts the executor with `--require-container`, which fails a workload before its agent starts when no image is set. `heph run` runs wherever it is run and says that the agent has no boundary when no container is set. Layers 3 and 4 of [the guardrails](guardrails.md) say what a container holds. | ADR 0064; `crates/heph/tests/worker.rs`, `crates/heph/tests/run.rs`, `crates/executor/tests/container.rs` |
 | **Credentials** | Layer 5 of [the guardrails](guardrails.md#5-secrets) states what an agent can learn of the credentials that exist. | the guardrails document |
+| **A repository's stack**: a service a journey is driven through | Stack commands run on the host, in the run's workspace, as the worker's account, and **not in the container** the agent and the gates run in: the container has no way to start a service beside itself. What bounds them is the manifest's own timeouts and what is left of the run's time, the variables the stack names and no others, and a stop that always runs. A command's processes are stopped when it ends, so a service that has to outlive `start` is handed to something that is not its process group (a container daemon, `setsid`). A machine says which services it can provide with `HEPH_STACK_SERVICES` (see below); a stack that needs one it does not provide is skipped, with the reason. Two runs on one machine share its ports and its daemon. | `crates/executor/tests/stack.rs`, `stack_run.rs` |
 | **The control plane's database** | When it struggles, nothing new is taken on and the wait grows only once for each wait that ends; how long each outage lasted is logged. | `control-plane/test/control_plane/backpressure_test.exs` |
 | **The code host** | The control plane acts as an App with a token of its installation on each repository, short-lived and renewed, rather than as a person. | `control_app_test.exs`, `github_acts_as_app_test.exs` |
 | **A worker's slots** | The control plane counts a worker's slots at no more than a soak has shown safe (`HEPH_PROVEN_SLOTS`), and at one until that is set. | `control-plane/test/control_plane/soak_test.exs` |
+
+## What a machine says it can provide to a stack
+
+A manifest's `[stack]` names the services it needs (`services = ["docker", "browser"]`) and the
+variables it needs (`requires`). A worker's machine says which services it provides with
+`HEPH_STACK_SERVICES`, a comma-separated list of the same names, set in the environment of the
+worker, which starts the executor with its own environment less its tokens and the run database's
+variable. It is unset on a machine
+that provides none, and then every stack that names a service is skipped, with the services the
+machine provides said in the reason, and never started halfway. The names are the repository's
+and the machine's to agree on; nothing checks that a name is true, so a machine lists only what it
+has. A stack with no `services` runs wherever the other gates pass.
 
 ## Raising the parallelism
 
