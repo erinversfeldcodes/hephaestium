@@ -56,7 +56,10 @@ pub fn write(workload: &Workload, workspace: &Path) -> std::io::Result<()> {
         let folder = root.join((index + 1).to_string());
         fs::create_dir_all(&folder)?;
         for (name, text) in files_of(attempt) {
-            let text = within_keeping_head(&text, left.min(FILE));
+            // What an earlier attempt printed may hold a value the executor holds, if the run
+            // that recorded it did not know it: it is taken out before the agent can read it,
+            // and before the cut, so that no part of a value is left at an edge.
+            let text = within_keeping_head(&crate::run::for_the_log(&text), left.min(FILE));
             left = left.saturating_sub(text.len());
             let path = folder.join(name);
             fs::write(&path, text)?;
