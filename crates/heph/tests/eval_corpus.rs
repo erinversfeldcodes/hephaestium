@@ -482,3 +482,44 @@ fn verify_does_not_count_a_failure_that_is_not_a_failed_test() {
         "{said}"
     );
 }
+
+#[test]
+fn verify_stops_everything_a_test_command_started_when_it_runs_out_of_time() {
+    let scratch = Scratch::new("eval-verify-group");
+    let (repo, base, merge) = verifiable(&scratch, false);
+    verify_corpus(&scratch, &base, &merge, "");
+    let text = scratch.read("vc/corpus.toml").replace(
+        "test_command = [\"sh\", \"check.sh\"]",
+        "test_command = [\"sh\", \"-c\", \"sleep 7392 & sleep 7392\"]",
+    );
+    scratch.write("vc/corpus.toml", &text);
+    let repo_path = repo.path.to_string_lossy().into_owned();
+    let work = scratch.0.join("verify-work").to_string_lossy().into_owned();
+    let dir = scratch.0.join("vc").to_string_lossy().into_owned();
+
+    let output = heph(
+        &scratch,
+        &[
+            "eval",
+            "corpus",
+            "verify",
+            &dir,
+            "--repo",
+            &repo_path,
+            "--scratch",
+            &work,
+            "--timeout-seconds",
+            "1",
+        ],
+    );
+
+    assert!(!output.status.success(), "{}", stdout(&output));
+    let left = std::process::Command::new("pgrep")
+        .args(["-f", "sleep 7392"])
+        .output()
+        .is_ok_and(|found| found.status.success());
+    let _ = std::process::Command::new("pkill")
+        .args(["-f", "sleep 7392"])
+        .status();
+    assert!(!left, "a process the test command started was left running");
+}

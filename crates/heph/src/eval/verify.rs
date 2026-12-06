@@ -1,6 +1,7 @@
 //! The check that makes an entry usable: the tests its change added fail at the base and pass at
 //! the reference. It is run in scratch clones, and an entry is marked verified only when it was.
 
+use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -52,6 +53,8 @@ fn run(entry: &Entry, checkout: &Path, limit: Duration) -> std::result::Result<R
         .stdin(Stdio::null())
         .stdout(Stdio::from(file.try_clone().map_err(|e| e.to_string())?))
         .stderr(Stdio::from(file))
+        // Its own group, so that a timeout can stop what it started as well.
+        .process_group(0)
         .spawn()
         .map_err(|e| format!("could not start {}: {e}", entry.test_command[0]))?;
     let started = Instant::now();
@@ -60,7 +63,7 @@ fn run(entry: &Entry, checkout: &Path, limit: Duration) -> std::result::Result<R
             break Some(status);
         }
         if started.elapsed() > limit {
-            let _ = child.kill();
+            crate::process::stop_everything_started_by(&child);
             let _ = child.wait();
             break None;
         }
