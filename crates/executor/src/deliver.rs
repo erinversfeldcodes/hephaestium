@@ -225,6 +225,11 @@ pub fn named_branch(template: Option<&str>, workload: &Workload) -> Result<Strin
 ///
 /// Returns that it does not, or why git could not be asked.
 pub fn check_ref(name: &str, workspace: &Path) -> Result<(), String> {
+    if name.split('/').any(|part| part.len() > LONGEST_PART) {
+        return Err(format!(
+            "the branch the manifest's template gives, {name}, has a part longer than {LONGEST_PART} characters, which a file system does not keep"
+        ));
+    }
     let output = Command::new("git")
         .args(["check-ref-format", "--branch", name])
         .current_dir(workspace)
@@ -261,11 +266,21 @@ pub fn branch_of(workload: &Workload) -> String {
     } else {
         workload.branch.clone()
     };
-    match workload.restart {
-        0 => named,
+    restarted(&named, workload.restart)
+}
+
+/// A branch name with the number of the start added, when the ticket has been started again.
+#[must_use]
+pub fn restarted(named: &str, restart: i32) -> String {
+    match restart {
+        0 => named.to_owned(),
         again => format!("{named}-restart-{again}"),
     }
 }
+
+/// The longest a part of a branch name between slashes may be: a file system keeps no longer a name
+/// for a file, and git keeps a branch as one.
+const LONGEST_PART: usize = 255;
 
 /// The environment git and gh get: what they need to find programs and the
 /// maintainer's git identity, and the token. Nothing else of this process's.

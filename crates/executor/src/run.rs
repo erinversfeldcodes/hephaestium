@@ -901,7 +901,9 @@ fn check_branch(workload: &Workload, workspace: &Path, manifest: &Manifest) -> R
         .branch
         .as_ref()
         .and_then(|branch| branch.template.as_deref());
-    let named = deliver::named_branch(template, workload)?;
+    // The name the work will be pushed on, with the number of the start added when the ticket has
+    // been started again, is what git is asked about.
+    let named = deliver::restarted(&deliver::named_branch(template, workload)?, workload.restart);
     deliver::check_ref(&named, workspace)
 }
 

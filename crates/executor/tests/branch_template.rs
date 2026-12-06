@@ -111,25 +111,48 @@ fn the_key_is_the_number_where_the_ticket_has_no_text_key() {
     assert_eq!(branch.as_deref(), Some("team/12"));
 }
 
+/// A marker the agent leaves at an absolute path that is not in its workspace, so that where the
+/// agent runs from does not matter, and the means of knowing it ran: a control that must leave it.
+fn marker_path(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("executor-bt-ran-{name}-{}", std::process::id()))
+}
+
+#[test]
+fn the_marker_an_agent_leaves_is_seen_where_the_agent_did_run() {
+    // The control for the tests below: with a template that is accepted, the same script leaves
+    // its marker where the tests look for it, so an absent marker means the agent did not run.
+    let marker = marker_path("control");
+    let _ = std::fs::remove_file(&marker);
+    let (ran, _) = delivered(
+        "bt-control",
+        &with_template(Some("feature/{key}")),
+        |_| {},
+        &format!("touch {}; {}", marker.display(), agent_script("")),
+    );
+
+    assert_eq!(ran.code(), 0, "{}", ran.stderr());
+    assert!(marker.exists(), "the agent's marker is not where it is looked for");
+    let _ = std::fs::remove_file(&marker);
+}
+
 #[test]
 fn a_template_without_the_key_is_refused_before_the_agent_runs() {
-    let marker = "ran-the-agent";
+    let marker = marker_path("nokey");
+    let _ = std::fs::remove_file(&marker);
     let (ran, branch) = delivered(
         "bt-nokey",
         &with_template(Some("feature/{slug}")),
         |_| {},
-        &format!("touch ../{marker}; {}", agent_script("")),
+        &format!("touch {}; {}", marker.display(), agent_script("")),
     );
 
     assert_ne!(outcome(&ran), Outcome::Completed);
     assert!(branch.is_none());
+    assert!(!marker.exists(), "the agent must not have run");
+    let reason = common::finished(&ran.events()).1;
     assert!(
-        !ran.scratch.path(marker).exists()
-            && !ran.scratch.path(&format!("work/../{marker}")).exists(),
-        "the agent must not have run"
-    );
-    assert!(
-        ran.stderr().contains("manifest") || common::finished(&ran.events()).1.contains("manifest")
+        reason.contains("manifest") && reason.contains("branch.template"),
+        "{reason}"
     );
 }
 
@@ -155,18 +178,55 @@ fn a_key_with_a_space_or_dots_never_reaches_a_ref_and_the_agent_does_not_run() {
         .into_iter()
         .enumerate()
     {
+        let marker = marker_path(&format!("key-{index}"));
+        let _ = std::fs::remove_file(&marker);
         let (ran, branch) = delivered(
             &format!("bt-key-{index}"),
             &with_template(Some("feature/{key}")),
             |w| w["ticket"]["key"] = json!(key),
-            &agent_script(""),
+            &format!("touch {}; {}", marker.display(), agent_script("")),
         );
 
         assert_ne!(outcome(&ran), Outcome::Completed, "{key:?}");
         assert!(branch.is_none(), "{key:?}");
+        assert!(!marker.exists(), "{key:?}: the agent must not have run");
         let reason = common::finished(&ran.events()).1;
         assert!(reason.contains("key"), "{key:?}: {reason}");
     }
+}
+
+#[test]
+fn a_ticket_started_again_has_its_restart_suffix_checked_with_the_rest_of_the_name() {
+    // A name of 250 characters is a branch; with `-restart-12` added it is not one a file system
+    // keeps, and the run is refused before the agent runs and not after its work.
+    let template = format!("heph/{{key}}-{}", "a".repeat(247));
+    let marker = marker_path("restart");
+    let _ = std::fs::remove_file(&marker);
+    let (ran, branch) = delivered(
+        "bt-restart-long",
+        &with_template(Some(&template)),
+        |w| w["restart"] = json!(12),
+        &format!("touch {}; {}", marker.display(), agent_script("")),
+    );
+
+    assert_ne!(outcome(&ran), Outcome::Completed, "{}", ran.stderr());
+    assert!(branch.is_none());
+    assert!(!marker.exists(), "the agent must not have run");
+    let reason = common::finished(&ran.events()).1;
+    assert!(reason.contains("-restart-12"), "{reason}");
+}
+
+#[test]
+fn a_ticket_started_again_is_pushed_on_the_name_with_its_suffix() {
+    let (ran, branch) = delivered(
+        "bt-restart",
+        &with_template(Some("feature/{key}")),
+        |w| w["restart"] = json!(2),
+        &agent_script(""),
+    );
+
+    assert_eq!(ran.code(), 0, "{}", ran.stderr());
+    assert_eq!(branch.as_deref(), Some("feature/12-restart-2"));
 }
 
 #[test]
