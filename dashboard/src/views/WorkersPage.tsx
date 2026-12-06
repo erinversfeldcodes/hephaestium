@@ -73,7 +73,8 @@ export function WorkersPage({
           <p>{`Save it to ${file}, which only you can read:`}</p>
           <Copyable label="Save command" text={`umask 077; printf '%s' ${shellQuote(issued.secret)} > ${file}`} />
           <p>Then run the worker, naming that file:</p>
-          <Copyable label="Command" text={`HEPH_WORKER_TOKEN_FILE=${file} heph worker --control-plane ${origin}`} />
+          <Copyable label="Command" text={`HEPH_WORKER_TOKEN_FILE=${file} heph worker --control-plane ${origin} --container IMAGE`} />
+          <p>Replace IMAGE with the container image agents run in. A worker refuses agent work without one, unless it is started with --uncontained, which runs agents with no filesystem or network boundary.</p>
           <p>{`To use this token as this machine's only worker, you may instead save it as ${DEFAULT_TOKEN_FILE}, which heph worker reads when no file is named.`}</p>
           <button type="button" onClick={() => setIssued(null)}>
             I have saved it
