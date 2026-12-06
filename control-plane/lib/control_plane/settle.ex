@@ -150,7 +150,17 @@ defmodule ControlPlane.Settle do
   # others behind it are still settled, and the job does not crash for every ticket
   # because of one. The failure is logged, and the workload is looked at again next time.
   defp settle_safely(workload) do
-    settle(workload)
+    result = settle(workload)
+
+    ControlPlane.TraceEvents.note(
+      workload.repository,
+      :ticket,
+      workload.ticket_number,
+      "settle",
+      %{"result" => said(result)}
+    )
+
+    result
   rescue
     exception ->
       Backpressure.failed(exception)
@@ -158,6 +168,13 @@ defmodule ControlPlane.Settle do
       Logger.error(message)
       {:error, message}
   end
+
+  # What a pass came to, in the words the ticket's trace shows. A pass that finds what the last
+  # found is not kept again (see `ControlPlane.TraceEvents`).
+  defp said({:waiting, reason}), do: "waiting: " <> to_string(reason)
+  defp said({:error, message}), do: "error: " <> String.slice(to_string(message), 0, 200)
+  defp said(result) when is_atom(result), do: Atom.to_string(result)
+  defp said(result), do: result |> inspect() |> String.slice(0, 200)
 
   @doc """
   Settle the workloads of a ticket whose newest workload has ended when the ticket has closed or

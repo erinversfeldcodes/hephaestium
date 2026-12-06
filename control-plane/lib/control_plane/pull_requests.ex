@@ -183,7 +183,16 @@ defmodule ControlPlane.PullRequests do
         [repository, number, url, state, checks, sha, now]
       )
 
-    if existed == 1 and same == 1, do: :unchanged, else: :recorded
+    if existed == 1 and same == 1 do
+      :unchanged
+    else
+      ControlPlane.TraceEvents.note(repository, :pull_request, number, "checks", %{
+        "state" => state,
+        "checks" => checks
+      })
+
+      :recorded
+    end
   end
 
   @doc """

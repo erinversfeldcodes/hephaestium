@@ -23,6 +23,7 @@ defmodule ControlPlane.TicketTrace do
     Repo,
     SettleAnnouncement,
     Trace,
+    TraceEvents,
     Workload,
     WorkloadKind
   }
@@ -30,9 +31,9 @@ defmodule ControlPlane.TicketTrace do
   alias ControlPlane.Workloads
 
   @not_recorded [
-    "webhook deliveries: only an id and the time received are kept, not what a delivery was about or which ticket it concerned",
-    "settle passes: only the announcement of a pull request's state is kept, once for each head commit; a pass that changed nothing leaves no record",
-    "check runs: only the pull request's latest state of its checks is kept, not each run or when it ended"
+    "webhook deliveries, settle passes and changes in how the checks stood before they were noted: nothing earlier than the trace's events is kept of them",
+    "a webhook delivery or a settle pass that said what the last one said: it is kept once, when it first said it",
+    "check runs: only a change in how the pull request's checks stand as a whole is kept, not each run or when it ended"
   ]
 
   @doc """
@@ -191,7 +192,9 @@ defmodule ControlPlane.TicketTrace do
     pushes = pushes(workloads)
     pulls = pull_requests(workloads, repository, root)
 
-    all = runs ++ approvals ++ pushes ++ pulls.spans
+    events = events(workloads, repository, number, root)
+
+    all = runs ++ approvals ++ pushes ++ pulls.spans ++ events
     [ticket_span(repository, number, all) | all]
   end
 
@@ -235,6 +238,39 @@ defmodule ControlPlane.TicketTrace do
           )
       }
     end)
+  end
+
+  # What was noted of the ticket and of the pull requests it opened: a webhook, a settle pass and a
+  # change in how the checks stood, each at the time it was noted, under the ticket.
+  defp events(workloads, repository, number, root) do
+    pull_requests =
+      workloads
+      |> Enum.map(&pull_number(&1.record && &1.record["pullRequest"]))
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+
+    for event <- TraceEvents.of_ticket(repository, number, pull_requests) do
+      detail = event.detail |> Map.values() |> Enum.map(&to_string/1)
+
+      %{
+        id: Trace.span_id("event", event.id),
+        parent_id: root,
+        name: String.trim("#{event.kind} #{Enum.join(detail, " ")}"),
+        kind: "event",
+        start: event.at,
+        end: event.at,
+        status: "unset",
+        status_message: nil,
+        attributes:
+          Map.new(event.detail, fn {key, value} -> {"heph.event.#{key}", value} end)
+          |> Map.merge(%{
+            "heph.span.kind" => "event",
+            "heph.event.kind" => event.kind,
+            "heph.event.subject" => event.subject,
+            "heph.event.number" => event.number
+          })
+      }
+    end
   end
 
   defp pushes(workloads) do
