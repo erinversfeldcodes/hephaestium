@@ -13,9 +13,17 @@ defmodule ControlPlane.Labelling do
   import Ecto.Query
   import ControlPlane.WorkloadKind.Query
 
-  alias ControlPlane.{Findings, JudgeLabel, Repo, SkillJudgements, Workload, Workloads}
+  alias ControlPlane.{
+    ActionJudgements,
+    Findings,
+    JudgeLabel,
+    Repo,
+    SkillJudgements,
+    Workload,
+    Workloads
+  }
 
-  @kinds ~w(finding requirement_verdict skill_followed)
+  @kinds ~w(finding requirement_verdict skill_followed action_judged)
 
   @doc "The kinds of thing a person may label."
   @spec kinds() :: [String.t()]
@@ -137,7 +145,9 @@ defmodule ControlPlane.Labelling do
       under = made_under(repository)
 
       findings(repository, under) ++
-        requirements(repository, under) ++ SkillJudgements.subjects(repository, under)
+        requirements(repository, under) ++
+        SkillJudgements.subjects(repository, under) ++
+        ActionJudgements.subjects(repository, under)
     end)
   end
 
@@ -147,7 +157,8 @@ defmodule ControlPlane.Labelling do
         where:
           review?(w.workload) or completeness?(w.workload) or
             fragment("?->'prepushFindings' IS NOT NULL", w.record) or
-            fragment("?->'skillJudgements' IS NOT NULL", w.record),
+            fragment("?->'skillJudgements' IS NOT NULL", w.record) or
+            fragment("?->'actionJudgements' IS NOT NULL", w.record),
         distinct: true,
         select: w.repository
     )

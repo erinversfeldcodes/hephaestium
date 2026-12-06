@@ -550,6 +550,7 @@ defmodule ControlPlane.Api.Read do
       tests: tests(w),
       context_use: context_use(w),
       refused: refused(w),
+      action_judgements: ControlPlane.ActionJudgements.of_record(w.record),
       trigger: trigger(w),
       pushed: pushed(w),
       branch: branch(w),
