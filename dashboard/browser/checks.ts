@@ -135,7 +135,17 @@ export async function checkActivation(page: Page, clicks: () => number, open: ()
   const controls = await expectedControls(page);
   const reopen = async () => {
     await open();
-    const again = await expectedControls(page);
+    let again = await expectedControls(page);
+    // A page that has just been opened may still be adding controls as its data arrives; it is read again until two
+    // reads a moment apart agree, and only a page that never settles, or settles on other controls, is refused.
+    const deadline = Date.now() + 5000;
+    while (JSON.stringify(again) !== JSON.stringify(controls) && Date.now() < deadline) {
+      await page.waitForTimeout(100);
+      const next = await expectedControls(page);
+      const settled = JSON.stringify(next) === JSON.stringify(again);
+      again = next;
+      if (settled) break;
+    }
     if (JSON.stringify(again) !== JSON.stringify(controls)) {
       throw new Error(`the page offered other controls when opened again.\n first: ${controls.join(" | ")}\n again: ${again.join(" | ")}`);
     }
@@ -202,14 +212,24 @@ async function focusControl(page: Page, index: number): Promise<"link" | "button
   });
 }
 
-/** The theme asked for is the one on show: the page's background is light or dark as the theme says. */
+/**
+ * The theme asked for is the one on show: the page's background is light or dark as the theme says, and
+ * its text is the other, so that a colour fixed in one theme does not leave text the colour of its ground.
+ */
 export async function checkTheme(page: Page, shows: "light" | "dark"): Promise<void> {
-  const lightness = await page.evaluate(() => {
-    const [r = 0, g = 0, b = 0] = getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g)?.map(Number) ?? [];
-    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  const seen = await page.evaluate(() => {
+    const lightness = (colour: string) => {
+      const [r = 0, g = 0, b = 0] = colour.match(/[\d.]+/g)?.map(Number) ?? [];
+      return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    };
+    const style = getComputedStyle(document.body);
+    return { ground: lightness(style.backgroundColor), text: lightness(style.color) };
   });
-  const seen = lightness > 0.5 ? "light" : "dark";
-  if (seen !== shows) throw new Error(`the ${shows} theme was asked for and the page shows the ${seen} one`);
+  const found = seen.ground > 0.5 ? "light" : "dark";
+  if (found !== shows) throw new Error(`the ${shows} theme was asked for and the page shows the ${found} one`);
+  if (Math.abs(seen.ground - seen.text) < 0.4) {
+    throw new Error(`the ${shows} theme's text is nearly the colour of its ground: text ${seen.text.toFixed(2)}, ground ${seen.ground.toFixed(2)}`);
+  }
 }
 
 /** Presses Tab until the control with this accessible name has focus: the keyboard only, in page order. */
