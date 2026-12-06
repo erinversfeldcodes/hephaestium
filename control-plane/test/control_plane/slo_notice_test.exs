@@ -10,7 +10,16 @@ defmodule ControlPlane.SloNoticeTest do
   import Ecto.Query
   import ControlPlane.Fixtures
 
-  alias ControlPlane.{LivenessBeat, Repo, SloNotice, StandInSystems, Ticket, Workload, Workloads}
+  alias ControlPlane.{
+    LivenessBeat,
+    Repo,
+    NoticeClaim,
+    StandInSystems,
+    Ticket,
+    Workload,
+    Workloads
+  }
+
   alias ControlPlane.Slo.Notice
 
   @repo "erinversfeldcodes/gazebolang"
@@ -96,7 +105,7 @@ defmodule ControlPlane.SloNoticeTest do
     assert body =~ "Health"
     # What an agent or a run said is read behind the login, never copied into a ticket.
     refute body =~ "SECRET"
-    assert Repo.get_by(SloNotice, indicator: "delivery").ticket == "91"
+    assert Repo.get_by(NoticeClaim, subject: "delivery").ticket == "91"
   end
 
   test "the same budget in the same window is not raised again, by this job or a second one" do
@@ -129,7 +138,7 @@ defmodule ControlPlane.SloNoticeTest do
     StandInSystems.answer(:tracker, :create_ticket, {:error, "GitHub said no"})
 
     assert Notice.raise_burnt(@now) == {:error, "GitHub said no"}
-    assert Repo.all(SloNotice) == []
+    assert Repo.all(NoticeClaim) == []
 
     StandInSystems.answer(:tracker, :create_ticket, {:ok, %Ticket{key: 92}})
     assert {:raised, "92", _} = Notice.raise_burnt(@now)
@@ -147,5 +156,51 @@ defmodule ControlPlane.SloNoticeTest do
 
     assert {:raised, "91", ["availability"]} = Notice.raise_burnt(@now)
     assert length(created()) == 2
+  end
+
+  describe "the claim to tell a notice" do
+    test "is held by one caller, and a second is refused, until the notice is released" do
+      assert NoticeClaim.claim("delivery", 7)
+      refute NoticeClaim.claim("delivery", 7)
+      assert NoticeClaim.claim("delivery", 8), "another window is another claim"
+      assert NoticeClaim.claim("waste", 7), "another budget is another claim"
+
+      NoticeClaim.release("delivery", 7)
+      assert NoticeClaim.claim("delivery", 7)
+    end
+
+    test "that was made and never completed, because its caller died, is taken over after a while" do
+      assert NoticeClaim.claim("delivery", 7)
+
+      refute NoticeClaim.claim("delivery", 7, DateTime.add(DateTime.utc_now(), 60, :second)),
+             "a caller a minute in is still at it"
+
+      later = DateTime.add(DateTime.utc_now(), 3600, :second)
+      assert NoticeClaim.claim("delivery", 7, later)
+      refute NoticeClaim.claim("delivery", 7, later), "and only one caller takes it over"
+    end
+
+    test "that was completed with a ticket is never taken over" do
+      assert NoticeClaim.claim("delivery", 7)
+      NoticeClaim.raised("delivery", 7, "91")
+
+      refute NoticeClaim.claim("delivery", 7, DateTime.add(DateTime.utc_now(), 86_400, :second))
+    end
+  end
+
+  test "a crash between the claim and the ticket gives the claims back, so the next run tells it" do
+    runs(6)
+    StandInSystems.answer(:tracker, :create_ticket, {:ok, %Ticket{key: 91}})
+
+    assert {:error, message} =
+             Notice.tell(@repo, 1, [%{key: "delivery"}], "", fn _ ->
+               raise "the body could not be made"
+             end)
+
+    assert message =~ "the body could not be made"
+    assert Repo.all(NoticeClaim) == []
+
+    assert {:raised, "91", ["delivery"]} =
+             Notice.tell(@repo, 1, [%{key: "delivery"}], "", fn _ -> {"title", "body"} end)
   end
 end

@@ -14,7 +14,7 @@ defmodule ControlPlane.Slo.Notice do
 
   require Logger
 
-  alias ControlPlane.{Slo, SloNotice, Tracker}
+  alias ControlPlane.{Slo, NoticeClaim, Tracker}
 
   @type result :: :off | :none | {:raised, String.t(), [String.t()]} | {:error, String.t()}
 
@@ -46,24 +46,52 @@ defmodule ControlPlane.Slo.Notice do
   @spec tell(String.t(), integer(), [map()], String.t(), ([map()] -> {String.t(), String.t()})) ::
           result()
   def tell(repository, period, items, prefix, build) do
-    case Enum.filter(items, &SloNotice.claim(prefix <> &1.key, period)) do
-      [] ->
-        :none
+    case claim_all(items, prefix, period) do
+      {:ok, []} -> :none
+      {:ok, claimed} -> raise_claimed(repository, period, claimed, prefix, build)
+      {:error, message} -> {:error, message}
+    end
+  end
 
-      claimed ->
-        keys = Enum.map(claimed, & &1.key)
+  # Each claim is taken on its own, and those taken so far are given back if one cannot be: a
+  # claim left without a ticket would silence the notice for the period.
+  defp claim_all(items, prefix, period) do
+    Enum.reduce_while(items, {:ok, []}, fn item, {:ok, claimed} ->
+      try do
+        if NoticeClaim.claim(prefix <> item.key, period),
+          do: {:cont, {:ok, claimed ++ [item]}},
+          else: {:cont, {:ok, claimed}}
+      rescue
+        exception ->
+          for taken <- claimed, do: NoticeClaim.release(prefix <> taken.key, period)
+          Logger.warning("could not claim a notice: #{Exception.message(exception)}")
+          {:halt, {:error, Exception.message(exception)}}
+      end
+    end)
+  end
+
+  defp raise_claimed(repository, period, claimed, prefix, build) do
+    keys = Enum.map(claimed, & &1.key)
+
+    result =
+      try do
         {title, body} = build.(claimed)
+        make(repository, title, body)
+      rescue
+        # A body that cannot be built is a notice that could not be raised, like a ticket that
+        # could not be made.
+        exception -> {:error, Exception.message(exception)}
+      end
 
-        case make(repository, title, body) do
-          {:ok, ticket} ->
-            for key <- keys, do: SloNotice.raised(prefix <> key, period, to_string(ticket.key))
-            {:raised, to_string(ticket.key), keys}
+    case result do
+      {:ok, ticket} ->
+        for key <- keys, do: NoticeClaim.raised(prefix <> key, period, to_string(ticket.key))
+        {:raised, to_string(ticket.key), keys}
 
-          {:error, message} ->
-            for key <- keys, do: SloNotice.release(prefix <> key, period)
-            Logger.warning("could not raise a notice: #{message}")
-            {:error, message}
-        end
+      {:error, message} ->
+        for key <- keys, do: NoticeClaim.release(prefix <> key, period)
+        Logger.warning("could not raise a notice: #{message}")
+        {:error, message}
     end
   end
 

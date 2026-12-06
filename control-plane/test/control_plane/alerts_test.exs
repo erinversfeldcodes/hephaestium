@@ -11,7 +11,16 @@ defmodule ControlPlane.AlertsTest do
   import Ecto.Query
   import ControlPlane.Fixtures
 
-  alias ControlPlane.{Alerts, Backpressure, DeviceToken, Repo, SloNotice, StandInSystems, Ticket}
+  alias ControlPlane.{
+    Alerts,
+    Backpressure,
+    DeviceToken,
+    Repo,
+    NoticeClaim,
+    StandInSystems,
+    Ticket
+  }
+
   alias ControlPlane.{Workload, Workloads}
 
   @repo "erinversfeldcodes/gazebolang"
@@ -261,7 +270,7 @@ defmodule ControlPlane.AlertsTest do
       assert [[@repo, title, body]] = created()
       assert title =~ "Workers absent"
       assert body =~ "docs/runbooks/workers-absent.md"
-      assert Repo.get_by(SloNotice, indicator: "alert:workers_absent").ticket == "71"
+      assert Repo.get_by(NoticeClaim, subject: "alert:workers_absent").ticket == "71"
 
       assert Alerts.Notice.raise_true(DateTime.add(@now, 3600, :second)) == :none
       assert length(created()) == 1
@@ -285,7 +294,7 @@ defmodule ControlPlane.AlertsTest do
       StandInSystems.answer(:tracker, :create_ticket, {:error, "GitHub said no"})
 
       assert Alerts.Notice.raise_true(@now) == {:error, "GitHub said no"}
-      assert Repo.all(SloNotice) == []
+      assert Repo.all(NoticeClaim) == []
     end
 
     test "nothing is raised, and nothing is evaluated for the purpose, until a repository is named" do
