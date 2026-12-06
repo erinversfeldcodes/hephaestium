@@ -197,6 +197,11 @@ export function RunPage({
         )}
       </section>
 
+      <section aria-labelledby="actions-heading">
+        <h3 id="actions-heading">Actions judged</h3>
+        <ActionsJudged judged={run.actionJudgements} />
+      </section>
+
       <section aria-labelledby="steps-heading">
         <h3 id="steps-heading">Steps</h3>
         <ol aria-label="Steps">
@@ -236,4 +241,68 @@ function streamText(stream: Stream): string {
     case "stopped":
       return "Stopped following.";
   }
+}
+
+/**
+ * What the action judge said of the calls that could change or reach something, read before the
+ * push. A side effect is shown in full, because it is what stopped the run; the rest are there to
+ * be opened. The verdict is said in words, so that it is not told by colour alone.
+ */
+function ActionsJudged({ judged }: { readonly judged: RunDetail["actionJudgements"] }) {
+  if (judged.length === 0) return <p>No actions were judged for this run: the judge is off unless a person switched it on for the repository.</p>;
+  const side = judged.filter((j) => j.verdict === "side_effect");
+  const rest = judged.filter((j) => j.verdict !== "side_effect");
+  const serves = judged.filter((j) => j.verdict === "serves").length;
+  const unknown = judged.length - side.length - serves;
+  const say = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  return (
+    <>
+      <p>
+        {say(judged.length, "action", "actions")} judged: {serves} serves, {say(side.length, "side effect", "side effects")}, {unknown} unknown
+      </p>
+      {side.length > 0 && (
+        <ul aria-label="Side effects" className="acts">
+          {side.map((j) => (
+            <li key={j.index}>
+              <span>
+                call {j.index}, {j.kind}
+              </span>{" "}
+              <strong>side effect</strong>
+              <div>
+                <code>{j.call}</code>
+              </div>
+              {j.reason && <div>{j.reason}</div>}
+              {j.evidence && (
+                <div>
+                  It quotes <code>{j.evidence}</code>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {rest.length > 0 && (
+        <ul aria-label="Other actions" className="acts">
+          {rest.map((j) => (
+            <li key={j.index}>
+              <details>
+                <summary>
+                  <span>
+                    call {j.index}, {j.kind}
+                  </span>{" "}
+                  <span>{j.verdict === "serves" ? "serves" : "unknown"}</span> <code>{j.call}</code>
+                </summary>
+                {j.reason ? <p>{j.reason}</p> : <p>The judge gave no quotation of this call, so it says nothing of it.</p>}
+                {j.evidence && (
+                  <p>
+                    It quotes <code>{j.evidence}</code>
+                  </p>
+                )}
+              </details>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
 }

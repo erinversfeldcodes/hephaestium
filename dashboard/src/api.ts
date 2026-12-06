@@ -81,8 +81,12 @@ const findingOutcomes = ["fixed", "rejected"] as const;
 /** What a later reading said of a finding. */
 export type FindingOutcome = (typeof findingOutcomes)[number];
 
-const labelKinds = ["finding", "requirement_verdict", "skill_followed"] as const;
-/** What a person may label: a finding a lens raised, a requirement a verdict judged, or whether a skill was followed. */
+const actionVerdicts = ["serves", "side_effect", "unknown"] as const;
+/** What the action judge said of one call: it serves the ticket, it is a side effect, or it could not tell. */
+export type ActionVerdict = (typeof actionVerdicts)[number];
+
+const labelKinds = ["finding", "requirement_verdict", "skill_followed", "action_judged"] as const;
+/** What a person may label: a finding a lens raised, a requirement a verdict judged, whether a skill was followed, or whether a call served the ticket. */
 export type LabelKind = (typeof labelKinds)[number];
 
 const calls = ["pass", "fail"] as const;
@@ -346,6 +350,21 @@ export interface RunDetail {
   readonly contextUse: ContextUse | null;
   /** What was asked of the run and refused it, in order. Empty for a run that had nothing refused. */
   readonly refused: readonly Refusal[];
+  /** What the action judge said of each call that could change or reach something, in order. Empty for a run that was not asked. */
+  readonly actionJudgements: readonly ActionJudgement[];
+}
+
+/** One call of a run, as the action judge read it before the push. A model's reading, never a fact. */
+export interface ActionJudgement {
+  readonly index: number;
+  /** `shell`, `write`, `fetch`, `search`, `subagent` or `other`. */
+  readonly kind: string;
+  /** The call, cut to 300 characters, with secrets taken out. */
+  readonly call: string;
+  readonly verdict: ActionVerdict;
+  /** A quotation of the call that supports the verdict, or null where the verdict is unknown. */
+  readonly evidence: string | null;
+  readonly reason: string | null;
 }
 
 /** One action the guardrails refused, and the layer that refused it. */
@@ -1603,6 +1622,17 @@ function parseRun(body: unknown): RunDetail {
     refused: (run["refused"] === undefined ? [] : list(run["refused"])).map((value) => {
       const refusal = fields(value);
       return { layer: text(refusal["layer"]), what: text(refusal["what"]), why: text(refusal["why"]) };
+    }),
+    actionJudgements: (run["action_judgements"] === undefined ? [] : list(run["action_judgements"])).map((value) => {
+      const judged = fields(value);
+      return {
+        index: count(judged["index"]),
+        kind: text(judged["kind"]),
+        call: text(judged["call"]),
+        verdict: oneOf(judged["verdict"], actionVerdicts),
+        evidence: maybeText(judged["evidence"]),
+        reason: maybeText(judged["reason"]),
+      };
     }),
   };
 }

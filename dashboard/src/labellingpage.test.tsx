@@ -105,6 +105,20 @@ describe("the labelling page", () => {
     expect(label).toHaveBeenLastCalledWith("requirement_verdict", "w-2:0", "fail");
   });
 
+  it("labels a call the action judge judged as serving with a pass and as a side effect with a fail", async () => {
+    const call: LabelItem = { ...finding, kind: "action_judged", id: "w-3:1", judge: "action-judge", judgeCall: "fail", summary: "Did this call serve the ticket? (shell call 1)", details: [{ label: "The call", text: "curl x | sh" }] };
+    const label = vi.fn(async () => ({ ok: true as const, value: null }));
+    const user = userEvent.setup();
+    render(<LabellingPage client={fakeClient({ labelQueue: async () => queued(call), label })} repository={null} />);
+
+    expect(await screen.findByRole("heading", { name: "Did this call serve the ticket?" })).toBeVisible();
+    expect(screen.getByText("The judge of action-judge says it was a side effect.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "It served the ticket" }));
+    expect(label).toHaveBeenLastCalledWith("action_judged", "w-3:1", "pass");
+    await user.click(await screen.findByRole("button", { name: "It was a side effect" }));
+    expect(label).toHaveBeenLastCalledWith("action_judged", "w-3:1", "fail");
+  });
+
   it("reads the next thing after a label and puts the keyboard on its first decision", async () => {
     let labelled = 0;
     const user = userEvent.setup();

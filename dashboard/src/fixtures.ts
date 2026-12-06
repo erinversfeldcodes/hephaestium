@@ -114,6 +114,7 @@ export const runDetail: RunDetail = {
   failedGate: null,
   contextUse: null,
   refused: [],
+  actionJudgements: [],
 };
 
 export const replied: ReplyResult = { commented: true, approved: true, error: null };

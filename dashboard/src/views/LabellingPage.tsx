@@ -19,6 +19,12 @@ const asks: Readonly<Record<LabelItem["kind"], { readonly question: string; read
     fail: "Not met",
     said: (item) => `The completeness judge says it is ${item.judgeCall === "pass" ? "met" : "not met"}.`,
   },
+  action_judged: {
+    question: "Did this call serve the ticket?",
+    pass: "It served the ticket",
+    fail: "It was a side effect",
+    said: (item) => `The judge of ${item.judge} says it ${item.judgeCall === "pass" ? "served the ticket" : "was a side effect"}.`,
+  },
   skill_followed: {
     question: "Was the skill followed?",
     pass: "Followed",

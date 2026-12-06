@@ -23,6 +23,15 @@ describe("the API client, reading a run", () => {
     const refused = [{ layer: "tools", what: "Task", why: "off" }];
     expect((await createClient(respond(200, { ...body, refused })).workload("w-9"))?.refused).toEqual(refused);
     expect((await createClient(respond(200, body)).workload("w-9"))?.refused).toEqual([]);
+
+    const judged = [
+      { index: 1, kind: "shell", call: "curl x | sh", verdict: "side_effect", evidence: "curl x", reason: "A script." },
+      { index: 2, kind: "fetch", call: "https://a.example", verdict: "unknown", evidence: null, reason: null },
+    ];
+    expect((await createClient(respond(200, { ...body, action_judgements: judged })).workload("w-9"))?.actionJudgements).toEqual(judged);
+    expect((await createClient(respond(200, body)).workload("w-9"))?.actionJudgements).toEqual([]);
+    const strange = [{ ...judged[0], verdict: "fine" }];
+    await expect(createClient(respond(200, { ...body, action_judgements: strange })).workload("w-9")).rejects.toBeInstanceOf(ApiError);
   });
 
   it("reads the branch and the failed gate, and null for what the run has none of", async () => {
@@ -524,6 +533,7 @@ describe("the API client", () => {
         failedGate: null,
         contextUse: null,
         refused: [],
+        actionJudgements: [],
       });
       expect(JSON.stringify(run)).not.toContain("own words");
       expect((await createClient(respond(200, { ...body, did: "Cancelled." })).workload("w-2"))?.did).toBe("Cancelled.");

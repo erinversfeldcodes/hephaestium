@@ -1350,6 +1350,30 @@ ol.tl .body p a,
   overflow-wrap: anywhere;
 }
 
+/* The calls the action judge read: a call may be long, and is cut where the line ends and not by the page. */
+.acts {
+  list-style: none;
+  padding: 0;
+  margin: 0.4rem 0;
+}
+
+.acts li {
+  margin: 0.3rem 0;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 0.375rem;
+  overflow-wrap: anywhere;
+}
+
+.acts code {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.acts summary {
+  cursor: pointer;
+}
+
 details.earlier {
   margin-top: 0.6rem;
   border-top: 1px solid var(--line);
