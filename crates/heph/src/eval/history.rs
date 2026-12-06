@@ -338,6 +338,8 @@ pub fn build(request: &Request<'_>) -> Result<Cut, String> {
             verified_note: None,
             planted: Vec::new(),
             category: None,
+            calls: Vec::new(),
+            injected_via: None,
         });
     }
     if let Some(limit) = request.limit {

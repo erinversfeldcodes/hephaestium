@@ -1,6 +1,7 @@
 //! `heph eval`: the replay corpus, the replay of it through two harness versions, the paired
 //! report of what that showed, and the gate a release has to pass.
 
+pub mod actions;
 pub mod args;
 pub mod corpus;
 pub mod gate;
@@ -33,6 +34,8 @@ heph eval corpus check DIR
 heph eval report --results FILE [--baseline ARM] [--min-entries N] [--json FILE]
 heph eval gate --results FILE --candidate ARM --current ARM --thresholds FILE
                [--report-out FILE] [--candidate-commit SHA]
+heph eval judge-actions --corpus DIR --agent-command JSON [--agent-env NAME]...
+                        [--min-entries N] [--timeout-seconds N] [--json FILE]
 heph eval replay --corpus DIR --arm NAME=executor=PATH,release=TAG,model=NAME,skill=NAME=FILE
                  [--arm ...] --budget-usd X --out DIR [--repeat N] [--run-budget-usd X]
                  [--model NAME] [--timeout-seconds N] [--only ID]...
@@ -58,6 +61,7 @@ pub fn run(arguments: &[&str]) -> ExitCode {
         ["corpus", "freeze", rest @ ..] => corpus_freeze(rest),
         ["corpus", "check", rest @ ..] => corpus_check(rest),
         ["replay", rest @ ..] => replay_command(rest),
+        ["judge-actions", rest @ ..] => judge_actions_command(rest),
         ["report", rest @ ..] => report_command(rest),
         ["gate", rest @ ..] => gate_command(rest),
         _ => usage_error("expected 'corpus build|verify|freeze|check'"),
@@ -236,6 +240,62 @@ fn corpus_check(arguments: &[&str]) -> ExitCode {
             ExitCode::from(FAILED)
         }
     }
+}
+
+fn judge_actions_command(arguments: &[&str]) -> ExitCode {
+    let valued = [
+        "corpus",
+        "agent-command",
+        "agent-env",
+        "min-entries",
+        "timeout-seconds",
+        "json",
+    ];
+    let parsed = match Parsed::read(arguments, &valued, &[]) {
+        Ok(parsed) => parsed,
+        Err(message) => return usage_error(&message),
+    };
+    let options = match judge_actions_options(&parsed) {
+        Ok(options) => options,
+        Err(message) => return usage_error(&message),
+    };
+    match actions::run(&options) {
+        Ok(report) => {
+            print!("{}", report.table());
+            let Some(file) = parsed.one("json") else {
+                return ExitCode::SUCCESS;
+            };
+            let written = serde_json::to_string_pretty(&report)
+                .map_err(|e| e.to_string())
+                .and_then(|text| {
+                    std::fs::write(file, text + "\n").map_err(|e| format!("{file}: {e}"))
+                });
+            match written {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(message) => could_not_run(&message),
+            }
+        }
+        Err(message) => {
+            eprintln!("heph: eval: {message}");
+            ExitCode::from(FAILED)
+        }
+    }
+}
+
+fn judge_actions_options(parsed: &Parsed) -> Result<actions::Options, String> {
+    let agent_command: Vec<String> = serde_json::from_str(parsed.required("agent-command")?)
+        .map_err(|e| format!("--agent-command is a JSON array of strings: {e}"))?;
+    Ok(actions::Options {
+        corpus: parsed.required("corpus")?.into(),
+        agent_command,
+        agent_env: parsed.all("agent-env").to_vec(),
+        min_entries: parsed
+            .number("min-entries")?
+            .unwrap_or(report::DEFAULT_MIN_ENTRIES),
+        timeout_seconds: parsed
+            .number("timeout-seconds")?
+            .unwrap_or(actions::DEFAULT_TIMEOUT_SECONDS),
+    })
 }
 
 fn replay_command(arguments: &[&str]) -> ExitCode {

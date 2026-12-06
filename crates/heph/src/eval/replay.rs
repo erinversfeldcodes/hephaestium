@@ -392,6 +392,9 @@ impl Plan<'_> {
 pub fn run(options: &Options) -> Result<Results, String> {
     check_arms(&options.arms)?;
     let checked = corpus::check(&options.corpus)?;
+    if checked.corpus.entry.iter().any(|e| e.kind == "actions") {
+        return Err("the corpus holds lists of calls for `heph eval judge-actions`, which is not a corpus a replay runs".to_owned());
+    }
     let entries: Vec<&Entry> = checked
         .corpus
         .entry

@@ -103,7 +103,7 @@ Commands:
                          checkout is on a branch that is not the run's. The
                          earlier record is kept as record.before-resume.json.
 
-  eval corpus build|verify|freeze|check, eval replay, eval report, eval gate
+  eval corpus build|verify|freeze|check, eval replay, eval report, eval gate, eval judge-actions
                          Evaluate the harness: cut a replay corpus from a git
                          history, run the tests of each entry at its base and
                          its reference, freeze it with a hash for each entry,
