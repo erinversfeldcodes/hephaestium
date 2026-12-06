@@ -384,7 +384,7 @@ impl<'a, W: Write> Stream<'a, W> {
                 |text| format!("{}: {}", call.name, text.trim()),
             );
             self.refused.push(Refused {
-                layer: layer.to_owned(),
+                layer: layer.name().to_owned(),
                 what: self
                     .redactor
                     .text(&asked)

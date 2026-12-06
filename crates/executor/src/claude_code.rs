@@ -74,41 +74,60 @@ fn refused_tools(reach: Option<&Reach>) -> Vec<String> {
     refused
 }
 
+/// Which layer of the guardrails turned a call away: the tools the run was given, or what it may
+/// reach on the network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layer {
+    Tools,
+    Network,
+}
+
+impl Layer {
+    /// The name the record gives the layer.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Tools => "tools",
+            Self::Network => "network",
+        }
+    }
+}
+
 /// Why a call is refused by the run's own settings, if it is: the tool is one that was not
 /// switched on, a command starts with one that is refused, or a page is on a host that was not
 /// named. This is the executor reading its own deny and allow lists against a call the stream
 /// shows; whether the runtime then turned the call away is the runtime's, and nothing recorded
 /// shows what its refusal looks like.
 #[must_use]
-pub fn refusal(name: &str, input: &Value, reach: &Reach) -> Option<(&'static str, String)> {
+pub fn refusal(name: &str, input: &Value, reach: &Reach) -> Option<(Layer, String)> {
     match name {
         name if SUBAGENT.contains(&name) && !reach.subagents => Some((
-            "tools",
+            Layer::Tools,
             "subagents are not switched on for this repository".to_owned(),
         )),
         SEARCH if !reach.search => Some((
-            "tools",
+            Layer::Tools,
             "search is not switched on for this repository".to_owned(),
         )),
         FETCH if !reach.search => Some((
-            "tools",
+            Layer::Tools,
             "fetching pages is not switched on for this repository".to_owned(),
         )),
         FETCH if fetch_hosts(reach).is_empty() => {
-            Some(("network", "no host is named for pages".to_owned()))
+            Some((Layer::Network, "no host is named for pages".to_owned()))
         }
         FETCH => {
             let host = host_of(input["url"].as_str().unwrap_or_default());
             let named = fetch_hosts(reach);
             (!named.contains(&host.as_str()))
-                .then(|| ("network", "the host is not one a person named".to_owned()))
+                .then(|| (Layer::Network, "the host is not one a person named".to_owned()))
         }
         "Bash" => {
             let command = input["command"].as_str().unwrap_or_default().trim_start();
             REFUSED_COMMANDS
                 .iter()
                 .find(|refused| starts_with_command(command, refused))
-                .map(|refused| ("tools", format!("`{refused}` is on the deny list")))
+                .map(|refused| (Layer::Tools, format!("`{refused}` is on the deny list")))
         }
         _ => None,
     }
