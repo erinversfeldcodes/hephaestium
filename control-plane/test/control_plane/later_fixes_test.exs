@@ -187,11 +187,81 @@ defmodule ControlPlane.LaterFixesTest do
 
   test "a repository that has not opted in is not read", %{gh: gh} do
     Application.put_env(:control_plane, :settle, completeness: [])
-    LaterFixes.detect([], @now)
-    Application.put_env(:control_plane, :settle, completeness: [@repo])
+
+    assert :ok =
+             ControlPlane.Jobs.FindLaterFixes.perform(%Oban.Job{
+               args: %{"now" => DateTime.to_iso8601(@now)}
+             })
 
     assert Repo.aggregate(LaterFix, :count) == 0
-    assert StandInGitHub.gh_calls(gh) == []
+    assert StandInGitHub.gh_calls(gh) == [], "nothing was asked of the code host"
+  end
+
+  test "a ticket number that is also another run's pull request number does not take its place",
+       %{gh: gh, a: a} do
+    # Ticket 52's run opened pull request 99; ticket 12's run opened pull request 52. The earlier
+    # run is read first, and the revert of pull request 52 is still of the run that opened it.
+    other = delivered(52, 99)
+
+    Repo.update_all(from(w in ControlPlane.Workload, where: w.id == ^other),
+      set: [inserted_at: ~U[2026-01-01 00:00:00.000000Z]]
+    )
+
+    StandInGitHub.respond(gh, @commits, [
+      commit(
+        sha(1),
+        ~s|Revert "Add parser (#52)"\n\nThis reverts commit #{@sha52}.|,
+        "2026-12-04T09:00:00Z"
+      ),
+      commit(@sha52, "Add parser (#52)", "2026-11-28T09:00:00Z")
+    ])
+
+    StandInGitHub.respond(gh, @bugs, [])
+    LaterFixes.detect([@repo], @now)
+
+    assert rows() == [{"revert", sha(1), 52, a}]
+  end
+
+  describe "the window after a merge in which a person's commit is a fix" do
+    # Pull request 52 merged at 2026-11-28T09:00:00Z.
+    defp fixes_made_at(gh, at) do
+      StandInGitHub.respond(gh, @commits, [
+        commit(sha(11), "Mend the parser, fixes #52", at),
+        commit(@sha52, "Add parser (#52)", "2026-11-28T09:00:00Z")
+      ])
+
+      StandInGitHub.respond(gh, @bugs, [])
+      LaterFixes.detect([@repo], @now)
+      Repo.aggregate(LaterFix, :count)
+    end
+
+    test "a commit in the instant of the merge is not a fix of it", %{gh: gh} do
+      assert fixes_made_at(gh, "2026-11-28T09:00:00Z") == 0
+    end
+
+    test "a commit a second after the merge is a fix", %{gh: gh} do
+      assert fixes_made_at(gh, "2026-11-28T09:00:01Z") == 1
+    end
+
+    test "a commit exactly the window after the merge is a fix", %{gh: gh} do
+      assert LaterFixes.window_days() == 14
+      assert fixes_made_at(gh, "2026-12-12T09:00:00Z") == 1
+    end
+
+    test "a commit a second past the window is not", %{gh: gh} do
+      assert fixes_made_at(gh, "2026-12-12T09:00:01Z") == 0
+    end
+  end
+
+  test "two runs that opened the same pull request are one delivery, the earlier standing", %{
+    gh: gh,
+    a: a
+  } do
+    delivered(12, 52)
+    StandInGitHub.respond(gh, @bugs, [])
+    LaterFixes.detect([@repo], @now)
+
+    assert Repo.one(from l in LaterFix, where: l.ref == ^sha(1), select: l.workload_id) == a
   end
 
   test "a code host that cannot be read leaves what was found and says so", %{gh: gh} do

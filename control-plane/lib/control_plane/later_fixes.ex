@@ -24,7 +24,13 @@ defmodule ControlPlane.LaterFixes do
   # How long after a change merged a person's commit that names it is still a fix of it.
   @window_days 14
 
+  # How long before the lookback a run may have been made and still have its change named by a
+  # commit or ticket in it: a pull request waits for a person to merge it. Runs made before that
+  # are not read, so the read does not grow with the history.
+  @delivery_slack_days 45
+
   @kinds ~w(revert follow_up_ticket person_fix)a
+  @kind_names Map.new(@kinds, &{Atom.to_string(&1), &1})
 
   @type counts :: %{
           revert: non_neg_integer(),
@@ -48,7 +54,7 @@ defmodule ControlPlane.LaterFixes do
 
   defp detect_one(repository, now) do
     since = DateTime.add(now, -@lookback_days * 86_400, :second)
-    delivered = delivered(repository)
+    delivered = delivered(repository, since)
 
     with {:ok, commits} <- CodeHost.recent_commits(repository, since),
          {:ok, tickets} <- Tracker.tickets_since(repository, "bug", since) do
@@ -59,14 +65,18 @@ defmodule ControlPlane.LaterFixes do
     end
   end
 
-  # The run that delivered each number a later commit or ticket may name: for a pull request
-  # its own number, and for a ticket the pull request its run opened. The first run that opened
-  # it stands, not a revision of it. The result is `%{number => %{workload, pull_request}}`.
-  defp delivered(repository) do
+  # The run that delivered each number a later commit or ticket may name. A pull request's number
+  # and a ticket's number are kept apart, since they are numbers of two things: `pulls` maps a
+  # pull request's number to the run that opened it and `tickets` a ticket's number to the run
+  # that opened its pull request. The first run that opened a pull request stands, not a revision
+  # of it. Each entry is `%{workload, pull_request}`.
+  defp delivered(repository, since) do
+    from = DateTime.add(since, -@delivery_slack_days * 86_400, :second)
+
     Repo.all(
       from w in Workload,
         where:
-          w.repository == ^repository and change_run?(w.workload) and
+          w.repository == ^repository and change_run?(w.workload) and w.inserted_at >= ^from and
             fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
         order_by: [
           fragment("?->'revision' IS NOT NULL", w.workload),
@@ -79,15 +89,16 @@ defmodule ControlPlane.LaterFixes do
           url: fragment("?->'pullRequest'->>'url'", w.record)
         }
     )
-    |> Enum.reduce(%{}, fn run, delivered ->
+    |> Enum.reduce(%{pulls: %{}, tickets: %{}}, fn run, delivered ->
       case Workloads.pull_request_number(repository, run.url) do
         {:ok, number} ->
           pull = String.to_integer(number)
           entry = %{workload: run.id, pull_request: pull}
 
-          delivered
-          |> Map.put_new(pull, entry)
-          |> Map.put_new(run.ticket, entry)
+          %{
+            pulls: Map.put_new(delivered.pulls, pull, entry),
+            tickets: Map.put_new(delivered.tickets, run.ticket, entry)
+          }
 
         _ ->
           delivered
@@ -96,8 +107,8 @@ defmodule ControlPlane.LaterFixes do
   end
 
   @doc """
-  What the commits and the bug tickets say came after the changes `delivered` names (a map from
-  a pull request's or a ticket's number to the run and the pull request), as one map each with its
+  What the commits and the bug tickets say came after the changes `delivered` names (`%{pulls:,
+  tickets:}`, each a map from a number to the run and the pull request), as one map each with its
   kind, what it is, the pull request, the run and when it was. Commits are newest first, as the
   code host lists them.
   """
@@ -128,9 +139,9 @@ defmodule ControlPlane.LaterFixes do
   defp merged_at(commits, delivered) do
     for commit <- commits,
         number = own_number(commit.message),
-        Map.has_key?(delivered, number),
+        Map.has_key?(delivered.pulls, number),
         into: %{},
-        do: {delivered[number].pull_request, commit.at}
+        do: {number, commit.at}
   end
 
   defp subject(message), do: message |> String.split("\n", parts: 2) |> hd() |> String.trim()
@@ -186,12 +197,12 @@ defmodule ControlPlane.LaterFixes do
   defp person_fix(commit, delivered, merged) do
     own = own_number(commit.message)
 
-    if own && Map.has_key?(delivered, own) do
+    if own && Map.has_key?(delivered.pulls, own) do
       []
     else
       named(commit.message, own)
       |> Enum.find_value([], fn number ->
-        with %{pull_request: pull} <- delivered[number],
+        with %{pull_request: pull} <- resolve(delivered, number),
              %DateTime{} = merged_on <- merged[pull],
              %DateTime{} = at <- commit.at,
              seconds = DateTime.diff(at, merged_on, :second),
@@ -226,7 +237,7 @@ defmodule ControlPlane.LaterFixes do
     for [_, number] <- Regex.scan(~r/(?<![\w\/])#(\d+)\b/, text),
         number = String.to_integer(number),
         number != ticket.key,
-        entry = delivered[number],
+        entry = resolve(delivered, number),
         made_after?(ticket.created_at, merged[entry.pull_request]) do
       %{
         kind: "follow_up_ticket",
@@ -244,8 +255,13 @@ defmodule ControlPlane.LaterFixes do
 
   defp made_after?(_, _), do: true
 
+  # What a number in a commit's or a ticket's text names. On the code host a pull request and a
+  # ticket share one numbering, so at most one is there; where two trackers make both, the pull
+  # request is taken, since it is a change that a later fix follows.
+  defp resolve(delivered, number), do: delivered.pulls[number] || delivered.tickets[number]
+
   defp link(ref, kind, number, at, delivered) do
-    case delivered[number] do
+    case resolve(delivered, number) do
       %{workload: workload, pull_request: pull} ->
         [%{kind: kind, ref: ref, pull_request: pull, workload: workload, at: at}]
 
@@ -293,7 +309,7 @@ defmodule ControlPlane.LaterFixes do
         select: {l.workload_id, l.kind, count()}
     )
     |> Enum.reduce(base, fn {id, kind, count}, acc ->
-      Map.update!(acc, id, &Map.put(&1, String.to_existing_atom(kind), count))
+      Map.update!(acc, id, &Map.put(&1, Map.fetch!(@kind_names, kind), count))
     end)
   end
 end
