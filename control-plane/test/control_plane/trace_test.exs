@@ -216,4 +216,40 @@ defmodule ControlPlane.TraceTest do
     assert Workloads.keep_record(id, record) == :ok
     assert Workloads.get(id).record["outcome"] == "OUTCOME_COMPLETED"
   end
+
+  describe "what goes wrong while making or sending spans" do
+    import ExUnit.CaptureLog
+
+    test "a bug in making them is told as an error with where it was, and still does not fail keeping the record" do
+      {:ok, workload} = Workloads.create(workload())
+
+      log =
+        capture_log([level: :error], fn ->
+          # A step that is not a step: what makes spans from it has a fault of its own.
+          assert Workloads.keep_record(workload.id, %{"steps" => ["not a step"]}) == :ok
+        end)
+
+      assert log =~ "a fault in making the spans of #{workload.id}"
+      assert log =~ "trace.ex", "the place of the fault is in the log"
+      assert Memory.batches() == []
+      assert Workloads.get(workload.id).record["steps"] == ["not a step"]
+    end
+
+    test "an exporter that raises does not fail keeping the record either" do
+      {id, record} = run_with_a_reading_and_a_revision()
+
+      defmodule Raising do
+        @behaviour ControlPlane.Trace.Exporter
+        def export(_spans, _endpoint), do: raise("the collector's client crashed")
+      end
+
+      Application.put_env(:control_plane, :otel,
+        endpoint: "http://collector.test:4318",
+        exporter: Raising
+      )
+
+      assert Workloads.keep_record(id, record) == :ok
+      assert Workloads.get(id).record["outcome"] == "OUTCOME_COMPLETED"
+    end
+  end
 end

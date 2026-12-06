@@ -57,29 +57,56 @@ defmodule ControlPlane.Trace do
 
   @doc """
   Send the spans of a workload whose record has been kept. Does nothing without an endpoint.
-  It never raises and never fails what called it: spans are for a person reading, not for the
-  run to depend on.
+  It never fails what called it: spans are for a person reading, not for the run to depend on.
+  What it can fail on is told by kind. A database that cannot be read for the events, and an
+  exporter that fails or raises, are warnings, since they are the world's and a later record
+  makes the same spans again. A fault in making the spans is an error that names where it was:
+  that is a bug in this code, and a warning in a log nobody reads would keep it for ever.
   """
   @spec export(Ecto.UUID.t()) :: :ok
   def export(workload_id) do
     with endpoint when is_binary(endpoint) <- endpoint(),
-         %Workload{} = workload <- Workloads.get(workload_id) do
-      spans = ControlPlane.TicketTrace.export_spans(workload)
-
-      case exporter().export(spans, endpoint) do
-        :ok ->
-          :ok
-
-        {:error, reason} ->
-          Logger.warning("could not export the spans of #{workload_id}: #{reason}")
-      end
+         %Workload{} = workload <- Workloads.get(workload_id),
+         {:ok, spans} <- make(workload) do
+      send_spans(workload_id, spans, endpoint)
     end
 
     :ok
+  end
+
+  defp make(%Workload{id: id} = workload) do
+    {:ok, ControlPlane.TicketTrace.export_spans(workload)}
   rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.warning(
+        "could not read what the spans of #{id} are made of: #{Exception.message(error)}"
+      )
+
+      :error
+
     error ->
-      Logger.warning("could not make the spans of #{workload_id}: #{Exception.message(error)}")
-      :ok
+      Logger.error(
+        "a fault in making the spans of #{id}: " <>
+          Exception.format(:error, error, __STACKTRACE__)
+      )
+
+      :error
+  end
+
+  defp send_spans(workload_id, spans, endpoint) do
+    case exporter().export(spans, endpoint) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("could not export the spans of #{workload_id}: #{reason}")
+    end
+  rescue
+    # The exporter is code that talks to something else, and what it raises is not ours.
+    error ->
+      Logger.warning(
+        "the exporter failed on the spans of #{workload_id}: #{Exception.message(error)}"
+      )
   end
 
   @doc """
