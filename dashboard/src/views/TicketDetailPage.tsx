@@ -497,6 +497,7 @@ function Body({
         client={client}
         detail={detail}
         verdict={verdicts.kind === "loaded" ? verdicts.value.at(-1) : undefined}
+        gates={kept}
         now={now}
       />
       <WhereItIs detail={detail} settled={settled} />

@@ -1,44 +1,33 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import type { AgentText, Client } from "./api";
-
-type Words =
-  | { readonly kind: "closed" }
-  | { readonly kind: "loading" }
-  | { readonly kind: "failed" }
-  | { readonly kind: "read"; readonly text: AgentText };
+import { useReloadable } from "./useRemote";
 
 /** One run's words, which are read from the control plane only when a person asks. */
 export function AgentSaid({ client, runId }: { readonly client: Client; readonly runId: string }) {
-  const [words, setWords] = useState<Words>({ kind: "closed" });
+  // The run a person asked to read, so that the words of one run are never offered as another's.
+  const [askedFor, setAskedFor] = useState<string | null>(null);
+  // Not asked: nothing is read. What was read stays shown while it is read again, so that the control
+  // that was pressed is still there with the keyboard's place on it.
+  const asked = askedFor === runId;
+  const [words, readAgain] = useReloadable<AgentText | null>(
+    () => (asked ? client.agentText(runId) : Promise.resolve(null)),
+    [client, runId, asked],
+  );
 
-  const reading = useRef(false);
-
-  // What was read stays shown while it is read again, so that the control that was pressed is
-  // still there with the keyboard's place on it.
-  function read() {
-    if (reading.current) return;
-    reading.current = true;
-    if (words.kind === "closed") setWords({ kind: "loading" });
-    client.agentText(runId).then(
-      (text) => setWords({ kind: "read", text }),
-      () => setWords({ kind: "failed" }),
-    ).finally(() => {
-      reading.current = false;
-    });
+  if (!asked) {
+    return (
+      <button type="button" onClick={() => setAskedFor(runId)}>
+        Read what the agent said
+      </button>
+    );
   }
-
   return (
     <>
-      {words.kind === "closed" && (
-        <button type="button" onClick={read}>
-          Read what the agent said
-        </button>
-      )}
-      {words.kind === "loading" && <p>Loading</p>}
+      {(words.kind === "loading" || (words.kind === "loaded" && words.value === null)) && <p>Loading</p>}
       {words.kind === "failed" && <p role="alert">What the agent said could not be read.</p>}
-      {words.kind === "read" && <Said text={words.text} />}
-      {(words.kind === "read" || words.kind === "failed") && (
-        <button type="button" onClick={read}>
+      {words.kind === "loaded" && words.value !== null && <Said text={words.value} />}
+      {(words.kind === "failed" || (words.kind === "loaded" && words.value !== null)) && (
+        <button type="button" onClick={readAgain}>
           Read again
         </button>
       )}

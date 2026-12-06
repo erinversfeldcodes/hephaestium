@@ -3,7 +3,7 @@ import type { Branch, Client, Gate, Needs, Question, ReplyResult, TicketDetail, 
 import { Copyable } from "../Copyable";
 import { ago, unsnake } from "../format";
 import { isJudgingKind } from "../runwords";
-import { Shown, useRemote } from "../useRemote";
+import { Shown, useRemote, type Remote } from "../useRemote";
 import { metWords, statusWords } from "../verdict";
 
 /**
@@ -17,12 +17,15 @@ export function NeedsPanel({
   client,
   detail,
   verdict,
+  gates,
   now,
 }: {
   readonly client: Client;
   readonly detail: TicketDetail;
   /** The ticket's latest verdict, once read. */
   readonly verdict: Verdict | undefined;
+  /** The gates each run of the ticket kept, read once by the page. */
+  readonly gates: Remote<ReadonlyMap<string, readonly Gate[]>>;
   readonly now: number;
 }) {
   const asked = useRemote(() => client.question(detail.repository, detail.number), [client, detail.repository, detail.number]);
@@ -34,7 +37,7 @@ export function NeedsPanel({
   if (needs === null) return null;
   switch (needs.kind) {
     case "failure":
-      return <Failing client={client} detail={detail} needs={needs} />;
+      return <Failing detail={detail} needs={needs} gates={gates} />;
     case "cancelled":
       return (
         <Shell title="Cancelled: nothing is queued" why="The ticket's newest run was cancelled, and nothing restarts it by itself.">
@@ -217,22 +220,19 @@ function Asking({
 const failedStates = ["failed", "timed_out", "cancelled"];
 
 function Failing({
-  client,
   detail,
   needs,
+  gates: kept,
 }: {
-  readonly client: Client;
   readonly detail: TicketDetail;
   readonly needs: Extract<Needs, { kind: "failure" }>;
+  readonly gates: Remote<ReadonlyMap<string, readonly Gate[]>>;
 }) {
   // What a ticket's failure names is a gate when the latest run of its own stopped at one, and a step otherwise.
   const own = detail.workloads.filter((run) => run.kind !== "review").at(-1);
   const atGate = own?.failedGate === needs.step;
   const failed = [...detail.workloads].reverse().find((run) => run.kind !== "review" && failedStates.includes(run.state));
-  const gates = useRemote<readonly Gate[]>(
-    () => (failed === undefined || !atGate ? Promise.resolve([]) : client.gates(failed.id)),
-    [client, failed?.id, atGate],
-  );
+  const gates: Remote<readonly Gate[]> = kept.kind === "loaded" ? { kind: "loaded", value: (failed === undefined ? undefined : kept.value.get(failed.id)) ?? [] } : kept;
   const times = needs.runs === 1 ? "The last run" : `The last ${needs.runs} runs in a row`;
 
   return (

@@ -165,6 +165,15 @@ describe("the panel for a ticket that needs a person", () => {
     expect(tickets).not.toHaveBeenCalled();
   });
 
+  it("reads the gates of each run once for the whole page, and the panel shows what that read gave", async () => {
+    const gates = vi.fn(async () => [failedGate]);
+    page({ ...failedClient, gates });
+    const panel = await screen.findByRole("region", { name: "Failed at a gate: format-rust" });
+    expect(await within(panel).findByLabelText("Output of format-rust")).toBeInTheDocument();
+    await screen.findByRole("region", { name: "Gates" });
+    expect(gates).toHaveBeenCalledTimes(failedDetail.workloads.length);
+  });
+
   it("says nothing of a reason or a branch the API did not give", async () => {
     page({
       ticket: async () => ({ ...failedDetail, needs: { ...failure, reason: null }, workloads: [run("w-1", "implementation", "failed", { failedGate: "format-rust" })] }),

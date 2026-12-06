@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Client, RunDetail } from "../api";
 import { when } from "../format";
 import { TableScroll } from "../TableScroll";
@@ -6,7 +6,7 @@ import { Link } from "../Link";
 import { CancelRun } from "../CancelRun";
 import { runWord } from "../runwords";
 import { ticketPath } from "../route";
-import { Shown, useRemote } from "../useRemote";
+import { Shown, useReloadable } from "../useRemote";
 import { followEvents, type Ending, type Follow, type RunEvent } from "../stream";
 import { describe, movesState, steps } from "../transcript";
 import { compactTokens } from "../spend";
@@ -31,34 +31,14 @@ export function RunPage({
 }) {
   const [events, setEvents] = useState<readonly RunEvent[]>([]);
   const [stream, setStream] = useState<Stream>({ kind: "following", reconnecting: 0 });
-  const [run, setRun] = useState<RunDetail | null | undefined>(undefined);
-  const [failed, setFailed] = useState(false);
-  const [reads, setReads] = useState(0);
-  const gates = useRemote(() => client.gates(id), [client, id, reads]);
-  const shown = useRef(id);
-
   // The run is read when the page opens, and again whenever an event moves it on. A read that
-  // fails after one has succeeded leaves what was shown.
-  useEffect(() => {
-    // Another run is another page: what was read of the one before is not shown while this is read.
-    if (shown.current !== id) {
-      shown.current = id;
-      setRun(undefined);
-      setFailed(false);
-    }
-    let current = true;
-    client.workload(id).then(
-      (value) => {
-        if (current) setRun(value);
-      },
-      () => {
-        if (current) setFailed(true);
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [client, id, reads]);
+  // fails after one has succeeded leaves what was shown; another run is another page, so waiting.
+  const [read, readRun] = useReloadable(() => client.workload(id), [client, id], { keepOnFailure: true });
+  const [gates, readGates] = useReloadable(() => client.gates(id), [client, id]);
+  const readAgain = () => {
+    readRun();
+    readGates();
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -71,7 +51,7 @@ export function RunPage({
       onEvent: (event) => {
         setEvents((all) => [...all, event]);
         setStream((now) => (now.kind === "following" && now.reconnecting > 0 ? { kind: "following", reconnecting: 0 } : now));
-        if (movesState(event)) setReads((n) => n + 1);
+        if (movesState(event)) readAgain();
       },
       onReconnecting: (attempt) => setStream({ kind: "following", reconnecting: attempt }),
     }).then((how) => {
@@ -80,8 +60,9 @@ export function RunPage({
     return () => controller.abort();
   }, [follow, id]);
 
-  if (run === undefined && failed) return <p role="alert">This page could not be read from the control plane.</p>;
-  if (run === undefined) return <p>Loading</p>;
+  if (read.kind === "failed") return <p role="alert">This page could not be read from the control plane.</p>;
+  if (read.kind === "loading") return <p>Loading</p>;
+  const run = read.value;
   if (run === null) return <p>There is no such run.</p>;
 
   const lines = events.flatMap((event) => {
@@ -100,7 +81,7 @@ export function RunPage({
       <p>
         <Link to={ticketPath(run.repository, run.ticket)}>{`${run.repository} #${run.ticket}`}</Link>
       </p>
-      <CancelRun key={run.id} client={client} runId={run.id} state={run.state} label={`${run.kind} run`} onChanged={() => setReads((n) => n + 1)} />
+      <CancelRun key={run.id} client={client} runId={run.id} state={run.state} label={`${run.kind} run`} onChanged={readAgain} />
       <p>
         Started {when(run.startedAt)}, finished {when(run.finishedAt)}
       </p>
