@@ -93,7 +93,7 @@ function Body({ client, body }: { readonly client: Client; readonly body: StepBo
             </p>
           ) : null}
           <p className="links-line">
-            <AgentSaid client={client} runId={body.run.id} />
+            <AgentSaid key={body.run.id} client={client} runId={body.run.id} />
             {body.commit !== null && (
               <ExternalLink href={body.commit.url}>{`Commit ${body.commit.sha.slice(0, 7)} ↗`}</ExternalLink>
             )}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { AgentText, Client } from "./api";
 
 type Words =
@@ -11,12 +11,20 @@ type Words =
 export function AgentSaid({ client, runId }: { readonly client: Client; readonly runId: string }) {
   const [words, setWords] = useState<Words>({ kind: "closed" });
 
+  const reading = useRef(false);
+
+  // What was read stays shown while it is read again, so that the control that was pressed is
+  // still there with the keyboard's place on it.
   function read() {
-    setWords({ kind: "loading" });
+    if (reading.current) return;
+    reading.current = true;
+    if (words.kind === "closed") setWords({ kind: "loading" });
     client.agentText(runId).then(
       (text) => setWords({ kind: "read", text }),
       () => setWords({ kind: "failed" }),
-    );
+    ).finally(() => {
+      reading.current = false;
+    });
   }
 
   return (
@@ -29,6 +37,11 @@ export function AgentSaid({ client, runId }: { readonly client: Client; readonly
       {words.kind === "loading" && <p>Loading</p>}
       {words.kind === "failed" && <p role="alert">What the agent said could not be read.</p>}
       {words.kind === "read" && <Said text={words.text} />}
+      {(words.kind === "read" || words.kind === "failed") && (
+        <button type="button" onClick={read}>
+          Read again
+        </button>
+      )}
     </>
   );
 }
