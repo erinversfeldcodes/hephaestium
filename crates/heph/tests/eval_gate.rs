@@ -311,3 +311,19 @@ fn a_limit_on_a_figure_the_corpus_cannot_measure_fails_the_gate_rather_than_pass
     assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
     assert_eq!(status(&report, "lens_precision"), "no_data");
 }
+
+#[test]
+fn thresholds_that_gate_no_figure_fail_the_gate_because_they_gate_nothing() {
+    let scratch = Scratch::new("eval-gate-nothing");
+    let results = suite(same).write(&scratch, "results.json");
+
+    let (output, report) = gate(&scratch, &results, "min_entries = 0\n");
+
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert_eq!(report["passed"], false);
+    assert!(
+        stdout(&output).contains("the thresholds gate nothing"),
+        "{}",
+        stdout(&output)
+    );
+}

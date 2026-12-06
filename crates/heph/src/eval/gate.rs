@@ -228,6 +228,12 @@ pub fn judge(
         .filter(|d| d.status.fails())
         .map(|d| d.said.clone())
         .collect();
+    if decisions.iter().all(|d| d.status == Status::NotGated) {
+        failures.push(
+            "the thresholds gate nothing: no figure has a limit, so any candidate would pass"
+                .to_owned(),
+        );
+    }
     if thresholds.require_complete
         && (results.stopped_by_budget || results.completed_runs < results.planned_runs)
     {
