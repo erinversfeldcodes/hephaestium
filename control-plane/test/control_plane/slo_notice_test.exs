@@ -129,7 +129,9 @@ defmodule ControlPlane.SloNoticeTest do
     Repo.update_all(Workload, set: [started_at: DateTime.add(later, -5 * 3600, :second)])
     Repo.update_all(Workload, set: [finished_at: DateTime.add(later, -5 * 3600 + 600, :second)])
 
-    assert {:raised, _, _} = Notice.raise_burnt(later)
+    # The budgets told of in the first window are told again, and not only ones that burnt since.
+    assert {:raised, _, keys} = Notice.raise_burnt(later)
+    assert "delivery" in keys and "waste" in keys
     assert length(created()) == 2
   end
 

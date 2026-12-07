@@ -65,15 +65,14 @@ defmodule ControlPlane.Integration do
   """
   @spec stage(String.t(), integer()) :: :assemble | :wait | :judge | :stopped
   def stage(repository, epic) do
-    case repository |> Workloads.for_ticket(epic, []) |> Enum.filter(&assembly?/1) do
-      [] ->
+    # The database allows one delivery for an epic, so there is no later one to look for.
+    case repository |> Workloads.for_ticket(epic, []) |> Enum.find(&assembly?/1) do
+      nil ->
         :assemble
 
-      assemblies ->
-        latest = List.last(assemblies)
-
+      delivery ->
         cond do
-          is_nil(latest.settled_at) -> :wait
+          is_nil(delivery.settled_at) -> :wait
           merged?(repository, epic) -> :judge
           true -> :stopped
         end
