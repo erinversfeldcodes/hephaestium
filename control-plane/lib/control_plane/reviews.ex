@@ -485,8 +485,33 @@ defmodule ControlPlane.Reviews do
     # of how the change was read before it was pushed is given to it.
     |> Map.drop(["revision", "lenses", "prepushRounds", "diagnose", "knownCauses"])
     |> put_in(["repository", "baseCommit"], sha)
-    |> Map.put("review", review_of(workload.repository, number, pack, text, earlier))
+    |> Map.put(
+      "review",
+      review_of(workload.repository, number, pack, text, earlier)
+      |> put_gate_results(gate_results(workload, sha))
+    )
   end
+
+  # What each gate came to is given to the reviewer only where the run that is asked about pushed
+  # this very commit: its gates read that commit and no other. Where it did not, or kept none, the
+  # reviewer is told that none were supplied and does not run them to find out.
+  defp gate_results(%Workload{record: %{"pullRequest" => %{"commit" => sha}, "gates" => gates}}, sha)
+       when is_list(gates) do
+    for %{"name" => name} = gate <- gates, is_binary(name) do
+      result = if is_map(gate["result"]), do: gate["result"], else: %{}
+
+      %{
+        "name" => name,
+        "outcome" => if(is_binary(result["outcome"]), do: result["outcome"], else: ""),
+        "output" => if(is_binary(gate["output"]), do: gate["output"], else: "")
+      }
+    end
+  end
+
+  defp gate_results(_workload, _sha), do: []
+
+  defp put_gate_results(review, []), do: review
+  defp put_gate_results(review, results), do: Map.put(review, "gateResults", results)
 
   # The earlier findings are left out when there are none, so a first review is as it was.
   defp review_of(repository, number, pack, text, earlier) do

@@ -132,6 +132,46 @@ defmodule ControlPlane.ReviewsTest do
     assert_enqueued(worker: RunWorkload, args: %{workload_id: rust.id})
   end
 
+  describe "the gate results a reviewer is given" do
+    defp keep_gates(id, commit) do
+      Workloads.keep_record(id, %{
+        "outcome" => "OUTCOME_COMPLETED",
+        "pullRequest" => %{"url" => @pr_url, "commit" => commit},
+        "gates" => [
+          %{"name" => "format", "result" => %{"outcome" => "passed"}, "output" => ""},
+          %{"name" => "test", "result" => %{"outcome" => "failed", "exit_code" => 1}, "output" => "1 test failed", "omittedLines" => 3},
+          %{"name" => "stack", "result" => %{"outcome" => "skipped", "reason" => "no docker"}}
+        ]
+      })
+    end
+
+    test "are what the run that pushed this commit ran, each with its outcome and what it printed", %{id: id} do
+      keep_gates(id, @sha)
+      {:ok, _} = request(id)
+
+      for review <- reviews_of(id) do
+        assert review.workload["review"]["gateResults"] == [
+                 %{"name" => "format", "outcome" => "passed", "output" => ""},
+                 %{"name" => "test", "outcome" => "failed", "output" => "1 test failed"},
+                 %{"name" => "stack", "outcome" => "skipped", "output" => ""}
+               ]
+      end
+    end
+
+    test "are not given for a commit that run did not push, which its gates did not read", %{id: id} do
+      keep_gates(id, String.duplicate("b", 40))
+      {:ok, _} = request(id)
+
+      for review <- reviews_of(id), do: refute(Map.has_key?(review.workload["review"], "gateResults"))
+    end
+
+    test "are left out when the run kept no gates, so the reviewer is told none were supplied", %{id: id} do
+      {:ok, _} = request(id)
+
+      for review <- reviews_of(id), do: refute(Map.has_key?(review.workload["review"], "gateResults"))
+    end
+  end
+
   test "the changed files and the manifest at the head commit are what heph is asked about", %{
     gh: gh,
     id: id
