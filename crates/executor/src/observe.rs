@@ -1,4 +1,4 @@
-//! The read-only observations of live systems a person named for a repository (ADR 0048).
+//! The read-only observations of live systems a person named for a repository.
 //!
 //! An agent is never given a connection or a credential, and cannot say what to look at. A person
 //! defines on the machine, in a file, a few named observations: each is one command, the

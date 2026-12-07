@@ -27,7 +27,7 @@ use crate::adapter::{Adapter, ContextSample, Limit};
 /// The tools the agent may use. Anything else is denied, never prompted for, so
 /// a run cannot wait on a person.
 /// The tools every run has. A run has the others only where a person switched them on for the
-/// repository (ADR 0047).
+/// repository.
 const ALLOWED_TOOLS: &str = "Read Edit Write Glob Grep Bash Skill";
 
 /// The tools that reach beyond the workspace, each refused by name unless it was switched on.

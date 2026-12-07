@@ -1,4 +1,4 @@
-//! A repository's stack, started to prove a change by using it (#496).
+//! A repository's stack, started to prove a change by using it.
 //!
 //! The manifest says how a stack is started, reached and stopped, what it needs, and one journey
 //! through it that leaves evidence. A run starts it, waits for it to be reached, runs the

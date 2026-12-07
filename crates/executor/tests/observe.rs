@@ -1,4 +1,4 @@
-//! The read-only observations a person named for a repository (ADR 0048): what a run may run is
+//! The read-only observations a person named for a repository: what a run may run is
 //! what the workload names and the machine defines, what is printed is bounded and holds no
 //! credential, and every observation made is noted.
 

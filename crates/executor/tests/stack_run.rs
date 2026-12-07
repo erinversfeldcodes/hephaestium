@@ -1,5 +1,5 @@
 //! A run that has a stack in its manifest starts it after the other gates have passed, as a gate
-//! called `stack` (#496). The manifest key is Athenaeum's, from v0.32.0.
+//! called `stack`. The manifest key is Athenaeum's, from v0.32.0.
 
 mod common;
 

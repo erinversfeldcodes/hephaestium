@@ -1,4 +1,4 @@
-//! A repository's stack, started to prove a change by using it (#496): started, reached, driven by
+//! A repository's stack, started to prove a change by using it: started, reached, driven by
 //! one journey, its evidence kept, and stopped whatever happened, inside the time it was given.
 //! The stack is stood in for by scripts that leave marks in a directory; what is shown is the
 //! sequence and the bounds, not that a real stack or browser would behave.

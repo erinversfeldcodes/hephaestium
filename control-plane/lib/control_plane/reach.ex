@@ -1,7 +1,7 @@
 defmodule ControlPlane.Reach do
   @moduledoc """
   What a run's agent may reach beyond its workspace, which is nothing unless a person switched it
-  on for the repository (ADR 0047): subagents, a search of the web for documentation, and the hosts
+  on for the repository: subagents, a search of the web for documentation, and the hosts
   a page may be fetched from. The workload says what was switched on, so the executor needs no
   setting of its own, and a workload that was switched nothing on for says nothing.
 

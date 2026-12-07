@@ -1,4 +1,4 @@
-//! A branch name follows the repository's own convention (#266): the manifest's `branch.template`,
+//! A branch name follows the repository's own convention: the manifest's `branch.template`,
 //! read once before the agent starts, with `{key}` and `{slug}`; a repository that sets nothing
 //! gets `heph/{key}-{slug}`; a template or a key that would not make a branch is refused before
 //! the agent runs; a revision stays on the branch its pull request has.

@@ -118,7 +118,7 @@ fn write_load_helper(workspace: &Path) -> std::io::Result<()> {
 }
 
 /// Write the helper an agent runs a named observation of a live system with, when a person allowed
-/// any for this repository and this machine defines them (ADR 0048).
+/// any for this repository and this machine defines them.
 fn write_observe_helper(workload: &Workload, workspace: &Path) -> std::io::Result<()> {
     let file = std::env::var_os(crate::observe::FILE_VARIABLE).map(std::path::PathBuf::from);
     write_observe_helper_with(workload, workspace, file.as_deref(), std::env::current_exe)

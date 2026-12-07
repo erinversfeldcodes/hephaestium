@@ -1,7 +1,7 @@
 defmodule ControlPlane.ReachTest do
   @moduledoc """
   What a run's agent may reach beyond its workspace is off for every repository, and is on only
-  where a person listed the repository (ADR 0047): the workload says what was switched on, for
+  where a person listed the repository: the workload says what was switched on, for
   runs that change code, and nothing for the rest.
   """
 
@@ -81,7 +81,7 @@ defmodule ControlPlane.ReachTest do
              made(%{"revision" => %{"pullRequestNumber" => "9", "attempt" => 1}})["reach"]
   end
 
-  describe "observations (ADR 0048)" do
+  describe "observations" do
     test "a repository is told the names listed for it, and none it was not listed for" do
       configure(observe: %{@repo => ["statements", "logs"], @other => ["page"]})
 

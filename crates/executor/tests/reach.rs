@@ -1,4 +1,4 @@
-//! What a run's agent reached beyond its workspace, where a person allowed it (ADR 0047): the
+//! What a run's agent reached beyond its workspace, where a person allowed it: the
 //! subagents it started and each search and page, in the record, and nothing where it was not
 //! allowed. And the tools it is given: off unless switched on, and a page only from a host that
 //! was named.

@@ -340,7 +340,7 @@ case System.get_env("HEPH_PROVEN_SLOTS", "") |> String.trim() do
     end
 end
 
-# How many tickets may be open at once, as a multiple of the connected slots (see ADR 0046).
+# How many tickets may be open at once, as a multiple of the connected slots.
 case System.get_env("HEPH_OPEN_LIMIT_MULTIPLIER", "") |> String.trim() do
   "" ->
     :ok
@@ -377,8 +377,8 @@ settle =
       repositories -> [integration: repositories]
     end
 
-# What a run's agent may reach beyond its workspace, each off until a person lists the repository
-# (ADR 0047): subagents, a search of the web, and the hosts a page may be fetched from.
+# What a run's agent may reach beyond its workspace, each off until a person lists the repository:
+# subagents, a search of the web, and the hosts a page may be fetched from.
 list = fn name ->
   System.get_env(name, "")
   |> String.split(",")
@@ -394,7 +394,7 @@ for host <- fetch_domains,
   raise "HEPH_FETCH_DOMAINS must be host names, comma-separated, with no scheme or path, not #{inspect(host)}"
 end
 
-# Read-only observations of live systems (ADR 0048): `owner/name=statements+logs, other/repo=page`.
+# Read-only observations of live systems: `owner/name=statements+logs, other/repo=page`.
 observe =
   for entry <- list.("HEPH_OBSERVE"),
       [repository, names] <- [String.split(entry, "=", parts: 2)],
