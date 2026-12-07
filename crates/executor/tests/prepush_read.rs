@@ -226,7 +226,12 @@ fn a_reader_that_made_a_commit_is_a_fault_and_is_not_started_again() {
     let Err(none) = kept else {
         panic!("a verdict was kept");
     };
-    assert_eq!(none.cause, prepush::Cause::ChangedTheWork, "{}", none.reason);
+    assert_eq!(
+        none.cause,
+        prepush::Cause::ChangedTheWork,
+        "{}",
+        none.reason
+    );
     assert!(!none.retryable(), "{}", none.reason);
 }
 
@@ -277,7 +282,8 @@ fn a_reader_is_not_told_of_a_pull_request_or_of_anyone_elses_verdict() {
 
     let asked = prepush::as_review(&local.workload, &lens("rust"), &local.commit);
     let review = asked.review.as_ref().expect("a read is a review");
-    let prompt = executor::review::prompt(&asked, review, None, None, std::path::Path::new("/work/w"));
+    let prompt =
+        executor::review::prompt(&asked, review, None, None, std::path::Path::new("/work/w"));
 
     // What the executor writes, before the contract's own text, which has words of its own.
     let ours = prompt

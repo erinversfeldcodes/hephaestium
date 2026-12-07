@@ -92,6 +92,10 @@ fn opened(options: &Options) -> Result<(Options, Workload, PathBuf), Refused> {
 ///
 /// Returns why the workload could not be run, or why its events or its record
 /// could not be written.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the run's whole sequence is one function until run.rs is split"
+)]
 pub fn run(
     options: &Options,
     executor_version: &str,
@@ -118,7 +122,14 @@ pub fn run(
     let deadline = deadline_of(&workload, started);
     // Which agents the run started and what each spent, when it reads its own change.
     let steps = RefCell::new(Vec::<Step>::new());
-    let (outcome, reason) = match begin(options, &workload, &workspace, secrets, deadline, &mut stream)? {
+    let (outcome, reason) = match begin(
+        options,
+        &workload,
+        &workspace,
+        secrets,
+        deadline,
+        &mut stream,
+    )? {
         Begun::Ready {
             manifest,
             since,
@@ -767,7 +778,8 @@ fn begin<W: Write>(
     stream: &mut Stream<'_, W>,
 ) -> Result<Begun, Refused> {
     if options.resume_delivery {
-        let (outcome, reason) = resume_delivery(options, workload, workspace, secrets, deadline, stream)?;
+        let (outcome, reason) =
+            resume_delivery(options, workload, workspace, secrets, deadline, stream)?;
         stream.resumed(&workload.id);
         return Ok(Begun::Ended(outcome, reason));
     }
@@ -909,7 +921,10 @@ fn check_branch(workload: &Workload, workspace: &Path, manifest: &Manifest) -> R
         .and_then(|branch| branch.template.as_deref());
     // The name the work will be pushed on, with the number of the start added when the ticket has
     // been started again, is what git is asked about.
-    let named = deliver::restarted(&deliver::named_branch(template, workload)?, workload.restart);
+    let named = deliver::restarted(
+        &deliver::named_branch(template, workload)?,
+        workload.restart,
+    );
     deliver::check_ref(&named, workspace)
 }
 
@@ -2270,9 +2285,7 @@ fn read_before_push<W: Write>(
                 marked = now;
                 let again = match &said {
                     Err(none) => {
-                        tries < prepush::TRIES
-                            && none.retryable()
-                            && !heph::process::cancelled()
+                        tries < prepush::TRIES && none.retryable() && !heph::process::cancelled()
                     }
                     Ok(_) => false,
                 };

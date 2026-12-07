@@ -195,8 +195,7 @@ fn real_docker_image() -> Option<&'static str> {
     let found = std::process::Command::new("docker")
         .args(["image", "inspect", IMAGE])
         .output()
-        .ok()
-        .is_some_and(|output| output.status.success());
+        .is_ok_and(|output| output.status.success());
     common::available_or_skipped("docker", found).then_some(IMAGE)
 }
 

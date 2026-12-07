@@ -483,7 +483,9 @@ pub fn available_or_skipped(what: &str, available: bool) -> bool {
     }
     let said = std::env::var("HEPH_SKIP_UNAVAILABLE").unwrap_or_default();
     assert!(
-        said.split(',').map(str::trim).any(|name| name == what || name == "all"),
+        said.split(',')
+            .map(str::trim)
+            .any(|name| name == what || name == "all"),
         "{what} is not available here, and this test needs it: install it, or set HEPH_SKIP_UNAVAILABLE={what} to say that it is known to be missing and this test is to be skipped"
     );
     eprintln!("skipped: {what} is not available here (HEPH_SKIP_UNAVAILABLE says so)");

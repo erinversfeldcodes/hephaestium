@@ -235,7 +235,10 @@ fn an_observation_that_does_not_end_is_stopped_at_its_timeout() {
     let output = machine.observe("slow", "slow");
 
     assert_eq!(output.status.code(), Some(124));
-    assert!(!running("sleep 7393"), "the observation's process was left running");
+    assert!(
+        !running("sleep 7393"),
+        "the observation's process was left running"
+    );
     assert!(machine.noted().contains("\"exit\":124"));
 }
 

@@ -1516,10 +1516,7 @@ fn http_status(lower: &str) -> Option<u16> {
 /// then, and a blip of the host must not fail a run that has finished it. `step` is given how
 /// many tries came before, so one that is not safe to repeat blindly can look first. A failure
 /// that is not passing, or the last try's, is returned.
-fn retrying<T>(
-    what: &str,
-    mut step: impl FnMut(u32) -> Result<T, Failure>,
-) -> Result<T, Failure> {
+fn retrying<T>(what: &str, mut step: impl FnMut(u32) -> Result<T, Failure>) -> Result<T, Failure> {
     let mut before = 0;
     loop {
         match step(before) {

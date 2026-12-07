@@ -131,7 +131,10 @@ fn the_marker_an_agent_leaves_is_seen_where_the_agent_did_run() {
     );
 
     assert_eq!(ran.code(), 0, "{}", ran.stderr());
-    assert!(marker.exists(), "the agent's marker is not where it is looked for");
+    assert!(
+        marker.exists(),
+        "the agent's marker is not where it is looked for"
+    );
     let _ = std::fs::remove_file(&marker);
 }
 

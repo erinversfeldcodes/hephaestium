@@ -263,7 +263,10 @@ fn a_journey_that_does_not_end_is_stopped_at_its_time_and_the_stack_is_stopped()
 
     assert_eq!(outcome(&ran), "failed");
     assert_eq!(report(&ran)["journey"], "timed_out");
-    assert!(!running("sleep 7394"), "the journey's process was left running");
+    assert!(
+        !running("sleep 7394"),
+        "the journey's process was left running"
+    );
     assert_eq!(place.marks(), "stop\n");
 }
 
@@ -289,7 +292,10 @@ fn no_command_is_given_longer_than_the_run_has_left() {
 
     // Its own limit was five seconds, so a journey cut at one was cut by what the run had left.
     assert_eq!(report(&ran)["journey"], "timed_out");
-    assert!(!running("sleep 7395"), "the journey's process was left running");
+    assert!(
+        !running("sleep 7395"),
+        "the journey's process was left running"
+    );
     assert_eq!(place.marks(), "stop\n", "and it is still stopped");
 }
 
@@ -571,7 +577,10 @@ fn a_journey_through_a_stand_in_http_app_is_driven_over_the_network_and_the_app_
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert!(gone, "the app still answers on {port} after the stack was stopped");
+    assert!(
+        gone,
+        "the app still answers on {port} after the stack was stopped"
+    );
 }
 
 #[test]
@@ -590,5 +599,9 @@ fn an_evidence_pattern_that_is_not_a_pattern_fails_the_gate_and_does_not_pass_wi
         "{:?}",
         ran.failure
     );
-    assert_eq!(place.marks(), "start\njourney\nstop\n", "and it is still stopped");
+    assert_eq!(
+        place.marks(),
+        "start\njourney\nstop\n",
+        "and it is still stopped"
+    );
 }

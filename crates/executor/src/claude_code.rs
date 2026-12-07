@@ -119,8 +119,12 @@ pub fn refusal(name: &str, input: &Value, reach: &Reach) -> Option<(Layer, Strin
         FETCH => {
             let host = host_of(input["url"].as_str().unwrap_or_default());
             let named = fetch_hosts(reach);
-            (!named.contains(&host.as_str()))
-                .then(|| (Layer::Network, "the host is not one a person named".to_owned()))
+            (!named.contains(&host.as_str())).then(|| {
+                (
+                    Layer::Network,
+                    "the host is not one a person named".to_owned(),
+                )
+            })
         }
         "Bash" => {
             let command = input["command"].as_str().unwrap_or_default().trim_start();

@@ -237,7 +237,8 @@ fn a_clean_change_with_near_misses_is_delivered_as_before() {
 
 /// A script whose commit subject is `subject` and whose change holds each of `file_lines`.
 fn script_with(subject: &str, file_lines: &[&str]) -> String {
-    let mut script = String::from("mkdir -p web; echo changed > web/changed.txt; : > web/leak.txt;");
+    let mut script =
+        String::from("mkdir -p web; echo changed > web/changed.txt; : > web/leak.txt;");
     for line in file_lines {
         let _ = write!(script, " printf '%s\\n' '{line}' >> web/leak.txt;");
     }

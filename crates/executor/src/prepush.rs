@@ -180,10 +180,7 @@ pub fn read<W: Write>(
             Err(NoVerdict::because(Cause::OverBudget, reason))
         }
         End::Failed(reason) | End::TimedOut(reason) => Err(NoVerdict::unusable(reason)),
-        End::Cancelled => Err(NoVerdict::because(
-            Cause::Stopped,
-            "the reader was stopped",
-        )),
+        End::Cancelled => Err(NoVerdict::because(Cause::Stopped, "the reader was stopped")),
     };
     // Whatever it left, the next reader must not find it.
     let _ = fs::remove_file(workspace.join(review::VERDICT_FILE));

@@ -75,19 +75,19 @@ pub fn prompt_section(manifest: Option<&Manifest>, has_database: bool) -> String
         "No database was given to this workspace, so a test that needs one cannot be run here: say so in the description, and leave it to CI."
     };
     let mut text = String::new();
-    if let Some(manifest) = manifest {
-        if !manifest.bootstrap.is_empty() {
-            let steps: Vec<String> = manifest
-                .bootstrap
-                .iter()
-                .map(|step| format!("`{}`", step.run.join(" ")))
-                .collect();
-            let _ = write!(
-                text,
-                "The repository's setup has already run in this workspace ({}), and its tools run in your environment. ",
-                steps.join(", ")
-            );
-        }
+    if let Some(manifest) = manifest
+        && !manifest.bootstrap.is_empty()
+    {
+        let steps: Vec<String> = manifest
+            .bootstrap
+            .iter()
+            .map(|step| format!("`{}`", step.run.join(" ")))
+            .collect();
+        let _ = write!(
+            text,
+            "The repository's setup has already run in this workspace ({}), and its tools run in your environment. ",
+            steps.join(", ")
+        );
     }
     format!(
         "{text}{database} Quote the last lines of what you ran in the description, as the proof of it.\n\n"
