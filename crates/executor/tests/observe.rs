@@ -120,6 +120,64 @@ fn a_name_the_machine_does_not_define_is_refused() {
 }
 
 #[test]
+fn an_empty_allowed_list_and_a_name_that_is_not_a_plain_name_run_nothing() {
+    let marker = std::env::temp_dir().join(format!("executor-observe-edge-{}", std::process::id()));
+    let _ = std::fs::remove_file(&marker);
+    let machine = machine(
+        "edges",
+        &format!(
+            "[observations.logs]\nrun = [\"touch\", \"{}\"]\n",
+            marker.display()
+        ),
+    );
+
+    for (allowed, name) in [
+        ("", "logs"),
+        ("logs", ""),
+        ("logs", "logs "),
+        ("logs", "../logs"),
+        ("logs", "lo gs"),
+        ("logs", "LOGS"),
+        ("logs,,", "logs,"),
+    ] {
+        let output = machine.observe(allowed, name);
+
+        assert_ne!(
+            output.status.code(),
+            Some(0),
+            "{allowed:?} {name:?}: {}",
+            said(&output)
+        );
+        assert!(!marker.exists(), "{allowed:?} {name:?} ran what was named");
+    }
+    assert!(!machine.noted().contains("\"name\""), "{}", machine.noted());
+}
+
+#[test]
+fn a_definition_with_nothing_to_run_and_a_command_that_is_not_there_end_the_observation_and_not_the_executor()
+ {
+    let machine = machine(
+        "unrunnable",
+        "[observations.empty]\nrun = []\n[observations.missing]\nrun = [\"/no/such/program-7391\"]\n",
+    );
+
+    for name in ["empty", "missing"] {
+        let output = machine.observe(name, name);
+
+        assert!(!output.status.success(), "{name}");
+        assert!(
+            output.status.code().is_some(),
+            "{name} ended the executor with a signal, which is a panic or a kill"
+        );
+    }
+    assert!(
+        machine.noted().contains("\"name\":\"missing\""),
+        "an observation that was made and failed is noted: {}",
+        machine.noted()
+    );
+}
+
+#[test]
 fn the_agent_cannot_say_what_to_run_only_which_name() {
     let machine = machine(
         "name-only",

@@ -235,6 +235,99 @@ fn a_clean_change_with_near_misses_is_delivered_as_before() {
     assert!(gh_was_called(&ran));
 }
 
+/// A script whose commit subject is `subject` and whose change holds each of `file_lines`.
+fn script_with(subject: &str, file_lines: &[&str]) -> String {
+    let mut script = String::from("mkdir -p web; echo changed > web/changed.txt; : > web/leak.txt;");
+    for line in file_lines {
+        let _ = write!(script, " printf '%s\\n' '{line}' >> web/leak.txt;");
+    }
+    let _ = write!(
+        script,
+        " printf '%s\\n' '{subject}' > .heph-commit-message; echo '{}'",
+        json!({"agentMessage": {"text": "done"}})
+    );
+    script
+}
+
+#[test]
+fn a_secret_in_the_commit_subject_alone_stops_the_push() {
+    // The subject is the pull request's title, which people read first and which is read
+    // apart from the body.
+    let subject = format!("fix: {HELD}");
+    let rig = rig("push-subject", &manifest(&[]));
+    let source = rig.source.clone();
+    let ran = run_extra(
+        rig,
+        &script_with(&subject, &["a clean line"]),
+        true,
+        &[],
+        &[("CLAUDE_CODE_OAUTH_TOKEN", HELD)],
+    );
+
+    let (outcome, reason) = finished(&ran.events());
+    assert_eq!(outcome, Outcome::Failed, "{reason}");
+    assert!(reason.contains("nothing was pushed"), "{reason}");
+    assert!(
+        reason.contains("commit message") || reason.contains("pull request title"),
+        "{reason}"
+    );
+    assert!(!has_branch(&source));
+    assert!(!everything(&ran).contains(HELD));
+}
+
+#[test]
+fn a_secret_of_exactly_eight_characters_is_held_and_one_of_seven_is_not() {
+    for (secret, refused) in [("abcd-123", true), ("abcd-12", false)] {
+        let rig = rig(&format!("push-len-{}", secret.len()), &manifest(&[]));
+        let source = rig.source.clone();
+        let ran = run_extra(
+            rig,
+            &script_with("fix: a change", &["a line", secret]),
+            true,
+            &[],
+            &[("CLAUDE_CODE_OAUTH_TOKEN", secret)],
+        );
+
+        let (outcome, reason) = finished(&ran.events());
+        if refused {
+            assert_eq!(outcome, Outcome::Failed, "{secret}: {reason}");
+            assert!(reason.contains("nothing was pushed"), "{reason}");
+            assert!(!has_branch(&source));
+        } else {
+            assert_eq!(outcome, Outcome::Completed, "{secret}: {reason}");
+            assert!(has_branch(&source));
+        }
+    }
+}
+
+#[test]
+fn a_secret_split_over_two_lines_is_not_read_and_the_guardrails_say_so() {
+    // Only a line is read as a line: a value broken by a newline is two pieces, neither of which
+    // is the value. `docs/guardrails.md` lists this among what the push scan does not read.
+    let (first, second) = HELD.split_at(HELD.len() / 2);
+    let rig = rig("push-split", &manifest(&[]));
+    let source = rig.source.clone();
+    let ran = run_extra(
+        rig,
+        &script_with("fix: a change", &[first, second]),
+        true,
+        &[],
+        &[("CLAUDE_CODE_OAUTH_TOKEN", HELD)],
+    );
+
+    let (outcome, reason) = finished(&ran.events());
+    assert_eq!(outcome, Outcome::Completed, "{reason}");
+    assert!(has_branch(&source));
+    let guardrails = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/guardrails.md"),
+    )
+    .expect("the guardrails");
+    assert!(
+        guardrails.contains("split"),
+        "the guardrails no longer say that a split value is not read"
+    );
+}
+
 /// A change of about seven megabytes in two files, whose first line is, or whose last line is,
 /// the secret. A file may not be more than five.
 fn big_change(secret_first: bool) -> String {

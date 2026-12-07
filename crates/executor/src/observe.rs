@@ -202,6 +202,11 @@ fn observe(name: &str, observation: &Observation, ledger: Option<&Path>) -> Exit
     let started = Instant::now();
     let Ok(mut child) = command.spawn() else {
         eprintln!("heph: observe: {name} could not be started");
+        // It was asked for and allowed, so it is on the run's list of what was made, with how it
+        // ended.
+        if let Some(ledger) = ledger {
+            note(ledger, name, 1, 0, false);
+        }
         return ExitCode::from(1);
     };
     let (mut out, mut err) = (child.stdout.take(), child.stderr.take());
