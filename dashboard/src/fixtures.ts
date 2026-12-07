@@ -1,4 +1,4 @@
-import type { Alert, AttemptDiff, Client, TicketTrace, TraceSpan, DeviceToken, Gate, OutcomeReport, OutcomeRow, ReviewEffort, Stat, Verdict, Question, RunDetail, ReplyResult, Provenance, RunSpend, SpendDay, FleetReport, SloReport, SpendOverview, TicketDetail, TicketSummary } from "./api";
+import type { Alert, AttemptDiff, Client, TicketTrace, TraceSpan, DeviceToken, Gate, OutcomeReport, OutcomeRow, ReviewEffort, Stat, Verdict, Question, RunDetail, ReplyResult, Provenance, RunSpend, SpendDay, FleetReport, SloReport, SpendOverview, MergedTickets, TicketDetail, TicketSummary } from "./api";
 
 /** What a run kept before it was recorded what ran it carries. */
 export const unknownProvenance: Provenance = { controlPlane: { known: false }, executor: { known: false } };
@@ -145,8 +145,9 @@ export const overview: SpendOverview = {
   repositories: { "erinversfeldcodes/gazebolang": { usd: 1.5, tokens: 12345 } },
   byKind: { implementation: { usd: 1.2, tokens: 9876 }, review: { usd: 0.3, tokens: 2469 } },
   totals: { usd: 1.5, tokens: 12345 },
-  mergedTickets: { count: 1, medianUsd: 1.5 },
 };
+
+export const mergedTickets: MergedTickets = { days: 14, merged: 1, known: 1, usd: { total: 1.5, mean: 1.5, median: 1.5 } };
 
 export const deviceTokens: DeviceToken[] = [
   {
@@ -606,6 +607,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     ticket: async () => detail,
     spendDays: async () => days,
     spendOverview: async () => overview,
+    mergedTickets: async () => mergedTickets,
     outcomes: async () => outcomes,
     question: async () => null,
     questions: async () => [],

@@ -432,14 +432,18 @@ export interface SpendOverview {
   readonly repositories: Readonly<Record<string, Totals>>;
   readonly byKind: Readonly<Record<string, Totals>>;
   readonly totals: Totals;
-  /** What the tickets that merged in the last 14 days spent, as the control plane worked it out, or null where it did not say. */
-  readonly mergedTickets: MergedTickets | null;
 }
 
-/** How many tickets merged in the window, each counted once, and the median of what each spent in all; null when none merged. */
+/**
+ * What the tickets whose pull request merged in a window spent, as the control plane worked it out
+ * from the ledger: each counted once, `known` of the `merged` having a dollar spend, and the
+ * figures of those; null when none has one.
+ */
 export interface MergedTickets {
-  readonly count: number;
-  readonly medianUsd: number | null;
+  readonly days: number;
+  readonly merged: number;
+  readonly known: number;
+  readonly usd: { readonly total: number; readonly mean: number; readonly median: number } | null;
 }
 
 /** What a measure came to for the tickets it is known for, and how many it is not known for. */
@@ -959,6 +963,8 @@ export interface Client {
   spendDays(repository: string, days: number): Promise<readonly SpendDay[]>;
   /** What every repository spent over the last days, by day, repository and kind of step, in one answer. */
   spendOverview(days: number): Promise<SpendOverview>;
+  /** What the tickets that merged in the last `days` days spent, from the ledger. */
+  mergedTickets(days: number): Promise<MergedTickets>;
   /** How work came out, grouped by skill, lens, release or model, for the tickets first run in the last days. */
   outcomes(group: OutcomeGroup, days: number, filters: OutcomeFilters): Promise<OutcomeReport>;
   /** The question waiting for a person on a ticket, or null when none is. */
@@ -1054,6 +1060,7 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
       read(`/api/spend/days?repository=${encodeURIComponent(repository)}&days=${days}`, parseDays),
 
     spendOverview: (days) => read(`/api/spend/overview?days=${days}`, parseOverview),
+    mergedTickets: (days) => read(`/api/spend/merged?days=${days}`, parseMergedTickets),
 
     outcomes: (group, days, filters) => {
       const asked = new URLSearchParams({ group, days: String(days) });
@@ -2007,13 +2014,18 @@ function parseOverview(body: unknown): SpendOverview {
     repositories: totalsByName(overview["repositories"]),
     byKind: totalsByName(overview["by_kind"]),
     totals: totals(overview["totals"]),
-    mergedTickets: parseMergedTickets(overview["merged_tickets"]),
   };
 }
 
-function parseMergedTickets(value: unknown): MergedTickets | null {
-  const merged = maybeFields(value);
-  return merged && { count: count(merged["count"]), medianUsd: maybeNumber(merged["median_usd"]) };
+function parseMergedTickets(body: unknown): MergedTickets {
+  const merged = fields(body);
+  const usd = maybeFields(merged["usd"]);
+  return {
+    days: count(merged["days"]),
+    merged: count(merged["merged"]),
+    known: count(merged["known"]),
+    usd: usd && { total: count(usd["total"]), mean: count(usd["mean"]), median: count(usd["median"]) },
+  };
 }
 
 function parseStat(value: unknown): Stat {

@@ -44,6 +44,7 @@ const files: Readonly<Record<string, string>> = {
   [`/api/workloads/${implementation}`]: "run",
   "/api/spend/days": "spend_days",
   "/api/spend/overview": "spend_overview",
+  "/api/spend/merged": "spend_merged",
   "/api/outcomes": "outcomes",
   "/api/questions": "questions",
   [`/api/workloads/${implementation}/account`]: "account",
@@ -74,6 +75,15 @@ const reads: readonly (readonly [string, () => Promise<unknown>, (value: any) =>
   ["run", () => client.workload(implementation), (v) => expect(v.id).toBe(implementation)],
   ["spend_days", () => client.spendDays(repository, 14), (v) => expect(Array.isArray(v)).toBe(true)],
   ["spend_overview", () => client.spendOverview(28), (v) => expect(Array.isArray(v.days)).toBe(true)],
+  [
+    "spend_merged",
+    () => client.mergedTickets(14),
+    (v) => {
+      expect(v).not.toBeNull();
+      expect(v.merged).toBeGreaterThan(0);
+      expect(v.usd?.median).toBeGreaterThan(0);
+    },
+  ],
   ["outcomes", () => client.outcomes("skill", 28, { changeSize: null, ticketSize: null }), (v) => expect(v.group).toBe("skill")],
   ["questions", () => client.questions(), (v) => expect(v[0].question).toMatch(/database/)],
   ["account", () => client.agentText(implementation), (v) => expect(v.account).toMatch(/parser/)],

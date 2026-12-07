@@ -39,7 +39,7 @@
   "observed": {
     "arrivals": 0,
     "days": 14.0,
-    "delivered_tickets": 0,
+    "delivered_tickets": 1,
     "runs": 0
   },
   "prediction": null,

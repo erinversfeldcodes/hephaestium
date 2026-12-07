@@ -56,7 +56,8 @@ defmodule ControlPlane.Api.ContractTest do
     {"fleet", "/api/fleet", nil},
     {"run", "/api/workloads/#{@implementation}", ["id"]},
     {"spend_days", "/api/spend/days?repository=#{@repository}&days=14", nil},
-    {"spend_overview", "/api/spend/overview?days=28", nil},
+    {"spend_overview", "/api/spend/overview?days=28", ["days", 0, "totals"]},
+    {"spend_merged", "/api/spend/merged?days=14", ["usd", "median"]},
     {"outcomes", "/api/outcomes?group=skill&days=28", nil},
     {"questions", "/api/questions", ["questions", 0, "question"]},
     {"account", "/api/workloads/#{@implementation}/account", ["account"]},
@@ -157,8 +158,23 @@ defmodule ControlPlane.Api.ContractTest do
     :ok =
       Workloads.keep_record(@implementation, %{
         "outcome" => "OUTCOME_COMPLETED",
-        "gates" => [%{"name" => "format", "result" => %{"outcome" => "passed"}}]
+        "gates" => [%{"name" => "format", "result" => %{"outcome" => "passed"}}],
+        "finishedAt" => DateTime.utc_now() |> DateTime.to_iso8601(),
+        "costs" => [%{"unit" => "COST_UNIT_USD", "source" => "SOURCE_REPORTED_BY_RUNTIME", "amount" => 0.5}],
+        "pullRequest" => %{"number" => "52", "url" => "https://github.com/#{@repository}/pull/52"}
       })
+
+    # The pull request merged, so that what its ticket spent is in what the merged tickets cost.
+    Repo.insert!(%ControlPlane.PullRequest{
+      repository: @repository,
+      number: 52,
+      url: "https://github.com/#{@repository}/pull/52",
+      state: "merged",
+      checks: "passing",
+      head_sha: String.duplicate("a", 40),
+      changed_at: DateTime.utc_now(),
+      refreshed_at: DateTime.utc_now()
+    })
 
     make(@review, 12, %{"lens" => "spec"}, "running", 40)
 

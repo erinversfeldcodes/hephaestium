@@ -266,9 +266,8 @@ const questionNames: Names<Question> = {
   recommended: "recommended",
 };
 
-const overviewNames: Names<SpendOverview> = { days: "days", repositories: "repositories", byKind: "by_kind", totals: "totals", mergedTickets: "merged_tickets" };
+const overviewNames: Names<SpendOverview> = { days: "days", repositories: "repositories", byKind: "by_kind", totals: "totals" };
 
-const mergedTicketsNames: Names<MergedTickets> = { count: "count", medianUsd: "median_usd" };
 
 const overviewDayNames: Names<OverviewDay> = { day: "day", totals: "totals", byRepository: "by_repository", byKind: "by_kind", runsFinished: "runs_finished" };
 
@@ -968,7 +967,6 @@ export function wireOverview(overview: SpendOverview) {
   return {
     ...onTheWire(overview, overviewNames),
     days: overview.days.map((d) => onTheWire(d, overviewDayNames)),
-    merged_tickets: overview.mergedTickets === null ? null : onTheWire(overview.mergedTickets, mergedTicketsNames),
   };
 }
 
@@ -995,8 +993,16 @@ export function recentOverview(count: number, now = Date.now()): SpendOverview {
     repositories: { [repository]: { usd } },
     byKind: { implementation: { usd: usd * 0.8 }, review: { usd: usd * 0.2 } },
     totals: { usd },
-    mergedTickets: { count: 2, medianUsd: 1.5 },
   };
+}
+
+/** What the control plane serves for the tickets that merged in the last `days` days: two, and the spend of both known. */
+export function recentMergedTickets(days: number): MergedTickets {
+  return { days, merged: 2, known: 2, usd: { total: 3, mean: 1.5, median: 1.5 } };
+}
+
+export function wireMergedTickets(merged: MergedTickets) {
+  return { ...merged, tickets: [] };
 }
 
 /**

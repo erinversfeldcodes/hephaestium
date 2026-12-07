@@ -69,11 +69,11 @@
       "measures": "The dollars the spend ledger records in the window, on every ticket and every kind of run, divided by the number of tickets whose pull request merged in the window. What was spent on work that failed, or on tickets not yet merged, counts: it is the cost of what was delivered.",
       "name": "Spend for each ticket delivered",
       "objective": "No more than $10.00 for each ticket delivered.",
-      "sample": 0,
+      "sample": 1,
       "sample_unit": "tickets",
       "status": "unknown",
       "tickets": [],
-      "unknown": "0 tickets were delivered in the window and at least 5 are needed to say; $0.00 was spent",
+      "unknown": "1 ticket was delivered in the window and at least 5 are needed to say; $0.50 was spent",
       "value": null
     }
   ],

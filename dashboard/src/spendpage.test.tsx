@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Client, OverviewDay, SpendOverview, Totals } from "./api";
 import { fakeClient } from "./fixtures";
@@ -14,7 +14,7 @@ const usd = (dollars: number): Totals => ({ usd: dollars, tokens: dollars * 1000
 /** The overview of what some repositories spent on some days, and of which kind of step, as the API writes it. */
 function overviewOf(
   spent: ReadonlyMap<string, readonly (readonly [number, number])[]>,
-  options: { readonly review?: number; readonly finished?: Readonly<Record<number, number>>; readonly merged?: SpendOverview["mergedTickets"] } = {},
+  options: { readonly review?: number; readonly finished?: Readonly<Record<number, number>>} = {},
 ): SpendOverview {
   const days = new Map<string, { repos: Record<string, Totals>; usd: number; ago: number }>();
   for (const [repository, rows] of spent) {
@@ -35,7 +35,7 @@ function overviewOf(
       byKind: { implementation: usd(entry.usd * (1 - review)), review: usd(entry.usd * review) },
       runsFinished: options.finished?.[entry.ago] ?? 1,
     }));
-  return { days: rows, repositories: {}, byKind: {}, totals: {}, mergedTickets: options.merged ?? { count: 1, medianUsd: 2.35 } };
+  return { days: rows, repositories: {}, byKind: {}, totals: {} };
 }
 
 // Today, yesterday, a day 5 days ago, and 20 days ago (in the 14 before).
@@ -119,6 +119,7 @@ describe("the spend page", () => {
   const client = (over: Parameters<typeof fakeClient>[0] = {}) =>
     fakeClient({
       spendOverview: async () => spent_,
+      mergedTickets: async () => ({ days: 14, merged: 1, known: 1, usd: { total: 2.35, mean: 2.35, median: 2.35 } }),
       spendDays: async () => [],
       ...over,
     });
@@ -155,18 +156,27 @@ describe("the spend page", () => {
     expect(tiles).toHaveTextContent("Runs finished today0");
   });
 
-  it("says the per-ticket figure is not read when the control plane did not serve one, and never reads the tickets for it", async () => {
+  it("says the per-ticket figure is not read when the control plane could not serve it, and never reads the tickets for it", async () => {
     const tickets = vi.fn<Client["tickets"]>(async () => []);
-    page({ tickets, spendOverview: async () => ({ ...spent_, mergedTickets: null }) });
+    page({ tickets, mergedTickets: async () => Promise.reject(new Error("down")) });
     await screen.findByText("All repositories, last 14 days.");
-    expect(document.querySelector(".tiles")).toHaveTextContent("Per merged ticketnot readthe control plane did not say");
+    await waitFor(() => expect(document.querySelector(".tiles")).toHaveTextContent("Per merged ticketnot readthe control plane did not say"));
     expect(tickets).not.toHaveBeenCalled();
   });
 
-  it("shows the per-ticket figure the control plane served, and says none when no ticket merged", async () => {
-    page({ spendOverview: async () => ({ ...spent_, mergedTickets: { count: 0, medianUsd: null } }) });
-    await screen.findByText("All repositories, last 14 days.");
-    expect(document.querySelector(".tiles")).toHaveTextContent("Per merged ticketnonenone merged in 14 days");
+  it("shows the median the control plane served from its own endpoint, asked for the 14 days", async () => {
+    const mergedTickets = vi.fn<Client["mergedTickets"]>(async () => ({ days: 14, merged: 3, known: 2, usd: { total: 5, mean: 2.5, median: 2.5 } }));
+    page({ mergedTickets });
+    await waitFor(() => expect(document.querySelector(".tiles")).toHaveTextContent("Per merged ticket$2.50median of 2, 1 of 3 merged not known"));
+    expect(mergedTickets).toHaveBeenCalledExactlyOnceWith(14);
+  });
+
+  it("says none when no ticket merged, and not known when some merged and none has a spend", async () => {
+    page({ mergedTickets: async () => ({ days: 14, merged: 0, known: 0, usd: null }) });
+    await waitFor(() => expect(document.querySelector(".tiles")).toHaveTextContent("Per merged ticketnonenone merged in 14 days"));
+    cleanup();
+    page({ mergedTickets: async () => ({ days: 14, merged: 2, known: 0, usd: null }) });
+    await waitFor(() => expect(document.querySelector(".tiles")).toHaveTextContent("Per merged ticketnot known2 merged, none with a spend"));
   });
 
   it("draws a column for each day, today's in the accent, each naming its day and amount", async () => {
@@ -206,7 +216,7 @@ describe("the spend page", () => {
   });
 
   it("says when nothing was spent in any repository, and keeps the view of one repository as it was", async () => {
-    const { unmount } = render(<SpendPage client={fakeClient({ spendOverview: async () => ({ days: [], repositories: {}, byKind: {}, totals: {}, mergedTickets: null }) })} repository={null} now={now} />);
+    const { unmount } = render(<SpendPage client={fakeClient({ spendOverview: async () => ({ days: [], repositories: {}, byKind: {}, totals: {} }) })} repository={null} now={now} />);
     expect(await screen.findByText("Nothing was spent in any repository in the last 28 days.")).toBeInTheDocument();
     unmount();
 

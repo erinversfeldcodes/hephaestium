@@ -456,7 +456,6 @@ describe("the API client", () => {
       repositories: { "o/r": { usd: 0.5 }, "o/s": { usd: 2 } },
       by_kind: { implementation: { usd: 2.4 }, review: { usd: 0.1 } },
       totals: { usd: 2.5, tokens: 9 },
-      merged_tickets: { count: 3, median_usd: 1.5 },
     };
 
     it("reads every repository's spend by day, repository and kind of step, with the runs that ended, in one request for the days asked", async () => {
@@ -475,7 +474,6 @@ describe("the API client", () => {
         repositories: { "o/r": { usd: 0.5 }, "o/s": { usd: 2 } },
         byKind: { implementation: { usd: 2.4 }, review: { usd: 0.1 } },
         totals: { usd: 2.5, tokens: 9 },
-        mergedTickets: { count: 3, medianUsd: 1.5 },
       });
       expect(vi.mocked(fetcher).mock.calls[0]?.[0]).toBe("/api/spend/overview?days=28");
       expect(vi.mocked(fetcher).mock.calls[0]?.[1]?.method).toBe("GET");
@@ -487,15 +485,21 @@ describe("the API client", () => {
         repositories: {},
         byKind: {},
         totals: {},
-        mergedTickets: null,
       });
     });
 
-    it("reads a window in which no ticket merged as a count of none and no median, and refuses a median that is not a number", async () => {
-      const none = { ...wire, merged_tickets: { count: 0, median_usd: null } };
-      expect((await createClient(respond(200, none)).spendOverview(28)).mergedTickets).toEqual({ count: 0, medianUsd: null });
-      const bad = { ...wire, merged_tickets: { count: 1, median_usd: "1.5" } };
-      await expect(createClient(respond(200, bad)).spendOverview(28)).rejects.toBeInstanceOf(ApiError);
+    it("reads what the merged tickets spent from its own endpoint, in the shape the control plane serves", async () => {
+      const served = { days: 14, merged: 3, known: 2, usd: { total: 3, mean: 1.5, median: 1.5 }, tickets: [{ repository: "o/r", number: 4, usd: 1 }] };
+      const fetcher = respond(200, served);
+      expect(await createClient(fetcher).mergedTickets(14)).toEqual({ days: 14, merged: 3, known: 2, usd: { total: 3, mean: 1.5, median: 1.5 } });
+      expect(vi.mocked(fetcher).mock.calls[0]?.[0]).toBe("/api/spend/merged?days=14");
+    });
+
+    it("reads a window in which no ticket's spend is known as no figures, and refuses a median that is not a number", async () => {
+      const none = { days: 14, merged: 0, known: 0, usd: null, tickets: [] };
+      expect(await createClient(respond(200, none)).mergedTickets(14)).toEqual({ days: 14, merged: 0, known: 0, usd: null });
+      const bad = { ...none, merged: 1, known: 1, usd: { total: 1, mean: 1, median: "1.5" } };
+      await expect(createClient(respond(200, bad)).mergedTickets(14)).rejects.toBeInstanceOf(ApiError);
     });
 
     it("raises on a total that is not a number, or a day with no count of the runs that ended", async () => {

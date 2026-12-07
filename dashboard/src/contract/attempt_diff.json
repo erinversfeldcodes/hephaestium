@@ -29,6 +29,14 @@
       "b": [],
       "field": "gates",
       "label": "Its gates"
+    },
+    {
+      "a": [
+        "0.5 usd"
+      ],
+      "b": [],
+      "field": "cost",
+      "label": "What it cost"
     }
   ],
   "same": [
@@ -87,10 +95,6 @@
     {
       "field": "skills",
       "label": "The skills it loaded"
-    },
-    {
-      "field": "cost",
-      "label": "What it cost"
     }
   ]
 }

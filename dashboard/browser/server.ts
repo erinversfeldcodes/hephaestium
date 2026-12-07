@@ -31,10 +31,12 @@ import {
   narrowedOutcomes,
   recentDays,
   recentOverview,
+  recentMergedTickets,
   wireDays,
   wireGates,
   wireOutcomes,
   wireOverview,
+  wireMergedTickets,
   wireQuestions,
   wireFindings,
   wireQueue,
@@ -233,6 +235,7 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
       return route.fulfill(json(wireOutcomes(narrowedOutcomes(outcomes, group, change, ticket))));
     }
     if (head === "spend" && a === "overview") return route.fulfill(json(wireOverview(recentOverview(Number(url.searchParams.get("days") ?? "28")))));
+    if (head === "spend" && a === "merged") return route.fulfill(json(wireMergedTickets(recentMergedTickets(Number(url.searchParams.get("days") ?? "14")))));
     if (head === "spend" && a === "days") return route.fulfill(json(wireDays(recentDays(Number(url.searchParams.get("days") ?? "14")))));
     // The ticket page asks for the gates of every one of its runs, so any run answers for them.
     if (head === "workloads" && a && b === "gates") return route.fulfill(json(wireGates(

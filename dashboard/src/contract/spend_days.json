@@ -1,3 +1,20 @@
 {
-  "days": []
+  "days": [
+    {
+      "by_model": {
+        "unknown": {
+          "usd": 0.5
+        }
+      },
+      "by_runtime": {
+        "claude_code": {
+          "usd": 0.5
+        }
+      },
+      "day": "2026-01-01",
+      "totals": {
+        "usd": 0.5
+      }
+    }
+  ]
 }

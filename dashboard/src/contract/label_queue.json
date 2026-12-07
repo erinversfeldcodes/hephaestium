@@ -4,7 +4,7 @@
     "judge": "completeness",
     "judge_call": "fail",
     "kind": "requirement_verdict",
-    "model": "claude-opus-4",
+    "model": "asked:claude-opus-4",
     "repository": "erinversfeldcodes/gazebolang",
     "shown": {
       "details": [

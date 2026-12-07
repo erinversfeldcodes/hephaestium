@@ -1,4 +1,4 @@
-import type { Client } from "../api";
+import type { Client, MergedTickets } from "../api";
 import { amount, amounts } from "../format";
 import { RankedBars } from "../RankedBars";
 import { TableScroll } from "../TableScroll";
@@ -7,7 +7,7 @@ import { spendPath } from "../route";
 import { share } from "../spend";
 import { byRepository, changeWords, columns, dayWords, headline, heightOf, reviewShare, WINDOW } from "../spendpage";
 import { Tile } from "../Tile";
-import { Shown, useRemote } from "../useRemote";
+import { Shown, useRemote, type Remote } from "../useRemote";
 
 export function SpendPage({
   client,
@@ -33,13 +33,13 @@ export function SpendPage({
  */
 function AllRepositories({ client, now }: { readonly client: Client; readonly now: number }) {
   const everything = useRemote(() => client.spendOverview(2 * WINDOW), [client]);
+  const merged = useRemote(() => client.mergedTickets(WINDOW), [client]);
 
   return (
     <Shown state={everything}>
       {(overview) => {
         if (overview.days.length === 0) return <p>{`Nothing was spent in any repository in the last ${2 * WINDOW} days.`}</p>;
         const figures = headline(overview.days, now);
-        const merged = overview.mergedTickets;
         const reviews = reviewShare(overview.days, now);
         const perDay = columns(overview.days, now);
         const perRepository = byRepository(overview.days, now);
@@ -51,11 +51,7 @@ function AllRepositories({ client, now }: { readonly client: Client; readonly no
             <div className="tiles" style={{ marginTop: 0 }}>
               <Tile name={`Last ${WINDOW} days`} value={amount("usd", figures.last)} note={changeWords(figures.change)} />
               <Tile name="Today" value={amount("usd", figures.today)} note="spent so far, UTC" />
-              <Tile
-                name="Per merged ticket"
-                value={merged === null ? "not read" : merged.medianUsd === null ? "none" : amount("usd", merged.medianUsd)}
-                note={merged === null ? "the control plane did not say" : merged.count === 0 ? `none merged in ${WINDOW} days` : `median of ${merged.count}`}
-              />
+              <PerMergedTicket state={merged} />
               <Tile
                 name="Reviews"
                 value={reviews === null ? "-" : `${Math.round(reviews * 100)}%`}
@@ -195,4 +191,15 @@ function Days({ client, repository }: { readonly client: Client; readonly reposi
       }
     </Shown>
   );
+}
+
+/** What a ticket that merged spent, the median of those whose spend the ledger holds; a failed read says it was not read and leaves the rest of the page as it is. */
+function PerMergedTicket({ state }: { readonly state: Remote<MergedTickets> }) {
+  if (state.kind === "loading") return <Tile name="Per merged ticket" value="-" note="reading" />;
+  if (state.kind === "failed") return <Tile name="Per merged ticket" value="not read" note="the control plane did not say" />;
+  const { merged, known, usd } = state.value;
+  if (merged === 0) return <Tile name="Per merged ticket" value="none" note={`none merged in ${WINDOW} days`} />;
+  if (usd === null) return <Tile name="Per merged ticket" value="not known" note={`${merged} merged, none with a spend`} />;
+  const unknown = merged - known;
+  return <Tile name="Per merged ticket" value={amount("usd", usd.median)} note={unknown === 0 ? `median of ${known}` : `median of ${known}, ${unknown} of ${merged} merged not known`} />;
 }

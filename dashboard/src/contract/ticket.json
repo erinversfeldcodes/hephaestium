@@ -1,6 +1,6 @@
 {
   "approved_at": "2026-01-01T00:00:00Z",
-  "merged_at": null,
+  "merged_at": "2026-01-01T00:00:00Z",
   "needs": {
     "holding": [
       "requirement 1 (Guards parse) rests on no evidence, not on something observed or tested",
@@ -10,16 +10,55 @@
     "verdict": "met"
   },
   "number": 12,
-  "pull_request": null,
+  "pull_request": {
+    "checks": "passing",
+    "merged_at": "2026-01-01T00:00:00Z",
+    "number": 52,
+    "state": "merged",
+    "url": "https://github.com/erinversfeldcodes/gazebolang/pull/52"
+  },
   "repository": "erinversfeldcodes/gazebolang",
   "spend": {
-    "by_kind": {},
-    "by_model": {},
-    "by_runtime": {},
+    "by_kind": {
+      "implementation": {
+        "usd": 0.5
+      }
+    },
+    "by_model": {
+      "unknown": {
+        "usd": 0.5
+      }
+    },
+    "by_runtime": {
+      "claude_code": {
+        "usd": 0.5
+      }
+    },
     "parts": null,
-    "steps": [],
-    "totals": {},
-    "workloads": 0
+    "steps": [
+      {
+        "kind": "implementation",
+        "lens": null,
+        "model": null,
+        "round": 0,
+        "running": false,
+        "runtime": "claude_code",
+        "step": 0,
+        "tokens": 0,
+        "tokens_by_kind": {
+          "cache_creation": 0,
+          "cache_read": 0,
+          "input": 0,
+          "output": 0
+        },
+        "usd": 0.5,
+        "workload_id": "00000000-0000-4000-8000-000000000001"
+      }
+    ],
+    "totals": {
+      "usd": 0.5
+    },
+    "workloads": 1
   },
   "title": "Make the reset spec wait for hydration",
   "url": "https://github.com/erinversfeldcodes/gazebolang/issues/12",
@@ -36,7 +75,7 @@
       "branch": null,
       "context_use": null,
       "created_at": "2026-01-01T00:00:00Z",
-      "did": "Finished without opening a pull request.",
+      "did": "Opened pull request #52.",
       "failed_gate": null,
       "finished_at": "2026-01-01T00:00:00Z",
       "id": "00000000-0000-4000-8000-000000000001",
@@ -68,7 +107,7 @@
           "input": 0,
           "output": 0
         },
-        "usd": 0
+        "usd": 0.5
       },
       "started_at": "2026-01-01T00:00:00Z",
       "state": "completed",

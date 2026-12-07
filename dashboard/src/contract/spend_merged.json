@@ -1,0 +1,17 @@
+{
+  "days": 14,
+  "known": 1,
+  "merged": 1,
+  "tickets": [
+    {
+      "number": 12,
+      "repository": "erinversfeldcodes/gazebolang",
+      "usd": 0.5
+    }
+  ],
+  "usd": {
+    "mean": 0.5,
+    "median": 0.5,
+    "total": 0.5
+  }
+}

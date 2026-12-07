@@ -7,24 +7,31 @@
       "unknown": 3
     },
     "cost_usd": {
-      "known": 0,
-      "mean": null,
-      "median": null,
-      "unknown": 3
+      "known": 1,
+      "mean": 0.5,
+      "median": 0.5,
+      "unknown": 2
     },
     "delivery": {
-      "delivered": 0,
+      "delivered": 1,
       "not_delivered": 0,
-      "open": 3,
-      "rate": null
+      "open": 2,
+      "rate": 1.0
     },
     "hours_to_merge": {
-      "known": 0,
-      "mean": null,
-      "median": null,
-      "unknown": 3
+      "known": 1,
+      "mean": 456.256,
+      "median": 456.256,
+      "unknown": 2
     },
-    "later_fixes": null,
+    "later_fixes": {
+      "follow_up_ticket": 0,
+      "known": 0,
+      "person_fix": 0,
+      "revert": 0,
+      "unknown": 3,
+      "with_any": 0
+    },
     "name": "all",
     "post_merge": {
       "met": 0,
@@ -32,7 +39,7 @@
       "other": 0,
       "owed": 0,
       "rate": null,
-      "unjudged": 0
+      "unjudged": 1
     },
     "review_rounds": {
       "known": 0,
@@ -87,24 +94,31 @@
         "unknown": 3
       },
       "cost_usd": {
-        "known": 0,
-        "mean": null,
-        "median": null,
-        "unknown": 3
+        "known": 1,
+        "mean": 0.5,
+        "median": 0.5,
+        "unknown": 2
       },
       "delivery": {
-        "delivered": 0,
+        "delivered": 1,
         "not_delivered": 0,
-        "open": 3,
-        "rate": null
+        "open": 2,
+        "rate": 1.0
       },
       "hours_to_merge": {
-        "known": 0,
-        "mean": null,
-        "median": null,
-        "unknown": 3
+        "known": 1,
+        "mean": 456.256,
+        "median": 456.256,
+        "unknown": 2
       },
-      "later_fixes": null,
+      "later_fixes": {
+        "follow_up_ticket": 0,
+        "known": 0,
+        "person_fix": 0,
+        "revert": 0,
+        "unknown": 3,
+        "with_any": 0
+      },
       "name": "unknown",
       "post_merge": {
         "met": 0,
@@ -112,7 +126,7 @@
         "other": 0,
         "owed": 0,
         "rate": null,
-        "unjudged": 0
+        "unjudged": 1
       },
       "review_rounds": {
         "known": 0,
@@ -137,7 +151,9 @@
     }
   ],
   "later_fixes": {
-    "status": "not_measured"
+    "repositories": [],
+    "status": "not_read",
+    "window_days": 14
   },
   "since": "2026-01-01T00:00:00Z",
   "tickets": 3
