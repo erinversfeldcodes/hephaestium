@@ -8,8 +8,8 @@
     },
     "cost_usd": {
       "known": 1,
-      "mean": 0.5,
-      "median": 0.5,
+      "mean": 0.0,
+      "median": 0.0,
       "unknown": 2
     },
     "delivery": {
@@ -20,8 +20,8 @@
     },
     "hours_to_merge": {
       "known": 1,
-      "mean": 456.256,
-      "median": 456.256,
+      "mean": 0.0,
+      "median": 0.0,
       "unknown": 2
     },
     "later_fixes": {
@@ -95,8 +95,8 @@
       },
       "cost_usd": {
         "known": 1,
-        "mean": 0.5,
-        "median": 0.5,
+        "mean": 0.0,
+        "median": 0.0,
         "unknown": 2
       },
       "delivery": {
@@ -107,8 +107,8 @@
       },
       "hours_to_merge": {
         "known": 1,
-        "mean": 456.256,
-        "median": 456.256,
+        "mean": 0.0,
+        "median": 0.0,
         "unknown": 2
       },
       "later_fixes": {

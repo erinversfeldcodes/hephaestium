@@ -253,7 +253,7 @@ defmodule ControlPlane.Api.ContractTest do
   defp keep_or_compare(name, body) do
     file = Path.join(@directory, name <> ".json")
     Process.put(:contract_spans, %{})
-    text = body |> stabilise() |> pretty() |> Kernel.<>("\n")
+    text = body |> stabilise() |> clock_free(name) |> pretty() |> Kernel.<>("\n")
 
     if System.get_env("UPDATE_CONTRACT") == "1" do
       File.mkdir_p!(@directory)
@@ -289,6 +289,17 @@ defmodule ControlPlane.Api.ContractTest do
   end
 
   defp stabilise(value), do: value
+
+  # The hours a ticket took to merge are counted from the day its pull request merged, which here
+  # is the day the test runs, so the means and medians of the outcomes change with the clock.
+  defp clock_free(body, "outcomes"), do: clock_free(body)
+  defp clock_free(body, _name), do: body
+
+  defp clock_free(%{} = map),
+    do: Map.new(map, fn {k, v} when k in ["mean", "median"] and is_float(v) -> {k, 0.0}; {k, v} -> {k, clock_free(v)} end)
+
+  defp clock_free(list) when is_list(list), do: Enum.map(list, &clock_free/1)
+  defp clock_free(value), do: value
 
   defp stabilise_field("csrfToken", _), do: "a-signed-token"
   defp stabilise_field(_key, value), do: stabilise(value)
