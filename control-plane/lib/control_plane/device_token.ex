@@ -12,6 +12,12 @@ defmodule ControlPlane.DeviceToken do
     field :revoked_at, :utc_datetime_usec
     # How many workloads the executor said it may run at once, as of its last claim.
     field :slots, :integer, default: 1
+    # What the executor said last of its disk: whether it refuses claims under its floor, the
+    # bytes free and the floor, and when it said so.
+    field :disk_refusing, :boolean, default: false
+    field :disk_free_bytes, :integer
+    field :disk_floor_bytes, :integer
+    field :disk_reported_at, :utc_datetime_usec
 
     timestamps(updated_at: false, type: :utc_datetime_usec)
   end

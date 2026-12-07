@@ -296,6 +296,13 @@ defmodule ControlPlane.Api.Router do
     },
     %{
       method: "POST",
+      path: ~w(worker disk),
+      access: :worker,
+      link: true,
+      handler: {Worker, :disk}
+    },
+    %{
+      method: "POST",
       path: ~w(worker workloads held),
       access: :worker,
       link: true,

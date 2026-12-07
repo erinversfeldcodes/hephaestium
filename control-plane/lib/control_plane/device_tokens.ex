@@ -97,6 +97,35 @@ defmodule ControlPlane.DeviceTokens do
     )
   end
 
+  @doc """
+  Keep what the executor says of its disk: that it refuses claims because the free space is under
+  its floor, or that it claims again. The control plane cannot see a worker's disk, and a worker
+  that claims nothing looks the same as one that is gone.
+  """
+  @spec disk(%DeviceToken{}, boolean(), non_neg_integer(), non_neg_integer()) :: :ok
+  def disk(%DeviceToken{id: id}, refusing, free, floor) do
+    Repo.update_all(from(t in DeviceToken, where: t.id == ^id),
+      set: [
+        disk_refusing: refusing,
+        disk_free_bytes: free,
+        disk_floor_bytes: floor,
+        disk_reported_at: now()
+      ]
+    )
+
+    :ok
+  end
+
+  @doc "The tokens, not revoked, whose executor said it refuses claims for want of disk."
+  @spec refusing_for_disk() :: [%DeviceToken{}]
+  def refusing_for_disk do
+    Repo.all(
+      from t in DeviceToken,
+        where: t.disk_refusing and is_nil(t.revoked_at),
+        order_by: [t.login, t.name]
+    )
+  end
+
   @doc "Say that the executor of this token is there."
   @spec seen(%DeviceToken{}) :: :ok
   def seen(%DeviceToken{id: id}) do

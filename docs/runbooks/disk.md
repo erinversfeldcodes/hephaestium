@@ -10,10 +10,11 @@ The disk the control plane's own runs are written to has less free space than it
 Where the control plane runs the work itself, a run is not started while the disk is under the
 floor: it stays queued and is tried again in a short while. Where executors on developers'
 machines run the work (the hosted setup, `HEPH_EXECUTOR_LINK=workers`), this is the machine of
-the control plane, not the workers'. **A worker's own disk is not seen.** A worker under its
-floor (`--min-free-gb`, `HEPH_WORKER_MIN_FREE_GB`, default 5 GB) takes no claim and tells the
-control plane nothing, so from here it looks like [workers absent](workers-absent.md), which is
-the alert that will fire. The disk-full incident of 2026-11-25 was the workers' disk: 95
+the control plane, not the workers'. A worker under its floor
+(`--min-free-gb`, `HEPH_WORKER_MIN_FREE_GB`, default 5 GB) takes no claim, and tells the control
+plane once when it starts refusing and once when it claims again (`POST /worker/disk`). While it
+refuses, this alert names the worker and its free space and floor; [workers absent](workers-absent.md)
+may fire beside it, since a refusing worker claims nothing. The disk-full incident of 2026-11-25 was the workers' disk: 95
 workspaces of runs that had not completed held 92.5 GB, and runs began failing with "No space
 left on device".
 

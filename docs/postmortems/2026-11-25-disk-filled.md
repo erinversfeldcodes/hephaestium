@@ -61,7 +61,7 @@ absent (`docs/runbooks/workers-absent.md`), after 15 minutes of queued work.
 | Remove a run that left no record once nothing holds it | #455 (pull request #486) | closed 2026-11-27 |
 | Drop only a run's own test database, on a throwaway server in tests | #456 | closed |
 | Alert, runbook and a postmortem so the next one is seen sooner | #466 | this change |
-| A worker tells the control plane when it is refusing for disk | done in `heph worker`: it sends `POST /worker/disk` with whether it is refusing, the bytes free and the floor, once when it starts refusing and once when it claims again (`has_room` in `crates/heph/src/worker.rs`, unit-tested) | the control plane has no route for it yet, so nothing raises an alert from it: the disk alert still reads the control plane's own disk only, and a refusing worker still looks like an absent one until the route and the alert are built on the control plane's side |
+| A worker tells the control plane when it is refusing for disk | done in `heph worker`: it sends `POST /worker/disk` with whether it is refusing, the bytes free and the floor, once when it starts refusing and once when it claims again (`has_room` in `crates/heph/src/worker.rs`, unit-tested) | the control plane keeps it on the worker's token (`POST /worker/disk`) and the `disk` alert names a refusing worker, with its free space and floor; tested by `executor_link_test.exs` and `alerts_test.exs` |
 
 ## What this does not settle
 

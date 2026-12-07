@@ -138,6 +138,47 @@ defmodule ControlPlane.ExecutorLinkTest do
     )
   end
 
+  describe "a worker's disk" do
+    test "is recorded when the worker says it is refusing claims, and cleared when it says it claims again", ctx do
+      assert %{status: 200, body: %{"recorded" => true}} =
+               StandInWorker.disk(ctx.port, ctx.mine, %{
+                 refusing: true,
+                 freeBytes: 1_000_000_000,
+                 floorBytes: 5_000_000_000
+               })
+
+      token = Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id)
+      assert token.disk_refusing
+      assert token.disk_free_bytes == 1_000_000_000
+      assert token.disk_floor_bytes == 5_000_000_000
+      assert token.disk_reported_at
+
+      assert %{status: 200} =
+               StandInWorker.disk(ctx.port, ctx.mine, %{
+                 refusing: false,
+                 freeBytes: 9_000_000_000,
+                 floorBytes: 5_000_000_000
+               })
+
+      refute Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id).disk_refusing
+    end
+
+    test "is recorded for the token that said it and for no other", ctx do
+      StandInWorker.disk(ctx.port, ctx.theirs, %{refusing: true, freeBytes: 1, floorBytes: 2})
+
+      refute Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id).disk_refusing
+    end
+
+    test "is refused without a device token, and a body that does not say is a 400", ctx do
+      assert %{status: 401} = StandInWorker.disk(ctx.port, nil, %{refusing: true, freeBytes: 1, floorBytes: 2})
+      assert %{status: 401} = StandInWorker.disk(ctx.port, "not-a-token", %{refusing: true, freeBytes: 1, floorBytes: 2})
+      assert %{status: 400} = StandInWorker.disk(ctx.port, ctx.mine, %{refusing: "yes", freeBytes: 1, floorBytes: 2})
+      assert %{status: 400} = StandInWorker.disk(ctx.port, ctx.mine, %{refusing: true, freeBytes: -1, floorBytes: 2})
+      assert %{status: 400} = StandInWorker.disk(ctx.port, ctx.mine, %{refusing: true})
+      refute Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id).disk_refusing
+    end
+  end
+
   describe "which workspaces a worker may clear" do
     defp set(id, changes),
       do: Repo.update_all(from(w in Workload, where: w.id == ^id), set: changes)

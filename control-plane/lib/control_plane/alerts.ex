@@ -8,13 +8,14 @@ defmodule ControlPlane.Alerts do
 
     * `workers_absent`: work has waited in the queue for longer than the wait and no executor of
       the person who approved it has been there lately. A worker that refuses claims because its
-      disk is under its floor is seen the same way: it says nothing to the control plane.
+      disk is under its floor says so (`POST /worker/disk`) and is named by the `disk` alert.
     * `pull_request_not_opened`: a branch was pushed and no pull request has been opened for it
       past the wait. A run's branch, and an epic's delivery to the default branch, wait in that
       state until the code host accepts the pull request; nothing else tells that it is not.
     * `database_quota`: the database refused for its account's or project's quota lately
       (`ControlPlane.Backpressure`). It can be told only once the database answers again.
-    * `disk`: the disk the control plane's own runs write to has less free space than its floor.
+    * `disk`: the disk the control plane's own runs write to has less free space than its floor,
+      or a worker has said it refuses claims because its own disk is under its floor.
     * `runs_failing`: runs that change a ticket are failing past the delivery objective
       (`ControlPlane.Slo`). A person is told of it by the budget notice, not here.
     * `control_plane_down`: it cannot be seen from inside. It is probed from outside, by
@@ -139,9 +140,20 @@ defmodule ControlPlane.Alerts do
   end
 
   defp disk do
-    case Disk.room() do
-      {:low, free, minimum} -> "#{free} MB free where the floor is #{minimum} MB"
-      :ok -> nil
+    own =
+      case Disk.room() do
+        {:low, free, minimum} -> ["#{free} MB free where the floor is #{minimum} MB"]
+        :ok -> []
+      end
+
+    workers =
+      for t <- DeviceTokens.refusing_for_disk() do
+        "the worker #{t.name} of #{t.login} refuses claims with #{div(t.disk_free_bytes || 0, 1_000_000)} MB free where its floor is #{div(t.disk_floor_bytes || 0, 1_000_000)} MB"
+      end
+
+    case own ++ workers do
+      [] -> nil
+      said -> Enum.join(said, "; ")
     end
   end
 

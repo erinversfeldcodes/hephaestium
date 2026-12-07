@@ -220,6 +220,40 @@ defmodule ControlPlane.AlertsTest do
     end
   end
 
+  describe "a worker's disk" do
+    defp token(name, attrs \\ %{}) do
+      {:ok, %{record: record}} = ControlPlane.DeviceTokens.issue("erinversfeldcodes", name)
+      {:ok, record} = Repo.update(Ecto.Changeset.change(record, attrs))
+      record
+    end
+
+    test "a worker that said it is refusing claims for want of disk is an alert that names it and its space" do
+      refute "disk" in keys()
+      token("laptop", %{disk_refusing: true, disk_free_bytes: 1_000_000_000, disk_floor_bytes: 5_000_000_000, disk_reported_at: @now})
+
+      assert [%{key: "disk", detail: detail}] = Alerts.evaluate(@now)
+      assert detail =~ "laptop"
+      assert detail =~ "1000 MB free"
+      assert detail =~ "5000 MB"
+    end
+
+    test "a worker that said it claims again, or one that was revoked, is not" do
+      token("fine", %{disk_refusing: false, disk_free_bytes: 9_000_000_000, disk_floor_bytes: 5_000_000_000, disk_reported_at: @now})
+      token("gone", %{disk_refusing: true, disk_free_bytes: 1, disk_floor_bytes: 2, disk_reported_at: @now, revoked_at: @now})
+
+      refute "disk" in keys()
+    end
+
+    test "a worker's disk and the control plane's own are said together" do
+      low_disk()
+      token("laptop", %{disk_refusing: true, disk_free_bytes: 1_000_000_000, disk_floor_bytes: 5_000_000_000, disk_reported_at: @now})
+
+      assert [%{detail: detail}] = Alerts.evaluate(@now)
+      assert detail =~ "laptop"
+      assert detail =~ "1 MB free"
+    end
+  end
+
   describe "runs failing" do
     test "failing past the delivery objective is an alert" do
       for n <- 1..12 do
