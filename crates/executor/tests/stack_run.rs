@@ -19,12 +19,13 @@ fn with_stack(journey: &str) -> String {
     text
 }
 
-fn pinned_release_knows_the_stack(text: &str) -> bool {
+/// The manifest is one the pinned Athenaeum release knows, `[stack]` included. A release that
+/// does not fails the test, since nothing else here could then be shown.
+fn the_pinned_release_knows(text: &str) {
     assert!(
         heph::manifest::check(text).is_ok(),
         "the pinned Athenaeum release must know the manifest's [stack]"
     );
-    true
 }
 
 fn gate_finished(events: &[contracts::v1alpha1::Event], name: &str) -> Option<Value> {
@@ -43,9 +44,7 @@ fn leaving_the_stack_out() -> String {
 #[test]
 fn a_stack_is_a_gate_of_the_run_with_its_evidence_in_the_result() {
     let text = with_stack("mkdir -p evidence; echo seen > evidence/trace.txt");
-    if !pinned_release_knows_the_stack(&text) {
-        return;
-    }
+    the_pinned_release_knows(&text);
 
     let (ran, _, _) = run(
         rig("stack-run", &text),
@@ -70,9 +69,7 @@ fn a_stack_is_a_gate_of_the_run_with_its_evidence_in_the_result() {
 #[test]
 fn a_journey_that_fails_fails_the_run_before_anything_is_pushed() {
     let text = with_stack("exit 1");
-    if !pinned_release_knows_the_stack(&text) {
-        return;
-    }
+    the_pinned_release_knows(&text);
 
     let (ran, _, _) = run(
         rig("stack-run-fails", &text),
@@ -101,4 +98,56 @@ fn a_journey_that_fails_fails_the_run_before_anything_is_pushed() {
         "it was stopped all the same"
     );
     assert!(ran.record().pull_request.is_none());
+}
+
+#[test]
+fn a_manifest_with_no_stack_has_no_stack_gate() {
+    let (ran, _, _) = run(
+        rig("stack-run-none", &manifest(&[])),
+        &leaving_the_stack_out(),
+        true,
+        0,
+        &IDENTITY,
+    );
+
+    let events = ran.events();
+    assert_eq!(
+        common::finished(&events).0,
+        Outcome::Completed,
+        "{}",
+        ran.stderr()
+    );
+    assert!(gate_finished(&events, "stack").is_none());
+}
+
+#[test]
+fn a_stack_is_not_started_for_a_change_whose_other_gates_failed() {
+    let mut text = manifest(&[]);
+    text.push_str("\n[gates.fails]\nrun = [\"sh\", \"-c\", \"exit 1\"]\ntimeout_seconds = 30\n");
+    write!(
+        text,
+        "\n[stack]\nstart = [\"sh\", \"-c\", \"touch started-the-stack\"]\nready = [\"sh\", \"-c\", \"true\"]\nready_timeout_seconds = 5\nstop = [\"sh\", \"-c\", \"true\"]\ntimeout_seconds = 10\n\n[stack.journey]\nrun = [\"sh\", \"-c\", \"true\"]\ntimeout_seconds = 10\nevidence = [\"evidence/**\"]\n"
+    )
+    .expect("a string");
+    the_pinned_release_knows(&text);
+
+    let (ran, _, _) = run(
+        rig("stack-run-after-gates", &text),
+        &leaving_the_stack_out(),
+        true,
+        0,
+        &IDENTITY,
+    );
+
+    let events = ran.events();
+    assert_eq!(
+        common::finished(&events).0,
+        Outcome::Failed,
+        "{}",
+        ran.stderr()
+    );
+    assert!(
+        gate_finished(&events, "stack").is_none(),
+        "the stack was started for a change that failed a gate"
+    );
 }
