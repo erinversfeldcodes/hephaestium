@@ -22,23 +22,7 @@ struct Ran {
     output: String,
 }
 
-fn git(directory: &Path, args: &[&str]) -> std::result::Result<(), String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(directory)
-        .args(args)
-        .output()
-        .map_err(|e| format!("git could not be run: {e}"))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "git {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
-    }
-}
+use crate::git::run as git;
 
 fn run(entry: &Entry, checkout: &Path, limit: Duration) -> std::result::Result<Ran, String> {
     let directory = entry
@@ -133,18 +117,7 @@ pub fn one(
     let at = scratch.join(&entry.id);
     let _ = std::fs::remove_dir_all(&at);
     std::fs::create_dir_all(scratch).map_err(|e| e.to_string())?;
-    let output = Command::new("git")
-        .args(["clone", "-q", "--shared", "--no-checkout"])
-        .arg(repo)
-        .arg(&at)
-        .output()
-        .map_err(|e| format!("git could not be run: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "git clone: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
+    crate::git::clone(repo, &at, &["--shared", "--no-checkout"])?;
     git(&at, &["checkout", "-q", "--detach", base])?;
     let mut put = vec!["checkout", "-q", reference, "--"];
     put.extend(entry.tests.iter().map(String::as_str));

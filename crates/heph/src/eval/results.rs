@@ -137,8 +137,7 @@ pub struct Results {
 ///
 /// Returns why it could not be read.
 pub fn read(path: &std::path::Path) -> Result<Results, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+    crate::io::read_json(path)
 }
 
 /// What the run record says that a replay keeps.

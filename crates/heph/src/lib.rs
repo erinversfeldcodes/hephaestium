@@ -10,6 +10,7 @@ compile_error!(
 pub mod action_judge;
 pub mod apply;
 pub mod apply_settings;
+pub mod args;
 pub mod baseline;
 pub mod caches;
 pub mod civil;
@@ -17,7 +18,9 @@ pub mod container;
 pub mod eval;
 pub mod forms;
 pub mod gate;
+pub mod git;
 pub mod github;
+pub mod io;
 pub mod layout;
 pub mod lenses;
 pub mod link;

@@ -6,7 +6,6 @@
 //! changed lines, and adds or changes a test.
 
 use std::path::Path;
-use std::process::Command;
 
 use serde_json::Value;
 
@@ -56,23 +55,7 @@ struct Change {
     body: String,
 }
 
-fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .map_err(|e| format!("git could not be run: {e}"))?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-    } else {
-        Err(format!(
-            "git {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
-    }
-}
+use crate::git::output as git;
 
 /// Every change on the first-parent line of `rev` committed before the date, oldest first, and
 /// how many commits there were in all.

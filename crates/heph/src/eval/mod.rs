@@ -2,7 +2,6 @@
 //! report of what that showed, and the gate a release has to pass.
 
 pub mod actions;
-pub mod args;
 pub mod corpus;
 pub mod gate;
 pub mod hash;
@@ -18,7 +17,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use args::Parsed;
+use crate::args::Parsed;
 
 const FAILED: u8 = 1;
 const USAGE_ERROR: u8 = 2;

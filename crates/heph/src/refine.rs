@@ -15,6 +15,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::args::Parsed;
 use crate::{github, process};
 
 /// The most questions a refinement asks before it is given up.
@@ -61,31 +62,28 @@ struct Request {
 }
 
 fn parse(arguments: &[&str]) -> Option<Request> {
-    let mut words = Vec::new();
-    let mut repo = None;
-    let mut root = ".".to_owned();
-    let mut agent = vec!["claude".to_owned(), "-p".to_owned()];
-    let mut seconds = AGENT_SECONDS;
-    let mut rest = arguments.iter();
-    while let Some(argument) = rest.next() {
-        match *argument {
-            "--repo" => repo = Some((*rest.next()?).to_owned()),
-            "--root" => (*rest.next()?).clone_into(&mut root),
-            "--agent-command" => {
-                agent = serde_json::from_str::<Vec<String>>(rest.next()?)
-                    .ok()
-                    .filter(|command| !command.is_empty())?;
-            }
-            "--timeout-seconds" => seconds = rest.next()?.parse().ok().filter(|n| *n > 0)?,
-            flag if flag.starts_with("--") => return None,
-            word => words.push(word),
-        }
-    }
-    let text = words.join(" ");
-    (!text.trim().is_empty()).then_some(Request {
+    let parsed = Parsed::read(
+        arguments,
+        &["repo", "root", "agent-command", "timeout-seconds"],
+        &[],
+    )
+    .ok()?;
+    let agent = match parsed.one("agent-command") {
+        Some(text) => serde_json::from_str::<Vec<String>>(text)
+            .ok()
+            .filter(|command| !command.is_empty())?,
+        None => vec!["claude".to_owned(), "-p".to_owned()],
+    };
+    let seconds = match parsed.number::<u64>("timeout-seconds") {
+        Ok(Some(seconds)) if seconds > 0 => seconds,
+        Ok(None) => AGENT_SECONDS,
+        _ => return None,
+    };
+    let text = parsed.positional.join(" ");
+    (!text.trim().is_empty()).then(|| Request {
         text,
-        repo,
-        root,
+        repo: parsed.one("repo").map(str::to_owned),
+        root: parsed.one("root").unwrap_or(".").to_owned(),
         agent,
         timeout: Duration::from_secs(seconds),
     })

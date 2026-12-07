@@ -4,7 +4,6 @@
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -159,8 +158,7 @@ pub struct Frozen {
 /// Returns why it could not be read or what is wrong with an entry.
 pub fn load(directory: &Path) -> Result<Corpus, String> {
     let path = directory.join(CORPUS_FILE);
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let corpus: Corpus = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let corpus: Corpus = crate::io::read_toml(&path)?;
     if corpus.schema_version != 0 {
         return Err(format!("{}: schema_version must be 0", path.display()));
     }
@@ -378,24 +376,24 @@ pub fn freeze(directory: &Path, on: &str) -> Result<Frozen, String> {
         corpus_sha256: whole,
         entry: entries,
     };
-    let text = toml::to_string_pretty(&frozen).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    crate::io::write_toml(&path, &frozen)?;
     Ok(frozen)
 }
 
 fn read_frozen(directory: &Path) -> Result<Frozen, String> {
     let path = directory.join(FROZEN_FILE);
-    let text = std::fs::read_to_string(&path).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            format!(
-                "the corpus in {} has not been frozen: run `heph eval corpus freeze` before it is replayed",
-                directory.display()
-            )
-        } else {
-            format!("{}: {e}", path.display())
-        }
-    })?;
-    toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+    // Only a file that is not there has not been frozen; one that is there and cannot be read
+    // or understood is said to be that.
+    if !path
+        .try_exists()
+        .map_err(|e| format!("{}: {e}", path.display()))?
+    {
+        return Err(format!(
+            "the corpus in {} has not been frozen: run `heph eval corpus freeze` before it is replayed",
+            directory.display()
+        ));
+    }
+    crate::io::read_toml(&path)
 }
 
 /// A corpus that has not changed since it was frozen, and what it was frozen as.
@@ -462,28 +460,22 @@ pub struct Start {
     pub commit: String,
 }
 
+/// Git as the corpus makes repositories: with fixed names and dates, so that the same files are
+/// always the same commit.
 fn git(directory: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(directory)
-        .args(args)
-        .env("GIT_AUTHOR_NAME", "heph-eval")
-        .env("GIT_AUTHOR_EMAIL", "heph-eval@example.invalid")
-        .env("GIT_COMMITTER_NAME", "heph-eval")
-        .env("GIT_COMMITTER_EMAIL", "heph-eval@example.invalid")
-        .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
-        .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
-        .output()
-        .map_err(|e| format!("git could not be run: {e}"))?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
-    } else {
-        Err(format!(
-            "git {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
-    }
+    crate::git::output_with(
+        directory,
+        args,
+        &[
+            ("GIT_AUTHOR_NAME", "heph-eval"),
+            ("GIT_AUTHOR_EMAIL", "heph-eval@example.invalid"),
+            ("GIT_COMMITTER_NAME", "heph-eval"),
+            ("GIT_COMMITTER_EMAIL", "heph-eval@example.invalid"),
+            ("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z"),
+            ("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z"),
+        ],
+    )
+    .map(|text| text.trim().to_owned())
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
@@ -564,17 +556,7 @@ pub fn with_skill(start: &Start, name: &str, text: &str, scratch: &Path) -> Resu
         hash::sha256(format!("{name}{text}{}", start.commit).as_bytes())
     ));
     let _ = std::fs::remove_dir_all(&at);
-    let output = Command::new("git")
-        .args(["clone", "-q", "--no-checkout", &start.source])
-        .arg(&at)
-        .output()
-        .map_err(|e| format!("git could not be run: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "git clone: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
+    crate::git::clone(&start.source, &at, &["--no-checkout"])?;
     git(&at, &["checkout", "-q", "--detach", &start.commit])?;
     let file = at.join(".athenaeum/skills").join(name).join("SKILL.md");
     std::fs::create_dir_all(file.parent().unwrap_or(&at)).map_err(|e| e.to_string())?;

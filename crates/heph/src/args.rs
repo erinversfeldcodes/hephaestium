@@ -1,4 +1,4 @@
-//! Reading the options of an `eval` command: flags that take a value, flags that stand alone and
+//! Reading the options of a command: flags that take a value, flags that stand alone and
 //! the words that are neither.
 
 use std::collections::{BTreeMap, BTreeSet};

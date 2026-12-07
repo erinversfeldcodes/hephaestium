@@ -36,11 +36,7 @@ impl Arm {
     /// Returns what is wrong with it.
     pub fn parse(text: &str) -> Result<Self, String> {
         let (name, rest) = text.split_once('=').unwrap_or((text, ""));
-        if name.is_empty()
-            || !name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        {
+        if !crate::text::is_name(name) {
             return Err(format!(
                 "arm name '{name}' must be letters, digits, - and _"
             ));
