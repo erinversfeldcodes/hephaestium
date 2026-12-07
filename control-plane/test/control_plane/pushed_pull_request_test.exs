@@ -24,15 +24,7 @@ defmodule ControlPlane.PushedPullRequestTest do
   @create "repos/#{@repo}/pulls"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-pushed-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    previous = Application.get_env(:control_plane, :intake)
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [])
-
-    on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
-      File.rm_rf(dir)
-    end)
+    gh = StandInGitHub.install_for_test("pushed")
 
     {:ok, record} = Workloads.create(workload())
     id = record.id

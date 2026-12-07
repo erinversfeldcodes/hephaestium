@@ -107,7 +107,9 @@ defmodule ControlPlane.SpendMergedTest do
         head_sha: "a",
         changed_at: @now,
         refreshed_at: @now
-      }, on_conflict: :nothing)
+      },
+      on_conflict: :nothing
+    )
 
     report = Spend.merged_tickets(14, @now)
 

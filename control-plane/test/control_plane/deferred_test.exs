@@ -21,15 +21,7 @@ defmodule ControlPlane.DeferredTest do
   @runs "repos/#{@repo}/commits/#{@sha}/check-runs?per_page=100"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-deferred-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    previous = Application.get_env(:control_plane, :intake)
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [])
-
-    on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
-      File.rm_rf(dir)
-    end)
+    gh = StandInGitHub.install_for_test("deferred")
 
     {:ok, record} = Workloads.create(workload())
     id = record.id
@@ -86,8 +78,7 @@ defmodule ControlPlane.DeferredTest do
   defp comments(gh),
     do: for({"POST", @issue <> "/comments", [body]} <- StandInGitHub.writes(gh), do: body)
 
-  defp labels(gh),
-    do: for({"POST", @issue <> "/labels", [field]} <- StandInGitHub.writes(gh), do: field)
+  defp labels(gh), do: StandInGitHub.labels_added(gh, @issue)
 
   defp result(id), do: Enum.find(Settle.run(), &(&1.workload_id == id)).result
 

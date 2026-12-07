@@ -20,15 +20,7 @@ defmodule ControlPlane.PullRequestCommentsTest do
   @sha "f6f2dc5f9df5fb32ff2a5c36ebee4e3bc9e159d5"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-prc-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    previous = Application.get_env(:control_plane, :intake)
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [])
-
-    on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
-      File.rm_rf(dir)
-    end)
+    gh = StandInGitHub.install_for_test("prc")
 
     {:ok, parent} = Workloads.create(workload())
     %{gh: gh, parent: parent}

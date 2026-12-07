@@ -33,20 +33,10 @@ defmodule ControlPlane.RevisionNotNeededTest do
   @pr "https://github.com/erinversfeldcodes/gazebolang/pull/52"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-notneeded-#{System.unique_integer([:positive])}")
-    stand_in = StandInGitHub.install(dir)
-    previous = Application.get_env(:control_plane, :intake)
-
-    Application.put_env(:control_plane, :intake,
-      gh: stand_in.gh,
-      heph: stand_in.heph,
-      repositories: []
-    )
+    stand_in = StandInGitHub.install_for_test("notneeded")
 
     on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
       Application.delete_env(:control_plane, :runner)
-      File.rm_rf(dir)
     end)
 
     {:ok, record} = Workloads.create(workload())
@@ -65,7 +55,7 @@ defmodule ControlPlane.RevisionNotNeededTest do
       ]
     )
 
-    %{gh: stand_in, id: record.id, dir: dir}
+    %{gh: stand_in, id: record.id, dir: stand_in.dir}
   end
 
   defp pull(gh, state, merged),

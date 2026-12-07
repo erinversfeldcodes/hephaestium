@@ -19,15 +19,7 @@ defmodule ControlPlane.RecoveryTest do
   @pr_url "https://github.com/#{@repo}/pull/52"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-recovery-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    previous = Application.get_env(:control_plane, :intake)
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [])
-
-    on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
-      File.rm_rf(dir)
-    end)
+    gh = StandInGitHub.install_for_test("recovery")
 
     %{gh: gh}
   end

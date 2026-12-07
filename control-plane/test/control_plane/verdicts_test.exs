@@ -119,8 +119,7 @@ defmodule ControlPlane.VerdictsTest do
 
   defp result(id), do: Enum.find(Settle.run(), &(&1.workload_id == id)).result
 
-  defp labels(gh),
-    do: for({"POST", @issue <> "/labels", [field]} <- StandInGitHub.writes(gh), do: field)
+  defp labels(gh), do: StandInGitHub.labels_added(gh, @issue)
 
   defp comments(gh),
     do: for({"POST", @issue <> "/comments", [body]} <- StandInGitHub.writes(gh), do: body)

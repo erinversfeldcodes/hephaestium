@@ -131,8 +131,7 @@ defmodule ControlPlane.ReviewApprovalTest do
   defp approvals(gh),
     do: for({"POST", @reviews, fields} <- StandInGitHub.writes(gh), do: fields)
 
-  defp labels(gh),
-    do: for({"POST", @issue <> "/labels", [field]} <- StandInGitHub.writes(gh), do: field)
+  defp labels(gh), do: StandInGitHub.labels_added(gh, @issue)
 
   defp review(id, lens) do
     Repo.one!(
