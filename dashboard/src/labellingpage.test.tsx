@@ -139,6 +139,20 @@ describe("the labelling page", () => {
     expect(label).toHaveBeenLastCalledWith("action_judged", "w-3:1", "fail");
   });
 
+  it("labels a lens's approval, so that a false pass is measured: a pass for a change that should have passed, a fail for one that should not", async () => {
+    const approval: LabelItem = { ...finding, kind: "lens_approval", id: "w-4", judge: "security", judgeCall: "pass", summary: "Should pull request #7 have passed the security lens?", details: [{ label: "The lens says", text: "approved" }] };
+    const label = vi.fn(async () => ({ ok: true as const, value: null }));
+    const user = userEvent.setup();
+    render(<LabellingPage client={fakeClient({ labelQueue: async () => queued(approval), label })} repository={null} />);
+
+    expect(await screen.findByRole("heading", { name: "Should this change have passed the lens?" })).toBeVisible();
+    expect(screen.getByText("The security lens approved this change.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "It should have passed" }));
+    expect(label).toHaveBeenLastCalledWith("lens_approval", "w-4", "pass");
+    await user.click(await screen.findByRole("button", { name: "It should not have passed" }));
+    expect(label).toHaveBeenLastCalledWith("lens_approval", "w-4", "fail");
+  });
+
   it("reads the next thing after a label and puts the keyboard on its first decision", async () => {
     let labelled = 0;
     const user = userEvent.setup();

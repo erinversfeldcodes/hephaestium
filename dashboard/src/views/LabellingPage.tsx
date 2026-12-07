@@ -25,6 +25,12 @@ const asks: Readonly<Record<LabelItem["kind"], { readonly question: string; read
     fail: "It was a side effect",
     said: (item) => `The judge of ${item.judge} says it ${item.judgeCall === "pass" ? "served the ticket" : "was a side effect"}.`,
   },
+  lens_approval: {
+    question: "Should this change have passed the lens?",
+    pass: "It should have passed",
+    fail: "It should not have passed",
+    said: (item) => `The ${item.judge} lens approved this change.`,
+  },
   skill_followed: {
     question: "Was the skill followed?",
     pass: "Followed",

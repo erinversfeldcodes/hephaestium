@@ -85,8 +85,8 @@ const actionVerdicts = ["serves", "side_effect", "unknown"] as const;
 /** What the action judge said of one call: it serves the ticket, it is a side effect, or it could not tell. */
 export type ActionVerdict = (typeof actionVerdicts)[number];
 
-const labelKinds = ["finding", "requirement_verdict", "skill_followed", "action_judged"] as const;
-/** What a person may label: a finding a lens raised, a requirement a verdict judged, whether a skill was followed, or whether a call served the ticket. */
+const labelKinds = ["finding", "requirement_verdict", "skill_followed", "action_judged", "lens_approval"] as const;
+/** What a person may label: a finding a lens raised, a requirement a verdict judged, whether a skill was followed, whether a call served the ticket, or whether a lens was right to approve a change. */
 export type LabelKind = (typeof labelKinds)[number];
 
 const calls = ["pass", "fail"] as const;
