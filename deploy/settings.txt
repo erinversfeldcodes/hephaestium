@@ -94,3 +94,5 @@ HEPH_CONTAINER | external | text | none | The image a worker runs agent work in
 HEPH_CONTAINER_NETWORK | external | text | none | The network a worker's container is given
 HEPH_CONTAINER_PROXY | external | url | none | The proxy a worker's container reaches the network through
 HEPH_WORKER_TOKEN | external | secret | none | The token a worker claims work with
+HEPH_STACK_SERVICES | external | text | none | The services (docker, browser) a worker's machine provides to a repository's stack, comma-separated
+HEPH_SKIP_UNAVAILABLE | external | text | none | Names (docker, mix, or all) a test run may skip because the machine lacks them; a test that needs one fails otherwise
