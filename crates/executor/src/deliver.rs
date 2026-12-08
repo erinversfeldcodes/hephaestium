@@ -1511,13 +1511,7 @@ fn retrying<T>(what: &str, mut step: impl FnMut(u32) -> Result<T, Failure>) -> R
                     "{what} failed in a way that passes ({reason}); trying again in {wait} ms, try {} of {HOST_TRIES}",
                     before + 2
                 ));
-                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(wait);
-                while std::time::Instant::now() < deadline && !heph::process::cancelled() {
-                    std::thread::sleep(
-                        std::time::Duration::from_millis(50)
-                            .min(deadline.saturating_duration_since(std::time::Instant::now())),
-                    );
-                }
+                crate::wait::sleep_unless_cancelled(std::time::Duration::from_millis(wait));
                 before += 1;
             }
             other => return other,

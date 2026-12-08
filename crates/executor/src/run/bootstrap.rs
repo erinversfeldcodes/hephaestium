@@ -323,22 +323,19 @@ pub(super) fn clone(
     let exclude = workspace.join(".git/info/exclude");
     let mut text = fs::read_to_string(&exclude).unwrap_or_default();
     text.push('\n');
-    text.push_str(deliver::MESSAGE_FILE);
-    text.push('\n');
-    text.push_str(deliver::RESOLUTION_FILE);
-    text.push('\n');
-    text.push_str(deliver::QUESTION_FILE);
-    text.push('\n');
-    text.push_str(deliver::DESCRIPTION_FILE);
-    text.push('\n');
-    text.push_str(review::VERDICT_FILE);
-    text.push('\n');
-    text.push_str(completeness::VERDICT_FILE);
-    text.push('\n');
-    text.push_str(gap::STEP_FILE);
-    text.push('\n');
-    text.push_str(findings::FILE);
-    text.push('\n');
+    for file in [
+        deliver::MESSAGE_FILE,
+        deliver::RESOLUTION_FILE,
+        deliver::QUESTION_FILE,
+        deliver::DESCRIPTION_FILE,
+        review::VERDICT_FILE,
+        completeness::VERDICT_FILE,
+        gap::STEP_FILE,
+        findings::FILE,
+    ] {
+        text.push_str(file);
+        text.push('\n');
+    }
     fs::write(&exclude, text)
         .map_err(|e| format!("could not keep the commit message out of the changes: {e}"))
 }

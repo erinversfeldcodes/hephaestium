@@ -22,6 +22,7 @@ use crate::git;
 use crate::prepush::{self, Reading};
 use crate::secrets;
 use crate::stream::{Spent, Stream};
+use crate::wait::sleep_unless_cancelled;
 
 /// What a step has spent, as it stood when the last step ended.
 type Marked = BTreeMap<(i32, i32), Spent>;
@@ -56,10 +57,7 @@ fn wait_before_trying_again() {
     let wait = environment("HEPH_READER_RETRY_WAIT_MS")
         .and_then(|text| text.parse::<u64>().ok())
         .unwrap_or(10_000);
-    let deadline = std::time::Instant::now() + Duration::from_millis(wait);
-    while std::time::Instant::now() < deadline && !heph::process::cancelled() {
-        std::thread::sleep(Duration::from_millis(100).min(Duration::from_millis(wait)));
-    }
+    sleep_unless_cancelled(Duration::from_millis(wait));
 }
 
 /// What the run says when the rounds were used up and a lens that blocks had not approved.

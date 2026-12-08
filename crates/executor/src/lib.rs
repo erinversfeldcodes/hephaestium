@@ -30,4 +30,5 @@ pub mod timing;
 pub mod tool;
 pub mod toolenv;
 pub mod transcript;
+pub mod wait;
 pub mod workload;
