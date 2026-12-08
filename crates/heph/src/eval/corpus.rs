@@ -816,20 +816,123 @@ pub fn freeze(directory: &Path, on: &str) -> Result<Frozen, String> {
     Ok(frozen)
 }
 
-fn read_frozen(directory: &Path) -> Result<Frozen, String> {
+/// Why a corpus's freeze could not be read.
+#[derive(Debug, PartialEq, Eq)]
+pub enum FrozenError {
+    /// There is no freeze: the corpus in this directory has not been frozen.
+    NotFrozen(PathBuf),
+    /// There is a freeze that could not be read or understood.
+    Unreadable(String),
+}
+
+impl std::fmt::Display for FrozenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFrozen(directory) => write!(
+                f,
+                "the corpus in {} has not been frozen: run `heph eval corpus freeze` before it is replayed",
+                directory.display()
+            ),
+            Self::Unreadable(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for FrozenError {}
+
+impl From<FrozenError> for String {
+    fn from(error: FrozenError) -> Self {
+        error.to_string()
+    }
+}
+
+fn read_frozen(directory: &Path) -> Result<Frozen, FrozenError> {
     let path = directory.join(FROZEN_FILE);
     // Only a file that is not there has not been frozen; one that is there and cannot be read
     // or understood is said to be that.
     if !path
         .try_exists()
-        .map_err(|e| format!("{}: {e}", path.display()))?
+        .map_err(|e| FrozenError::Unreadable(format!("{}: {e}", path.display())))?
     {
-        return Err(format!(
-            "the corpus in {} has not been frozen: run `heph eval corpus freeze` before it is replayed",
-            directory.display()
-        ));
+        return Err(FrozenError::NotFrozen(directory.to_owned()));
     }
-    crate::io::read_toml(&path)
+    crate::io::read_toml(&path).map_err(FrozenError::Unreadable)
+}
+
+/// One way a corpus differs from its freeze.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Drift {
+    Added(String),
+    Changed(String),
+    Removed(String),
+    /// No entry differs and the whole still does not hash to what was frozen.
+    Whole,
+}
+
+impl std::fmt::Display for Drift {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Added(id) => write!(f, "entry {id} was added since the corpus was frozen"),
+            Self::Changed(id) => write!(f, "entry {id} changed since it was frozen"),
+            Self::Removed(id) => write!(f, "entry {id} was removed since the corpus was frozen"),
+            Self::Whole => f.write_str("the corpus hash differs from the frozen hash"),
+        }
+    }
+}
+
+/// Why a corpus could not be held to its freeze.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CheckError {
+    /// The freeze could not be read.
+    Frozen(FrozenError),
+    /// The corpus is not what was frozen, and how.
+    Differs {
+        corpus: String,
+        frozen_on: String,
+        drift: Vec<Drift>,
+    },
+    /// The corpus or a file it names could not be read.
+    Unreadable(String),
+}
+
+impl std::fmt::Display for CheckError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Frozen(error) => error.fmt(f),
+            Self::Differs {
+                corpus,
+                frozen_on,
+                drift,
+            } => {
+                write!(f, "{corpus} differs from its freeze of {frozen_on}:")?;
+                for one in drift {
+                    write!(f, "\n{one}")?;
+                }
+                Ok(())
+            }
+            Self::Unreadable(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for CheckError {}
+
+impl From<FrozenError> for CheckError {
+    fn from(error: FrozenError) -> Self {
+        Self::Frozen(error)
+    }
+}
+
+impl From<String> for CheckError {
+    fn from(why: String) -> Self {
+        Self::Unreadable(why)
+    }
+}
+
+impl From<CheckError> for String {
+    fn from(error: CheckError) -> Self {
+        error.to_string()
+    }
 }
 
 /// A corpus that has not changed since it was frozen, and what it was frozen as.
@@ -845,41 +948,32 @@ pub struct Checked {
 /// # Errors
 ///
 /// Returns each entry that changed, or that was added or removed, or that it was never frozen.
-pub fn check(directory: &Path) -> Result<Checked, String> {
+pub fn check(directory: &Path) -> Result<Checked, CheckError> {
     let frozen = read_frozen(directory)?;
     let corpus = load(directory)?;
     let now = hashes(directory, &corpus)?;
-    let mut problems = Vec::new();
+    let mut drift = Vec::new();
     for entry in &now {
         match frozen.entry.iter().find(|f| f.id == entry.id) {
-            None => problems.push(format!(
-                "entry {} was added since the corpus was frozen",
-                entry.id
-            )),
-            Some(f) if f.sha256 != entry.sha256 => {
-                problems.push(format!("entry {} changed since it was frozen", entry.id));
-            }
+            None => drift.push(Drift::Added(entry.id.clone())),
+            Some(f) if f.sha256 != entry.sha256 => drift.push(Drift::Changed(entry.id.clone())),
             Some(_) => {}
         }
     }
     for f in &frozen.entry {
         if !now.iter().any(|entry| entry.id == f.id) {
-            problems.push(format!(
-                "entry {} was removed since the corpus was frozen",
-                f.id
-            ));
+            drift.push(Drift::Removed(f.id.clone()));
         }
     }
-    if corpus_sha256(&corpus.name, &now) != frozen.corpus_sha256 && problems.is_empty() {
-        problems.push("the corpus hash differs from the frozen hash".to_owned());
+    if corpus_sha256(&corpus.name, &now) != frozen.corpus_sha256 && drift.is_empty() {
+        drift.push(Drift::Whole);
     }
-    if !problems.is_empty() {
-        return Err(format!(
-            "{} differs from its freeze of {}:\n{}",
-            corpus.name,
-            frozen.frozen_on,
-            problems.join("\n")
-        ));
+    if !drift.is_empty() {
+        return Err(CheckError::Differs {
+            corpus: corpus.name,
+            frozen_on: frozen.frozen_on,
+            drift,
+        });
     }
     let frozen_file_sha256 = hash::file(&directory.join(FROZEN_FILE))?;
     Ok(Checked {
@@ -1280,11 +1374,40 @@ mod tests {
     fn a_freeze_that_cannot_be_read_says_why_and_one_never_made_says_it_was_not_frozen() {
         let at = directory("frozen");
         let never = read_frozen(&at).expect_err("no file");
-        assert!(never.contains("has not been frozen"), "{never}");
+        assert_eq!(never, FrozenError::NotFrozen(at.clone()));
+        assert!(never.to_string().contains("has not been frozen"), "{never}");
 
         std::fs::create_dir(at.join(FROZEN_FILE)).expect("a directory where the file belongs");
         let unreadable = read_frozen(&at).expect_err("a directory");
-        assert!(!unreadable.contains("has not been frozen"), "{unreadable}");
-        assert!(unreadable.contains(FROZEN_FILE), "{unreadable}");
+        assert!(
+            matches!(unreadable, FrozenError::Unreadable(_)),
+            "{unreadable}"
+        );
+        assert!(
+            !unreadable.to_string().contains("has not been frozen"),
+            "{unreadable}"
+        );
+        assert!(unreadable.to_string().contains(FROZEN_FILE), "{unreadable}");
+    }
+
+    #[test]
+    fn a_corpus_that_differs_from_its_freeze_lists_each_way_it_does_one_to_a_line() {
+        let error = CheckError::Differs {
+            corpus: "c".to_owned(),
+            frozen_on: "2026-01-01".to_owned(),
+            drift: vec![
+                Drift::Added("a".to_owned()),
+                Drift::Changed("b".to_owned()),
+                Drift::Removed("c".to_owned()),
+            ],
+        };
+        assert_eq!(
+            error.to_string(),
+            "c differs from its freeze of 2026-01-01:\nentry a was added since the corpus was frozen\nentry b changed since it was frozen\nentry c was removed since the corpus was frozen"
+        );
+        assert_eq!(
+            Drift::Whole.to_string(),
+            "the corpus hash differs from the frozen hash"
+        );
     }
 }
