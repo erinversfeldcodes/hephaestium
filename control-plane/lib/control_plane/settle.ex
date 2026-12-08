@@ -46,6 +46,7 @@ defmodule ControlPlane.Settle do
     Tickets,
     Tracker,
     Workload,
+    WorkloadView,
     Workloads
   }
 
@@ -110,7 +111,7 @@ defmodule ControlPlane.Settle do
 
   defp open_pull_request(%Workload{record: %{"pushedBranch" => %{"branch" => branch} = kept}} = w)
        when is_binary(branch) and branch != "" do
-    base = get_in(w.workload, ["repository", "baseBranch"]) || "main"
+    base = WorkloadView.base_branch(w) || "main"
 
     with {:ok, %{url: url, number: number}} <-
            CodeHost.open_change(
@@ -1083,7 +1084,7 @@ defmodule ControlPlane.Settle do
 
   defp strip_colours(text), do: String.replace(text, ~r/\e\[[0-9;]*[A-Za-z]/, "")
 
-  defp attempt(workload), do: get_in(workload.workload, ["revision", "attempt"]) || 0
+  defp attempt(workload), do: WorkloadView.attempt(workload)
 
   # A check GitHub cancelled because its job reached its time limit is a failure of the job, and
   # not a cancellation: a re-run is cold again, finishes no more than the first did and times
@@ -1213,7 +1214,7 @@ defmodule ControlPlane.Settle do
   # check, and why it was not run in the workspace.
   defp deferred(workload) do
     for %{"name" => gate, "result" => %{"outcome" => "deferred", "ci_check" => check} = result} <-
-          get_in(workload.record || %{}, ["gates"]) || [],
+          WorkloadView.gates(workload),
         is_binary(check) and check != "",
         do: %{gate: gate, check: check, reason: result["reason"]}
   end

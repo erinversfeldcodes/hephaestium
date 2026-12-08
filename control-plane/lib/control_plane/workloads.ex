@@ -6,7 +6,7 @@ defmodule ControlPlane.Workloads do
 
   require Logger
 
-  alias ControlPlane.{Repo, Workload}
+  alias ControlPlane.{Repo, Workload, WorkloadView}
 
   @doc """
   Keep a workload, given as the contract's JSON mapping, queued.
@@ -158,7 +158,7 @@ defmodule ControlPlane.Workloads do
         provenance: provenance,
         settled_at: nil,
         resumed_for: approval_at,
-        budget_base: get_in(workload.workload, ["revision", "attempt"]) || 0,
+        budget_base: WorkloadView.attempt(workload),
         updated_at: DateTime.utc_now()
       ]
     )
@@ -169,11 +169,7 @@ defmodule ControlPlane.Workloads do
   @doc "The number of a workload's pull request, from the address its record holds."
   @spec pull_request_number(%Workload{}) :: {:ok, String.t()} | {:error, String.t()}
   def pull_request_number(%Workload{} = workload),
-    do:
-      pull_request_number(
-        workload.repository,
-        get_in(workload.record || %{}, ["pullRequest", "url"])
-      )
+    do: pull_request_number(workload.repository, WorkloadView.pull_request_url(workload))
 
   @doc """
   `pull_request_number/1` for a pull request address read on its own, so a caller that selects
@@ -196,7 +192,7 @@ defmodule ControlPlane.Workloads do
   """
   @spec recorded_branch(%Workload{}) :: String.t() | nil
   def recorded_branch(%Workload{} = workload) do
-    case get_in(workload.record || %{}, ["pullRequest", "headBranch"]) do
+    case WorkloadView.pull_request_branch(workload) do
       branch when is_binary(branch) and branch != "" -> branch
       _ -> nil
     end
@@ -787,7 +783,7 @@ defmodule ControlPlane.Workloads do
   @spec restarts(String.t(), integer()) :: non_neg_integer()
   def restarts(repository, number) do
     for_ticket(repository, number, workload: ["restart"])
-    |> Enum.map(&(get_in(&1.workload, ["restart"]) || 0))
+    |> Enum.map(&WorkloadView.restart/1)
     |> Enum.max(fn -> 0 end)
   end
 
@@ -845,9 +841,9 @@ defmodule ControlPlane.Workloads do
   def unopened_pull_request(repository, number) do
     newest = newest_change_run(repository, number)
 
-    with %Workload{state: state, record: %{"pushedBranch" => %{"branch" => branch}} = record}
+    with %Workload{state: state, record: %{"pushedBranch" => %{"branch" => branch}}}
          when state in ["failed", "pushed", "opening"] and is_binary(branch) <- newest,
-         nil <- get_in(record, ["pullRequest", "url"]) do
+         nil <- WorkloadView.pull_request_url(newest) do
       newest
     else
       _ -> nil

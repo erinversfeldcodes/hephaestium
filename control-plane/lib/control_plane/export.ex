@@ -21,7 +21,16 @@ defmodule ControlPlane.Export do
 
   import Ecto.Query
 
-  alias ControlPlane.{Account, Diagnoses, Finding, Repo, SpendEntry, Workload, Workloads}
+  alias ControlPlane.{
+    Account,
+    Diagnoses,
+    Finding,
+    Repo,
+    SpendEntry,
+    Workload,
+    WorkloadView,
+    Workloads
+  }
 
   @max_days 31
   @default_limit 1_000
@@ -445,7 +454,7 @@ defmodule ControlPlane.Export do
   # of a review on the pull request.
   defp findings(%Workload{} = w, agent_text) do
     record = w.record || %{}
-    review_lens = get_in(w.workload || %{}, ["review", "lens"])
+    review_lens = WorkloadView.lens(w)
 
     before_the_push =
       for %{} = finding <- List.wrap(record["prepushFindings"]) do
@@ -510,7 +519,7 @@ defmodule ControlPlane.Export do
           row =
             Map.merge(keys(w), %{
               kind: "review",
-              lens: review["lens"] || get_in(w.workload, ["review", "lens"]),
+              lens: review["lens"] || WorkloadView.lens(w),
               verdict: verdict,
               commit: review["commit"],
               at: w.finished_at || w.inserted_at,

@@ -28,7 +28,7 @@ defmodule ControlPlane.Calibration do
   import Ecto.Query
   import ControlPlane.WorkloadKind.Query
 
-  alias ControlPlane.{JudgeLabel, Repo, Workload}
+  alias ControlPlane.{JudgeLabel, Repo, Workload, WorkloadView}
 
   @min_agreement 0.8
   @min_sample 20
@@ -59,10 +59,10 @@ defmodule ControlPlane.Calibration do
     %{
       model:
         model_of(
-          get_in(workload.workload || %{}, ["runtime", "model"]),
+          WorkloadView.model_asked(workload),
           (workload.record || %{})["modelsAnswered"]
         ),
-      version: (workload.provenance || %{})["athenaeumRef"]
+      version: WorkloadView.athenaeum_ref(workload)
     }
   end
 

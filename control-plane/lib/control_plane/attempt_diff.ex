@@ -13,7 +13,7 @@ defmodule ControlPlane.AttemptDiff do
   A text is cut to a length a person can read here; the run's own page holds the whole.
   """
 
-  alias ControlPlane.{Workload, Workloads}
+  alias ControlPlane.{Workload, WorkloadView, Workloads}
 
   @cut 1_000
 
@@ -84,19 +84,20 @@ defmodule ControlPlane.AttemptDiff do
     }
   end
 
-  defp lines("ticket_text", w), do: one(record(w)["ticketSha256"])
+  defp lines("ticket_text", w), do: one(WorkloadView.ticket_sha256(w))
 
   defp lines("earlier_attempts", w) do
-    for %{} = attempt <- List.wrap(request(w)["earlierAttempts"]),
+    for %{} = attempt <- List.wrap(WorkloadView.request(w)["earlierAttempts"]),
         do: cut("#{attempt["ended"]}: #{attempt["why"]}")
   end
 
-  defp lines("answers", w), do: Enum.map(List.wrap(request(w)["answers"]), &cut(text(&1)))
+  defp lines("answers", w),
+    do: Enum.map(List.wrap(WorkloadView.request(w)["answers"]), &cut(text(&1)))
 
   defp lines("trigger", w) do
     trigger =
-      get_in(request(w), ["revision", "trigger"]) ||
-        get_in(request(w), ["completeness", "trigger"])
+      get_in(WorkloadView.request(w), ["revision", "trigger"]) ||
+        get_in(WorkloadView.request(w), ["completeness", "trigger"])
 
     case trigger do
       %{"kind" => kind} = trigger ->
@@ -109,15 +110,16 @@ defmodule ControlPlane.AttemptDiff do
   end
 
   defp lines("failures", w) do
-    for %{"name" => name} = failure <- List.wrap(get_in(request(w), ["revision", "failures"])),
+    for %{"name" => name} = failure <-
+          List.wrap(get_in(WorkloadView.request(w), ["revision", "failures"])),
         do: cut("#{name}: #{failure["result"]}")
   end
 
-  defp lines("model_asked", w), do: one(get_in(request(w), ["runtime", "model"]))
-  defp lines("configuration", w), do: one(record(w)["configurationSha256"])
+  defp lines("model_asked", w), do: one(WorkloadView.model_asked(w))
+  defp lines("configuration", w), do: one(WorkloadView.record(w)["configurationSha256"])
 
   defp lines("harness", w) do
-    repository = request(w)["repository"] || %{}
+    repository = WorkloadView.request(w)["repository"] || %{}
 
     [repository["athenaeumRev"], repository["baseCommit"]]
     |> Enum.reject(&is_nil/1)
@@ -125,7 +127,7 @@ defmodule ControlPlane.AttemptDiff do
   end
 
   defp lines("limits", w) do
-    limits = request(w)["limits"] || %{}
+    limits = WorkloadView.request(w)["limits"] || %{}
     budget = limits["budget"] || %{}
 
     [limits["timeout"], budget["amount"] && "#{budget["amount"]} #{budget["unit"]}"]
@@ -137,31 +139,28 @@ defmodule ControlPlane.AttemptDiff do
   defp lines("reason", w), do: one(w.reason)
 
   defp lines("gates", w) do
-    for %{"name" => name} = gate <- List.wrap(record(w)["gates"]),
+    for %{"name" => name} = gate <- List.wrap(WorkloadView.record(w)["gates"]),
         do: "#{name}: #{get_in(gate, ["result", "outcome"])}"
   end
 
   defp lines("findings", w) do
-    for %{"blocking" => true} = finding <- List.wrap(get_in(record(w), ["review", "findings"])),
+    for %{"blocking" => true} = finding <- WorkloadView.review_findings(w),
         do: cut(to_string(finding["title"] || ""))
   end
 
   defp lines("models_answered", w),
-    do: Enum.map(List.wrap(record(w)["modelsAnswered"]), &to_string/1)
+    do: Enum.map(List.wrap(WorkloadView.record(w)["modelsAnswered"]), &to_string/1)
 
-  defp lines("pushed", w), do: one(get_in(record(w), ["pullRequest", "commit"]))
+  defp lines("pushed", w), do: one(WorkloadView.pull_request_commit(w))
 
   defp lines("skills", w) do
-    for %{"name" => name} <- List.wrap(record(w)["skills"]), do: name
+    for %{"name" => name} <- List.wrap(WorkloadView.record(w)["skills"]), do: name
   end
 
   defp lines("cost", w) do
-    for %{"unit" => unit, "amount" => amount} <- List.wrap(record(w)["costs"]),
+    for %{"unit" => unit, "amount" => amount} <- List.wrap(WorkloadView.record(w)["costs"]),
         do: "#{amount} #{String.replace_prefix(unit, "COST_UNIT_", "") |> String.downcase()}"
   end
-
-  defp request(%Workload{workload: request}), do: request || %{}
-  defp record(%Workload{record: record}), do: record || %{}
 
   defp one(nil), do: []
   defp one(""), do: []

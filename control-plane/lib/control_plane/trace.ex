@@ -18,7 +18,7 @@ defmodule ControlPlane.Trace do
 
   require Logger
 
-  alias ControlPlane.{Workload, WorkloadKind, WorkloadState, Workloads}
+  alias ControlPlane.{Workload, WorkloadView, WorkloadKind, WorkloadState, Workloads}
 
   @type span :: %{
           trace_id: String.t(),
@@ -144,7 +144,7 @@ defmodule ControlPlane.Trace do
           "heph.verdict",
           get_in(record, ["review", "verdict"]) || get_in(record, ["completeness", "verdict"])
         )
-        |> put_present("heph.review.lens", get_in(workload.workload || %{}, ["review", "lens"]))
+        |> put_present("heph.review.lens", WorkloadView.lens(workload))
         |> put_present("heph.workload.reason", workload.reason)
         |> Map.merge(options[:attributes] || %{}),
       status: status(workload)

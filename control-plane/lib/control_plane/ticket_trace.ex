@@ -25,6 +25,7 @@ defmodule ControlPlane.TicketTrace do
     Trace,
     TraceEvents,
     Workload,
+    WorkloadView,
     WorkloadKind
   }
 
@@ -218,7 +219,7 @@ defmodule ControlPlane.TicketTrace do
     |> Enum.filter(&(WorkloadKind.of(&1.workload) == "implementation"))
     |> Enum.uniq_by(&approval_id(repository, number, &1))
     |> Enum.map(fn workload ->
-      approval = get_in(workload.workload, ["approval"]) || %{}
+      approval = WorkloadView.approval(workload)
       at = time(approval["approvedAt"]) || workload.inserted_at
 
       %{
@@ -275,7 +276,7 @@ defmodule ControlPlane.TicketTrace do
 
   defp pushes(workloads) do
     for workload <- workloads,
-        commit = get_in(workload.record || %{}, ["pullRequest", "commit"]),
+        commit = WorkloadView.pull_request_commit(workload),
         is_binary(commit) and commit != "" do
       at = workload.finished_at || workload.inserted_at
 

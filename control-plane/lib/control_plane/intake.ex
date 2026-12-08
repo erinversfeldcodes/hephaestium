@@ -32,7 +32,8 @@ defmodule ControlPlane.Intake do
     Tracker,
     WaitingTickets,
     Webhooks,
-    Workloads
+    Workloads,
+    WorkloadView
   }
 
   require Logger
@@ -333,7 +334,7 @@ defmodule ControlPlane.Intake do
 
     case Settle.open_pushed(Workloads.get(workload.id)) do
       :ok ->
-        url = get_in(Workloads.get(workload.id).record, ["pullRequest", "url"])
+        url = WorkloadView.pull_request_url(Workloads.get(workload.id))
         _ = Tickets.resumed(workload, ticket.labels, approval.login, url)
 
       {:error, message} ->
@@ -448,7 +449,7 @@ defmodule ControlPlane.Intake do
       repo
       |> Workloads.for_ticket(number, workload: ["approval"])
       |> Enum.any?(fn workload ->
-        with text when is_binary(text) <- get_in(workload.workload, ["approval", "approvedAt"]),
+        with text when is_binary(text) <- WorkloadView.approved_at(workload),
              {:ok, given, _} <- DateTime.from_iso8601(text) do
           DateTime.compare(given, at) == :eq
         else

@@ -29,6 +29,7 @@ defmodule ControlPlane.Tickets do
     Spend,
     Tracker,
     Workload,
+    WorkloadView,
     Workloads
   }
 
@@ -379,7 +380,7 @@ defmodule ControlPlane.Tickets do
     back_in_flight(
       workload,
       labels,
-      "**Hephaestium:** resumed by #{login}. The pull request #{url || get_in(workload.record || %{}, ["pullRequest", "url"])} will be looked at again, and revised if its checks or its reviews call for it."
+      "**Hephaestium:** resumed by #{login}. The pull request #{url || WorkloadView.pull_request_url(workload)} will be looked at again, and revised if its checks or its reviews call for it."
     )
   end
 
@@ -580,7 +581,7 @@ defmodule ControlPlane.Tickets do
   # on it, and its labels are still set by whoever calls this. A ticket the tracker cannot be
   # read for is told, since saying nothing about an open one is the worse mistake.
   defp note(workload, text) do
-    url = get_in(workload.record || %{}, ["pullRequest", "url"])
+    url = WorkloadView.pull_request_url(workload)
 
     if closed?(workload),
       do: :ok,

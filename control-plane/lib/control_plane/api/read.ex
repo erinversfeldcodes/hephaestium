@@ -20,6 +20,7 @@ defmodule ControlPlane.Api.Read do
     Scheduling,
     WaitingTickets,
     Workload,
+    WorkloadView,
     Workloads
   }
 
@@ -456,8 +457,8 @@ defmodule ControlPlane.Api.Read do
         %{
           repository: repository,
           number: number,
-          title: get_in(first.workload, ["ticket", "title"]),
-          url: get_in(first.workload, ["ticket", "url"]),
+          title: WorkloadView.ticket_title(first),
+          url: WorkloadView.ticket_url(first),
           workloads: Enum.map(workloads, &(&1 |> with_spend(spends) |> with_worker(workers))),
           pull_request: pull,
           needs: ticket_needs(repository, number, workloads, pull),
@@ -515,17 +516,17 @@ defmodule ControlPlane.Api.Read do
       repository: w.repository,
       ticket_number: w.ticket_number,
       kind: kind(w.workload),
-      lens: get_in(w.workload || %{}, ["review", "lens"]),
+      lens: WorkloadView.lens(w),
       state: w.state,
       reason: w.reason,
       parent_id: w.parent_id,
-      approved_by: get_in(w.workload || %{}, ["approval", "approvedBy"]),
+      approved_by: WorkloadView.approved_by(w),
       started_at: w.started_at,
       finished_at: w.finished_at,
       settled_at: w.settled_at,
       created_at: w.inserted_at,
-      ticket_sha256: get_in(w.record || %{}, ["ticketSha256"]),
-      verdict: get_in(w.record || %{}, ["completeness", "verdict"]),
+      ticket_sha256: WorkloadView.ticket_sha256(w),
+      verdict: WorkloadView.completeness_verdict(w),
       provenance: provenance(w),
       agent: agent(w),
       tests: tests(w),
@@ -559,7 +560,7 @@ defmodule ControlPlane.Api.Read do
     record = w.record || %{}
 
     case kind(w.workload) do
-      "review" -> did_review(get_in(w.workload, ["review", "lens"]), record["review"] || %{})
+      "review" -> did_review(WorkloadView.lens(w), record["review"] || %{})
       "revision" -> did_revision(record)
       "completeness" -> did_judged(record["completeness"] || %{})
       "gap" -> "Questioned what the ticket is missing."
@@ -714,7 +715,7 @@ defmodule ControlPlane.Api.Read do
 
     %{
       runtime: ControlPlane.Ledger.runtime(w.workload),
-      model_given: blank(get_in(w.workload || %{}, ["runtime", "model"])),
+      model_given: blank(WorkloadView.model_asked(w)),
       models_answered: answered(record["modelsAnswered"]),
       configuration_sha256: blank(record["configurationSha256"])
     }
@@ -1107,7 +1108,7 @@ defmodule ControlPlane.Api.Read do
         recommended: asked.recommended,
         repository: w.repository,
         ticket: w.ticket_number,
-        title: get_in(w.workload, ["ticket", "title"]),
+        title: WorkloadView.ticket_title(w),
         asked_at: w.finished_at,
         earlier_answer:
           ControlPlane.Answers.earlier(

@@ -7,7 +7,15 @@ defmodule ControlPlane.Queue do
 
   import Ecto.Query
 
-  alias ControlPlane.{Repo, Scheduling, Workload, WorkloadKind, WorkloadLease, Workloads}
+  alias ControlPlane.{
+    Repo,
+    Scheduling,
+    Workload,
+    WorkloadView,
+    WorkloadKind,
+    WorkloadLease,
+    Workloads
+  }
 
   @doc "The waiting runs, in the order a worker that could take any of them would be given them."
   @spec list() :: [map()]
@@ -19,9 +27,9 @@ defmodule ControlPlane.Queue do
         id: workload.id,
         repository: workload.repository,
         ticket: workload.ticket_number,
-        title: get_in(workload.workload, ["ticket", "title"]),
+        title: WorkloadView.ticket_title(workload),
         kind: WorkloadKind.of(workload.workload),
-        lens: get_in(workload.workload, ["review", "lens"]),
+        lens: WorkloadView.lens(workload),
         created_at: workload.inserted_at,
         due_at: workload.due_at,
         pinned: workload.pin_position != nil,
