@@ -55,6 +55,10 @@ fn check_values(workload: &Workload) -> Result<(), String> {
         ));
     }
 
+    format!("{}/{}", repository.owner, repository.name)
+        .parse::<contracts::repository::Repository>()
+        .map_err(|error| format!("the workload's repository: {error}"))?;
+
     let commit = &repository.base_commit;
     if commit.len() != 40 || !commit.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')) {
         return Err(format!(

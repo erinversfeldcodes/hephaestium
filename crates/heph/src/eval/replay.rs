@@ -186,7 +186,10 @@ fn workload_for(
     options: &Options,
     lens_document: &str,
 ) -> Result<Value, String> {
-    let (owner, name) = entry.repository().split_once('/').unwrap_or_default();
+    let named: contracts::repository::Repository = entry
+        .repository()
+        .parse()
+        .map_err(|error| format!("entry {}: {error}", entry.id()))?;
     let review = match entry {
         Entry::Review(review) => Some(Review {
             // A review is of a pull request; a replayed one is of the starting files, so the number
@@ -212,8 +215,8 @@ fn workload_for(
             ..Ticket::default()
         },
         repository: Repository {
-            owner: owner.to_owned(),
-            name: name.to_owned(),
+            owner: named.owner().to_owned(),
+            name: named.name().to_owned(),
             base_branch: "main".to_owned(),
             base_commit: start.commit.clone(),
             ..Repository::default()

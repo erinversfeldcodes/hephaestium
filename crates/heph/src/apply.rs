@@ -131,6 +131,9 @@ pub fn apply(
     year: u32,
     dry_run: bool,
 ) -> Result<Applied, CouldNotApply> {
+    let repository: contracts::repository::Repository = repository
+        .parse()
+        .map_err(|error: contracts::repository::NotARepository| CouldNotApply(error.to_string()))?;
     let answers_text = std::fs::read_to_string(answers_path).map_err(|error| {
         CouldNotApply(format!(
             "the repository's answers are needed to fill in the templates, and {}: {error}",
@@ -144,7 +147,7 @@ pub fn apply(
     let items: Items = toml::from_str(athenaeum::baseline::ITEMS)
         .expect("the pinned baseline to be readable as a list of items");
 
-    let variables = variables_for(repository, year, &answers);
+    let variables = variables_for(&repository, year, &answers);
 
     let (planned, skipped) = plan(root, &before.report, &items, &variables, &answers.licence)?;
 
@@ -211,16 +214,13 @@ pub fn apply(
 
 /// The values a template may use, by name. A value that is not given is absent.
 fn variables_for(
-    repository: &str,
+    repository: &contracts::repository::Repository,
     year: u32,
     answers: &Answers,
 ) -> BTreeMap<&'static str, Option<String>> {
-    let (owner, name) = repository
-        .split_once('/')
-        .unwrap_or((repository, repository));
     BTreeMap::from([
-        ("owner", Some(owner.to_owned())),
-        ("repository", Some(name.to_owned())),
+        ("owner", Some(repository.owner().to_owned())),
+        ("repository", Some(repository.name().to_owned())),
         ("year", Some(year.to_string())),
         ("licence", Some(answers.licence.clone())),
         ("holder", answers.holder.clone()),
@@ -551,6 +551,22 @@ mod tests {
         assert_eq!(year_of(20_089), 2025);
         assert_eq!(year_of(20_453), 2025);
         assert_eq!(year_of(20_454), 2026);
+    }
+
+    #[test]
+    fn a_repository_that_is_not_owner_and_name_is_refused_before_anything_is_read() {
+        let nowhere = Path::new("/nonexistent-heph-apply");
+        for repository in ["nope", "a/b/c", "-a/b", "a/b c", ""] {
+            let refused = apply(
+                nowhere,
+                &nowhere.join("answers.toml"),
+                repository,
+                2026,
+                true,
+            )
+            .expect_err(repository);
+            assert!(refused.0.contains("OWNER/NAME"), "{repository}: {refused}");
+        }
     }
 
     #[test]

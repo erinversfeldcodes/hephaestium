@@ -9,6 +9,7 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use contracts::repository::{NotARepository, Repository as RepositoryName};
 use contracts::v1alpha1::{
     AgentRuntime, Approval, Budget, CostUnit, Limits, Repository, Review, Ticket, Workload,
     agent_runtime,
@@ -216,9 +217,10 @@ fn count(issue: &Value, summary: &str, key: &str) -> i32 {
 /// ticket is not an open issue.
 pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, CouldNotBuild> {
     let repository = request.repository;
-    let (owner, name) = repository
-        .split_once('/')
-        .ok_or_else(|| CouldNotBuild(format!("{repository} is not OWNER/NAME")))?;
+    let parsed: RepositoryName = repository
+        .parse()
+        .map_err(|error: NotARepository| CouldNotBuild(error.to_string()))?;
+    let (owner, name) = (parsed.owner(), parsed.name());
     let Facts {
         branch,
         tip,
@@ -374,4 +376,31 @@ pub fn head_of(root: &Path) -> Option<String> {
         .trim()
         .to_owned();
     (head.len() == 40).then_some(head)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repository_that_is_not_owner_and_name_is_refused_before_github_is_asked() {
+        for repository in ["nope", "a/b/c", "-a/b", "a/b c", "a_b/c", ""] {
+            let refused = build(
+                &Request {
+                    repository,
+                    ticket: 1,
+                    model: "m",
+                    timeout_seconds: 60,
+                    budget_usd: 1.0,
+                    approver: Some("someone"),
+                    approved_at: None,
+                    base_branch: None,
+                },
+                None,
+            )
+            .err()
+            .unwrap_or_else(|| panic!("{repository} was taken"));
+            assert!(refused.0.contains("OWNER/NAME"), "{repository}: {refused}");
+        }
+    }
 }

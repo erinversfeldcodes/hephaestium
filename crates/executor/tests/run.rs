@@ -264,13 +264,15 @@ fn the_record_agrees_with_the_stream() {
 fn a_value_that_would_be_unsafe_to_use_is_refused_before_anything_is_created() {
     // The commit goes to git, the id names a directory and the manifest path is
     // opened under the workspace, so each must be what it is meant to be.
-    for name in ["commit", "id", "manifest"] {
+    for name in ["commit", "id", "manifest", "owner", "name"] {
         let scratch = Scratch::new(&format!("unsafe-{name}"));
         let (_, commit) = source(&scratch, &manifest(&[]));
         let mut bad = workload(&commit);
         match name {
             "commit" => bad["repository"]["baseCommit"] = json!("--upload-pack=x"),
             "id" => bad["id"] = json!("../escape"),
+            "owner" => bad["repository"]["owner"] = json!("-owner"),
+            "name" => bad["repository"]["name"] = json!("a/../b"),
             _ => bad["repository"]["manifestPath"] = json!("../../etc/passwd"),
         }
 

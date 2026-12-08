@@ -652,10 +652,10 @@ fn well_formed(entry: &Entry) -> Result<(), String> {
 }
 
 fn check_repository(id: &str, repository: &str) -> Result<(), String> {
-    if repository.split_once('/').is_none() {
-        return Err(format!("entry {id}: repository must be OWNER/NAME"));
-    }
-    Ok(())
+    repository
+        .parse::<contracts::repository::Repository>()
+        .map(drop)
+        .map_err(|_| format!("entry {id}: repository must be OWNER/NAME"))
 }
 
 fn check_start(id: &str, from: &StartsFrom) -> Result<(), String> {
@@ -1162,6 +1162,23 @@ mod tests {
                     .to_string()
                     .contains("base_files, or source with a 40-digit base_commit"),
                 "{extra}: {refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_entry_whose_repository_is_not_one_owner_and_name_is_refused_as_every_reader_refuses_it() {
+        for repository in [
+            "a/b/c", "-a/b", "a/b c", "a/", "/b", "nope", "a/..", "a_b/c",
+        ] {
+            let text = format!(
+                "id = \"a\"\ntitle = \"t\"\nbody = \"b\"\nrepository = \"{repository}\"\nbase_files = \"f\"\n"
+            );
+            let entry: Entry = toml::from_str(&text).expect("an entry");
+            let refused = well_formed(&entry).expect_err(repository);
+            assert!(
+                refused.contains("repository must be OWNER/NAME"),
+                "{repository}: {refused}"
             );
         }
     }

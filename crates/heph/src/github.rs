@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::process::Command;
 
+use contracts::repository::Repository;
 use serde_json::Value;
 
 /// What GitHub said to one read.
@@ -333,14 +334,9 @@ fn without_credentials(url: &str) -> String {
 
 /// `owner/name` if that is what the text is.
 fn valid(text: &str) -> Option<String> {
-    let (owner, name) = text.split_once('/')?;
-    let plain = |part: &str| {
-        !part.is_empty()
-            && part.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' || byte == b'.'
-            })
-    };
-    (plain(owner) && plain(name)).then(|| format!("{owner}/{name}"))
+    text.parse::<Repository>()
+        .ok()
+        .map(|repository| repository.to_string())
 }
 
 /// The repository a github.com remote URL names, as https, scp-style ssh or
@@ -360,6 +356,32 @@ fn from_remote(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repository_named_by_the_flag_is_one_every_reader_accepts() {
+        let root = Path::new(".");
+        for flag in ["a/b", "octocat/Hello-World", "owner/.github"] {
+            assert_eq!(repository_of(root, Some(flag)).as_deref().ok(), Some(flag));
+        }
+        for flag in [
+            "a/b/c", "-a/b", "a_b/c", "a/..", "a/b.git", "a/b c", "nope", "",
+        ] {
+            let refused = repository_of(root, Some(flag)).expect_err(flag);
+            assert!(refused.to_string().contains("--repo"), "{flag}: {refused}");
+        }
+    }
+
+    #[test]
+    fn a_remote_that_names_no_repository_github_would_have_is_not_one() {
+        for url in [
+            "https://github.com/-a/b",
+            "https://github.com/a_b/c",
+            "https://github.com/a/..",
+            "git@github.com:a/b c.git",
+        ] {
+            assert_eq!(from_remote(url), None, "{url}");
+        }
+    }
 
     #[test]
     fn a_github_remote_names_its_repository() {
