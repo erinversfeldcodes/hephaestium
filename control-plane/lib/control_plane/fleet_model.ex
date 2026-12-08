@@ -597,18 +597,14 @@ defmodule ControlPlane.FleetModel do
 
     spent = Spend.usd_between(from, to)
 
-    waits =
-      Workloads.claims_between(from, to)
-      |> Enum.map(fn {queued, claimed} ->
-        max(DateTime.diff(claimed, queued, :microsecond) / 1.0e6, 0.0)
-      end)
+    waits = Workloads.wait_between(from, to)
 
     %{
       runs_per_day: length(seen.runs) / days,
       cost_per_day: if(spent, do: spent / days),
       tickets_per_day: length(seen.delivered) / days,
-      mean_wait_seconds: Stats.mean(waits),
-      sample: %{runs: length(seen.runs), tickets: length(seen.delivered), waits: length(waits)}
+      mean_wait_seconds: waits.mean_seconds,
+      sample: %{runs: length(seen.runs), tickets: length(seen.delivered), waits: waits.count}
     }
   end
 

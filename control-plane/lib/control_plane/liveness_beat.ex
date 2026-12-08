@@ -39,11 +39,50 @@ defmodule ControlPlane.LivenessBeat do
   @spec first() :: DateTime.t() | nil
   def first, do: Repo.aggregate(__MODULE__, :min, :at)
 
-  @doc "The marks in `[from, to)`, oldest first."
-  @spec between(DateTime.t(), DateTime.t()) :: [DateTime.t()]
-  def between(from, to) do
+  @doc "How many marks there are in `[from, to)`."
+  @spec count_between(DateTime.t(), DateTime.t()) :: non_neg_integer()
+  def count_between(from, to),
+    do: Repo.aggregate(from(b in __MODULE__, where: b.at >= ^from and b.at < ^to), :count)
+
+  @doc """
+  The longest stretches in `[from, to)` in which marks are missing, longest first and, where two
+  are as long, the earlier first: at most `limit` of them, each as the time of the first mark
+  missing and how many seconds were silent after the one mark a stretch is allowed. A stretch runs
+  from one mark to the next, and from the last mark to `to`; the stretch before the first mark is
+  not one. The database finds them, so the marks of a window are not read into memory.
+  """
+  @spec gaps_between(DateTime.t(), DateTime.t(), pos_integer()) :: [
+          %{from: DateTime.t(), seconds: pos_integer()}
+        ]
+  def gaps_between(from, to, limit) do
+    marks =
+      from b in __MODULE__,
+        where: b.at >= ^from and b.at < ^to,
+        windows: [ordered: [order_by: b.at]],
+        select: %{
+          last: b.at,
+          next:
+            type(
+              over(fragment("lead(?, 1, ?)", b.at, type(^to, :utc_datetime_usec)), :ordered),
+              :utc_datetime_usec
+            )
+        }
+
     Repo.all(
-      from b in __MODULE__, where: b.at >= ^from and b.at < ^to, order_by: b.at, select: b.at
+      from m in subquery(marks),
+        where:
+          fragment("floor(extract(epoch from ? - ?))::bigint", m.next, m.last) > ^(2 * @seconds),
+        order_by: [
+          desc: fragment("floor(extract(epoch from ? - ?))::bigint", m.next, m.last),
+          asc: m.last
+        ],
+        limit: ^limit,
+        select: %{
+          last: m.last,
+          silent:
+            type(fragment("floor(extract(epoch from ? - ?))::bigint", m.next, m.last), :integer)
+        }
     )
+    |> Enum.map(&%{from: DateTime.add(&1.last, @seconds, :second), seconds: &1.silent - @seconds})
   end
 end

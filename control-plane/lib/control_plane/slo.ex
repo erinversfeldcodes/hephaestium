@@ -511,10 +511,8 @@ defmodule ControlPlane.Slo do
           "the control plane has been watched for #{div(observed, 3600)} hours in this window and a day is needed to say"
       }
     else
-      beats = LivenessBeat.between(observed_from, to)
-
       expected = div(observed, unit)
-      present = min(length(beats), expected)
+      present = min(LivenessBeat.count_between(observed_from, to), expected)
 
       %{
         sample: expected,
@@ -522,29 +520,16 @@ defmodule ControlPlane.Slo do
         allowed: (1 - objectives.availability) * expected,
         used: expected - present,
         unit: "marks",
-        look_at: availability_look_at(gaps(beats, to, unit)),
+        look_at: availability_look_at(LivenessBeat.gaps_between(observed_from, to, 3)),
         extra: %{observed_from: observed_from}
       }
     end
   end
 
-  # The stretches with no mark, longest first: as many seconds as the marks missing in them.
-  defp gaps(beats, to, unit) do
-    ends = beats ++ [to]
-
-    beats
-    |> Enum.zip(tl(ends))
-    |> Enum.flat_map(fn {last, next} ->
-      silent = DateTime.diff(next, last, :second) - unit
-      if silent > unit, do: [%{from: DateTime.add(last, unit), seconds: silent}], else: []
-    end)
-    |> Enum.sort_by(&(-&1.seconds))
-  end
-
   defp availability_look_at([]), do: []
 
   defp availability_look_at(gaps) do
-    for g <- Enum.take(gaps, 3),
+    for g <- gaps,
         do:
           "no mark for #{hours(g.seconds)} from #{DateTime.to_iso8601(g.from)}: look at the platform's log of restarts and deploys then"
   end

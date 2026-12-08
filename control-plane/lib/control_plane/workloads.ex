@@ -379,14 +379,25 @@ defmodule ControlPlane.Workloads do
       }
   end
 
-  @doc "When each run claimed in `[from, to)` was queued and when it was claimed."
-  @spec claims_between(DateTime.t(), DateTime.t()) :: [{DateTime.t(), DateTime.t()}]
-  def claims_between(from, to) do
-    Repo.all(
-      from w in Workload,
-        where: not is_nil(w.claimed_at) and w.claimed_at >= ^from and w.claimed_at < ^to,
-        select: {w.inserted_at, w.claimed_at}
-    )
+  @doc """
+  How many runs were claimed in `[from, to)` and the mean seconds they waited from being queued to
+  being claimed (a wait that would be negative counts as none), or `nil` where none were.
+  """
+  @spec wait_between(DateTime.t(), DateTime.t()) :: %{
+          count: non_neg_integer(),
+          mean_seconds: float() | nil
+        }
+  def wait_between(from, to) do
+    {count, mean} =
+      Repo.one(
+        from w in Workload,
+          where: not is_nil(w.claimed_at) and w.claimed_at >= ^from and w.claimed_at < ^to,
+          select:
+            {count(w.id),
+             avg(fragment("greatest(extract(epoch from ? - ?), 0)", w.claimed_at, w.inserted_at))}
+      )
+
+    %{count: count, mean_seconds: mean && Decimal.to_float(mean)}
   end
 
   @doc """
