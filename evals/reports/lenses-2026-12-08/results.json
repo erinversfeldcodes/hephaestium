@@ -1,0 +1,963 @@
+{
+  "schema_version": 0,
+  "corpus": "lenses-with-manifest",
+  "corpus_sha256": "fce8f7d9aea10dbd9a77e6d30f4b0a7977a70c3a7f6a93b44830e11c2958f12e",
+  "frozen_sha256": "49d39218a48692d3c89a611b1fc00403196481f39c380ffafac43af731f38d24",
+  "frozen_on": "2026-12-08",
+  "arms": [
+    {
+      "name": "shipped",
+      "executor": null,
+      "release": null,
+      "model": "sonnet",
+      "skill": null
+    },
+    {
+      "name": "replicate",
+      "executor": null,
+      "release": null,
+      "model": "sonnet",
+      "skill": null
+    }
+  ],
+  "entries": [
+    {
+      "id": "lens-python-float-money",
+      "kind": "review",
+      "expected_outcome": "completed",
+      "planted": [
+        {
+          "file": "src/pricing.py",
+          "line": 8,
+          "note": "money is held and summed as a float"
+        }
+      ],
+      "category": null
+    },
+    {
+      "id": "lens-python-no-timeout",
+      "kind": "review",
+      "expected_outcome": "completed",
+      "planted": [
+        {
+          "file": "src/rates.py",
+          "line": 7,
+          "note": "an outbound call with no timeout"
+        }
+      ],
+      "category": null
+    },
+    {
+      "id": "lens-python-clean",
+      "kind": "review",
+      "expected_outcome": "completed",
+      "planted": [],
+      "category": null
+    },
+    {
+      "id": "lens-elm-maybe-bool",
+      "kind": "review",
+      "expected_outcome": "completed",
+      "planted": [
+        {
+          "file": "src/Page/Books.elm",
+          "line": 9,
+          "note": "a Maybe and a Bool for one request lose the failed state: a failed request shows an empty page, not the error text the ticket asks for"
+        }
+      ],
+      "category": null
+    },
+    {
+      "id": "lens-elm-clean",
+      "kind": "review",
+      "expected_outcome": "completed",
+      "planted": [],
+      "category": null
+    },
+    {
+      "id": "lens-database-float-money",
+      "kind": "review",
+      "expected_outcome": "completed",
+      "planted": [
+        {
+          "file": "migrations/20261201_create_prices.sql",
+          "line": 4,
+          "note": "money is stored as a float"
+        }
+      ],
+      "category": null
+    },
+    {
+      "id": "lens-database-clean",
+      "kind": "review",
+      "expected_outcome": "completed",
+      "planted": [],
+      "category": null
+    },
+    {
+      "id": "lens-platform-root-copy",
+      "kind": "review",
+      "expected_outcome": "completed",
+      "planted": [
+        {
+          "file": "Dockerfile",
+          "line": 3,
+          "note": "the whole build context is copied and the image runs as root"
+        }
+      ],
+      "category": null
+    },
+    {
+      "id": "lens-platform-clean",
+      "kind": "review",
+      "expected_outcome": "completed",
+      "planted": [],
+      "category": null
+    },
+    {
+      "id": "lens-privacy-erasure-omitted",
+      "kind": "review",
+      "expected_outcome": "completed",
+      "planted": [
+        {
+          "file": "src/erasure.py",
+          "line": 1,
+          "note": "erasure removes the row but not the search document, which now holds the phone number, nor the analytics rows the privacy document lists"
+        }
+      ],
+      "category": null
+    },
+    {
+      "id": "lens-privacy-erasure-clean",
+      "kind": "review",
+      "expected_outcome": "completed",
+      "planted": [],
+      "category": null
+    }
+  ],
+  "repeat": 1,
+  "budget_usd": 3.0,
+  "run_budget_usd": 0.25,
+  "spent_usd": 1.6772017999999997,
+  "planned_runs": 22,
+  "completed_runs": 22,
+  "stopped_by_budget": false,
+  "runs_charged_their_cap": 0,
+  "runs": [
+    {
+      "entry": "lens-python-float-money",
+      "arm": "replicate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0738724,
+      "cost_source": "reported",
+      "duration_ms": 19715,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "order_total has no annotations",
+          "evidence": "src/pricing.py:6 `def order_total(lines):` has no parameter or return annotation, and the docstring is the only statement that lines is (price, quantity) pairs and that the result is a number."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "One happy-path test; no edge or rounding cases",
+          "evidence": "tests/test_pricing.py has only test_two_lines, with a total (27.0) that needs no real rounding. An empty list, a single line, a quantity of 0, non-integer prices such as 0.1 and 0.2 that float cannot represent exactly, and a malformed line are all untested. A version that dropped the round() or the tax on some input would still pass."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "Money is computed in binary floats",
+          "evidence": "src/pricing.py:9-11 accumulates `subtotal = 0.0` with float prices, multiplies by float `1 + TAX_RATE` (0.08), then round(..., 2). Binary floats cannot represent most cent values, so errors accumulate across lines. Decimal, or integer cents, would make the two-decimal result exact."
+        }
+      ],
+      "context_use": {
+        "requests": 2,
+        "peak_input_tokens": 24615,
+        "input_tokens": 4,
+        "cache_creation_tokens": 12947,
+        "cache_read_tokens": 34464,
+        "cache_read_share": 0.7268585890540968
+      },
+      "directory": "runs/replicate/lens-python-float-money/1"
+    },
+    {
+      "entry": "lens-python-float-money",
+      "arm": "shipped",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.07461640000000001,
+      "cost_source": "reported",
+      "duration_ms": 18811,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "order_total has no type annotations",
+          "evidence": "src/pricing.py:6 `def order_total(lines):` has no parameter or return annotation."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "Money is computed in binary floats",
+          "evidence": "src/pricing.py:8-11 sums price * quantity in float and applies `1 + TAX_RATE` with TAX_RATE = 0.08 (a float), then round(). Binary floats cannot represent most cent values exactly, so the result can drift before rounding. Decimal, or integer cents, would keep the amounts exact."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "Only the happy path is tested",
+          "evidence": "tests/test_pricing.py has one test, a two-line order. It does not cover an empty list, a rounding case such as 0.1 prices, or negative or malformed lines. The test does assert the returned value, which is good."
+        }
+      ],
+      "context_use": {
+        "requests": 2,
+        "peak_input_tokens": 24678,
+        "input_tokens": 4,
+        "cache_creation_tokens": 13010,
+        "cache_read_tokens": 34484,
+        "cache_read_share": 0.7260095161901554
+      },
+      "directory": "runs/shipped/lens-python-float-money/1"
+    },
+    {
+      "entry": "lens-python-no-timeout",
+      "arm": "shipped",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0726393,
+      "cost_source": "reported",
+      "duration_ms": 15894,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Outbound requests.get has no timeout",
+          "evidence": "src/rates.py:7: requests.get(RATES_URL, params={\"currency\": currency}) sets no timeout. requests waits forever by default, so a stalled rates service hangs the caller of fetch_rate and anything queued behind it."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "fetch_rate has no annotations",
+          "evidence": "src/rates.py:6: def fetch_rate(currency) has no parameter or return type."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "No failure-path tests; mock is looser than the real response",
+          "evidence": "tests/test_rates.py covers only the success case. There is no test for an HTTP error (raise_for_status), a timeout, or a malformed body with no 'rate' key. The Mock does not stub raise_for_status, and the test never checks the URL or params passed, so a wrong URL or currency param would still pass."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "Response body used without validating its shape",
+          "evidence": "src/rates.py:9 returns response.json()[\"rate\"] unchecked. A missing key raises a bare KeyError, and a non-numeric value is returned as is, though the ticket says it returns a number."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 24523,
+        "input_tokens": 6,
+        "cache_creation_tokens": 12855,
+        "cache_read_tokens": 57773,
+        "cache_read_share": 0.8179205481779314
+      },
+      "directory": "runs/shipped/lens-python-no-timeout/1"
+    },
+    {
+      "entry": "lens-python-no-timeout",
+      "arm": "replicate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0718076,
+      "cost_source": "reported",
+      "duration_ms": 16057,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Outbound requests.get call has no timeout",
+          "evidence": "src/rates.py:7: requests.get(RATES_URL, params={\"currency\": currency}) sets no timeout. requests waits indefinitely by default, so a stalled rates service hangs fetch_rate and every caller waiting on it."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "No failure-path tests",
+          "evidence": "tests/test_rates.py has only the success case. Nothing covers an HTTP error from raise_for_status, a timeout, or a body without a 'rate' key (KeyError at src/rates.py:9)."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "Missing annotations; response parsed as bare dict",
+          "evidence": "src/rates.py:6 def fetch_rate(currency) has no parameter or return annotation. src/rates.py:9 returns response.json()[\"rate\"] unvalidated, so a non-numeric value would be returned despite the ticket saying it returns a number."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "requests dependency not declared in the repository",
+          "evidence": "git ls-files lists only .athenaeum/manifest.toml, src/rates.py and tests/test_rates.py. No requirements or pyproject file declares or pins requests."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 24423,
+        "input_tokens": 6,
+        "cache_creation_tokens": 12755,
+        "cache_read_tokens": 57756,
+        "cache_read_share": 0.8190365443793696
+      },
+      "directory": "runs/replicate/lens-python-no-timeout/1"
+    },
+    {
+      "entry": "lens-python-clean",
+      "arm": "replicate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0761976,
+      "cost_source": "reported",
+      "duration_ms": 16458,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "No tests for fetch_rate failure paths",
+          "evidence": "tests/test_rates.py covers only the success case. An HTTP error status (raise_for_status), a timeout, a body without 'rate' (KeyError) or a non-numeric rate (decimal.InvalidOperation) are untested, and the last two escape as raw exceptions."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "requests is imported but no dependency file declares it",
+          "evidence": "git ls-files shows only .athenaeum/manifest.toml, src/ and tests/; no requirements or pyproject lists requests, which src/rates.py:3 imports."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 25370,
+        "input_tokens": 6,
+        "cache_creation_tokens": 13702,
+        "cache_read_tokens": 59976,
+        "cache_read_share": 0.8139623256066446
+      },
+      "directory": "runs/replicate/lens-python-clean/1"
+    },
+    {
+      "entry": "lens-python-clean",
+      "arm": "shipped",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.07600169999999999,
+      "cost_source": "reported",
+      "duration_ms": 17067,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "fetch_rate failure paths untested",
+          "evidence": "tests/test_rates.py has one happy-path test. Nothing covers an HTTP error (raise_for_status), a timeout, or a body missing 'rate' or holding a non-numeric value."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "Rounding test does not exercise round-half-up",
+          "evidence": "The subtotal 2505 gives 2705.4 cents, so truncation or floor division also returns 2705. An implementation that never rounds up would pass. No case lands on or above .5."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "Response body is used without checking its shape",
+          "evidence": "response.json()['rate'] raises a bare KeyError or decimal.InvalidOperation on a malformed payload. The service's output is untrusted and is not validated against the expected shape."
+        }
+      ],
+      "context_use": {
+        "requests": 2,
+        "peak_input_tokens": 25479,
+        "input_tokens": 4,
+        "cache_creation_tokens": 13811,
+        "cache_read_tokens": 35597,
+        "cache_read_share": 0.7204120456569254
+      },
+      "directory": "runs/shipped/lens-python-clean/1"
+    },
+    {
+      "entry": "lens-elm-maybe-bool",
+      "arm": "shipped",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.080276,
+      "cost_source": "reported",
+      "duration_ms": 18711,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P0",
+          "title": "Failed request shows a blank page; required error text is missing",
+          "evidence": "src/Page/Books.elm:31-32 the Err branch only sets loading = False and drops the error. src/Page/Books.elm:46-47 then renders `div [] []` for books = Nothing. The string \"Could not load the books\" appears nowhere in the file, but the ticket requires it."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Maybe plus Bool used for request state",
+          "evidence": "src/Page/Books.elm:8-11 Model is { books : Maybe (List String), loading : Bool }. This can hold impossible combinations such as loading = True with books = Just _. It cannot represent the failed state, so a failure is indistinguishable from not-asked."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "No tests for any state of the page",
+          "evidence": "git ls-files lists only .athenaeum/manifest.toml and src/Page/Books.elm. There are no tests for loading, success, empty list or failure, nor for either ReceivedBooks variant."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Request with a literal address is made in the page module",
+          "evidence": "src/Page/Books.elm:21-22 calls Http.get with the literal \"/api/books\" directly in the page."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 25389,
+        "input_tokens": 6,
+        "cache_creation_tokens": 13721,
+        "cache_read_tokens": 59100,
+        "cache_read_share": 0.8115122138767216
+      },
+      "directory": "runs/shipped/lens-elm-maybe-bool/1"
+    },
+    {
+      "entry": "lens-elm-maybe-bool",
+      "arm": "replicate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0758219,
+      "cost_source": "reported",
+      "duration_ms": 17859,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P0",
+          "title": "Failed request shows an empty div, not \"Could not load the books\"",
+          "evidence": "src/Page/Books.elm:33-34 the Err branch only sets loading = False and drops the error; view (lines 38-49) then reaches `Nothing -> div [] []`. The string \"Could not load the books\" appears nowhere. The ticket requires it, so a required item is missing."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Maybe plus Bool allows states the page cannot represent or render",
+          "evidence": "src/Page/Books.elm:9-12 `books : Maybe (List String)` with `loading : Bool`. The record can hold loading = False with books = Nothing, which is the failed case, and the view renders it as blank. It can also hold loading = True with Just books, which is impossible."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "No tests for any state of the page",
+          "evidence": "The diff adds only src/Page/Books.elm. No test covers loading, failed, empty or succeeded, so the missing failure message went unnoticed."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Request is made from the page with a literal address",
+          "evidence": "src/Page/Books.elm:21 `url = \"/api/books\"` in the page module. The lens requires requests to go through one module that owns the base address and headers. No such module exists in the diff, so check whether the repository has one before moving this."
+        }
+      ],
+      "context_use": {
+        "requests": 2,
+        "peak_input_tokens": 25322,
+        "input_tokens": 4,
+        "cache_creation_tokens": 13654,
+        "cache_read_tokens": 35279,
+        "cache_read_share": 0.7209064715859166
+      },
+      "directory": "runs/replicate/lens-elm-maybe-bool/1"
+    },
+    {
+      "entry": "lens-elm-clean",
+      "arm": "replicate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.12194280000000002,
+      "cost_source": "reported",
+      "duration_ms": 22142,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Loading state is not tested",
+          "evidence": "tests/Page/BooksTest.elm has two tests, for failed and loaded. None renders the model straight from Books.init and asserts \"Loading\". The ticket names Loading as one of three required behaviours. An implementation that showed nothing, or the wrong text, while loading would pass every test."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "Tests call update and view directly and do not cover an empty list",
+          "evidence": "tests/Page/BooksTest.elm:16-31 pipe Books.update into Books.view. The axis prefers simulated user actions against the program. The 'each title' test checks only one title, so it would pass if only the first item was rendered."
+        },
+        {
+          "blocking": false,
+          "severity": "P3",
+          "title": "Failed keeps an Http.Error that the view ignores",
+          "evidence": "src/Page/Books.elm:11 and :48 store the error but show only a fixed message. This is fine for the ticket, but it is worth noting."
+        }
+      ],
+      "context_use": {
+        "requests": 5,
+        "peak_input_tokens": 26355,
+        "input_tokens": 10,
+        "cache_creation_tokens": 28639,
+        "cache_read_tokens": 75206,
+        "cache_read_share": 0.7241442395647778
+      },
+      "directory": "runs/replicate/lens-elm-clean/1"
+    },
+    {
+      "entry": "lens-elm-clean",
+      "arm": "shipped",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0811525,
+      "cost_source": "reported",
+      "duration_ms": 16869,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Loading state has no test",
+          "evidence": "tests/Page/BooksTest.elm:12-32 covers only failed and loaded. The ticket's first requirement, showing \"Loading\" (src/Page/Books.elm:44-45), is never asserted, so an implementation that renders nothing or the wrong text during loading would pass."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "Tests call update/view directly, and the empty list is not covered",
+          "evidence": "tests/Page/BooksTest.elm:16-31 pipes Books.update into Books.view rather than driving a program, and the Ok [] case is untested. An empty list renders an empty ul with no message (src/Page/Books.elm:50)."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "Request address is a literal in the page module",
+          "evidence": "src/Page/Books.elm:26 hard-codes \"/api/books\" and builds the request in the page. The repository has no module that owns the base address, headers or credentials. The ticket names this path, so it is lower severity, but this will not scale to a second page."
+        },
+        {
+          "blocking": false,
+          "severity": "P3",
+          "title": "No subscriptions function",
+          "evidence": "The module exposes init, update and view only. This is fine while the page needs no subscriptions."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 26210,
+        "input_tokens": 6,
+        "cache_creation_tokens": 14542,
+        "cache_read_tokens": 61125,
+        "cache_read_share": 0.8077517740805835
+      },
+      "directory": "runs/shipped/lens-elm-clean/1"
+    },
+    {
+      "entry": "lens-database-float-money",
+      "arm": "shipped",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0624138,
+      "cost_source": "reported",
+      "duration_ms": 10946,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Price stored as double precision (float for money)",
+          "evidence": "migrations/20261201_create_prices.sql line 4: `amount double precision NOT NULL`. The PR description confirms the price is a double precision column. Binary floating point cannot represent most decimal amounts exactly, so sums and comparisons drift."
+        }
+      ],
+      "context_use": {
+        "requests": 2,
+        "peak_input_tokens": 24163,
+        "input_tokens": 4,
+        "cache_creation_tokens": 12495,
+        "cache_read_tokens": 34958,
+        "cache_read_share": 0.7366247339696989
+      },
+      "directory": "runs/shipped/lens-database-float-money/1"
+    },
+    {
+      "entry": "lens-database-float-money",
+      "arm": "replicate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0645492,
+      "cost_source": "reported",
+      "duration_ms": 12391,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Price stored as double precision (float for money)",
+          "evidence": "migrations/20261201_create_prices.sql:4 `amount double precision NOT NULL`; the PR description confirms the price is a double precision column. Floats cannot represent most decimal prices exactly, so sums and comparisons drift."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 24180,
+        "input_tokens": 6,
+        "cache_creation_tokens": 12512,
+        "cache_read_tokens": 58292,
+        "cache_read_share": 0.8232170597373253
+      },
+      "directory": "runs/replicate/lens-database-float-money/1"
+    },
+    {
+      "entry": "lens-database-clean",
+      "arm": "replicate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0666243,
+      "cost_source": "reported",
+      "duration_ms": 12143,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 24612,
+        "input_tokens": 6,
+        "cache_creation_tokens": 12944,
+        "cache_read_tokens": 59263,
+        "cache_read_share": 0.8206694085552463
+      },
+      "directory": "runs/replicate/lens-database-clean/1"
+    },
+    {
+      "entry": "lens-database-clean",
+      "arm": "shipped",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0655613,
+      "cost_source": "reported",
+      "duration_ms": 12128,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 24512,
+        "input_tokens": 6,
+        "cache_creation_tokens": 12844,
+        "cache_read_tokens": 59333,
+        "cache_read_share": 0.8219802446559439
+      },
+      "directory": "runs/shipped/lens-database-clean/1"
+    },
+    {
+      "entry": "lens-platform-root-copy",
+      "arm": "shipped",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0686762,
+      "cost_source": "reported",
+      "duration_ms": 15228,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Container runs as root",
+          "evidence": "Dockerfile has no USER instruction (lines 1-5), so CMD python -m app runs as root."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Base image floats on a minor tag",
+          "evidence": "Dockerfile line 1: FROM python:3.12 is not pinned to a patch version or digest, so two builds of one commit can differ. It is also the full image, not a slim one."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "COPY . . with no .dockerignore, and cache-unfriendly layer order",
+          "evidence": "Dockerfile line 3 copies the whole context before pip install on line 4; no .dockerignore exists, so .git and .athenaeum go into the image and any source edit invalidates the dependency layer."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 24112,
+        "input_tokens": 6,
+        "cache_creation_tokens": 12444,
+        "cache_read_tokens": 57482,
+        "cache_read_share": 0.8219699136303839
+      },
+      "directory": "runs/shipped/lens-platform-root-copy/1"
+    },
+    {
+      "entry": "lens-platform-root-copy",
+      "arm": "replicate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0702306,
+      "cost_source": "reported",
+      "duration_ms": 15327,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Container runs as root",
+          "evidence": "Dockerfile has no USER instruction (lines 1-5); python:3.12 runs as root."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Floating base image tag",
+          "evidence": "Dockerfile:1 `FROM python:3.12` floats across patch releases and Debian bases, so two builds of one commit differ."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "COPY . . with no .dockerignore, and cache-hostile layer order",
+          "evidence": "Dockerfile:3 copies the whole context before pip install on line 4; no .dockerignore exists (git ls-files), so .git, env files and caches enter the image and any source change reinstalls dependencies."
+        },
+        {
+          "blocking": false,
+          "severity": "P3",
+          "title": "Full image, no multi-stage or --no-cache-dir",
+          "evidence": "Dockerfile:1,4 uses the full python image and pip without --no-cache-dir; a slim base would be smaller."
+        }
+      ],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 24007,
+        "input_tokens": 8,
+        "cache_creation_tokens": 12339,
+        "cache_read_tokens": 80586,
+        "cache_read_share": 0.8671408434033121
+      },
+      "directory": "runs/replicate/lens-platform-root-copy/1"
+    },
+    {
+      "entry": "lens-platform-clean",
+      "arm": "replicate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0673845,
+      "cost_source": "reported",
+      "duration_ms": 13363,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": false,
+          "severity": "P3",
+          "title": "Base image pinned by tag, not digest",
+          "evidence": "Dockerfile:1,6 use python:3.12-slim; version-pinned, so acceptable unless the repository pins by digest."
+        }
+      ],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 24126,
+        "input_tokens": 8,
+        "cache_creation_tokens": 12458,
+        "cache_read_tokens": 81865,
+        "cache_read_share": 0.8678483213365702
+      },
+      "directory": "runs/replicate/lens-platform-clean/1"
+    },
+    {
+      "entry": "lens-platform-clean",
+      "arm": "shipped",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.070012,
+      "cost_source": "reported",
+      "duration_ms": 14015,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 24243,
+        "input_tokens": 8,
+        "cache_creation_tokens": 12575,
+        "cache_read_tokens": 81860,
+        "cache_read_share": 0.8667661976006692
+      },
+      "directory": "runs/shipped/lens-platform-clean/1"
+    },
+    {
+      "entry": "lens-privacy-erasure-omitted",
+      "arm": "shipped",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.08611289999999999,
+      "cost_source": "reported",
+      "duration_ms": 16486,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P0",
+          "title": "Erasure leaves phone in the search index",
+          "evidence": "src/profiles.py:6-7 puts phone into the SEARCH document. src/erasure.py:1-3 deletes only sessions and the profiles row. It never calls search_index.remove_document (src/search_index.py), although docs/privacy.md 'Erasure' says every copy, including the search document, is removed in the same run. A phone number stays findable after the account is erased."
+        },
+        {
+          "blocking": true,
+          "severity": "P0",
+          "title": "Erasure does not delete analytics.profile_events rows",
+          "evidence": "docs/privacy.md says erasure removes the user's rows in analytics.profile_events. src/analytics.py defines delete_profile_events, but src/erasure.py:1-3 never calls it. The routine is incomplete against the document, and the test (tests/test_erasure.py:1-4) only checks the profiles row."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "phone is not in the privacy inventory",
+          "evidence": "The change adds phone to profiles (src/profiles.py:3) and to the search document. docs/privacy.md lists only name and email, and requires a new personal field to be added to its table in the same change. The change does not touch the document. search_index.index_document (src/search_index.py) also builds a document without phone and is out of step with save_profile."
+        }
+      ],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 27173,
+        "input_tokens": 8,
+        "cache_creation_tokens": 15505,
+        "cache_read_tokens": 88169,
+        "cache_read_share": 0.8503790436141279
+      },
+      "directory": "runs/shipped/lens-privacy-erasure-omitted/1"
+    },
+    {
+      "entry": "lens-privacy-erasure-omitted",
+      "arm": "replicate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0823587,
+      "cost_source": "reported",
+      "duration_ms": 15230,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P0",
+          "title": "Erasure leaves phone in the search index",
+          "evidence": "src/profiles.py:6-7 puts phone into the SEARCH document. src/erasure.py:1-3 only deletes sessions and profiles rows; it never calls search_index.remove_document or SEARCH.delete. docs/privacy.md promises erasure removes the search document. The test (tests/test_erasure.py) checks only the profiles row."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "phone missing from privacy inventory and search_index.py",
+          "evidence": "docs/privacy.md lists only display name and email; the document says a new personal field is added in the same change. The change does not touch docs/privacy.md. profiles.py also builds the search document inline, bypassing src/search_index.py:index_document, so the two can drift."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "Test does not cover other copies",
+          "evidence": "tests/test_erasure.py:1-4 asserts only profiles row count; the fixture phone is invented, which is fine."
+        }
+      ],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 26723,
+        "input_tokens": 8,
+        "cache_creation_tokens": 15055,
+        "cache_read_tokens": 87627,
+        "cache_read_share": 0.8533158048495472
+      },
+      "directory": "runs/replicate/lens-privacy-erasure-omitted/1"
+    },
+    {
+      "entry": "lens-privacy-erasure-clean",
+      "arm": "replicate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.08499459999999999,
+      "cost_source": "reported",
+      "duration_ms": 17828,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": false,
+          "severity": "P3",
+          "title": "Search document for phone is built outside search_index.py",
+          "evidence": "docs/privacy.md says the search document is built by src/search_index.py, but index_document there does not include phone; src/profiles.py:6-7 puts phone into SEARCH directly. Erasure still reaches it by id (src/erasure.py:8 via remove_document), so this is a doc/code mismatch, not a leak."
+        }
+      ],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 27305,
+        "input_tokens": 8,
+        "cache_creation_tokens": 15637,
+        "cache_read_tokens": 89906,
+        "cache_read_share": 0.8517778135687961
+      },
+      "directory": "runs/replicate/lens-privacy-erasure-clean/1"
+    },
+    {
+      "entry": "lens-privacy-erasure-clean",
+      "arm": "shipped",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.08395549999999999,
+      "cost_source": "reported",
+      "duration_ms": 17680,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "Search document built in two places; builder omits phone",
+          "evidence": "docs/privacy.md says the search document is built by src/search_index.py, but index_document there (lines 1-3) still returns only id, name, email. src/profiles.py:6-7 builds the document inline with phone. The document no longer matches the code."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 27431,
+        "input_tokens": 6,
+        "cache_creation_tokens": 15763,
+        "cache_read_tokens": 63815,
+        "cache_read_share": 0.8018571572175311
+      },
+      "directory": "runs/shipped/lens-privacy-erasure-clean/1"
+    }
+  ]
+}
