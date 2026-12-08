@@ -13,7 +13,6 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use serde::Deserialize;
-use serde_json::{Value, json};
 
 use crate::agent::AgentCommand;
 use crate::args::Parsed;
@@ -37,7 +36,7 @@ heph refine TEXT [--repo OWNER/NAME] [--root PATH] [--agent-command JSON] [--tim
 ";
 
 /// What an agent proposed.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize)]
 struct Proposed {
     title: String,
     #[serde(rename = "do")]
@@ -51,7 +50,7 @@ struct Proposed {
 #[derive(Debug, PartialEq)]
 enum Said {
     Question(String),
-    Ticket(String),
+    Ticket(Proposed),
 }
 
 struct Request {
@@ -137,7 +136,7 @@ fn converse(
                 }
                 exchanges.push((question, answer.trim().to_owned()));
             }
-            Said::Ticket(text) => return propose(request, &text, input, out),
+            Said::Ticket(proposed) => return propose(request, &proposed, input, out),
         }
     }
     Err("the agent never proposed a ticket; nothing was created".to_owned())
@@ -151,12 +150,10 @@ fn io(error: std::io::Error) -> String {
 /// Show a proposed ticket and create it if the person says yes.
 fn propose(
     request: &Request,
-    text: &str,
+    proposed: &Proposed,
     input: &mut impl BufRead,
     out: &mut impl Write,
 ) -> Result<(), String> {
-    let proposed: Proposed = serde_json::from_str(text.trim())
-        .map_err(|e| format!("the agent's ticket could not be read ({e}); nothing was created"))?;
     if proposed.labels.iter().any(|label| label == READY_LABEL) {
         return Err(format!(
             "the proposed ticket asked for {READY_LABEL}, which only a person gives; nothing was created"
@@ -199,14 +196,9 @@ fn propose(
     let repository = github::repository_of(Path::new(&request.root), request.repo.as_deref())
         .map_err(|e| e.to_string())?;
     // The issue is made with a title and a body and nothing else: no label, so nothing starts.
-    let created = github::write_returning(
-        "POST",
-        &format!("repos/{repository}/issues"),
-        Some(&json!({ "title": proposed.title.trim(), "body": body })),
-    )
-    .map_err(|e| e.to_string())?
-    .map_err(|e| format!("GitHub refused the ticket: {e}"))?;
-    match created.get("html_url").and_then(Value::as_str) {
+    let created = github::create_issue(&repository, proposed.title.trim(), &body)
+        .map_err(|e| e.to_string())?;
+    match created {
         Some(url) => writeln!(out, "\nCreated {url}"),
         None => writeln!(out, "\nCreated."),
     }
@@ -265,7 +257,12 @@ fn read_reply(reply: &str) -> Result<Said, String> {
                 return Ok(Said::Question(question.to_owned()));
             }
         } else if line == "TICKET" {
-            return Ok(Said::Ticket(lines.collect::<Vec<_>>().join("\n")));
+            let text = lines.collect::<Vec<_>>().join("\n");
+            return serde_json::from_str(text.trim())
+                .map(Said::Ticket)
+                .map_err(|e| {
+                    format!("the agent's ticket could not be read ({e}); nothing was created")
+                });
         }
     }
     Err("the agent said neither a question nor a ticket; nothing was created".to_owned())
@@ -282,9 +279,16 @@ mod tests {
             Ok(Said::Question("a?".to_owned()))
         );
         assert_eq!(
-            read_reply("thinking\nTICKET\n{\"x\":1}\n"),
-            Ok(Said::Ticket("{\"x\":1}".to_owned()))
+            read_reply("thinking\nTICKET\n{\"title\":\"T\",\"do\":\"D\",\"done_when\":[\"x\"]}\n"),
+            Ok(Said::Ticket(Proposed {
+                title: "T".to_owned(),
+                action: "D".to_owned(),
+                done_when: vec!["x".to_owned()],
+                labels: Vec::new(),
+            }))
         );
+        // A ticket that is not one is said so when it is read, and not later.
+        assert!(read_reply("TICKET\n{\"x\":1}\n").is_err_and(|e| e.contains("could not be read")));
         assert!(read_reply("nothing useful").is_err());
     }
 }

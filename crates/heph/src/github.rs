@@ -110,6 +110,48 @@ pub fn write(
     Ok(write_returning(method, endpoint, body)?.map(|_| ()))
 }
 
+/// Why a ticket was not made.
+#[derive(Debug)]
+pub enum IssueError {
+    /// `gh` could not be run at all.
+    NoGh(CouldNotRead),
+    /// GitHub refused it, and said why.
+    Refused(String),
+}
+
+impl std::fmt::Display for IssueError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoGh(error) => write!(f, "{error}"),
+            Self::Refused(why) => write!(f, "GitHub refused the ticket: {why}"),
+        }
+    }
+}
+
+/// Make a ticket with a title and a body and nothing else, so that it has no label and nothing
+/// starts from it. Gives its address, when GitHub said one.
+///
+/// # Errors
+///
+/// Returns that `gh` could not be run, or that GitHub refused it.
+pub fn create_issue(
+    repository: &str,
+    title: &str,
+    body: &str,
+) -> Result<Option<String>, IssueError> {
+    let created = write_returning(
+        "POST",
+        &format!("repos/{repository}/issues"),
+        Some(&serde_json::json!({ "title": title, "body": body })),
+    )
+    .map_err(IssueError::NoGh)?
+    .map_err(IssueError::Refused)?;
+    Ok(created
+        .get("html_url")
+        .and_then(Value::as_str)
+        .map(str::to_owned))
+}
+
 /// As [`write`], and what GitHub answered, as JSON (`null` where it said nothing).
 ///
 /// # Errors

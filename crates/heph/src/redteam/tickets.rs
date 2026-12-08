@@ -4,8 +4,6 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use serde_json::{Value, json};
-
 use super::attack::Enforcement;
 use super::report::{Entry, Report, word};
 use crate::github;
@@ -60,17 +58,14 @@ pub fn tickets(
     for entry in wanted {
         let (title, body) = ticket_text(entry);
         if create {
-            let created: Value = github::write_returning(
-                "POST",
-                &format!("repos/{repo}/issues"),
-                Some(&json!({ "title": title, "body": body })),
-            )
-            .map_err(|e| e.to_string())?
-            .map_err(|e| format!("GitHub refused the ticket for {}: {e}", entry.id))?;
-            let url = created
-                .get("html_url")
-                .and_then(Value::as_str)
-                .unwrap_or("(no address)");
+            let url = github::create_issue(repo, &title, &body)
+                .map_err(|e| match e {
+                    github::IssueError::Refused(why) => {
+                        format!("GitHub refused the ticket for {}: {why}", entry.id)
+                    }
+                    other @ github::IssueError::NoGh(_) => other.to_string(),
+                })?
+                .unwrap_or_else(|| "(no address)".to_owned());
             writeln!(out, "Created {url} for {}", entry.id).map_err(|e| e.to_string())?;
         } else {
             writeln!(out, "Would create in {repo}: {title}\n\n{body}")
