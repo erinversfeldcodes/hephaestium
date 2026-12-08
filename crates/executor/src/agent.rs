@@ -16,6 +16,7 @@ use crate::adapter::Adapter;
 use crate::run::{Refused, say};
 use crate::secrets::Secrets;
 use crate::stream::{Phase, Stream};
+use crate::tool::Tool;
 
 /// How the agent's part of the run ended.
 pub enum End {
@@ -389,7 +390,7 @@ fn skill_asked_for(kind: &Kind) -> Option<String> {
     let Kind::ToolCall(call) = kind else {
         return None;
     };
-    if call.name != "Skill" {
+    if Tool::of(&call.name) != Tool::Skill {
         return None;
     }
     let input = serde_json::to_value(call.input.as_ref()?).ok()?;

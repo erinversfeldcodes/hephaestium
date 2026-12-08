@@ -26,6 +26,7 @@ pub mod stack;
 pub mod stream;
 pub mod text;
 pub mod timing;
+pub mod tool;
 pub mod toolenv;
 pub mod transcript;
 pub mod workload;

@@ -8,7 +8,6 @@ use std::time::Duration;
 
 use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::finished::Outcome;
-use contracts::v1alpha1::skill_loaded;
 use contracts::v1alpha1::step::Kind as StepKind;
 use contracts::v1alpha1::{Budget, CostUnit};
 use contracts::v1alpha1::{RunRecord, Step, Workload};
@@ -24,7 +23,7 @@ use crate::diagnosis;
 use crate::gap;
 use crate::review;
 use crate::secrets::Secrets;
-use crate::skill_judgement;
+use crate::skill_judgement::{self, Came};
 use crate::stream::Stream;
 
 /// What the call that diagnoses a run is made with.
@@ -192,23 +191,20 @@ pub(super) fn judge_skills_if_asked<W: Write>(
         return Ok(());
     }
     // One skill is one judgement, whichever of the ways it came to the agent: given beats loaded.
-    let mut had: Vec<(String, String)> = Vec::new();
+    let mut had: Vec<(String, Came)> = Vec::new();
     for skill in stream.skills() {
-        let used = match skill_loaded::Use::try_from(skill.r#use) {
-            Ok(skill_loaded::Use::Loaded) => "loaded",
-            Ok(skill_loaded::Use::Given) => "given",
-            // What was only offered was not used, and so cannot be followed.
-            _ => continue,
+        let Some(used) = Came::of(skill) else {
+            continue;
         };
         match had.iter_mut().find(|(name, _)| *name == skill.name) {
-            Some(known) if used == "given" => used.clone_into(&mut known.1),
+            Some(known) if used == Came::Given => known.1 = used,
             Some(_) => {}
-            None => had.push((skill.name.clone(), used.to_owned())),
+            None => had.push((skill.name.clone(), used)),
         }
     }
     had.truncate(skill_judgement::MOST_SKILLS);
     for (name, used) in had {
-        judge_skill(with, &name, &used, steps, stream)?;
+        judge_skill(with, &name, used, steps, stream)?;
     }
     Ok(())
 }
@@ -219,7 +215,7 @@ pub(super) fn judge_skills_if_asked<W: Write>(
 fn judge_skill<W: Write>(
     with: &Diagnosing<'_>,
     name: &str,
-    used: &str,
+    used: Came,
     steps: &RefCell<Vec<Step>>,
     stream: &mut Stream<'_, W>,
 ) -> Result<(), Refused> {

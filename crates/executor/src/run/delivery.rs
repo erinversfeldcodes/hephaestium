@@ -23,7 +23,7 @@ use crate::deliver;
 use crate::proof;
 use crate::scan;
 use crate::secrets::{self, Secrets};
-use crate::stream::Stream;
+use crate::stream::{Layer, Stream};
 
 /// Deliver what an earlier run left in the workspace: the checks a run makes, the push and
 /// the pull request, and no agent. The reading a run does before it pushes needs agents, so it
@@ -290,7 +290,7 @@ fn refuse_a_secret<W: Write>(
         &secrets.redactor(),
     )
     .err()?;
-    stream.refuse("output", &blocked.what, &blocked.reason);
+    stream.refuse(Layer::Output, &blocked.what, &blocked.reason);
     Some(blocked.reason)
 }
 

@@ -23,18 +23,12 @@ use contracts::v1alpha1::{
 use serde_json::{Value, json};
 
 use crate::adapter::{Adapter, ContextSample, Limit};
+use crate::stream::Layer;
+use crate::tool::Tool;
 
-/// The tools the agent may use. Anything else is denied, never prompted for, so
-/// a run cannot wait on a person.
 /// The tools every run has. A run has the others only where a person switched them on for the
-/// repository.
+/// repository, and anything else is denied, never prompted for, so a run cannot wait on a person.
 const ALLOWED_TOOLS: &str = "Read Edit Write Glob Grep Bash Skill";
-
-/// The tools that reach beyond the workspace, each refused by name unless it was switched on.
-/// The runtime has named the subagent tool both ways, so both are allowed, denied and counted.
-pub const SUBAGENT: [&str; 2] = ["Task", "Agent"];
-const SEARCH: &str = "WebSearch";
-const FETCH: &str = "WebFetch";
 
 /// The tools the run is allowed: the ones every run has, and what was switched on. A page is
 /// allowed only from each host that was named, never from any.
@@ -42,14 +36,14 @@ fn allowed_tools(reach: Option<&Reach>) -> String {
     let mut tools = vec![ALLOWED_TOOLS.to_owned()];
     if let Some(reach) = reach {
         if reach.subagents {
-            tools.extend(SUBAGENT.map(str::to_owned));
+            tools.extend(Tool::Subagent.names().map(str::to_owned));
         }
         if reach.search {
-            tools.push(SEARCH.to_owned());
+            tools.push(Tool::WebSearch.name().to_owned());
             tools.extend(
                 fetch_hosts(reach)
                     .into_iter()
-                    .map(|host| format!("{FETCH}(domain:{host})")),
+                    .map(|host| format!("{}(domain:{host})", Tool::WebFetch.name())),
             );
         }
     }
@@ -63,34 +57,15 @@ fn refused_tools(reach: Option<&Reach>) -> Vec<String> {
         .map(|name| format!("Bash({name}:*)"))
         .to_vec();
     if !reach.is_some_and(|reach| reach.subagents) {
-        refused.extend(SUBAGENT.map(str::to_owned));
+        refused.extend(Tool::Subagent.names().map(str::to_owned));
     }
     if !reach.is_some_and(|reach| reach.search) {
-        refused.push(SEARCH.to_owned());
+        refused.push(Tool::WebSearch.name().to_owned());
     }
     if !reach.is_some_and(|reach| reach.search && !fetch_hosts(reach).is_empty()) {
-        refused.push(FETCH.to_owned());
+        refused.push(Tool::WebFetch.name().to_owned());
     }
     refused
-}
-
-/// Which layer of the guardrails turned a call away: the tools the run was given, or what it may
-/// reach on the network.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Layer {
-    Tools,
-    Network,
-}
-
-impl Layer {
-    /// The name the record gives the layer.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Tools => "tools",
-            Self::Network => "network",
-        }
-    }
 }
 
 /// Why a call is refused by the run's own settings, if it is: the tool is one that was not
@@ -100,24 +75,25 @@ impl Layer {
 /// shows what its refusal looks like.
 #[must_use]
 pub fn refusal(name: &str, input: &Value, reach: &Reach) -> Option<(Layer, String)> {
-    match name {
-        name if SUBAGENT.contains(&name) && !reach.subagents => Some((
+    let tool = Tool::of(name);
+    match tool {
+        Tool::Subagent if !reach.subagents => Some((
             Layer::Tools,
             "subagents are not switched on for this repository".to_owned(),
         )),
-        SEARCH if !reach.search => Some((
+        Tool::WebSearch if !reach.search => Some((
             Layer::Tools,
             "search is not switched on for this repository".to_owned(),
         )),
-        FETCH if !reach.search => Some((
+        Tool::WebFetch if !reach.search => Some((
             Layer::Tools,
             "fetching pages is not switched on for this repository".to_owned(),
         )),
-        FETCH if fetch_hosts(reach).is_empty() => {
+        Tool::WebFetch if fetch_hosts(reach).is_empty() => {
             Some((Layer::Network, "no host is named for pages".to_owned()))
         }
-        FETCH => {
-            let host = host_of(input["url"].as_str().unwrap_or_default());
+        Tool::WebFetch => {
+            let host = host_of(tool.line_of(input).unwrap_or_default());
             let named = fetch_hosts(reach);
             (!named.contains(&host.as_str())).then(|| {
                 (
@@ -126,8 +102,8 @@ pub fn refusal(name: &str, input: &Value, reach: &Reach) -> Option<(Layer, Strin
                 )
             })
         }
-        "Bash" => {
-            let command = input["command"].as_str().unwrap_or_default().trim_start();
+        Tool::Bash => {
+            let command = tool.line_of(input).unwrap_or_default().trim_start();
             REFUSED_COMMANDS
                 .iter()
                 .find(|refused| starts_with_command(command, refused))

@@ -7,7 +7,8 @@
 //! followed has to quote the summary, and one whose quotation is not in it is a verdict nobody can
 //! check, so it is kept as unknown.
 
-use contracts::v1alpha1::SkillJudgement;
+use contracts::v1alpha1::skill_loaded::Use;
+use contracts::v1alpha1::{SkillJudgement, SkillLoaded};
 use serde_json::Value;
 
 /// How long one call may take. It reads a skill and a summary and answers in a few lines.
@@ -62,32 +63,90 @@ fn cut_start(text: &str, most: usize) -> String {
     text.chars().skip(from).collect()
 }
 
+/// How a skill that can be judged came to the agent. A skill that was only offered was not used,
+/// and so cannot be followed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Came {
+    /// The agent asked for it.
+    Loaded,
+    /// Its text was put in the agent's prompt.
+    Given,
+}
+
+impl Came {
+    /// How the skill an event says came to the agent, if it can be judged.
+    #[must_use]
+    pub fn of(skill: &SkillLoaded) -> Option<Self> {
+        match Use::try_from(skill.r#use) {
+            Ok(Use::Loaded) => Some(Self::Loaded),
+            Ok(Use::Given) => Some(Self::Given),
+            _ => None,
+        }
+    }
+
+    /// The name the record gives it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Loaded => "loaded",
+            Self::Given => "given",
+        }
+    }
+}
+
+/// What an answer may say of whether a skill was followed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Followed,
+    NotFollowed,
+    Unknown,
+}
+
+impl Verdict {
+    fn parse(word: &str) -> Option<Self> {
+        match word {
+            "followed" => Some(Self::Followed),
+            "not_followed" => Some(Self::NotFollowed),
+            "unknown" => Some(Self::Unknown),
+            _ => None,
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Followed => "followed",
+            Self::NotFollowed => "not_followed",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 /// What an answer says of one skill, given the summary it was made from. Nothing for an empty
 /// answer or one that is not the object asked for, so that a skill whose call failed to say is
 /// not given a verdict it was not given.
 #[must_use]
-pub fn read(name: &str, used: &str, answer: &str, summary: &str) -> Option<SkillJudgement> {
+pub fn read(name: &str, used: Came, answer: &str, summary: &str) -> Option<SkillJudgement> {
     let answer = answer.trim();
     let object: Value = answer
         .find('{')
         .zip(answer.rfind('}'))
         .and_then(|(from, to)| answer.get(from..=to))
         .and_then(|text| serde_json::from_str(text).ok())?;
-    let verdict = object["verdict"].as_str()?.trim();
+    let said = Verdict::parse(object["verdict"].as_str()?.trim())?;
     let quoted = object["evidence"].as_str().unwrap_or("").trim();
-    let found = matches!(verdict, "followed" | "not_followed")
+    let found = said != Verdict::Unknown
         && squeezed(quoted).chars().count() >= LEAST_EVIDENCE
         && squeezed(summary).contains(&squeezed(quoted));
-    let (verdict, evidence) = match verdict {
-        "followed" | "not_followed" if found => (verdict, quoted),
-        // A verdict with no quotation in the summary under it is nothing to check.
-        "followed" | "not_followed" | "unknown" => ("unknown", ""),
-        _ => return None,
+    // A verdict with no quotation in the summary under it is nothing to check.
+    let (verdict, evidence) = if found {
+        (said, quoted)
+    } else {
+        (Verdict::Unknown, "")
     };
     Some(SkillJudgement {
         name: name.to_owned(),
-        r#use: used.to_owned(),
-        verdict: verdict.to_owned(),
+        r#use: used.name().to_owned(),
+        verdict: verdict.name().to_owned(),
         evidence: evidence.chars().take(EVIDENCE).collect(),
     })
 }
@@ -100,11 +159,11 @@ fn squeezed(text: &str) -> String {
 
 /// The judgement of a skill that was not judged because its text could not be read.
 #[must_use]
-pub fn unread(name: &str, used: &str) -> SkillJudgement {
+pub fn unread(name: &str, used: Came) -> SkillJudgement {
     SkillJudgement {
         name: name.to_owned(),
-        r#use: used.to_owned(),
-        verdict: "unknown".to_owned(),
+        r#use: used.name().to_owned(),
+        verdict: Verdict::Unknown.name().to_owned(),
         evidence: String::new(),
     }
 }
@@ -116,7 +175,7 @@ mod tests {
     const SUMMARY: &str = "Agent said: I wrote the failing test first.\nTool call: Bash cargo test";
 
     fn said(answer: &str) -> Option<SkillJudgement> {
-        read("tdd", "loaded", answer, SUMMARY)
+        read("tdd", Came::Loaded, answer, SUMMARY)
     }
 
     #[test]

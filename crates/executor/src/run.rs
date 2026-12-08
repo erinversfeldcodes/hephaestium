@@ -21,7 +21,7 @@ use crate::cli::Options;
 use crate::deliver;
 use crate::redact::Redactor;
 use crate::secrets::{self, Secrets};
-use crate::stream::Stream;
+use crate::stream::{Layer, ReachKind, Stream};
 use crate::{transcript, workload};
 
 mod before_push;
@@ -159,7 +159,7 @@ pub fn run(
                     verdict = Some(said);
                     (Outcome::Completed, String::new())
                 }
-                Worked::NotHeldToChangeNothing(reason) => {
+                Worked::WorkspaceUnread(reason) => {
                     return finish_failed(
                         stream,
                         &told,
@@ -200,7 +200,7 @@ enum Worked {
     Read(Said),
     /// The workspace of a run that must change nothing could not be looked at beforehand, so the
     /// run is ended failed before its agent is asked anything.
-    NotHeldToChangeNothing(String),
+    WorkspaceUnread(String),
 }
 
 /// The agent's own part of the run: ask it, then judge what it left if the run only reads, or
@@ -216,7 +216,7 @@ fn work<W: Write>(
     // workspace is before the agent runs is kept to compare with what it is after.
     let before = match snapshot_if_read_only(workload, workspace) {
         Ok(before) => before,
-        Err(reason) => return Ok(Worked::NotHeldToChangeNothing(reason)),
+        Err(reason) => return Ok(Worked::WorkspaceUnread(reason)),
     };
     let ended = run_first_agent(asking, workload, workspace, stream)?;
     Ok(match ended {
@@ -245,13 +245,13 @@ fn note_what_the_run_left(record: &mut RunRecord, workspace: &Path) {
     record.loads = agent::loads_of(workspace);
     let refusals = crate::observe::refused(workspace)
         .into_iter()
-        .map(|(name, why)| ("observation", format!("observe {name}"), why))
+        .map(|(name, why)| (Layer::Observation, format!("observe {name}"), why))
         .chain(
             record
                 .loads
                 .iter()
                 .filter(|load| !load.refused.is_empty())
-                .map(|load| ("load", load.command.clone(), load.refused.clone())),
+                .map(|load| (Layer::Load, load.command.clone(), load.refused.clone())),
         )
         .collect::<Vec<_>>();
     record
@@ -260,7 +260,7 @@ fn note_what_the_run_left(record: &mut RunRecord, workspace: &Path) {
             refusals
                 .into_iter()
                 .map(|(layer, what, why)| contracts::v1alpha1::Refused {
-                    layer: layer.to_owned(),
+                    layer: layer.name().to_owned(),
                     what: what.chars().take(300).collect(),
                     why,
                 }),
@@ -269,7 +269,7 @@ fn note_what_the_run_left(record: &mut RunRecord, workspace: &Path) {
         .reached
         .extend(crate::observe::made(workspace).into_iter().map(|name| {
             contracts::v1alpha1::Reached {
-                kind: "observation".to_owned(),
+                kind: ReachKind::Observation.name().to_owned(),
                 target: name,
             }
         }));

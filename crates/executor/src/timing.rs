@@ -7,6 +7,7 @@ use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::{CallTime, KindTime, RepeatedCommand, TimeSpent};
 
 use crate::redact::Redactor;
+use crate::tool::Tool;
 
 /// The longest a command is kept for, so a heredoc does not fill the record.
 const COMMAND_CHARACTERS: usize = 300;
@@ -185,7 +186,7 @@ fn command_of(input: Option<&pbjson_types::Struct>) -> String {
 
 /// The kind of work a call was.
 fn kind_of(name: &str, command: &str) -> &'static str {
-    if name != "Bash" {
+    if Tool::of(name) != Tool::Bash {
         return EDITING;
     }
     let words = command.to_lowercase();

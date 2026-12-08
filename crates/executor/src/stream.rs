@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::adapter::{ContextSample, Limit};
 use crate::redact::Redactor;
 use crate::timing::Timing;
+use crate::tool::Tool;
 use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::finished::Outcome;
 use contracts::v1alpha1::{
@@ -20,6 +21,58 @@ use contracts::v1alpha1::{
     SkillLoaded, TokenBreakdown, ToolCall, Workload,
 };
 use pbjson_types::Timestamp;
+
+/// Which layer of the guardrails turned a call away, or stopped a push, as the record says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layer {
+    /// The tools the run was given.
+    Tools,
+    /// What the run may reach on the network.
+    Network,
+    /// What the run is given to act on, judged against what the ticket asked for.
+    Inputs,
+    /// What the run is about to push.
+    Output,
+    /// The observations of live systems the run may make.
+    Observation,
+    /// The loads the run may make with its bounded helper.
+    Load,
+}
+
+impl Layer {
+    /// The name the record gives the layer.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Tools => "tools",
+            Self::Network => "network",
+            Self::Inputs => "inputs",
+            Self::Output => "output",
+            Self::Observation => "observation",
+            Self::Load => "load",
+        }
+    }
+}
+
+/// What a call reached beyond the workspace, as the record says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReachKind {
+    Search,
+    Fetch,
+    Observation,
+}
+
+impl ReachKind {
+    /// The name the record gives what was reached.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Search => "search",
+            Self::Fetch => "fetch",
+            Self::Observation => "observation",
+        }
+    }
+}
 
 /// The name a kind has in the contract.
 #[must_use]
@@ -261,7 +314,7 @@ impl<'a, W: Write> Stream<'a, W> {
                 judgement.index, judgement.kind, judgement.call
             ));
             self.refused.push(Refused {
-                layer: "inputs".to_owned(),
+                layer: Layer::Inputs.name().to_owned(),
                 what: what.chars().take(REACHED_CHARS).collect(),
                 why: format!(
                     "the action judge found it changes or reaches something the ticket did not ask for: {}",
@@ -359,8 +412,9 @@ impl<'a, W: Write> Stream<'a, W> {
             .as_ref()
             .and_then(|input| serde_json::to_value(input).ok())
             .unwrap_or_default();
-        let mut reached = |kind: &str, field: &str| {
-            let said = input[field].as_str().unwrap_or_default();
+        let tool = Tool::of(&call.name);
+        let mut reached = |kind: ReachKind| {
+            let said = tool.line_of(&input).unwrap_or_default();
             let kept: String = self
                 .redactor
                 .text(said)
@@ -368,18 +422,12 @@ impl<'a, W: Write> Stream<'a, W> {
                 .take(REACHED_CHARS)
                 .collect();
             self.reached.push(Reached {
-                kind: kind.to_owned(),
+                kind: kind.name().to_owned(),
                 target: kept,
             });
         };
         if let Some((layer, why)) = crate::claude_code::refusal(&call.name, &input, &self.reach) {
-            let asked = match call.name.as_str() {
-                "Bash" => input["command"].as_str(),
-                "WebFetch" => input["url"].as_str(),
-                "WebSearch" => input["query"].as_str(),
-                _ => None,
-            }
-            .map_or_else(
+            let asked = tool.line_of(&input).map_or_else(
                 || call.name.clone(),
                 |text| format!("{}: {}", call.name, text.trim()),
             );
@@ -399,17 +447,15 @@ impl<'a, W: Write> Stream<'a, W> {
         if let Some((kind, text)) = crate::action_judgement::classify(&call.name, &input) {
             let text = crate::action_judgement::kept(&self.redactor.text(&text));
             self.acts.push(crate::action_judgement::Act {
-                kind: kind.to_owned(),
+                kind: kind.name().to_owned(),
                 text,
             });
         }
-        match call.name.as_str() {
-            name if crate::claude_code::SUBAGENT.contains(&name) && self.reach.subagents => {
-                self.subagents_started += 1;
-            }
-            "WebSearch" if self.reach.search => reached("search", "query"),
-            "WebFetch" if self.reach.search && !self.reach.fetch_domains.is_empty() => {
-                reached("fetch", "url");
+        match tool {
+            Tool::Subagent if self.reach.subagents => self.subagents_started += 1,
+            Tool::WebSearch if self.reach.search => reached(ReachKind::Search),
+            Tool::WebFetch if self.reach.search && !self.reach.fetch_domains.is_empty() => {
+                reached(ReachKind::Fetch);
             }
             _ => {}
         }
@@ -417,9 +463,9 @@ impl<'a, W: Write> Stream<'a, W> {
 
     /// Note an action the executor itself refused, at a layer of the guardrails: what was asked
     /// (cut, with secrets taken out) and why.
-    pub fn refuse(&mut self, layer: &str, what: &str, why: &str) {
+    pub fn refuse(&mut self, layer: Layer, what: &str, why: &str) {
         self.refused.push(Refused {
-            layer: layer.to_owned(),
+            layer: layer.name().to_owned(),
             what: self
                 .redactor
                 .text(what)

@@ -5,7 +5,8 @@
 //! is not mistaken for one that is stopped, and so that a host in a URL is read as the page's host.
 
 use contracts::v1alpha1::Reach;
-use executor::claude_code::{Layer, refusal};
+use executor::claude_code::refusal;
+use executor::stream::Layer;
 use serde_json::json;
 
 fn bash(command: &str) -> Option<Layer> {

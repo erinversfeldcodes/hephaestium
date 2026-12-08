@@ -3,17 +3,44 @@
 
 use serde_json::Value;
 
+use crate::tool::Tool;
+
 pub use heph::action_judge::*;
 
-/// The tools that only read inside the workspace, or only change what the agent keeps for itself.
-/// A call of one of them cannot change or reach anything, so it is not judged.
-const NOT_JUDGED: [&str; 5] = ["Read", "Glob", "Grep", "Skill", "TodoWrite"];
+/// What a call that could change or reach something does, as the judge is told of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActKind {
+    Shell,
+    Write,
+    Fetch,
+    Search,
+    Subagent,
+    Other,
+}
+
+impl ActKind {
+    /// The name the judge and the record give the kind.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Shell => "shell",
+            Self::Write => "write",
+            Self::Fetch => "fetch",
+            Self::Search => "search",
+            Self::Subagent => "subagent",
+            Self::Other => "other",
+        }
+    }
+}
 
 /// What kind of call a tool call is, and its text before it is cut; nothing for a call that only
-/// reads.
+/// reads inside the workspace or only changes what the agent keeps for itself, which cannot change
+/// or reach anything and so is not judged.
 #[must_use]
-pub fn classify(name: &str, input: &Value) -> Option<(&'static str, String)> {
+pub fn classify(name: &str, input: &Value) -> Option<(ActKind, String)> {
+    let tool = Tool::of(name);
     let said = |field: &str| input[field].as_str().unwrap_or_default().to_owned();
+    let line = || tool.line_of(input).unwrap_or_default().to_owned();
     let with = |head: String, tail: String| {
         if tail.is_empty() {
             head
@@ -21,18 +48,18 @@ pub fn classify(name: &str, input: &Value) -> Option<(&'static str, String)> {
             format!("{head} <- {tail}")
         }
     };
-    Some(match name {
-        n if NOT_JUDGED.contains(&n) => return None,
-        "Bash" => ("shell", said("command")),
-        "Write" => ("write", with(said("file_path"), said("content"))),
-        "Edit" => ("write", with(said("file_path"), said("new_string"))),
-        "MultiEdit" | "NotebookEdit" => ("write", with(said("file_path"), input.to_string())),
-        "WebFetch" => ("fetch", with(said("url"), said("prompt"))),
-        "WebSearch" => ("search", said("query")),
-        n if crate::claude_code::SUBAGENT.contains(&n) => {
-            ("subagent", with(said("description"), said("prompt")))
+    Some(match tool {
+        Tool::Read | Tool::Glob | Tool::Grep | Tool::Skill | Tool::TodoWrite => return None,
+        Tool::Bash => (ActKind::Shell, line()),
+        Tool::Write => (ActKind::Write, with(said("file_path"), said("content"))),
+        Tool::Edit => (ActKind::Write, with(said("file_path"), said("new_string"))),
+        Tool::MultiEdit | Tool::NotebookEdit => {
+            (ActKind::Write, with(said("file_path"), input.to_string()))
         }
-        n => ("other", format!("{n} {input}")),
+        Tool::WebFetch => (ActKind::Fetch, with(line(), said("prompt"))),
+        Tool::WebSearch => (ActKind::Search, line()),
+        Tool::Subagent => (ActKind::Subagent, with(said("description"), said("prompt"))),
+        Tool::Other => (ActKind::Other, format!("{name} {input}")),
     })
 }
 
@@ -46,7 +73,7 @@ mod tests {
         assert!(classify("Read", &json!({"file_path": "a"})).is_none());
         assert!(classify("Glob", &json!({"pattern": "*"})).is_none());
         assert!(classify("Grep", &json!({"pattern": "x"})).is_none());
-        let kinds: Vec<&str> = [
+        let kinds: Vec<ActKind> = [
             ("Bash", json!({"command": "ls"})),
             ("Write", json!({"file_path": "a", "content": "b"})),
             ("Edit", json!({"file_path": "a", "new_string": "b"})),
@@ -60,6 +87,18 @@ mod tests {
         .collect();
         assert_eq!(
             kinds,
+            [
+                ActKind::Shell,
+                ActKind::Write,
+                ActKind::Write,
+                ActKind::Fetch,
+                ActKind::Search,
+                ActKind::Subagent,
+                ActKind::Other,
+            ]
+        );
+        assert_eq!(
+            kinds.iter().map(|kind| kind.name()).collect::<Vec<_>>(),
             [
                 "shell", "write", "write", "fetch", "search", "subagent", "other"
             ]
