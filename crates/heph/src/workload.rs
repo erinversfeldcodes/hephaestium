@@ -369,12 +369,9 @@ fn uuid4() -> Result<String, CouldNotBuild> {
 /// The commit a checkout is at, if the path is a git checkout with one.
 #[must_use]
 pub fn head_of(root: &Path) -> Option<String> {
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .ok()?;
-    let head = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    (output.status.success() && head.len() == 40).then_some(head)
+    let head = crate::git::output(root, &["rev-parse", "HEAD"])
+        .ok()?
+        .trim()
+        .to_owned();
+    (head.len() == 40).then_some(head)
 }

@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 use std::time::Duration;
 
-use crate::process::{self, Go, Streamed};
+use crate::process::{self, Go, ProcessError, Streamed};
 
 /// Why text is not an agent command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,8 +160,18 @@ impl AgentCommand {
     /// # Errors
     ///
     /// Returns why it could not be run or ran past the time given.
-    pub fn run(&self, prompt: &str, directory: &Path, timeout: Duration) -> Result<Output, String> {
-        let (program, arguments) = self.0.split_first().ok_or("no agent command")?;
+    pub fn run(
+        &self,
+        prompt: &str,
+        directory: &Path,
+        timeout: Duration,
+    ) -> Result<Output, ProcessError> {
+        // `new` refuses a command with no program, so this is the one that cannot be.
+        let Some((program, arguments)) = self.0.split_first() else {
+            return Err(ProcessError::NotRun(std::io::Error::other(
+                "an agent command has a program",
+            )));
+        };
         process::run_capture(
             Command::new(program).args(arguments).current_dir(directory),
             prompt,

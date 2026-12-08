@@ -908,6 +908,7 @@ fn git(directory: &Path, args: &[&str]) -> Result<String, String> {
         ],
     )
     .map(|text| text.trim().to_owned())
+    .map_err(String::from)
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {

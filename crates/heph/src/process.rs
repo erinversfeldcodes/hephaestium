@@ -373,13 +373,48 @@ pub fn execute_with_tail(
     Ok((ended, captured))
 }
 
+/// Why a command run for a time given did not give its result.
+#[derive(Debug)]
+pub enum ProcessError {
+    /// It could not be started.
+    NotRun(std::io::Error),
+    /// It did not end within the limit, and was stopped with what it started.
+    TimedOut { limit: Duration },
+    /// Waiting for it, or giving it its input or reading what it wrote, failed.
+    Failed(std::io::Error),
+}
+
+impl std::fmt::Display for ProcessError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotRun(error) | Self::Failed(error) => write!(f, "{error}"),
+            Self::TimedOut { limit } => write!(
+                f,
+                "it did not end within {} seconds and was stopped",
+                limit.as_secs().max(1)
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ProcessError {}
+
+impl From<ProcessError> for String {
+    fn from(error: ProcessError) -> Self {
+        error.to_string()
+    }
+}
+
 /// Wait for a child for no longer than `limit`, and stop it when that has passed: the child, and
 /// the group it leads when it was started as the leader of one.
 ///
 /// # Errors
 ///
 /// Returns that it was stopped for running past the limit, or why it could not be waited for.
-pub fn wait_within(child: &mut std::process::Child, limit: Duration) -> Result<ExitStatus, String> {
+pub fn wait_within(
+    child: &mut std::process::Child,
+    limit: Duration,
+) -> Result<ExitStatus, ProcessError> {
     let began = Instant::now();
     loop {
         match child.try_wait() {
@@ -391,16 +426,13 @@ pub fn wait_within(child: &mut std::process::Child, limit: Duration) -> Result<E
                 stop_everything_started_by(child);
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!(
-                    "it did not end within {} seconds and was stopped",
-                    limit.as_secs().max(1)
-                ));
+                return Err(ProcessError::TimedOut { limit });
             }
             Err(e) => {
                 stop_everything_started_by(child);
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(e.to_string());
+                return Err(ProcessError::Failed(e));
             }
         }
     }
@@ -417,14 +449,14 @@ pub fn run_capture(
     command: &mut Command,
     input: &str,
     limit: Duration,
-) -> Result<std::process::Output, String> {
+) -> Result<std::process::Output, ProcessError> {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0)
         .spawn()
-        .map_err(|e| e.to_string())?;
+        .map_err(ProcessError::NotRun)?;
     // Threads of their own write and read, so that a command which does neither cannot hold this
     // one past the limit; this one keeps the child, so it is the one that stops it.
     let input = input.to_owned();
@@ -443,7 +475,7 @@ pub fn run_capture(
     if let Some(Ok(Err(error))) = writer.map(std::thread::JoinHandle::join)
         && error.kind() != std::io::ErrorKind::BrokenPipe
     {
-        return Err(error.to_string());
+        return Err(ProcessError::Failed(error));
     }
     let collect = |pipe: Option<std::thread::JoinHandle<Vec<u8>>>| {
         pipe.and_then(|reader| reader.join().ok())
@@ -1084,7 +1116,10 @@ mod tests {
         )
         .expect_err("it never ends by itself");
 
-        assert!(ended.contains("did not end within"), "{ended}");
+        assert!(
+            matches!(&ended, ProcessError::TimedOut { limit } if *limit == Duration::from_millis(1500)),
+            "{ended}"
+        );
         assert!(began.elapsed() < Duration::from_secs(30), "{ended}");
         let pid: i32 = std::fs::read_to_string(&file)
             .expect("the pid the command wrote")

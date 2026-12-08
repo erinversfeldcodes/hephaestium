@@ -691,7 +691,10 @@ mod tests {
         )
         .expect_err("it never ends by itself");
 
-        assert!(ended.contains("did not end within"), "{ended}");
+        assert!(
+            matches!(&ended, process::ProcessError::TimedOut { limit } if *limit == Duration::from_millis(500)),
+            "{ended}"
+        );
         assert!(began.elapsed() < Duration::from_secs(30), "{ended}");
     }
 

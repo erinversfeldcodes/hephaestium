@@ -248,28 +248,22 @@ pub fn repository_of(root: &Path, flag: Option<&str>) -> Result<String, CouldNot
     }
     // Said apart from a checkout with no remote, because what to do differs: this is not run
     // from a project at all.
-    let inside = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["rev-parse", "--git-dir"])
-        .output()
-        .is_ok_and(|output| output.status.success());
-    if !inside {
+    if crate::git::run(root, &["rev-parse", "--git-dir"]).is_err() {
         return Err(CouldNotRead(format!(
             "{} is not inside a git repository; run this from a project's checkout, or name the repository with --repo OWNER/NAME",
             root.display()
         )));
     }
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["remote", "get-url", "origin"])
-        .output()
-        .map_err(|error| {
-            CouldNotRead(format!("git could not be run to find the remote: {error}"))
-        })?;
-    let url = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if !output.status.success() || url.is_empty() {
+    let url = match crate::git::output(root, &["remote", "get-url", "origin"]) {
+        Ok(text) => text.trim().to_owned(),
+        Err(crate::git::GitError::NotRun(error)) => {
+            return Err(CouldNotRead(format!(
+                "git could not be run to find the remote: {error}"
+            )));
+        }
+        Err(crate::git::GitError::Failed { .. }) => String::new(),
+    };
+    if url.is_empty() {
         return Err(CouldNotRead(
             "the repository has no origin remote; name it with --repo OWNER/NAME".to_owned(),
         ));

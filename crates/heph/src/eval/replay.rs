@@ -15,6 +15,7 @@ use serde_json::Value;
 use super::corpus::{self, Entry, EntryKind, Start};
 use super::results::{self, ArmUsed, Results, RunResult};
 use crate::agent::AgentCommand;
+use crate::process::ProcessError;
 use crate::workload;
 
 /// One way of running.
@@ -345,7 +346,7 @@ impl Plan<'_> {
         let status = command
             .process_group(0)
             .spawn()
-            .map_err(|e| e.to_string())
+            .map_err(ProcessError::NotRun)
             .and_then(|mut child| crate::process::wait_within(&mut child, limit));
         let wall = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let _ = std::fs::remove_dir_all(&work);
@@ -358,7 +359,7 @@ impl Plan<'_> {
         entry: &Entry,
         repeat: u32,
         directory: &Path,
-        status: Result<std::process::ExitStatus, String>,
+        status: Result<std::process::ExitStatus, ProcessError>,
         wall: u64,
     ) -> RunResult {
         let record = std::fs::read_to_string(directory.join("record.json"))
@@ -386,7 +387,10 @@ impl Plan<'_> {
         let exited_well = status.as_ref().is_ok_and(|s| s.code() == Some(0));
         let Some(record) = record.filter(|_| exited_well) else {
             let log = std::fs::read_to_string(directory.join("executor.log")).unwrap_or_default();
-            let why = status.map_or_else(|e| e, |s| format!("the executor exited with {s}"));
+            let why = status.map_or_else(
+                |e| e.to_string(),
+                |s| format!("the executor exited with {s}"),
+            );
             let tail: Vec<&str> = log.lines().rev().take(4).collect();
             return RunResult {
                 reason: format!(
