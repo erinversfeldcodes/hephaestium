@@ -156,3 +156,5 @@ carries.
 - The proxy against a real proxy, and a request from a container to a host off the list.
 - A secret read from a file by a path the agent was not told.
 - GitHub itself: that it counts an approval and applies its rules as the stand-in says.
+
+Note, 2026-12-08, a subagent's spend and the budget: a paid check (`evals/reports/subagent-spend-2026-12-08/README.md`, Claude Code 2.1.339, two small runs) shows that the `total_cost_usd` the runtime reports includes the tokens a subagent spent, and that `--max-budget-usd` stopped a run whose cap was crossed inside the subagent (`error_max_budget_usd`, over the cap by one model call). This shows for that version what ADR 0067 left unshown; it does not cover parallel, nested or background subagents.
