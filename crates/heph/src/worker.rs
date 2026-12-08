@@ -24,7 +24,7 @@ use serde_json::Value;
 
 use crate::layout;
 use crate::link::{Claim, Client, Failure, Token};
-use crate::run;
+use crate::run::{self, CONTAINER_VARIABLE};
 use crate::run_database::{self, Given, Without};
 use crate::run_lock;
 use crate::workspaces;
@@ -183,9 +183,6 @@ pub struct Container {
     /// Said by the operator: the container's network is not limited.
     pub open_network: bool,
 }
-
-/// The variable that names the container image, which the executor reads too.
-const CONTAINER_VARIABLE: &str = "HEPH_CONTAINER";
 
 impl Containment {
     /// What the flags say, when they can be taken together.

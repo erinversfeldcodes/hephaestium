@@ -51,6 +51,9 @@ pub enum Ended {
     Otherwise,
 }
 
+/// The variable that names the container image, which the executor reads too.
+pub const CONTAINER_VARIABLE: &str = "HEPH_CONTAINER";
+
 pub(crate) fn environment(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
@@ -212,7 +215,7 @@ pub fn run(options: &Options) -> Result<Ended, String> {
     std::fs::write(&workload_file, text + "\n")
         .map_err(|e| format!("could not write {}: {e}", workload_file.display()))?;
 
-    if environment("HEPH_CONTAINER").is_none() {
+    if environment(CONTAINER_VARIABLE).is_none() {
         eprintln!(
             "heph: warning: no container is set (HEPH_CONTAINER), so the agent runs with no filesystem or network boundary: it can read and write what this account can and reach any host"
         );

@@ -131,6 +131,29 @@ pub struct Results {
     pub runs: Vec<RunResult>,
 }
 
+/// What a suite was and spent, as a report says it.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Summary {
+    pub spent_usd: f64,
+    pub budget_usd: f64,
+    pub planned_runs: usize,
+    pub completed_runs: usize,
+    pub stopped_by_budget: bool,
+}
+
+impl Results {
+    #[must_use]
+    pub fn summary(&self) -> Summary {
+        Summary {
+            spent_usd: self.spent_usd,
+            budget_usd: self.budget_usd,
+            planned_runs: self.planned_runs,
+            completed_runs: self.completed_runs,
+            stopped_by_budget: self.stopped_by_budget,
+        }
+    }
+}
+
 /// Read a results file.
 ///
 /// # Errors

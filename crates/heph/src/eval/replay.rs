@@ -80,13 +80,12 @@ impl Arm {
         Ok(arm)
     }
 
-    /// What the arm varies, as three comparable parts: the release, the model and the skill.
-    fn factors(&self) -> [String; 3] {
-        [
-            format!("{:?}{:?}", self.executor, self.release),
-            format!("{:?}", self.model),
-            format!("{:?}", self.skill),
-        ]
+    /// In how many of the three things an arm may vary, the release, the model and the skill,
+    /// this one differs from another.
+    fn differences(&self, other: &Self) -> usize {
+        usize::from((&self.executor, &self.release) != (&other.executor, &other.release))
+            + usize::from(self.model != other.model)
+            + usize::from(self.skill != other.skill)
     }
 }
 
@@ -107,12 +106,7 @@ pub fn check_arms(arms: &[Arm]) -> Result<(), String> {
         return Err("give at least one --arm".to_owned());
     };
     for arm in &arms[1..] {
-        let differing = first
-            .factors()
-            .iter()
-            .zip(arm.factors())
-            .filter(|(a, b)| **a != *b)
-            .count();
+        let differing = first.differences(arm);
         if differing > 1 {
             return Err(format!(
                 "arms {} and {} differ in {differing} things; arms differ in one thing (the release, the model or one skill) so that a difference has one cause",

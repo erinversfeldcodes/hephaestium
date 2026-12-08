@@ -446,13 +446,7 @@ fn report_from(parsed: &Parsed) -> Result<(), String> {
     if let Some(file) = parsed.one("json") {
         let value = serde_json::json!({
             "corpus": results.corpus,
-            "suite": {
-                "spent_usd": results.spent_usd,
-                "budget_usd": results.budget_usd,
-                "planned_runs": results.planned_runs,
-                "completed_runs": results.completed_runs,
-                "stopped_by_budget": results.stopped_by_budget,
-            },
+            "suite": results.summary(),
             "min_entries": min_entries,
             "baseline": baseline,
             "comparisons": comparisons,
@@ -530,13 +524,7 @@ fn gate_from(parsed: &Parsed) -> Result<bool, String> {
             "thresholds_sha256": hash::sha256(text.as_bytes()),
             "paired_entries": outcome.paired_entries,
             "repeats": outcome.repeats,
-            "suite": {
-                "spent_usd": results.spent_usd,
-                "budget_usd": results.budget_usd,
-                "planned_runs": results.planned_runs,
-                "completed_runs": results.completed_runs,
-                "stopped_by_budget": results.stopped_by_budget,
-            },
+            "suite": results.summary(),
             "decisions": outcome.decisions,
             "failures": outcome.failures,
         });
