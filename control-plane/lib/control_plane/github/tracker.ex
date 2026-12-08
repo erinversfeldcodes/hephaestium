@@ -126,9 +126,8 @@ defmodule ControlPlane.GitHub.Tracker do
 
   @impl true
   def ticket_edits(project, key) do
-    [owner, name] = String.split(project, "/", parts: 2)
-
-    with {:ok, body} <- GitHub.graphql(@edits_query, owner: owner, name: name, number: key),
+    with {:ok, {owner, name}} <- ControlPlane.Repository.fetch(project),
+         {:ok, body} <- GitHub.graphql(@edits_query, owner: owner, name: name, number: key),
          {:ok, nodes} <- edit_nodes(body) do
       {:ok,
        for node <- nodes do

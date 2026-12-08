@@ -96,7 +96,7 @@ defmodule ControlPlane.SloWiringTest do
     end
 
     test "a repository that is not owner/name stops the start, naming the setting" do
-      for bad <- ["ab", "a/b/c", "a b/c"] do
+      for bad <- ["ab", "a/b/c", "a b/c", "-a/b", "a_b/c", "a/..", "a/b.git", "a--b/c"] do
         error = assert_raise RuntimeError, fn -> read([{"HEPH_SLO_NOTICE_REPOSITORY", bad}]) end
         assert error.message =~ "HEPH_SLO_NOTICE_REPOSITORY"
       end

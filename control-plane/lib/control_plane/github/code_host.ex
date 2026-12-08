@@ -175,9 +175,8 @@ defmodule ControlPlane.GitHub.CodeHost do
   # that follows an executor whose call opened it after all, never opens a second.
   @impl true
   def open_change(repository, head, base, title, body) do
-    owner = repository |> String.split("/") |> hd()
-
-    with {:ok, existing} <-
+    with {:ok, {owner, _name}} <- ControlPlane.Repository.fetch(repository),
+         {:ok, existing} <-
            GitHub.get("repos/#{repository}/pulls?state=open&head=#{owner}:#{head}&per_page=1") do
       case existing do
         [%{"html_url" => url, "number" => number} | _] ->

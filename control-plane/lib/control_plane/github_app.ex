@@ -89,7 +89,8 @@ defmodule ControlPlane.GitHubApp do
   end
 
   defp mint(app, repository) do
-    with {:ok, jwt} <- assertion(app),
+    with {:ok, {_owner, name}} <- ControlPlane.Repository.fetch(repository),
+         {:ok, jwt} <- assertion(app),
          {:ok, %{"slug" => slug}} <- request(app, :get, "/app", jwt, nil, "the App"),
          {:ok, %{"id" => installation}} <-
            request(
@@ -107,7 +108,7 @@ defmodule ControlPlane.GitHubApp do
              :post,
              "/app/installations/#{installation}/access_tokens",
              jwt,
-             %{"repositories" => [repository |> String.split("/") |> List.last()]},
+             %{"repositories" => [name]},
              "a token for the installation"
            ),
          {:ok, expires, _} <- DateTime.from_iso8601(expires_at) do

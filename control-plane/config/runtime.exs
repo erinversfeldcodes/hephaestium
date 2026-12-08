@@ -419,12 +419,11 @@ if Enum.any?(reach, fn {_, value} -> value not in [[], %{}] end),
 slo_repository = System.get_env("HEPH_SLO_NOTICE_REPOSITORY", "") |> String.trim()
 slo_objectives = System.get_env("HEPH_SLO_OBJECTIVES", "") |> String.trim()
 
-if slo_repository != "" and
-     not Regex.match?(~r{\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z}, slo_repository),
-   do:
-     raise(
-       "HEPH_SLO_NOTICE_REPOSITORY must be one repository as owner/name, not #{inspect(slo_repository)}"
-     )
+if slo_repository != "" and not ControlPlane.Repository.valid?(slo_repository),
+  do:
+    raise(
+      "HEPH_SLO_NOTICE_REPOSITORY must be one repository as owner/name, not #{inspect(slo_repository)}"
+    )
 
 slo =
   Enum.reject(
