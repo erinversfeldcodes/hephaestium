@@ -27,6 +27,9 @@ defmodule ControlPlane.Workloads do
     workload = ControlPlane.SkillJudgements.ask(workload, "#{owner}/#{name}")
     workload = ControlPlane.ActionJudgements.ask(workload, "#{owner}/#{name}")
 
+    workload =
+      ControlPlane.ActionJudgements.gate(workload, "#{owner}/#{name}", options[:athenaeum_ref])
+
     with {:ok, id} <- Ecto.UUID.cast(id),
          {:ok, number} <- ticket_number(workload) do
       made = %Workload{

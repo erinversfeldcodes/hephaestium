@@ -83,21 +83,35 @@ defmodule ControlPlane.Calibration do
   person too little.
   """
   @spec uncalibrated?(String.t(), String.t(), String.t() | nil, String.t() | nil) :: boolean()
-  def uncalibrated?(repository, judge, model, version) do
-    gated?(repository) and
-      case measure(repository, judge, model, version) do
-        %{below_threshold: below} -> below
-        nil -> false
-      end
+  def uncalibrated?(repository, judge, model, version),
+    do: gated?(repository) and below_threshold?(repository, judge, [model || ""], version)
+
+  @doc """
+  The same for a run that has not been made yet, which knows only the model it is asked for. The
+  labels of a run are kept under the model that answered it, or under the asked model marked
+  `asked:` where none is known to have answered, so both names are the asked model's.
+  """
+  @spec uncalibrated_when_asked?(String.t(), String.t(), String.t() | nil, String.t() | nil) ::
+          boolean()
+  def uncalibrated_when_asked?(repository, judge, asked, version) do
+    models = if is_binary(asked) and asked != "", do: [asked, "asked:" <> asked], else: [""]
+    gated?(repository) and below_threshold?(repository, judge, models, version)
   end
 
-  defp measure(repository, judge, model, version) do
+  defp below_threshold?(repository, judge, models, version) do
+    case measure(repository, judge, models, version) do
+      %{below_threshold: below} -> below
+      nil -> false
+    end
+  end
+
+  defp measure(repository, judge, models, version) do
     rows =
       Repo.all(
         from l in JudgeLabel,
           where:
             l.repository == ^repository and l.judge == ^judge and
-              l.model == ^(model || "") and l.version == ^(version || ""),
+              l.model in ^models and l.version == ^(version || ""),
           select: {l.judge_call, l.person_call}
       )
 

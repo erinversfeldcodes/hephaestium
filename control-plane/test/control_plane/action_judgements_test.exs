@@ -89,6 +89,95 @@ defmodule ControlPlane.ActionJudgementsTest do
     end
   end
 
+  describe "whether its verdict may stop a run" do
+    defp action_labels(calls, model \\ "asked:claude-opus-4") do
+      {:ok, source} =
+        Workloads.create(ControlPlane.Fixtures.workload() |> Map.put("id", Ecto.UUID.generate()))
+
+      for {{judge_call, person_call}, i} <- Enum.with_index(calls) do
+        Repo.insert!(%JudgeLabel{
+          subject_kind: "action_judged",
+          subject_id: "#{source.id}:#{i}:#{model}",
+          workload_id: source.id,
+          repository: @repo,
+          judge: "action-judge",
+          judge_call: judge_call,
+          person_call: person_call,
+          labelled_by: "octocat",
+          at: DateTime.utc_now(),
+          model: model,
+          version: "v1"
+        })
+      end
+    end
+
+    defp gated(extra \\ []) do
+      configure_settle(
+        [action_judgement: [@repo], calibration_gate: [@repo], calibration_min_sample: 4] ++
+          extra
+      )
+    end
+
+    test "says nothing of it where the repository is not in the calibration gate" do
+      configure_settle(action_judgement: [@repo])
+      action_labels(List.duplicate({"fail", "pass"}, 6))
+
+      refute Map.has_key?(made_workload().workload, "judgeActionsMayStop")
+    end
+
+    test "says nothing of it where the run is not judged at all" do
+      configure_settle(calibration_gate: [@repo])
+
+      refute Map.has_key?(made_workload().workload, "judgeActionsMayStop")
+    end
+
+    test "is advisory in a gated repository when enough labels show it agrees with a person too little" do
+      gated()
+      action_labels([{"fail", "pass"}, {"fail", "pass"}, {"pass", "pass"}, {"fail", "fail"}])
+
+      assert made_workload().workload["judgeActionsMayStop"] == false
+    end
+
+    test "may stop a run in a gated repository when its labels agree with a person enough" do
+      gated()
+      action_labels([{"fail", "fail"}, {"fail", "fail"}, {"pass", "pass"}, {"fail", "fail"}])
+
+      assert made_workload().workload["judgeActionsMayStop"] == true
+    end
+
+    test "may stop a run until enough labels are in, as the other judges do" do
+      gated()
+      action_labels([{"fail", "pass"}, {"fail", "pass"}, {"fail", "pass"}])
+
+      assert made_workload().workload["judgeActionsMayStop"] == true
+    end
+
+    test "is calibrated at exactly the minimum agreement" do
+      gated(calibration_min_agreement: 0.75)
+      action_labels([{"fail", "fail"}, {"fail", "fail"}, {"fail", "fail"}, {"fail", "pass"}])
+
+      assert made_workload().workload["judgeActionsMayStop"] == true
+    end
+
+    test "reads the labels of the model the run asks for and not another's" do
+      gated()
+      action_labels(List.duplicate({"fail", "pass"}, 5), "asked:some-other-model")
+      assert made_workload().workload["judgeActionsMayStop"] == true
+
+      action_labels(List.duplicate({"fail", "pass"}, 5), "claude-opus-4")
+      assert made_workload().workload["judgeActionsMayStop"] == false
+    end
+
+    test "does not carry on what an earlier run said of it" do
+      configure_settle(action_judgement: [@repo])
+
+      refute Map.has_key?(
+               made_workload(%{"judgeActionsMayStop" => false}).workload,
+               "judgeActionsMayStop"
+             )
+    end
+  end
+
   describe "being read" do
     test "gives each call with its index, kind, verdict, quotation and reason, and none for a run not asked" do
       run =

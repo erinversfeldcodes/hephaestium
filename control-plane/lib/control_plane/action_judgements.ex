@@ -38,6 +38,29 @@ defmodule ControlPlane.ActionJudgements do
   def ask(workload, repository), do: Judgements.ask(__MODULE__, workload, repository)
 
   @doc """
+  Say whether the judge's verdict may end the run being made, for a repository that named the
+  calibration gate (`HEPH_CALIBRATION_GATE`): `judgeActionsMayStop` is false when a person's
+  labels show the judge, for the model the run asks for and the release it reads, agrees with
+  them too little (the rule the lenses and the completeness judge are held to), and true
+  otherwise. Where the repository is not in the gate, or the run is not judged, nothing is said
+  and the judge ends a run as it always has.
+  """
+  @spec gate(map(), String.t(), String.t() | nil) :: map()
+  def gate(workload, repository, version) do
+    if workload[flag()] == true and ControlPlane.Calibration.gated?(repository) do
+      asked = get_in(workload, ["runtime", "model"])
+
+      Map.put(
+        workload,
+        "judgeActionsMayStop",
+        not ControlPlane.Calibration.uncalibrated_when_asked?(repository, judge(), asked, version)
+      )
+    else
+      Map.delete(workload, "judgeActionsMayStop")
+    end
+  end
+
+  @doc """
   What the judge said of each call of the run, in the order the calls were made, as the record
   wrote it. A run that was not asked has none.
   """
