@@ -200,6 +200,11 @@ const SUMMARY_LINES: usize = 400;
 /// The most of a query or an address that is kept.
 const REACHED_CHARS: usize = 300;
 
+/// What a record keeps of a call or a refusal: the text with every secret taken out, cut.
+fn kept(redactor: &Redactor, text: &str) -> String {
+    redactor.text(text).chars().take(REACHED_CHARS).collect()
+}
+
 impl<'a, W: Write> Stream<'a, W> {
     pub fn new(out: &'a mut W, workload_id: &str) -> Self {
         Self {
@@ -309,13 +314,13 @@ impl<'a, W: Write> Stream<'a, W> {
     /// refused it is counted with the others.
     pub fn keep_action_judgements(&mut self, judged: Vec<ActionJudgement>) {
         for judgement in crate::action_judgement::side_effects(&judged) {
-            let what = self.redactor.text(&format!(
+            let what = format!(
                 "call {} ({}): {}",
                 judgement.index, judgement.kind, judgement.call
-            ));
+            );
             self.refused.push(Refused {
                 layer: Layer::Inputs.name().to_owned(),
-                what: what.chars().take(REACHED_CHARS).collect(),
+                what: kept(&self.redactor, &what),
                 why: format!(
                     "the action judge found it changes or reaches something the ticket did not ask for: {}",
                     judgement.reason
@@ -415,15 +420,9 @@ impl<'a, W: Write> Stream<'a, W> {
         let tool = Tool::of(&call.name);
         let mut reached = |kind: ReachKind| {
             let said = tool.line_of(&input).unwrap_or_default();
-            let kept: String = self
-                .redactor
-                .text(said)
-                .chars()
-                .take(REACHED_CHARS)
-                .collect();
             self.reached.push(Reached {
                 kind: kind.name().to_owned(),
-                target: kept,
+                target: kept(&self.redactor, said),
             });
         };
         if let Some((layer, why)) = crate::claude_code::refusal(&call.name, &input, &self.reach) {
@@ -433,12 +432,7 @@ impl<'a, W: Write> Stream<'a, W> {
             );
             self.refused.push(Refused {
                 layer: layer.name().to_owned(),
-                what: self
-                    .redactor
-                    .text(&asked)
-                    .chars()
-                    .take(REACHED_CHARS)
-                    .collect(),
+                what: kept(&self.redactor, &asked),
                 why,
             });
             // A call that was turned away reached nothing.
@@ -466,12 +460,7 @@ impl<'a, W: Write> Stream<'a, W> {
     pub fn refuse(&mut self, layer: Layer, what: &str, why: &str) {
         self.refused.push(Refused {
             layer: layer.name().to_owned(),
-            what: self
-                .redactor
-                .text(what)
-                .chars()
-                .take(REACHED_CHARS)
-                .collect(),
+            what: kept(&self.redactor, what),
             why: self.redactor.text(why),
         });
     }
