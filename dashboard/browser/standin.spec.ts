@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { origin, prepare, themes } from "./pages";
+import { endedRun, goneFinding, labelItems, queuedRun } from "./wire";
 
 // The stand-in for the control plane is what every other browser test stands on, so it is held to the
 // control plane's own rules: a write without its token is refused, a label names its kind, a write
@@ -97,4 +100,56 @@ test.describe("the stand-in for the control plane", () => {
     await shown.answers.quiet();
     expect(await page.evaluate(async () => ((await (await fetch("/api/device-tokens")).json()) as { tokens: { name: string }[] }).tokens.some((t) => t.name === "late"))).toBe(true);
   });
+});
+
+// A write the stand-in answers is held to the answer the control plane really gave, as the contract files
+// keep it: the same status, and the same fields in the same words for a write that was made, and for a
+// refusal an `error` that is text. A page tested against a stand-in that said something else would be
+// tested against a control plane that does not exist.
+const keptAnswer = (name: string) =>
+  JSON.parse(readFileSync(fileURLToPath(new URL(`../src/contract/${name}.json`, import.meta.url)), "utf8")) as { readonly status: number; readonly body: Record<string, unknown> };
+
+const queuedId = "q-1";
+const [offered] = labelItems;
+
+test.describe("the stand-in answers each write as the control plane did", () => {
+  const writes: readonly (readonly [string, string, () => unknown])[] = [
+    ["write_label", "/api/labels", () => ({ kind: offered!.kind, id: offered!.id, call: "pass" })],
+    ["write_label_not_on_offer", "/api/labels", () => ({ kind: "finding", id: "no-such-thing", call: "pass" })],
+    ["write_label_bad_call", "/api/labels", () => ({ kind: "finding", id: "no-such-thing", call: "maybe" })],
+    ["write_mark", "/api/findings/mark", () => ({ workload: "w-2", key: "k", wrong: true })],
+    ["write_mark_unmarked", "/api/findings/mark", () => ({ workload: "w-2", key: "k", wrong: false })],
+    ["write_mark_unknown", "/api/findings/mark", () => ({ workload: "w-2", key: goneFinding, wrong: true })],
+    ["write_move", `/api/workloads/${queuedId}/move`, () => ({ to: "top" })],
+    ["write_move_bad", `/api/workloads/${queuedId}/move`, () => ({ sideways: 1 })],
+    ["write_cancel_queued", `/api/workloads/${queuedRun}/cancel`, () => ({})],
+    ["write_cancel_ended", `/api/workloads/${endedRun}/cancel`, () => ({})],
+    ["write_reply", "/api/tickets/erinversfeldcodes/gazebolang/20/reply", () => ({ body: "Postgres." })],
+    ["write_device_token", "/api/device-tokens", () => ({ name: "desktop" })],
+    ["write_device_token_revoke", "/api/device-tokens/t-1/revoke", () => ({})],
+  ];
+
+  for (const [name, path, body] of writes) {
+    test(`as it kept ${name}`, async ({ page }) => {
+      const shown = await prepare(page, origin, themes[0]);
+      await shown.open("/workers", "Workers");
+      const kept = keptAnswer(name);
+
+      const got = await send(page, path, { headers: { "x-csrf-token": await token(page) }, body: body() });
+
+      expect(got.status).toBe(kept.status);
+      const answered = got.body as Record<string, unknown>;
+      if (kept.status >= 400) {
+        expect(typeof answered["error"]).toBe("string");
+        expect(Object.keys(answered).sort()).toEqual(Object.keys(kept.body).sort());
+      } else {
+        expect(Object.keys(answered).sort()).toEqual(Object.keys(kept.body).sort());
+        // Fields that say what was done are the control plane's words; the ones that differ by the thing made are not compared.
+        for (const field of ["marked", "moved", "labelled", "revoked", "state", "commented", "approved"]) {
+          if (field in kept.body) expect(answered[field]).toEqual(kept.body[field]);
+        }
+      }
+      expect(shown.answers.unanswered).toEqual([]);
+    });
+  }
 });

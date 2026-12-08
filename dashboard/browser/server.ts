@@ -174,7 +174,7 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
       const { key, wrong } = request.postDataJSON() as { key: string; wrong: boolean };
       if (key === goneFinding) return route.fulfill(json({ error: "that finding is not on any run of this ticket" }, 404));
       marks.set(key, wrong ? { by: "octocat", at: "2026-11-24T08:10:00Z" } : null);
-      return route.fulfill(json({ marked: true }));
+      return route.fulfill(json({ marked: wrong }));
     }
     if (head === "slo") return route.fulfill(json(wireSlo({ ...sloWorld, windowDays: Number(url.searchParams.get("days") ?? sloWorld.windowDays) })));
     if (head === "alerts") return route.fulfill(json(wireAlerts(alertsWorld)));
@@ -272,7 +272,7 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
       }
       if (a !== undefined && b === "revoke" && post) {
         tokens = tokens.map((t) => (t.id === a ? { ...t, revokedAt: "2026-11-24T08:05:00Z" } : t));
-        return route.fulfill(json({}));
+        return route.fulfill(json({ revoked: true }));
       }
     }
 
