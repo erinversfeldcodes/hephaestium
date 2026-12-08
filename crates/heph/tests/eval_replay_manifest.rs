@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::eval::{frozen_corpus, freeze, stand_in_executor};
+use common::eval::{freeze, frozen_corpus, stand_in_executor};
 use common::{Scratch, heph_in, stderr};
 
 const MANIFEST: &str = ".athenaeum/manifest.toml";
@@ -94,7 +94,11 @@ fn an_entry_that_starts_from_a_repository_gets_the_default_only_where_the_commit
     let repo = common::eval::Repo::new(&scratch, "history");
     let bare = repo.commit(&[("a.txt", "one\n")], "bare", "2026-01-02T00:00:00Z");
     let own = "schema_version = 0\n\n[components.mine]\nroot = \".\"\npaths = [\"**\"]\n";
-    let kept = repo.commit(&[(MANIFEST, own)], "with a manifest", "2026-01-03T00:00:00Z");
+    let kept = repo.commit(
+        &[(MANIFEST, own)],
+        "with a manifest",
+        "2026-01-03T00:00:00Z",
+    );
     let mut text = String::from("schema_version = 0\nname = \"from-history\"\n");
     for (id, commit) in [("bare", &bare), ("kept", &kept)] {
         text.push_str(&format!(

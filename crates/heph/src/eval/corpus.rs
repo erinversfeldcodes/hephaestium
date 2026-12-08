@@ -1019,7 +1019,10 @@ fn with_default_manifest(start: &Start, at: &Path) -> Result<Start, String> {
     std::fs::create_dir_all(file.parent().unwrap_or(at)).map_err(|e| e.to_string())?;
     std::fs::write(&file, DEFAULT_MANIFEST).map_err(|e| format!("{}: {e}", file.display()))?;
     git(at, &["add", "-A"])?;
-    git(at, &["commit", "-q", "-m", "the default manifest of a replay"])?;
+    git(
+        at,
+        &["commit", "-q", "-m", "the default manifest of a replay"],
+    )?;
     Ok(Start {
         source: at.to_string_lossy().into_owned(),
         commit: git(at, &["rev-parse", "HEAD"])?,

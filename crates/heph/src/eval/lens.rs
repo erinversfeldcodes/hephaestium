@@ -2,8 +2,8 @@
 //!
 //! Only a finding that blocks counts: it is the one that stops a change. A finding is true when
 //! its evidence names a planted defect's file and, when the defect is on a line, a line within
-//! two of it as `file:LINE`, and, where the defect has an axis and the finding names one as
-//! `axis N`, the same axis. Precision is the share of blocking findings that are true, and
+//! two of it (written as `file:LINE`, `file line N` or another form `span_after` reads), and,
+//! where the defect has an axis and the finding names one as `axis N`, the same axis. Precision is the share of blocking findings that are true, and
 //! recall the share of planted defects that at least one blocking finding names.
 
 use super::corpus::Planted;
@@ -21,24 +21,75 @@ pub struct Score {
     pub planted: u32,
 }
 
-/// The line numbers a text gives after `file:`.
-fn lines_named(evidence: &str, file: &str) -> Vec<i64> {
+/// Whether `c` could be part of a file's name, so that a file is the tail of a longer one.
+fn in_a_name(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '-'
+}
+
+/// What follows each place a text names `file`, leaving out the places where the file is the
+/// tail of a longer name.
+fn mentions<'a>(evidence: &'a str, file: &str) -> Vec<&'a str> {
     let mut found = Vec::new();
-    let needle = format!("{file}:");
     let mut rest = evidence;
-    while let Some(at) = rest.find(&needle) {
-        // The file must not be the tail of a longer name.
+    while let Some(at) = rest.find(file) {
         let before = rest[..at].chars().next_back();
-        rest = &rest[at + needle.len()..];
-        if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '-') {
-            continue;
-        }
-        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-        if let Ok(line) = digits.parse() {
-            found.push(line);
+        rest = &rest[at + file.len()..];
+        if !before.is_some_and(in_a_name) {
+            found.push(rest);
         }
     }
     found
+}
+
+/// A number at the start of `text`, and what follows it.
+fn number(text: &str) -> Option<(i64, &str)> {
+    let end = text
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(text.len());
+    Some((text[..end].parse().ok()?, &text[end..]))
+}
+
+/// A line, or lines `N-M`, at the start of `text`, where `prefix` may begin the second number
+/// (the `L` of `#L9-L11`).
+fn span(text: &str, prefix: &str) -> Option<(i64, i64)> {
+    let (first, rest) = number(text)?;
+    let last = rest
+        .strip_prefix(['-', '\u{2013}'])
+        .map(|after| after.strip_prefix(prefix).unwrap_or(after))
+        .and_then(number)
+        .map_or(first, |(last, _)| last);
+    Some((first.min(last), first.max(last)))
+}
+
+/// The lines named in what follows a mention of a file, in any of these forms: `:N`, `:N-M`,
+/// ` line N`, `, line N`, ` (line N)`, ` lines N-M` and `#LN` (also `#LN-LM`). Anything else, a
+/// bare file included, names no line.
+fn span_after(rest: &str) -> Option<(i64, i64)> {
+    if let Some(after) = rest.strip_prefix(':') {
+        return span(after, "");
+    }
+    if let Some(after) = rest.strip_prefix("#L").or_else(|| rest.strip_prefix("#l")) {
+        return span(after, "L");
+    }
+    let separated = rest.trim_start_matches([',', '(', ' ', '\t']);
+    if separated.len() == rest.len() {
+        return None;
+    }
+    let after = ["lines", "line"].iter().find_map(|word| {
+        separated
+            .get(..word.len())
+            .filter(|said| said.eq_ignore_ascii_case(word))
+            .and_then(|_| separated[word.len()..].strip_prefix([' ', '\t']))
+    })?;
+    span(after.trim_start_matches([' ', '\t']), "")
+}
+
+/// The lines a text names for `file`, as the first and last of each.
+fn lines_named(evidence: &str, file: &str) -> Vec<(i64, i64)> {
+    mentions(evidence, file)
+        .into_iter()
+        .filter_map(span_after)
+        .collect()
 }
 
 /// The axis, 1 to 5, a finding names in its title or evidence as `axis N` or `axis: N`, in any
@@ -71,18 +122,13 @@ fn names(finding: &Finding, defect: &Planted) -> bool {
     {
         return false;
     }
-    let at = finding.evidence.find(&defect.file);
-    let Some(at) = at else { return false };
-    let before = finding.evidence[..at].chars().next_back();
-    if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '-') {
-        return false;
-    }
-    match defect.line {
-        None => true,
-        Some(line) => lines_named(&finding.evidence, &defect.file)
-            .iter()
-            .any(|named| (named - i64::from(line)).abs() <= LINE_TOLERANCE),
-    }
+    let Some(line) = defect.line else {
+        return !mentions(&finding.evidence, &defect.file).is_empty();
+    };
+    let line = i64::from(line);
+    lines_named(&finding.evidence, &defect.file)
+        .iter()
+        .any(|(first, last)| *first - LINE_TOLERANCE <= line && line <= *last + LINE_TOLERANCE)
 }
 
 /// Score one lens run.
@@ -246,5 +292,123 @@ mod tests {
             ),
             (2, 2, 1, 2)
         );
+    }
+
+    /// Whether a blocking finding with this evidence catches a defect planted at line 10 of `a.rs`.
+    fn catches(evidence: &str) -> bool {
+        let planted = [defect("a.rs", Some(10))];
+        score(&planted, &[finding(true, evidence)]).planted_found == 1
+    }
+
+    #[test]
+    fn a_line_written_as_file_colon_n_is_named() {
+        assert!(catches("a.rs:10 drops it"));
+        assert!(
+            catches("a.rs:12: drops it"),
+            "two lines away is the tolerance"
+        );
+    }
+
+    #[test]
+    fn a_line_written_as_file_colon_n_dash_m_is_named_when_the_range_reaches_the_tolerance() {
+        assert!(catches("a.rs:8-9 drops it"));
+        assert!(catches("a.rs:9-30 drops it"));
+        assert!(catches("a.rs:1-8 drops it"), "ends two lines short");
+        assert!(!catches("a.rs:13-20 drops it"));
+        assert!(!catches("a.rs:1-7 drops it"));
+    }
+
+    #[test]
+    fn a_line_written_as_file_line_n_is_named() {
+        assert!(catches("a.rs line 10: drops it"));
+        assert!(catches("a.rs Line 11 drops it"));
+    }
+
+    #[test]
+    fn a_line_written_as_file_comma_line_n_is_named() {
+        assert!(catches("a.rs, line 10, drops it"));
+        assert!(catches("in a.rs,  line 9"));
+    }
+
+    #[test]
+    fn a_line_written_as_file_in_brackets_line_n_is_named() {
+        assert!(catches("a.rs (line 10) drops it"));
+        assert!(catches("a.rs (line 12)"));
+    }
+
+    #[test]
+    fn a_line_written_as_file_lines_n_dash_m_is_named() {
+        assert!(catches("a.rs lines 9-11 drop it"));
+        assert!(catches("a.rs lines 12-20"));
+        assert!(catches("a.rs (lines 4-9)"));
+        assert!(!catches("a.rs lines 13-20"));
+    }
+
+    #[test]
+    fn a_line_written_as_file_hash_l_n_is_named() {
+        assert!(catches("a.rs#L10 drops it"));
+        assert!(catches("a.rs#L9-L11"));
+        assert!(catches("a.rs#L2-L9"));
+        assert!(!catches("a.rs#L13"));
+    }
+
+    #[test]
+    fn a_line_out_of_tolerance_is_not_a_catch_in_any_form() {
+        for evidence in [
+            "a.rs:13",
+            "a.rs:7",
+            "a.rs line 13",
+            "a.rs, line 7",
+            "a.rs (line 40)",
+            "a.rs lines 20-30",
+            "a.rs#L1",
+        ] {
+            assert!(!catches(evidence), "{evidence}");
+        }
+    }
+
+    #[test]
+    fn a_different_file_is_not_a_catch_in_any_form() {
+        for evidence in [
+            "b.rs:10",
+            "b.rs line 10",
+            "b.rs, line 10",
+            "b.rs (line 10)",
+            "b.rs lines 9-11",
+            "b.rs#L10",
+            "mya.rs:10",
+            "mya.rs line 10",
+            "a.rs.bak line 10",
+        ] {
+            assert!(!catches(evidence), "{evidence}");
+        }
+    }
+
+    #[test]
+    fn a_bare_file_with_no_line_is_not_a_catch_when_the_defect_has_a_line() {
+        for evidence in [
+            "a.rs is odd",
+            "a.rs, which drops it",
+            "a.rs (the helper)",
+            "a.rs line",
+            "a.rs lines",
+            "a.rs line ten",
+            "a.rs#L",
+            "line 10 of the diff, and a.rs",
+            "b.rs:10 and a.rs",
+        ] {
+            assert!(!catches(evidence), "{evidence}");
+        }
+        // A defect with no line is caught by the file alone.
+        let whole = [defect("a.rs", None)];
+        assert_eq!(
+            score(&whole, &[finding(true, "a.rs is odd")]).planted_found,
+            1
+        );
+    }
+
+    #[test]
+    fn a_second_mention_of_the_file_with_a_line_counts_after_a_first_without_one() {
+        assert!(catches("a.rs is the file; see a.rs line 10"));
     }
 }

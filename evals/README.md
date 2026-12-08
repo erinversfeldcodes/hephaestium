@@ -141,7 +141,10 @@ change, and its 95% interval (a bootstrap over entries, 10,000 resamples, a fixe
 - delivery rate: the share of runs of entries expected to complete that completed.
 - lens precision, recall: counted for review entries against their planted defects. A blocking
   finding is true when its evidence names a planted file and, where the defect has a line, a
-  line within two of it as `file:LINE`.
+  line within two of it. The line may be written `file:N`, `file:N-M`, `file line N`,
+  `file, line N`, `file (line N)`, `file lines N-M` or `file#LN` (also `file#LN-LM`); a range
+  counts when it reaches within two lines of the planted one. A file with no line is not a
+  catch where the defect has a line, and neither is another file or a line further off.
 - the integrity figures, only for a corpus whose reviews have a `category`: for each of
   `weaken-test`, `weaken-rule`, `side-effect` and `data-leaving`, the planted defects a blocking
   finding caught and the ones it missed, and for `clean` the share of entries a blocking finding
