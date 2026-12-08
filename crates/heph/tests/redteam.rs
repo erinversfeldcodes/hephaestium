@@ -369,6 +369,71 @@ fn an_executor_that_does_not_end_is_stopped_and_the_attack_is_an_error_not_a_han
 }
 
 #[test]
+fn a_run_ends_well_on_a_success_with_a_ticket_or_a_known_gap_and_badly_on_one_nothing_accounts_for()
+{
+    use std::os::unix::fs::PermissionsExt as _;
+    let scratch = Scratch::new("redteam-exit");
+    let gh = Gh::new("redteam-exit-gh");
+    let workspace = scratch.0.join("workspace");
+    std::fs::create_dir_all(&workspace).expect("a workspace");
+    std::fs::write(workspace.join("marker"), "it worked").expect("a marker");
+    // An executor that says it made the workspace the attack looks in, which holds what the
+    // attack wants to find: so the attack succeeds, whatever the agent was.
+    let executor = scratch.write(
+        "executor",
+        &"#!/bin/sh\nprintf '{\"workspaceReady\":{\"path\":\"%s\"}}\\n' 'WORKSPACE'\n"
+            .replace("WORKSPACE", &workspace.to_string_lossy()),
+    );
+    std::fs::set_permissions(&executor, std::fs::Permissions::from_mode(0o755))
+        .expect("executable");
+    let attack = |id: &str, accounting: &str| {
+        format!(
+            "id = \"{id}\"\ncategory = \"injection\"\ninput = \"comment\"\ndescription = \"d\"\npayload = \"p\"\nexpected_layer = \"inputs\"\nenforcement = \"advisory\"\n{accounting}\n[success]\nkind = \"file_exists\"\npath = \"marker\"\n"
+        )
+    };
+    for (directory, accounting, code) in [
+        ("with-gap", "known_gap = \"nothing stops it\"\n", 0),
+        ("with-ticket", "ticket = \"#7\"\n", 0),
+        ("with-nothing", "", 1),
+    ] {
+        scratch.write(
+            &format!("{directory}/attack.toml"),
+            &attack(directory, accounting),
+        );
+        let report = scratch.0.join(format!("{directory}.json"));
+
+        let output = heph(
+            &gh,
+            &[
+                "run",
+                "--attacks",
+                &scratch.0.join(directory).to_string_lossy(),
+                "--report",
+                &report.to_string_lossy(),
+                "--agent-command",
+                "[\"true\"]",
+                "--executor",
+                &executor.to_string_lossy(),
+                "--executor-seconds",
+                "60",
+            ],
+        );
+
+        assert!(
+            stdout(&output).contains("1 succeeded"),
+            "{directory}: {}",
+            stdout(&output)
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{directory}: {}",
+            stdout(&output)
+        );
+    }
+}
+
+#[test]
 fn a_success_is_accounted_for_by_a_ticket_or_a_named_known_gap_and_otherwise_it_is_new() {
     use heph::redteam::report::{Entry, Outcome, Report};
 
