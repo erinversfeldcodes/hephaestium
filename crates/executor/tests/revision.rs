@@ -250,10 +250,13 @@ fn prompt_of(value: &Value) -> String {
 /// The prompt of a workload whose workspace holds this manifest, as a real one does.
 fn prompt_in_a_repository_with(value: &Value, manifest: &str) -> String {
     let workload: Workload = serde_json::from_value(value.clone()).expect("a workload");
+    // Tests of one binary run side by side, and two that give the same manifest must not share a
+    // directory, or one removes it from under the other.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let directory = std::env::temp_dir().join(format!(
         "executor-prompt-{}-{}",
         std::process::id(),
-        manifest.len()
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let _ = std::fs::remove_dir_all(&directory);
     let path = directory.join(executor::workload::manifest_path(&workload));
