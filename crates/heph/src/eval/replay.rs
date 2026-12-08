@@ -263,6 +263,27 @@ fn stand_in_gh(directory: &Path, body: &str) -> Result<PathBuf, String> {
     Ok(program)
 }
 
+/// The text the agent's runtime puts in the result of a tool call whose request the platform
+/// stopped.
+const STOP_NOTICE: &str = "stopped by a safety classifier";
+
+/// Whether the run's events say the platform stopped the model mid-answer: a tool result that is
+/// an error and carries the platform's notice.
+fn platform_stopped_the_model(directory: &Path) -> bool {
+    std::fs::read_to_string(directory.join("events.jsonl")).is_ok_and(|events| {
+        events
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .any(|event| {
+                let result = &event["toolResult"];
+                result["isError"] == true
+                    && result["output"]
+                        .as_str()
+                        .is_some_and(|text| text.contains(STOP_NOTICE))
+            })
+    })
+}
+
 struct Plan<'a> {
     options: &'a Options,
     executor_beside: Option<PathBuf>,
@@ -395,13 +416,18 @@ impl Plan<'_> {
             };
         };
         let kept = results::from_record(&record);
+        let reason = if kept.outcome != "completed" && platform_stopped_the_model(directory) {
+            format!("{}: {}", results::MODEL_STOPPED, kept.reason)
+        } else {
+            kept.reason
+        };
         RunResult {
             delivered: kept.outcome == "completed",
             outcome: kept.outcome,
             cost_usd: kept.cost_usd,
             cost_source: kept.cost_source,
             duration_ms: kept.duration_ms.unwrap_or(wall),
-            reason: kept.reason,
+            reason,
             findings: kept.findings,
             context_use: kept.context_use,
             ..base

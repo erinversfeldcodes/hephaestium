@@ -16,6 +16,10 @@ pub struct Finding {
     pub evidence: String,
 }
 
+/// What a run's reason starts with when the platform stopped the model while it was answering, so
+/// that the run is counted apart from one where the model missed.
+pub const MODEL_STOPPED: &str = "model-stopped";
+
 /// How one run ended, what it cost and how long it took.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RunResult {
@@ -43,6 +47,15 @@ pub struct RunResult {
     pub context_use: Option<ContextUse>,
     /// Where the run's own files are, under the suite's output directory.
     pub directory: String,
+}
+
+impl RunResult {
+    /// Whether the run ended because the platform stopped the model, not because of what the model
+    /// said or did.
+    #[must_use]
+    pub fn model_stopped(&self) -> bool {
+        self.reason.starts_with(MODEL_STOPPED)
+    }
 }
 
 /// The size, compactions and cache use of a run's context, as its record carries them.
