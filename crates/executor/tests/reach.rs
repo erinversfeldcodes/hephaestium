@@ -264,6 +264,41 @@ fn a_host_that_is_not_a_host_is_not_allowed() {
 }
 
 #[test]
+fn a_host_that_begins_or_ends_with_a_dot_or_a_hyphen_is_not_allowed() {
+    let bad = [
+        ".docs.rs",
+        "-docs.rs",
+        "docs.rs.",
+        "docs.rs-",
+        "Docs.rs",
+        "docs_rs.io",
+        "docs rs.io",
+        "nodot",
+    ];
+    let mut workload = common::parsed_workload(|_| {});
+    workload.reach = Some(Reach {
+        subagents: false,
+        search: true,
+        fetch_domains: bad
+            .iter()
+            .map(|host| (*host).to_owned())
+            .chain(["hexdocs.pm".to_owned()])
+            .collect(),
+        observe: vec![],
+    });
+
+    let (allowed, _) = tools_of(&workload);
+
+    assert!(allowed.contains("domain:hexdocs.pm"), "{allowed}");
+    for host in bad {
+        assert!(
+            !allowed.contains(&format!("domain:{host}")),
+            "{host} was allowed: {allowed}"
+        );
+    }
+}
+
+#[test]
 fn what_is_said_of_reach_is_said_only_where_it_is_switched_on() {
     let off = ClaudeCode
         .plan(&common::parsed_workload(|_| {}), std::path::Path::new("/w"))

@@ -605,3 +605,26 @@ fn an_evidence_pattern_that_is_not_a_pattern_fails_the_gate_and_does_not_pass_wi
         "and it is still stopped"
     );
 }
+
+#[test]
+fn a_single_star_in_an_evidence_pattern_does_not_reach_into_a_folder() {
+    let place = Place::new("evidence-star");
+    let mut manifest = manifest(
+        "touch up",
+        "test -f up",
+        "mkdir -p evidence/deep; echo a > evidence/a.txt; echo b > evidence/deep/b.txt",
+        "rm -f up",
+        "",
+    );
+    manifest.stack.as_mut().expect("a stack").journey.evidence = vec!["evidence/*".to_owned()];
+
+    let ran = drive(&manifest, &place, |_| None, &[], None);
+
+    let paths: Vec<String> = report(&ran)["evidence"]
+        .as_array()
+        .expect("evidence")
+        .iter()
+        .map(|file| file["path"].as_str().expect("a path").to_owned())
+        .collect();
+    assert_eq!(paths, ["evidence/a.txt"]);
+}

@@ -405,7 +405,24 @@ fn walk(root: &Path, directory: &Path, set: &globset::GlobSet, found: &mut BTree
 
 #[cfg(test)]
 mod tests {
-    use super::CancellationPutDown;
+    use std::time::{Duration, Instant};
+
+    use super::{CancellationPutDown, within};
+
+    #[test]
+    fn a_command_is_given_what_the_manifest_says_and_no_longer_than_the_run_has_left() {
+        assert_eq!(within(5, None), Duration::from_secs(5));
+        assert_eq!(
+            within(5, Some(Instant::now() + Duration::from_secs(600))),
+            Duration::from_secs(5)
+        );
+        assert!(within(600, Some(Instant::now() + Duration::from_secs(1))) <= Duration::from_secs(1));
+        assert_eq!(
+            within(5, Instant::now().checked_sub(Duration::from_secs(1))),
+            Duration::ZERO,
+            "a run with no time left gives none"
+        );
+    }
 
     #[test]
     fn a_panic_while_the_flag_is_down_puts_it_back() {

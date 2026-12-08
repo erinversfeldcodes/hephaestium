@@ -226,6 +226,23 @@ fn what_is_printed_is_cut_from_its_start_to_the_bound_and_says_so() {
 }
 
 #[test]
+fn an_observation_that_names_no_bound_is_held_to_sixteen_thousand_bytes() {
+    let machine = machine(
+        "default-cut",
+        "[observations.logs]\nrun = [\"sh\", \"-c\", \"i=0; while [ $i -lt 4000 ]; do echo line-$i; i=$((i+1)); done\"]\n",
+    );
+
+    let output = machine.observe("logs", "logs");
+
+    let text = said(&output);
+    assert!(text.contains("the start cut"), "{text}");
+    assert!(text.contains("line-3999"), "the end is kept: {text}");
+    // What is kept is the bound, and the note that says it is data is on top of it.
+    assert!(text.len() < 17_000, "{}", text.len());
+    assert!(text.len() > 15_000, "{}", text.len());
+}
+
+#[test]
 fn an_observation_that_does_not_end_is_stopped_at_its_timeout() {
     let machine = machine(
         "timeout",

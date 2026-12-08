@@ -346,3 +346,19 @@ pub fn refused(workspace: &Path) -> Vec<(String, String)> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::File;
+
+    #[test]
+    fn a_definition_that_names_no_limit_gets_a_minute_and_sixteen_thousand_bytes() {
+        let file: File =
+            toml::from_str("[observations.logs]\nrun = [\"true\"]\n").expect("a definitions file");
+
+        let logs = &file.observations["logs"];
+
+        assert_eq!(logs.timeout_seconds, 60);
+        assert_eq!(logs.max_bytes, 16_000);
+    }
+}

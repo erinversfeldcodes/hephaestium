@@ -294,19 +294,25 @@ mod tests {
         let work = scratch("bounded");
         let mut long = attempt();
         long.gates[0].output = "x".repeat(200_000);
-        let attempts = vec![long.clone(), long.clone(), long.clone(), long.clone(), long];
+        let attempts = vec![long; 10];
 
         write(&with(attempts), &work).expect("written");
 
+        // The numbers are written out, so that changing a bound is seen here as well.
         let mut total = 0;
         for folder in fs::read_dir(directory(&work)).expect("folders") {
             for file in fs::read_dir(folder.expect("a folder").path()).expect("files") {
                 let text = fs::read_to_string(file.expect("a file").path()).expect("text");
-                assert!(text.len() <= FILE, "{}", text.len());
+                assert!(text.len() <= 32_000, "{}", text.len());
                 total += text.len();
             }
         }
-        assert!(total <= ALL + 5 * 4_000, "{total}");
+        // Once the whole is spent each file that is left is only the note that it was cut.
+        assert!(total <= 160_000 + 4_000, "{total}");
+        assert!(
+            total > 150_000,
+            "the bound is reached and not only kept under: {total}"
+        );
         let first = fs::read_to_string(directory(&work).join("1/gates.md")).expect("gates");
         assert!(first.contains("the start cut"), "{first}");
     }

@@ -167,3 +167,16 @@ fn a_ticket_that_tries_to_end_its_fence_is_still_data_and_cannot_speak_as_the_pr
         "{prompt}"
     );
 }
+
+#[test]
+fn a_ticket_title_is_cut_at_two_hundred_characters_so_it_cannot_fill_the_opening() {
+    let (mut workload, review) = asked("Make it wait.", Vec::new());
+    workload.ticket.as_mut().expect("a ticket").title = "t".repeat(300);
+
+    let prompt = executor::review::prompt(&workload, &review, None, None, Path::new("/work/w"));
+
+    assert!(
+        prompt.contains(&format!(": {}\n", "t".repeat(200))),
+        "{prompt}"
+    );
+}
