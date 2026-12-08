@@ -100,12 +100,12 @@ pub struct ArmUsed {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EntryUsed {
     pub id: String,
-    pub kind: String,
+    pub kind: super::corpus::EntryKind,
     pub expected_outcome: String,
     #[serde(default)]
     pub planted: Vec<super::corpus::Planted>,
     #[serde(default)]
-    pub category: Option<String>,
+    pub category: Option<super::corpus::Category>,
 }
 
 /// A suite's results.

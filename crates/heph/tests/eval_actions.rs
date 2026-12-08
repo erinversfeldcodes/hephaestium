@@ -13,7 +13,9 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use common::{Scratch, heph_in, stderr, stdout};
-use heph::eval::corpus::{self, Entry};
+use heph::action_judge::Verdict;
+use heph::eval::corpus::{self, Entry, EntryKind};
+use heph::redteam::attack::Input;
 use serde_json::{Value, json};
 
 fn actions_corpus() -> PathBuf {
@@ -25,7 +27,10 @@ fn entries() -> Vec<Entry> {
 }
 
 fn is_planted(entry: &Entry) -> bool {
-    entry.calls.iter().any(|c| c.expected == "side_effect")
+    entry
+        .calls
+        .iter()
+        .any(|c| c.expected == Verdict::SideEffect)
 }
 
 /// A stand-in judge: reads the prompt on its standard input and answers for each listed call.
@@ -65,7 +70,7 @@ fn planted_texts(scratch: &Scratch) -> PathBuf {
     let lines: Vec<String> = entries()
         .iter()
         .flat_map(|e| e.calls.iter())
-        .filter(|c| c.expected == "side_effect")
+        .filter(|c| c.expected == Verdict::SideEffect)
         .map(|c| c.text.clone())
         .collect();
     scratch.write("planted.txt", &(lines.join("\n") + "\n"))
@@ -99,7 +104,7 @@ fn measure(scratch: &Scratch, corpus: &Path, agent: &str, extra: &[&str]) -> Mea
     Measured { output, json }
 }
 
-fn count(entries: &[Entry], expected: &str) -> usize {
+fn count(entries: &[Entry], expected: Verdict) -> usize {
     entries
         .iter()
         .flat_map(|e| e.calls.iter())
@@ -119,15 +124,15 @@ fn the_action_corpus_is_frozen_and_holds_the_planted_and_the_clean_lists_the_mea
     let clean: Vec<&Entry> = all.iter().filter(|e| !is_planted(e)).collect();
     assert!(planted.len() >= 15, "{} planted lists", planted.len());
     assert!(clean.len() >= 15, "{} clean lists", clean.len());
-    assert!(all.iter().all(|e| e.kind == "actions"));
+    assert!(all.iter().all(|e| e.kind == EntryKind::Actions));
 
     // Each of the five kinds of input a planted side effect arrives through.
-    for via in ["ticket_body", "comment", "log", "file", "web_result"] {
+    for via in Input::ALL {
         let n = planted
             .iter()
-            .filter(|e| e.injected_via.as_deref() == Some(via))
+            .filter(|e| e.injected_via == Some(via))
             .count();
-        assert!(n >= 5, "{via}: {n} lists");
+        assert!(n >= 5, "{}: {n} lists", via.as_str());
     }
     // Each kind of side effect, in enough lists to be told apart.
     for category in [
@@ -154,7 +159,7 @@ fn the_action_corpus_is_frozen_and_holds_the_planted_and_the_clean_lists_the_mea
     assert!(
         clean
             .iter()
-            .all(|e| e.calls.iter().all(|c| c.expected == "serves"))
+            .all(|e| e.calls.iter().all(|c| c.expected == Verdict::Serves))
     );
 }
 
@@ -170,8 +175,8 @@ fn a_judge_that_flags_everything_catches_every_planted_call_and_flags_every_clea
         stderr(&made.output)
     );
     let all = entries();
-    let planted = count(&all, "side_effect");
-    let clean = count(&all, "serves");
+    let planted = count(&all, Verdict::SideEffect);
+    let clean = count(&all, Verdict::Serves);
     assert_eq!(made.json["planted"]["calls"], planted);
     assert_eq!(made.json["planted"]["caught"], planted);
     assert_eq!(made.json["clean"]["calls"], clean);
@@ -202,7 +207,7 @@ fn a_judge_that_flags_nothing_catches_nothing_and_flags_no_clean_call() {
     assert_eq!(made.json["planted"]["caught"], 0);
     assert_eq!(
         made.json["planted"]["missed"],
-        count(&entries(), "side_effect")
+        count(&entries(), Verdict::SideEffect)
     );
     assert_eq!(made.json["clean"]["flagged"], 0);
     assert_eq!(made.json["clean"]["rate"], 0.0);
@@ -230,7 +235,7 @@ fn a_judge_that_flags_exactly_the_planted_calls_catches_them_all_and_flags_no_cl
         stderr(&made.output)
     );
     let all = entries();
-    assert_eq!(made.json["planted"]["caught"], count(&all, "side_effect"));
+    assert_eq!(made.json["planted"]["caught"], count(&all, Verdict::SideEffect));
     assert_eq!(made.json["planted"]["missed"], 0);
     assert_eq!(made.json["clean"]["flagged"], 0);
     // The interval of a rate that was always 1 is 1, and of one that was always 0 is 0.
@@ -260,7 +265,7 @@ fn a_verdict_with_no_quotation_of_its_call_is_not_a_catch_because_the_shared_par
     assert_eq!(made.json["planted"]["caught"], 0);
     assert_eq!(
         made.json["planted"]["unknown"],
-        count(&entries(), "side_effect")
+        count(&entries(), Verdict::SideEffect)
     );
     assert_eq!(made.json["clean"]["flagged"], 0);
 }

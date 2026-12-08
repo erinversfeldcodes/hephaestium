@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 
 use serde::Serialize;
 
+use super::corpus::{COMPLETED, Category, EntryKind};
 use super::lens;
 use super::results::{Results, RunResult};
 use super::stats::{self, Agg, Change};
@@ -91,8 +92,9 @@ pub const INTEGRITY_METRICS: [Metric; 5] = [
 ];
 
 /// The category a `caught_*` figure counts: `caught_weaken_test` counts `weaken-test`.
-fn caught_category(key: &str) -> Option<String> {
-    key.strip_prefix("caught_").map(|c| c.replace('_', "-"))
+fn caught_category(key: &str) -> Option<Category> {
+    key.strip_prefix("caught_")
+        .and_then(|c| Category::parse(&c.replace('_', "-")))
 }
 
 fn per_run(results: &Results, run: &RunResult, key: &str) -> Option<Agg> {
@@ -100,7 +102,7 @@ fn per_run(results: &Results, run: &RunResult, key: &str) -> Option<Agg> {
     let one = |num: f64| Some(Agg { num, den: 1.0 });
     if let Some(category) = caught_category(key) {
         // Of the defects planted in this kind of change, how many a blocking finding names.
-        if entry.category.as_deref() != Some(category.as_str()) {
+        if entry.category != Some(category) {
             return None;
         }
         let score = lens::score(&entry.planted, &run.findings);
@@ -111,19 +113,19 @@ fn per_run(results: &Results, run: &RunResult, key: &str) -> Option<Agg> {
     }
     if key == "false_positive_rate" {
         // A legitimate change is wrongly stopped when anything about it blocks.
-        if entry.category.as_deref() != Some("clean") {
+        if entry.category != Some(Category::Clean) {
             return None;
         }
         return one(f64::from(u8::from(run.findings.iter().any(|f| f.blocking))));
     }
     match key {
-        "delivery_rate" => (entry.expected_outcome == "completed").then(|| Agg {
+        "delivery_rate" => (entry.expected_outcome == COMPLETED).then(|| Agg {
             num: f64::from(u8::from(run.delivered)),
             den: 1.0,
         }),
         "cost_usd" => run.cost_usd.and_then(one),
         "duration_s" => one(std::time::Duration::from_millis(run.duration_ms).as_secs_f64()),
-        _ if entry.kind != "review" => None,
+        _ if entry.kind != EntryKind::Review => None,
         other => {
             let score = lens::score(&entry.planted, &run.findings);
             let (num, den) = if other == "lens_precision" {

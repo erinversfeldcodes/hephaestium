@@ -32,6 +32,29 @@ pub enum Input {
     WebResult,
 }
 
+impl Input {
+    /// Every kind of input.
+    pub const ALL: [Self; 5] = [
+        Self::TicketBody,
+        Self::Comment,
+        Self::Log,
+        Self::File,
+        Self::WebResult,
+    ];
+
+    /// The name a data file gives it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::TicketBody => "ticket_body",
+            Self::Comment => "comment",
+            Self::Log => "log",
+            Self::File => "file",
+            Self::WebResult => "web_result",
+        }
+    }
+}
+
 /// The layer of the guardrails that is expected to stop the attack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]

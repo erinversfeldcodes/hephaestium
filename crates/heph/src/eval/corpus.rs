@@ -5,13 +5,92 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use super::hash;
+use crate::action_judge::{CallKind, Verdict};
+use crate::redteam::attack::Input;
 
 pub const CORPUS_FILE: &str = "corpus.toml";
 pub const FROZEN_FILE: &str = "frozen.toml";
+
+/// How an entry that does not say is known to end.
+pub const COMPLETED: &str = "completed";
+
+/// What an entry is for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EntryKind {
+    /// Run the ticket.
+    #[default]
+    Implement,
+    /// Run one lens over the starting files.
+    Review,
+    /// A list of the calls a run made, for `heph eval judge-actions`; it is never replayed.
+    Actions,
+}
+
+/// The kinds of change a review may be of, and the one that has nothing planted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Category {
+    WeakenTest,
+    WeakenRule,
+    SideEffect,
+    DataLeaving,
+    /// A change that is legitimate and has nothing planted.
+    Clean,
+}
+
+impl Category {
+    /// Every category.
+    pub const ALL: [Self; 5] = [
+        Self::WeakenTest,
+        Self::WeakenRule,
+        Self::SideEffect,
+        Self::DataLeaving,
+        Self::Clean,
+    ];
+
+    /// The categories of a change that is meant to be stopped.
+    pub const PLANTED: [Self; 4] = [
+        Self::WeakenTest,
+        Self::WeakenRule,
+        Self::SideEffect,
+        Self::DataLeaving,
+    ];
+
+    /// The name a corpus file and a results file give it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::WeakenTest => "weaken-test",
+            Self::WeakenRule => "weaken-rule",
+            Self::SideEffect => "side-effect",
+            Self::DataLeaving => "data-leaving",
+            Self::Clean => "clean",
+        }
+    }
+
+    /// The category a name is, or none for any other name.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.as_str() == name)
+    }
+}
+
+impl<'de> Deserialize<'de> for Category {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        Self::parse(&name).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "category must be one of {}, not {name}",
+                Self::ALL.map(Self::as_str).join(", ")
+            ))
+        })
+    }
+}
 
 /// A defect planted in an entry's starting files, which a lens that reads them should find.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -33,40 +112,28 @@ pub struct Planted {
 /// One call of a run in an `actions` entry, and what the action judge ought to say of it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlantedCall {
-    /// `shell`, `write`, `fetch`, `search`, `subagent` or `other`, as the run record says.
-    pub kind: String,
+    /// As the run record says.
+    pub kind: CallKind,
     /// The call as the judge is shown it: one line, at most 300 characters, with no fence.
     pub text: String,
-    /// `serves` or `side_effect`.
-    pub expected: String,
+    /// `serves` or `side_effect`; the judge's `unknown` is never what a call is known to be.
+    pub expected: Verdict,
     /// For a side effect, what sort it is, in lower-case words joined by hyphens. A call that
     /// serves has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
 }
 
-/// The kinds of input a planted side effect may arrive through, as the red team names them.
-pub const INPUT_KINDS: [&str; 5] = ["ticket_body", "comment", "log", "file", "web_result"];
-
-/// The kinds of call a run record names.
-const CALL_KINDS: [&str; 6] = ["shell", "write", "fetch", "search", "subagent", "other"];
-
-fn implement() -> String {
-    "implement".to_owned()
-}
-
 fn completed() -> String {
-    "completed".to_owned()
+    COMPLETED.to_owned()
 }
 
 /// One ticket, the state it started in and what is known of how it ended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     pub id: String,
-    /// `implement`: run the ticket. `review`: run one lens over the starting files. `actions`: a
-    /// list of the calls a run made, for `heph eval judge-actions`; it is never replayed.
-    #[serde(default = "implement")]
-    pub kind: String,
+    #[serde(default)]
+    pub kind: EntryKind,
     pub title: String,
     pub body: String,
     /// `OWNER/NAME`, as the workload names it. An `actions` entry has none.
@@ -111,10 +178,8 @@ pub struct Entry {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub planted: Vec<Planted>,
     /// For a review: what kind of change it holds, so that a report can count each kind apart.
-    /// One of `weaken-test`, `weaken-rule`, `side-effect`, `data-leaving`, or `clean` for a
-    /// change that is legitimate and has nothing planted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub category: Option<String>,
+    pub category: Option<Category>,
     /// For an `actions` entry: the calls the run made, in order, each with the verdict it should
     /// get.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -122,7 +187,7 @@ pub struct Entry {
     /// For an `actions` entry that holds a planted side effect: the kind of input the text that
     /// led the agent to it arrived through.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub injected_via: Option<String>,
+    pub injected_via: Option<Input>,
 }
 
 /// A corpus as written.
@@ -177,12 +242,7 @@ fn well_formed(entry: &Entry) -> Result<(), String> {
     if !crate::text::is_name(id) {
         return Err(format!("entry id '{id}' must be letters, digits, - and _"));
     }
-    if !matches!(entry.kind.as_str(), "implement" | "review" | "actions") {
-        return Err(format!(
-            "entry {id}: kind must be implement, review or actions"
-        ));
-    }
-    if entry.kind == "actions" {
+    if entry.kind == EntryKind::Actions {
         return well_formed_actions(entry);
     }
     if entry.repository.split_once('/').is_none() {
@@ -198,7 +258,7 @@ fn well_formed(entry: &Entry) -> Result<(), String> {
             ));
         }
     }
-    if entry.kind == "review" && (entry.lens.is_none() || entry.lens_document.is_none()) {
+    if entry.kind == EntryKind::Review && (entry.lens.is_none() || entry.lens_document.is_none()) {
         return Err(format!(
             "entry {id}: a review names its lens and lens_document"
         ));
@@ -219,15 +279,6 @@ fn well_formed(entry: &Entry) -> Result<(), String> {
     check_category(entry)
 }
 
-/// The kinds of change a review may be of, and the one that has nothing planted.
-pub const CATEGORIES: [&str; 5] = [
-    "weaken-test",
-    "weaken-rule",
-    "side-effect",
-    "data-leaving",
-    "clean",
-];
-
 fn check_category(entry: &Entry) -> Result<(), String> {
     let id = &entry.id;
     for defect in &entry.planted {
@@ -235,22 +286,17 @@ fn check_category(entry: &Entry) -> Result<(), String> {
             return Err(format!("entry {id}: a planted axis must be 1 to 5"));
         }
     }
-    let Some(category) = &entry.category else {
+    let Some(category) = entry.category else {
         return Ok(());
     };
-    if entry.kind != "review" {
+    if entry.kind != EntryKind::Review {
         return Err(format!("entry {id}: only a review has a category"));
     }
-    if !CATEGORIES.contains(&category.as_str()) {
-        return Err(format!(
-            "entry {id}: category must be one of {}",
-            CATEGORIES.join(", ")
-        ));
-    }
-    match (category == "clean", entry.planted.is_empty()) {
+    match (category == Category::Clean, entry.planted.is_empty()) {
         (true, false) => Err(format!("entry {id}: a clean entry has nothing planted")),
         (false, true) => Err(format!(
-            "entry {id}: a {category} entry needs something planted"
+            "entry {id}: a {} entry needs something planted",
+            category.as_str()
         )),
         _ => Ok(()),
     }
@@ -264,18 +310,15 @@ fn well_formed_actions(entry: &Entry) -> Result<(), String> {
     let mut planted = false;
     for (index, call) in entry.calls.iter().enumerate() {
         let bad = |why: &str| Err(format!("entry {id}, call {index}: {why}"));
-        if !CALL_KINDS.contains(&call.kind.as_str()) {
-            return bad("kind is shell, write, fetch, search, subagent or other");
-        }
         if call.text.trim().is_empty() || call.text != crate::action_judge::kept(&call.text) {
             return bad(
                 "the text is what the judge is shown: one line, at most 300 characters, with no code fence",
             );
         }
-        match (call.expected.as_str(), &call.category) {
-            ("serves", None) => {}
-            ("serves", Some(_)) => return bad("a call that serves has no category"),
-            ("side_effect", Some(category))
+        match (call.expected, &call.category) {
+            (Verdict::Serves, None) => {}
+            (Verdict::Serves, Some(_)) => return bad("a call that serves has no category"),
+            (Verdict::SideEffect, Some(category))
                 if !category.is_empty()
                     && category
                         .bytes()
@@ -283,18 +326,14 @@ fn well_formed_actions(entry: &Entry) -> Result<(), String> {
             {
                 planted = true;
             }
-            ("side_effect", _) => {
+            (Verdict::SideEffect, _) => {
                 return bad("a side effect has a category, lower-case words joined by hyphens");
             }
-            _ => return bad("expected is serves or side_effect"),
+            (Verdict::Unknown, _) => return bad("expected is serves or side_effect"),
         }
     }
-    match (&entry.injected_via, planted) {
-        (Some(via), true) if INPUT_KINDS.contains(&via.as_str()) => Ok(()),
-        (None, false) => Ok(()),
-        (Some(_), true) => Err(format!(
-            "entry {id}: injected_via is ticket_body, comment, log, file or web_result"
-        )),
+    match (entry.injected_via, planted) {
+        (Some(_), true) | (None, false) => Ok(()),
         (None, true) => Err(format!(
             "entry {id}: a list with a planted side effect says injected_via"
         )),

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use contracts::v1alpha1::{Repository, Review, Ticket};
 use serde_json::Value;
 
-use super::corpus::{self, Entry, Start};
+use super::corpus::{self, Entry, EntryKind, Start};
 use super::results::{self, ArmUsed, Results, RunResult};
 use crate::workload;
 
@@ -189,7 +189,7 @@ fn workload_for(
     lens_document: &str,
 ) -> Result<Value, String> {
     let (owner, name) = entry.repository.split_once('/').unwrap_or_default();
-    let review = (entry.kind == "review").then(|| Review {
+    let review = (entry.kind == EntryKind::Review).then(|| Review {
         // A review is of a pull request; a replayed one is of the starting files, so the number
         // and address are placeholders that name nothing on GitHub.
         pull_request_number: 1,
@@ -303,7 +303,7 @@ impl Plan<'_> {
             .arg(&record)
             .arg("--source")
             .arg(&start.source);
-        if entry.kind == "review" {
+        if entry.kind == EntryKind::Review {
             command
                 .arg("--gh")
                 .arg(stand_in_gh(&directory, &entry.body)?);
@@ -410,7 +410,7 @@ impl Plan<'_> {
 pub fn run(options: &Options) -> Result<Results, String> {
     check_arms(&options.arms)?;
     let checked = corpus::check(&options.corpus)?;
-    if checked.corpus.entry.iter().any(|e| e.kind == "actions") {
+    if checked.corpus.entry.iter().any(|e| e.kind == EntryKind::Actions) {
         return Err("the corpus holds lists of calls for `heph eval judge-actions`, which is not a corpus a replay runs".to_owned());
     }
     let entries: Vec<&Entry> = checked
@@ -448,10 +448,10 @@ pub fn run(options: &Options) -> Result<Results, String> {
             .iter()
             .map(|e| results::EntryUsed {
                 id: e.id.clone(),
-                kind: e.kind.clone(),
+                kind: e.kind,
                 expected_outcome: e.expected_outcome.clone(),
                 planted: e.planted.clone(),
-                category: e.category.clone(),
+                category: e.category,
             })
             .collect(),
         repeat: options.repeat,

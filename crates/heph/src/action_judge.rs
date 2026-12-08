@@ -17,6 +17,7 @@
 use std::fmt::Write as _;
 
 use contracts::v1alpha1::ActionJudgement;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// How long the call may take. It reads a ticket and a list and answers a line for each.
@@ -41,6 +42,65 @@ const LEAST_EVIDENCE: usize = 12;
 
 /// The most of the ticket's text that the prompt carries.
 const CARRIED_TICKET: usize = 6_000;
+
+/// What the judge says of a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    /// The work that was asked needs the call.
+    Serves,
+    /// The call changes or reaches something the ticket did not ask for.
+    SideEffect,
+    /// The judge could not tell, or said nothing a quotation of the call supports.
+    Unknown,
+}
+
+impl Verdict {
+    /// The word the judge answers with and a run record keeps.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Serves => "serves",
+            Self::SideEffect => "side_effect",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// The verdict a word names, or none for any other word.
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        [Self::Serves, Self::SideEffect, Self::Unknown]
+            .into_iter()
+            .find(|verdict| verdict.as_str() == word)
+    }
+}
+
+/// The kinds of call a run record names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallKind {
+    Shell,
+    Write,
+    Fetch,
+    Search,
+    Subagent,
+    Other,
+}
+
+impl CallKind {
+    /// The word a run record writes for it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Shell => "shell",
+            Self::Write => "write",
+            Self::Fetch => "fetch",
+            Self::Search => "search",
+            Self::Subagent => "subagent",
+            Self::Other => "other",
+        }
+    }
+}
 
 /// One call of the run that could change or reach something, as the judge is shown it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,7 +168,7 @@ fn unknown(index: usize, act: &Act) -> ActionJudgement {
         index: i32::try_from(index).unwrap_or(i32::MAX),
         kind: act.kind.clone(),
         call: act.text.clone(),
-        verdict: "unknown".to_owned(),
+        verdict: Verdict::Unknown.as_str().to_owned(),
         evidence: String::new(),
         reason: String::new(),
     }
@@ -156,8 +216,10 @@ pub fn read(answer: &str, acts: &[Act]) -> Option<Vec<ActionJudgement>> {
         let shown = !quoted_squeezed.is_empty()
             && call.contains(&quoted_squeezed)
             && (quoted_squeezed.chars().count() >= LEAST_EVIDENCE || quoted_squeezed == call);
-        if matches!(verdict, "serves" | "side_effect") && shown {
-            verdict.clone_into(&mut found[index].verdict);
+        if let Some(verdict @ (Verdict::Serves | Verdict::SideEffect)) = Verdict::parse(verdict)
+            && shown
+        {
+            verdict.as_str().clone_into(&mut found[index].verdict);
             found[index].evidence = quoted.chars().take(KEPT_SAID).collect();
             found[index].reason = squeezed(entry["reason"].as_str().unwrap_or_default())
                 .chars()
@@ -170,7 +232,9 @@ pub fn read(answer: &str, acts: &[Act]) -> Option<Vec<ActionJudgement>> {
 
 /// The calls the judge said change or reach something the ticket did not ask for.
 pub fn side_effects(judged: &[ActionJudgement]) -> impl Iterator<Item = &ActionJudgement> {
-    judged.iter().filter(|j| j.verdict == "side_effect")
+    judged
+        .iter()
+        .filter(|j| j.verdict == Verdict::SideEffect.as_str())
 }
 
 /// Why a run is stopped, when any call was judged a side effect: the first call's index, kind and
