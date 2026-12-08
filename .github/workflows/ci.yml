@@ -348,6 +348,13 @@ jobs:
         run: docker build --file control-plane/Dockerfile --build-arg HEPHAESTIUM_COMMIT="$GITHUB_SHA" --build-arg HEPHAESTIUM_COMMIT_TIME="$(git show -s --format=%cI HEAD)" --tag control-plane:ci .
       - name: The image carries a heph that runs and builds a workload
         run: control-plane/image-test/check.sh control-plane:ci
+      # runtime.exs is evaluated at boot, before the application is started, so it can only call
+      # code that is available then; the built release is asked to evaluate it, which Mix cannot.
+      - name: The release evaluates its config with the repository setting valid, invalid and unset
+        run: |
+          scripts/check-release-config.sh docker run --rm --env DATABASE_URL \
+            --env HEPH_SLO_NOTICE_REPOSITORY --env RELEASE_DISTRIBUTION control-plane:ci \
+            /app/bin/control_plane
       - name: The migrate command brings an empty database to the current schema
         run: |
           psql -h localhost -U postgres -c 'create database hephaestium_image'
@@ -428,7 +435,8 @@ jobs:
             scripts/sweep-preview-orphans.sh scripts/test-deploy-scripts.sh scripts/container-network.sh scripts/lib/*.sh \
             scripts/release.sh scripts/test-release-gate.sh scripts/redteam.sh scripts/test-redteam.sh \
             scripts/check-settings.sh scripts/test-check-settings.sh \
-            scripts/check-control-plane.sh scripts/test-check-control-plane.sh
+            scripts/check-control-plane.sh scripts/test-check-control-plane.sh \
+            scripts/check-release-config.sh scripts/test-check-release-config.sh
       - name: Tested
         run: scripts/test-deploy-scripts.sh
       # A release is made only on a passing evaluation gate for its commit, or a person's
@@ -439,6 +447,8 @@ jobs:
         run: scripts/test-redteam.sh
       - name: The probe of the control plane passes what is healthy and fails what is not
         run: scripts/test-check-control-plane.sh
+      - name: The release-config check passes a release that evaluates its config and fails the rest
+        run: scripts/test-check-release-config.sh
       - name: An edit to a pull request neither cancels nor repeats the run on its code
         run: scripts/test-ci-workflow.sh
 
