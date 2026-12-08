@@ -54,12 +54,14 @@ export function useReloadable<T>(
   return [state, useCallback(() => setAgain((n) => n + 1), [])];
 }
 
-/** What a read looks like while it is not yet a value: waiting, failed, or signed out. */
+/** What a read looks like while it is not yet a value: waiting, failed (in `failure`'s words), or signed out. */
 export function Shown<T>({
   state,
+  failure = "This page could not be read from the control plane.",
   children,
 }: {
   readonly state: Remote<T>;
+  readonly failure?: string;
   readonly children: (value: T) => ReactNode;
 }) {
   if (state.kind === "loading") return <p>Loading</p>;
@@ -71,5 +73,5 @@ export function Shown<T>({
       </p>
     );
   }
-  return <p role="alert">This page could not be read from the control plane.</p>;
+  return <p role="alert">{failure}</p>;
 }

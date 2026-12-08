@@ -12,6 +12,7 @@ import { RunPage } from "./views/RunPage";
 import { SpendPage } from "./views/SpendPage";
 import { TicketDetailPage } from "./views/TicketDetailPage";
 import { WorkersPage } from "./views/WorkersPage";
+import { useRemote, type Remote } from "./useRemote";
 
 type State =
   | { readonly kind: "loading" }
@@ -19,28 +20,21 @@ type State =
   | { readonly kind: "signed-in"; readonly session: Session }
   | { readonly kind: "unreachable" };
 
+/** Who is looking: a read that has no one signed in is signed out, and a read that failed is a control plane that cannot be reached. */
+function standing(read: Remote<Session | null>): State {
+  if (read.kind === "loading") return { kind: "loading" };
+  if (read.kind === "failed") return { kind: "unreachable" };
+  return read.value === null ? { kind: "signed-out" } : { kind: "signed-in", session: read.value };
+}
+
 function currentRoute(): Route {
   return parseRoute(window.location.pathname, window.location.search);
 }
 
 export function App({ client }: { readonly client: Client }) {
-  const [state, setState] = useState<State>({ kind: "loading" });
+  const session = useRemote(() => client.session(), [client]);
+  const state = standing(session);
   const [route, setRoute] = useState<Route>(currentRoute);
-
-  useEffect(() => {
-    let current = true;
-    client
-      .session()
-      .then((session) => {
-        if (current) setState(session ? { kind: "signed-in", session } : { kind: "signed-out" });
-      })
-      .catch(() => {
-        if (current) setState({ kind: "unreachable" });
-      });
-    return () => {
-      current = false;
-    };
-  }, [client]);
 
   // The back and forward buttons change the address without the app asking.
   useEffect(() => {

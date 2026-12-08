@@ -192,6 +192,14 @@ describe("a run's page", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("could not be read");
   });
 
+  it("says the session has ended, and offers the sign-in, when the run is refused as a person who is not signed in", async () => {
+    render(<RunPage client={fakeClient({ workload: async () => Promise.reject(new ApiError(401, "no")) })} id="x" follow={driven().follow} />);
+
+    expect(await screen.findByText(/Your session has ended/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Sign in with GitHub" })).toHaveAttribute("href", "/auth/login");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("adds each event to the transcript as it arrives, in order, as text", async () => {
     const run = driven();
     render(<RunPage client={fakeClient()} id="w-2" follow={run.follow} />);

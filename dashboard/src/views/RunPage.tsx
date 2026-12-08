@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import type { Client, RunDetail } from "../api";
+import type { Client, Gate, RunDetail } from "../api";
 import { percent, when } from "../format";
 import { TableScroll } from "../TableScroll";
 import { Link } from "../Link";
 import { CancelRun } from "../CancelRun";
 import { runWord } from "../runwords";
 import { ticketPath } from "../route";
-import { Shown, useReloadable } from "../useRemote";
+import { Shown, useReloadable, type Remote } from "../useRemote";
 import { followEvents, type Ending, type Follow, type RunEvent } from "../stream";
 import { describe, movesState, steps } from "../transcript";
 import { compactTokens } from "../spend";
@@ -60,11 +60,28 @@ export function RunPage({
     return () => controller.abort();
   }, [follow, id]);
 
-  if (read.kind === "failed") return <p role="alert">This page could not be read from the control plane.</p>;
-  if (read.kind === "loading") return <p>Loading</p>;
-  const run = read.value;
-  if (run === null) return <p>There is no such run.</p>;
+  return (
+    <Shown state={read}>
+      {(run) => (run === null ? <p>There is no such run.</p> : <RunBody client={client} run={run} events={events} stream={stream} gates={gates} readAgain={readAgain} />)}
+    </Shown>
+  );
+}
 
+function RunBody({
+  client,
+  run,
+  events,
+  stream,
+  gates,
+  readAgain,
+}: {
+  readonly client: Client;
+  readonly run: RunDetail;
+  readonly events: readonly RunEvent[];
+  readonly stream: Stream;
+  readonly gates: Remote<readonly Gate[]>;
+  readonly readAgain: () => void;
+}) {
   const lines = events.flatMap((event) => {
     const line = describe(event);
     return line === null ? [] : [{ sequence: event.sequence, time: event.time, line }];

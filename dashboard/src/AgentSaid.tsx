@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { AgentText, Client } from "./api";
-import { useReloadable } from "./useRemote";
+import { Shown, useReloadable } from "./useRemote";
 
 /** One run's words, which are read from the control plane only when a person asks. */
 export function AgentSaid({ client, runId }: { readonly client: Client; readonly runId: string }) {
@@ -23,9 +23,10 @@ export function AgentSaid({ client, runId }: { readonly client: Client; readonly
   }
   return (
     <>
-      {(words.kind === "loading" || (words.kind === "loaded" && words.value === null)) && <p>Loading</p>}
-      {words.kind === "failed" && <p role="alert">What the agent said could not be read.</p>}
-      {words.kind === "loaded" && words.value !== null && <Said text={words.value} />}
+      {/* Between the press and the first read the state still holds the nothing that was read before it, which is waiting. */}
+      <Shown state={words} failure="What the agent said could not be read.">
+        {(said) => (said === null ? <p>Loading</p> : <Said text={said} />)}
+      </Shown>
       {(words.kind === "failed" || (words.kind === "loaded" && words.value !== null)) && (
         <button type="button" onClick={readAgain}>
           Read again
