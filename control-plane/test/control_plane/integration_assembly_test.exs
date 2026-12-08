@@ -342,6 +342,16 @@ defmodule ControlPlane.IntegrationAssemblyTest do
       assert length(judgements()) == 1
     end
 
+    test "merged, in a repository that chose the branch and not the judging, nothing is judged",
+         %{opened: opened} do
+      Application.put_env(:control_plane, :settle, integration: [@repo], athenaeum_ref: @ref)
+      opened.("merged")
+      assert Integration.stage(@repo, 20) == :judge
+
+      assert Evaluations.epics() == [{:skipped, :not_enabled}]
+      assert judgements() == []
+    end
+
     test "closed without merging, nothing is done: a person decided", %{opened: opened} do
       opened.("closed")
       assert Integration.stage(@repo, 20) == :stopped
