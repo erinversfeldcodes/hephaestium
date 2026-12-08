@@ -21,6 +21,8 @@ defmodule ControlPlane.Export do
 
   import Ecto.Query
 
+  alias ControlPlane.Api.Params
+
   alias ControlPlane.{
     Account,
     Diagnoses,
@@ -210,9 +212,9 @@ defmodule ControlPlane.Export do
   defp limit(nil), do: {:ok, @default_limit}
 
   defp limit(text) do
-    case Integer.parse(to_string(text)) do
-      {number, ""} when number in 1..@max_limit -> {:ok, number}
-      _ -> {:error, "limit is a whole number from 1 to #{@max_limit}"}
+    case Params.integer(to_string(text), 1..@max_limit) do
+      {:ok, number} -> {:ok, number}
+      :error -> {:error, "limit is a whole number from 1 to #{@max_limit}"}
     end
   end
 
@@ -227,12 +229,9 @@ defmodule ControlPlane.Export do
   end
 
   defp days(text, now) do
-    case Integer.parse(to_string(text)) do
-      {days, ""} when days in 1..@max_days ->
-        {:ok, {DateTime.add(now, -days * 86_400, :second), now}}
-
-      _ ->
-        {:error, "days is a whole number from 1 to #{@max_days}"}
+    case Params.integer(to_string(text), 1..@max_days) do
+      {:ok, days} -> {:ok, {DateTime.add(now, -days * 86_400, :second), now}}
+      :error -> {:error, "days is a whole number from 1 to #{@max_days}"}
     end
   end
 

@@ -7,7 +7,7 @@ defmodule ControlPlane.Api.Endpoints do
 
   import Plug.Conn
 
-  alias ControlPlane.Api.Read
+  alias ControlPlane.Api.{Params, Read}
   alias ControlPlane.{Spend, Workloads}
 
   @default_page 100
@@ -16,8 +16,8 @@ defmodule ControlPlane.Api.Endpoints do
   def session(conn, _params, _settings, login), do: json(conn, 200, %{login: login})
 
   def tickets(conn, _params, _settings, _login) do
-    with {:ok, limit} <- int(conn, "limit", 50, 1..200),
-         {:ok, offset} <- int(conn, "offset", 0, 0..1_000_000) do
+    with {:ok, limit} <- Params.query_integer(conn, "limit", 50, 1..200),
+         {:ok, offset} <- Params.query_integer(conn, "offset", 0, 0..1_000_000) do
       json(conn, 200, %{tickets: Read.tickets(limit, offset)})
     else
       :error -> bad(conn, "limit and offset must be whole numbers in range")
@@ -61,8 +61,8 @@ defmodule ControlPlane.Api.Endpoints do
   def soak(conn, _params, _settings, _login) do
     conn = fetch_query_params(conn)
 
-    with {:ok, hours} <- int(conn, "hours", 24, 1..720),
-         {:ok, slots} <- int(conn, "slots", 1, 1..64) do
+    with {:ok, hours} <- Params.query_integer(conn, "hours", 24, 1..720),
+         {:ok, slots} <- Params.query_integer(conn, "slots", 1, 1..64) do
       to = DateTime.utc_now()
       from = DateTime.add(to, -hours * 3600, :second)
       json(conn, 200, ControlPlane.Soak.report(from, to, slots))
@@ -73,7 +73,7 @@ defmodule ControlPlane.Api.Endpoints do
 
   # `GET /api/refusals?days=7`: what the guardrails turned away on each of the last `days` days.
   def refusals(conn, _params, _settings, _login) do
-    with {:ok, days} <- int(conn, "days", 7, 1..90) do
+    with {:ok, days} <- Params.query_integer(conn, "days", 7, 1..90) do
       json(conn, 200, ControlPlane.Refusals.per_day(DateTime.utc_now(), days))
     else
       _ -> bad(conn, "days is a whole number from 1 to 90")
@@ -82,7 +82,8 @@ defmodule ControlPlane.Api.Endpoints do
 
   # `GET /api/slo?days=28`: the indicators over the last `days` days, ending now.
   def slo(conn, _params, _settings, _login) do
-    with {:ok, days} <- int(conn, "days", ControlPlane.Slo.objectives().window_days, 1..90) do
+    with {:ok, days} <-
+           Params.query_integer(conn, "days", ControlPlane.Slo.objectives().window_days, 1..90) do
       to = DateTime.utc_now()
       json(conn, 200, ControlPlane.Slo.report(DateTime.add(to, -days * 86_400, :second), to))
     else
@@ -106,7 +107,8 @@ defmodule ControlPlane.Api.Endpoints do
   # `GET /api/fleet?slots=4`: what that many slots would do, predicted from the records and checked
   # against what happened. Without `slots` it is the slots connected now, and at least one.
   def fleet(conn, _params, _settings, _login) do
-    with {:ok, slots} <- int(conn, "slots", max(ControlPlane.Scheduling.slots(), 1), 1..64) do
+    with {:ok, slots} <-
+           Params.query_integer(conn, "slots", max(ControlPlane.Scheduling.slots(), 1), 1..64) do
       json(
         conn,
         200,
@@ -164,12 +166,9 @@ defmodule ControlPlane.Api.Endpoints do
   def precision(conn, _params, _settings, _login) do
     conn = fetch_query_params(conn)
 
-    case conn.query_params["repository"] do
-      repository when is_binary(repository) and repository != "" ->
-        json(conn, 200, %{lenses: ControlPlane.Findings.precision(repository)})
-
-      _ ->
-        bad(conn, "repository is needed")
+    case Params.query_text(conn, "repository") do
+      nil -> bad(conn, "repository is needed")
+      repository -> json(conn, 200, %{lenses: ControlPlane.Findings.precision(repository)})
     end
   end
 
@@ -192,20 +191,13 @@ defmodule ControlPlane.Api.Endpoints do
   # and how many are labelled and how many are left.
   def label_queue(conn, _params, _settings, _login) do
     conn = fetch_query_params(conn)
-    json(conn, 200, ControlPlane.Labelling.next(optional_repository(conn)))
+    json(conn, 200, ControlPlane.Labelling.next(Params.query_text(conn, "repository")))
   end
 
   # `GET /api/calibration?repository=`: how far each judge agrees with a person's labels.
   def calibration(conn, _params, _settings, _login) do
     conn = fetch_query_params(conn)
-    json(conn, 200, ControlPlane.Calibration.report(optional_repository(conn)))
-  end
-
-  defp optional_repository(conn) do
-    case conn.query_params["repository"] do
-      repository when is_binary(repository) and repository != "" -> repository
-      _ -> nil
-    end
+    json(conn, 200, ControlPlane.Calibration.report(Params.query_text(conn, "repository")))
   end
 
   # A label is a few bytes: what kind of thing, which one, and the person's call on it.
@@ -240,8 +232,8 @@ defmodule ControlPlane.Api.Endpoints do
 
   def events(conn, %{"id" => id}, _settings, _login) do
     with %{} <- find(id),
-         {:ok, after_sequence} <- int(conn, "after", 0, 0..1_000_000_000),
-         {:ok, limit} <- int(conn, "limit", @default_page, 1..Read.max_page()) do
+         {:ok, after_sequence} <- Params.query_integer(conn, "after", 0, 0..1_000_000_000),
+         {:ok, limit} <- Params.query_integer(conn, "limit", @default_page, 1..Read.max_page()) do
       json(conn, 200, Read.events(id, after_sequence, limit))
     else
       nil -> not_found(conn)
@@ -319,7 +311,7 @@ defmodule ControlPlane.Api.Endpoints do
 
     with repository when is_binary(repository) and repository != "" <-
            conn.query_params["repository"],
-         {:ok, days} <- int(conn, "days", 7, 1..366) do
+         {:ok, days} <- Params.query_integer(conn, "days", 7, 1..366) do
       json(conn, 200, %{days: Spend.by_day(repository, days)})
     else
       _ -> bad(conn, "repository is needed, and days must be a whole number from 1 to 366")
@@ -331,7 +323,7 @@ defmodule ControlPlane.Api.Endpoints do
   def spend_merged(conn, _params, _settings, _login) do
     conn = fetch_query_params(conn)
 
-    case int(conn, "days", 14, 1..366) do
+    case Params.query_integer(conn, "days", 14, 1..366) do
       {:ok, days} -> json(conn, 200, Spend.merged_tickets(days))
       _ -> bad(conn, "days must be a whole number from 1 to 366")
     end
@@ -340,7 +332,7 @@ defmodule ControlPlane.Api.Endpoints do
   def spend_overview(conn, _params, _settings, _login) do
     conn = fetch_query_params(conn)
 
-    case int(conn, "days", 28, 1..366) do
+    case Params.query_integer(conn, "days", 28, 1..366) do
       {:ok, days} -> json(conn, 200, Spend.overview(days))
       _ -> bad(conn, "days must be a whole number from 1 to 366")
     end
@@ -351,8 +343,9 @@ defmodule ControlPlane.Api.Endpoints do
   def outcomes(conn, _params, _settings, _login) do
     conn = fetch_query_params(conn)
 
-    with {:ok, group} <- one_of(conn.query_params["group"], ControlPlane.Outcomes.groups()),
-         {:ok, days} <- int(conn, "days", 28, 1..ControlPlane.Outcomes.max_days()),
+    with {:ok, group} <- Params.one_of(conn.query_params["group"], ControlPlane.Outcomes.groups()),
+         {:ok, days} <-
+           Params.query_integer(conn, "days", 28, 1..ControlPlane.Outcomes.max_days()),
          filters = [
            change_size: conn.query_params["change_size"],
            ticket_size: conn.query_params["ticket_size"]
@@ -367,8 +360,6 @@ defmodule ControlPlane.Api.Endpoints do
         )
     end
   end
-
-  defp one_of(value, allowed), do: if(value in allowed, do: {:ok, value}, else: :error)
 
   # `GET /api/export?table=runs&format=csv&days=1`: one table of the record, joinable with the
   # others, as CSV or JSON. What the agent wrote is in it only when `include=agent_text` asks,
@@ -434,7 +425,7 @@ defmodule ControlPlane.Api.Endpoints do
 
     case conn.query_params["after"] || List.first(get_req_header(conn, "last-event-id")) do
       nil -> {:ok, 0}
-      value -> parse_int(value, 0..1_000_000_000)
+      value -> Params.integer(value, 0..1_000_000_000)
     end
   end
 
@@ -500,29 +491,11 @@ defmodule ControlPlane.Api.Endpoints do
   end
 
   defp ticket_params(%{"owner" => owner, "name" => name, "number" => number}) do
-    case parse_int(number, 1..1_000_000_000) do
+    case Params.integer(number, 1..1_000_000_000) do
       {:ok, number} -> {:ok, "#{owner}/#{name}", number}
       :error -> :error
     end
   end
-
-  defp int(conn, name, default, range) do
-    conn = fetch_query_params(conn)
-
-    case conn.query_params[name] do
-      nil -> {:ok, default}
-      value -> parse_int(value, range)
-    end
-  end
-
-  defp parse_int(value, range) when is_binary(value) do
-    case Integer.parse(value) do
-      {number, ""} -> if number in range, do: {:ok, number}, else: :error
-      _ -> :error
-    end
-  end
-
-  defp parse_int(_, _), do: :error
 
   defp json(conn, status, body) do
     conn |> put_resp_content_type("application/json") |> send_resp(status, Jason.encode!(body))
