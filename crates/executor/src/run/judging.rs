@@ -13,7 +13,7 @@ use contracts::v1alpha1::step::Kind as StepKind;
 use contracts::v1alpha1::{Budget, CostUnit};
 use contracts::v1alpha1::{RunRecord, Step, Workload};
 
-use super::before_push::spent_between;
+use super::steps::spent_between;
 use super::{Asking, Refused, beating, say};
 use crate::action_judgement;
 use crate::adapter::Adapter;

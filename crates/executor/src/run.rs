@@ -33,11 +33,12 @@ mod judging;
 mod log;
 mod merge;
 mod revision;
+mod steps;
 
 pub use self::bootstrap::NO_CONTAINER;
 pub use self::log::{for_the_log, keep_out_of_the_log, say};
 
-use self::before_push::{read_before_push, reads_before_push, step_finished, step_started};
+use self::before_push::{read_before_push, reads_before_push};
 use self::bootstrap::{Begun, begin, with_own_change};
 use self::delivery::{blocked_reason, deliver_if_asked, draft_for_resolved, stops_to_ask};
 use self::gates::run_gates;
@@ -46,6 +47,7 @@ use self::judging::{
 };
 use self::merge::{Carried, Merge, carry_if, conclude_conflict, resolve_merge, with_conflict};
 use self::revision::with_branch;
+use self::steps::{step_finished, step_started};
 
 /// A workload that could not be run, as distinct from one that ran and failed.
 #[derive(Debug)]

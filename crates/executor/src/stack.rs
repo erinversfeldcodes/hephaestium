@@ -416,7 +416,9 @@ mod tests {
             within(5, Some(Instant::now() + Duration::from_secs(600))),
             Duration::from_secs(5)
         );
-        assert!(within(600, Some(Instant::now() + Duration::from_secs(1))) <= Duration::from_secs(1));
+        assert!(
+            within(600, Some(Instant::now() + Duration::from_secs(1))) <= Duration::from_secs(1)
+        );
         assert_eq!(
             within(5, Instant::now().checked_sub(Duration::from_secs(1))),
             Duration::ZERO,

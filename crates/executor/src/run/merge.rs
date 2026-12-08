@@ -11,7 +11,7 @@ use heph::process::Tick;
 
 use super::git::{changed_files, git, git_exit, git_output, git_ticking, with_identity};
 use super::{Asking, Refused, beating};
-use crate::agent::{self, End};
+use crate::agent;
 use crate::deliver;
 use crate::stream::Stream;
 
@@ -202,7 +202,7 @@ pub(super) fn resolve_merge<W: Write>(
     merge: &Merge,
     stream: &mut Stream<'_, W>,
 ) -> Result<Result<String, (Outcome, String)>, Refused> {
-    match agent::run(
+    if let Some(ended) = agent::run(
         asking.adapter,
         &asked_again(workload, merge),
         workspace,
@@ -210,11 +210,10 @@ pub(super) fn resolve_merge<W: Write>(
         asking.secrets,
         asking.spent,
         stream,
-    )? {
-        End::Done => {}
-        End::Failed(reason) => return Ok(Err((Outcome::Failed, reason))),
-        End::TimedOut(reason) => return Ok(Err((Outcome::TimedOut, reason))),
-        End::Cancelled => return Ok(Err((Outcome::Failed, String::new()))),
+    )?
+    .stops_the_run()
+    {
+        return Ok(Err(ended));
     }
     Ok(settle_merge(workspace, merge).map_err(|reason| (Outcome::Failed, reason)))
 }

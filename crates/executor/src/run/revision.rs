@@ -10,12 +10,11 @@ use contracts::v1alpha1::step::Kind as StepKind;
 use contracts::v1alpha1::{Revision, Workload};
 use heph::manifest::Manifest;
 
-use super::before_push::{
-    note_step, reads_before_push, spent_between, step_finished, step_started,
-};
+use super::before_push::reads_before_push;
 use super::delivery::blocked_reason;
+use super::steps::{note_step, step_finished, step_started};
 use super::{Asking, Refused};
-use crate::agent::{self};
+use crate::agent;
 use crate::deliver;
 use crate::findings;
 use crate::stream::Stream;
@@ -124,7 +123,7 @@ fn ask_again<W: Write>(
 
     let told = reads_before_push(workload);
     let round = workload.prepush_rounds + 1;
-    let marked = stream.costs().clone();
+    let mut marked = stream.costs().clone();
     if told {
         step_started(stream, StepKind::Revision, round, "")?;
     }
@@ -139,14 +138,11 @@ fn ask_again<W: Write>(
     )?;
     if told {
         step_finished(stream, StepKind::Revision, round, "", "")?;
-        let now = stream.costs().clone();
         note_step(
             asking,
-            StepKind::Revision,
-            "",
-            round,
-            "",
-            (spent_between(&marked, &now), stream.step_models()),
+            stream,
+            (StepKind::Revision, "", round, ""),
+            &mut marked,
         );
     }
     // Whatever way the ask ended, the tree it leaves is judged by the caller.
