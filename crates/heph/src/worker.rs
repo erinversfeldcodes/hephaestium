@@ -141,10 +141,10 @@ pub struct Options {
     pub containment: Containment,
 }
 
-/// Where a worker's agents run: in a container, which is what the executor is told to require, or
-/// with no boundary, which the worker's operator must say.
+/// Where a worker's agents run, as the command line says it: each flag as it was given, whether
+/// or not they can be taken together. [`Containment::from_flags`] says whether they can.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Containment {
+pub struct ContainmentFlags {
     /// The image the agent, the setup and the gates run in, when the environment does not name one.
     pub image: Option<String>,
     /// The internal Docker network, and the proxy on it that allows what a run needs.
@@ -157,18 +157,46 @@ pub struct Containment {
     pub uncontained: bool,
 }
 
+/// Where a worker's agents run: in a container, which is what the executor is told to require, or
+/// with no boundary, which the worker's operator must say.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Containment {
+    /// Nothing was said. The executor is told to require a container, and the image is the one
+    /// the environment names, if it names one; a worker with none fails every workload before
+    /// its agent starts, and says so.
+    #[default]
+    Required,
+    /// An image was given, and how its network is limited.
+    Container(Container),
+    /// The operator said there is no container.
+    Uncontained,
+}
+
+/// A container the agents run in, as the command line gave it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Container {
+    /// The image the agent, the setup and the gates run in.
+    pub image: String,
+    /// The internal Docker network, and the proxy on it that allows what a run needs.
+    pub network: Option<String>,
+    pub proxy: Option<String>,
+    /// Said by the operator: the container's network is not limited.
+    pub open_network: bool,
+}
+
 /// The variable that names the container image, which the executor reads too.
 const CONTAINER_VARIABLE: &str = "HEPH_CONTAINER";
 
 impl Containment {
-    /// Whether what was said can be a worker's.
+    /// What the flags say, when they can be taken together.
     ///
     /// # Errors
     ///
-    /// Says that an image and `--uncontained` were both given, or that a container's network
-    /// was given without an image.
-    pub fn check(&self) -> Result<(), String> {
-        if self.image.is_some() && self.uncontained {
+    /// Says that an image and `--uncontained` were both given, that `--uncontained` was given
+    /// while the environment names an image, or that a container's network was given without an
+    /// image.
+    pub fn from_flags(flags: &ContainmentFlags) -> Result<Self, String> {
+        if flags.image.is_some() && flags.uncontained {
             return Err(
                 "--container and --uncontained say opposite things: give one of them".to_owned(),
             );
@@ -176,59 +204,71 @@ impl Containment {
         // The executor reads the same variable, so an image in the environment would still run
         // the agents in a container while the start-up line, and the person, believed there was
         // none.
-        if self.uncontained && run::environment(CONTAINER_VARIABLE).is_some() {
+        if flags.uncontained && run::environment(CONTAINER_VARIABLE).is_some() {
             return Err(format!(
                 "--uncontained says there is no container, and {CONTAINER_VARIABLE} names an image: unset one of them"
             ));
         }
-        if self.image.is_none()
-            && (self.network.is_some() || self.proxy.is_some() || self.open_network)
-        {
-            return Err(
-                "--container-network, --container-proxy and --container-open-network go with --container IMAGE"
-                    .to_owned(),
-            );
-        }
-        Ok(())
+        let image = match &flags.image {
+            Some(image) => image,
+            None if flags.network.is_some() || flags.proxy.is_some() || flags.open_network => {
+                return Err(
+                    "--container-network, --container-proxy and --container-open-network go with --container IMAGE"
+                        .to_owned(),
+                );
+            }
+            None if flags.uncontained => return Ok(Self::Uncontained),
+            None => return Ok(Self::Required),
+        };
+        Ok(Self::Container(Container {
+            image: image.clone(),
+            network: flags.network.clone(),
+            proxy: flags.proxy.clone(),
+            open_network: flags.open_network,
+        }))
     }
 
     /// The image agents run in: the flag's, else the environment's the executor reads.
     fn image(&self) -> Option<String> {
-        self.image
-            .clone()
-            .or_else(|| run::environment(CONTAINER_VARIABLE))
+        match self {
+            Self::Container(container) => Some(container.image.clone()),
+            Self::Required | Self::Uncontained => run::environment(CONTAINER_VARIABLE),
+        }
     }
 
     /// What the executor is given: the container flags, and that it must have a container unless
     /// the worker was told there is none.
     fn arguments(&self) -> Vec<String> {
-        let mut words = Vec::new();
-        for (flag, value) in [
-            ("--container", &self.image),
-            ("--container-network", &self.network),
-            ("--container-proxy", &self.proxy),
-        ] {
-            if let Some(value) = value {
-                words.extend([flag.to_owned(), value.clone()]);
+        match self {
+            Self::Required => vec!["--require-container".to_owned()],
+            Self::Uncontained => Vec::new(),
+            Self::Container(container) => {
+                let mut words = vec!["--container".to_owned(), container.image.clone()];
+                for (flag, value) in [
+                    ("--container-network", &container.network),
+                    ("--container-proxy", &container.proxy),
+                ] {
+                    if let Some(value) = value {
+                        words.extend([flag.to_owned(), value.clone()]);
+                    }
+                }
+                if container.open_network {
+                    words.push("--container-open-network".to_owned());
+                }
+                words.push("--require-container".to_owned());
+                words
             }
         }
-        if self.open_network {
-            words.push("--container-open-network".to_owned());
-        }
-        if !self.uncontained {
-            words.push("--require-container".to_owned());
-        }
-        words
     }
 
     /// What the worker says when it starts, so that how it was started shows in its log.
     fn start_up_line(&self) -> String {
-        match (self.image(), self.uncontained) {
+        match (self.image(), self) {
             (Some(image), _) => {
                 format!("heph: worker: agents run only in a container (image {image})")
             }
-            (None, true) => "heph: worker: started --uncontained: agents run with no container, so with no filesystem or network boundary".to_owned(),
-            (None, false) => "heph: worker: agents run only in a container, and no image is set: every workload will fail before its agent starts until the worker is started with --container IMAGE or, knowing there is no filesystem or network boundary, with --uncontained".to_owned(),
+            (None, Self::Uncontained) => "heph: worker: started --uncontained: agents run with no container, so with no filesystem or network boundary".to_owned(),
+            (None, Self::Required | Self::Container(_)) => "heph: worker: agents run only in a container, and no image is set: every workload will fail before its agent starts until the worker is started with --container IMAGE or, knowing there is no filesystem or network boundary, with --uncontained".to_owned(),
         }
     }
 }
@@ -1544,6 +1584,70 @@ mod tests {
             }
         });
         (address, count)
+    }
+
+    fn flags(image: Option<&str>, network: Option<&str>, uncontained: bool) -> ContainmentFlags {
+        ContainmentFlags {
+            image: image.map(str::to_owned),
+            network: network.map(str::to_owned),
+            proxy: None,
+            open_network: false,
+            uncontained,
+        }
+    }
+
+    #[test]
+    fn flags_that_say_opposite_things_or_a_network_with_no_image_are_not_a_containment() {
+        let both = Containment::from_flags(&flags(Some("img"), None, true));
+        assert!(both.is_err_and(|e| e.contains("opposite things")));
+        for uncontained in [false, true] {
+            let alone = Containment::from_flags(&flags(None, Some("net"), uncontained));
+            assert!(
+                alone.is_err_and(|e| e.contains("go with --container IMAGE")),
+                "uncontained {uncontained}"
+            );
+        }
+        let open = ContainmentFlags {
+            open_network: true,
+            ..ContainmentFlags::default()
+        };
+        assert!(Containment::from_flags(&open).is_err());
+    }
+
+    #[test]
+    fn what_the_flags_say_is_what_the_executor_is_given() {
+        assert_eq!(
+            Containment::from_flags(&ContainmentFlags::default()),
+            Ok(Containment::Required)
+        );
+        assert_eq!(Containment::Required.arguments(), ["--require-container"]);
+        assert_eq!(
+            Containment::from_flags(&flags(None, None, true)),
+            Ok(Containment::Uncontained)
+        );
+        assert_eq!(Containment::Uncontained.arguments(), Vec::<String>::new());
+        let container = Containment::from_flags(&ContainmentFlags {
+            image: Some("img".to_owned()),
+            network: Some("net".to_owned()),
+            proxy: Some("px".to_owned()),
+            open_network: true,
+            uncontained: false,
+        })
+        .expect("a container");
+        assert_eq!(
+            container.arguments(),
+            [
+                "--container",
+                "img",
+                "--container-network",
+                "net",
+                "--container-proxy",
+                "px",
+                "--container-open-network",
+                "--require-container"
+            ]
+        );
+        assert!(container.start_up_line().contains("image img"));
     }
 
     // The free-space reading is stubbed; the slot, the claim and the server are real.

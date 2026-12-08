@@ -1211,7 +1211,7 @@ struct Worker {
     former_keep_flag: bool,
     min_free_gb: Option<String>,
     /// Where agents run, and the explicit statement that there is no container.
-    containment: worker::Containment,
+    containment: worker::ContainmentFlags,
 }
 
 impl Worker {
@@ -1225,7 +1225,7 @@ impl Worker {
         let mut keep_runs_for = None;
         let mut former_keep_flag = false;
         let mut min_free_gb = None;
-        let mut containment = worker::Containment::default();
+        let mut containment = worker::ContainmentFlags::default();
         let mut remaining = arguments.iter();
         while let Some(argument) = remaining.next() {
             match *argument {
@@ -1302,6 +1302,10 @@ fn run_worker(request: &Worker) -> ExitCode {
     if let Err(error) = heph::process::install_cancellation() {
         return could_not_run(&format!("could not install the signal handlers: {error}"));
     }
+    let containment = match worker::Containment::from_flags(&request.containment) {
+        Ok(containment) => containment,
+        Err(message) => return could_not_run(&message),
+    };
     let options = worker::Options {
         min_free,
         keep_runs_for,
@@ -1309,11 +1313,8 @@ fn run_worker(request: &Worker) -> ExitCode {
         runs_dir: request.runs_dir.as_ref().map(std::path::PathBuf::from),
         executor: request.executor.as_ref().map(std::path::PathBuf::from),
         workloads,
-        containment: request.containment.clone(),
+        containment,
     };
-    if let Err(message) = options.containment.check() {
-        return could_not_run(&message);
-    }
     match worker::run(&options, token, &heph::process::cancelled) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => could_not_run(&message),
