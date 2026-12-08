@@ -81,6 +81,22 @@ test.describe("the stand-in for the control plane", () => {
     expect(answered).toBe(true);
   });
 
+  test("keeps what one page was made to do to itself, so that a test's page does not meet what another's did", async ({ page, browser }) => {
+    const shown = await prepare(page, origin, themes[0]);
+    await shown.open("/workers", "Workers");
+    const other = await browser.newPage();
+    const alone = await prepare(other, origin, themes[0]);
+    await alone.open("/workers", "Workers");
+    const listed = (on: Page) => on.evaluate(async () => ((await (await fetch("/api/device-tokens")).json()) as { tokens: unknown[] }).tokens.length);
+    const before = await listed(other);
+
+    expect((await send(page, "/api/device-tokens", { headers: { "x-csrf-token": await token(page) }, body: { name: "mine" } })).status).toBe(201);
+
+    expect(await listed(page)).toBe(before + 1);
+    expect(await listed(other)).toBe(before);
+    await other.close();
+  });
+
   test("is not quiet between a request that asked for a token and the write it was asked for", async ({ page }) => {
     const shown = await prepare(page, origin, themes[0]);
     await shown.open("/workers", "Workers");
