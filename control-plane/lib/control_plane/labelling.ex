@@ -13,7 +13,6 @@ defmodule ControlPlane.Labelling do
   """
 
   import Ecto.Query
-  import ControlPlane.WorkloadKind.Query
 
   alias ControlPlane.{
     ActionJudgements,
@@ -22,7 +21,6 @@ defmodule ControlPlane.Labelling do
     JudgeLabel,
     Repo,
     SkillJudgements,
-    Workload,
     Workloads
   }
 
@@ -155,33 +153,13 @@ defmodule ControlPlane.Labelling do
     end)
   end
 
-  defp repositories(nil) do
-    Repo.all(
-      from w in Workload,
-        where:
-          review?(w.workload) or completeness?(w.workload) or
-            fragment("?->'prepushFindings' IS NOT NULL", w.record) or
-            fragment("?->'skillJudgements' IS NOT NULL", w.record) or
-            fragment("?->'actionJudgements' IS NOT NULL", w.record),
-        distinct: true,
-        select: w.repository
-    )
-  end
+  defp repositories(nil), do: Workloads.judged_repositories()
 
   defp repositories(repository), do: [repository]
 
   # The model and release each of the newest judging workloads ran under.
   defp made_under(repository) do
-    Repo.all(
-      from w in Workload,
-        where: w.repository == ^repository,
-        order_by: [desc: w.inserted_at],
-        limit: ^(@looked_through * 4),
-        select:
-          {w.id, fragment("?->'runtime'->>'model'", w.workload),
-           fragment("?->'modelsAnswered'", w.record),
-           fragment("?->>'athenaeumRef'", w.provenance)}
-    )
+    Workloads.made_under(repository, @looked_through * 4)
     |> Map.new(fn {id, asked, answered, version} ->
       {id, %{model: Calibration.model_of(asked, answered), version: version}}
     end)
@@ -191,22 +169,7 @@ defmodule ControlPlane.Labelling do
   # says nothing a person can see wrong in a list of findings, so the approval itself is offered:
   # the person judges whether the change should have passed that lens.
   defp lens_approvals(repository, under) do
-    Repo.all(
-      from w in Workload,
-        where:
-          w.repository == ^repository and review?(w.workload) and not repeat?(w.provenance) and
-            w.state == "completed" and
-            fragment("?->'review'->>'verdict' = 'approved'", w.record),
-        order_by: [desc: w.inserted_at],
-        limit: ^@looked_through,
-        select: %{
-          id: w.id,
-          ticket: w.ticket_number,
-          lens: fragment("?->'review'->>'lens'", w.record),
-          pull_request: fragment("?->'review'->>'pullRequestNumber'", w.workload),
-          commit: fragment("?->'review'->>'commit'", w.record)
-        }
-    )
+    Workloads.lens_approvals(repository, @looked_through)
     |> Enum.map(fn approval ->
       made = under[approval.id] || %{model: nil, version: nil}
 

@@ -21,7 +21,6 @@ defmodule ControlPlane.Outcomes do
     PullRequests,
     Repo,
     SpendEntry,
-    Workload,
     Workloads,
     Stats,
     Clock,
@@ -149,41 +148,7 @@ defmodule ControlPlane.Outcomes do
   # One map for each ticket whose first run was made on or after `since`, with everything the
   # measures read; nothing here is computed from a guess.
   defp summaries(since) do
-    first_runs =
-      from w in Workload,
-        group_by: [w.repository, w.ticket_number],
-        having: min(w.inserted_at) >= ^since,
-        select: %{repository: w.repository, ticket_number: w.ticket_number}
-
-    workloads =
-      Repo.all(
-        from w in Workload,
-          join: k in subquery(first_runs),
-          on: k.repository == w.repository and k.ticket_number == w.ticket_number,
-          order_by: [w.inserted_at, w.id],
-          select: %{
-            id: w.id,
-            repository: w.repository,
-            number: w.ticket_number,
-            state: w.state,
-            at: w.inserted_at,
-            kind:
-              fragment(
-                "(select k from unnest(?::text[]) with ordinality as t(k, n) where jsonb_exists(?, k) order by n limit 1)",
-                type(^ControlPlane.WorkloadKind.fields(), {:array, :string}),
-                w.workload
-              ),
-            lens: fragment("?->'review'->>'lens'", w.workload),
-            body_length: fragment("char_length(?->'ticket'->>'body')", w.workload),
-            sub_issues: fragment("?->'ticket'->>'subIssues'", w.workload),
-            skills: fragment("?->'skills'", w.record),
-            models: fragment("?->'modelsAnswered'", w.record),
-            tag: fragment("?->'provenance'->>'athenaeumTag'", w.record),
-            review_verdict: fragment("?->'review'->>'verdict'", w.record),
-            verdict: fragment("?->'completeness'->>'verdict'", w.record),
-            pull_request: fragment("?->'pullRequest'", w.record)
-          }
-      )
+    workloads = Workloads.runs_of_tickets_begun_since(since)
 
     keys = workloads |> Enum.map(&{&1.repository, &1.number}) |> Enum.uniq()
     pulls = PullRequests.for_tickets(keys)

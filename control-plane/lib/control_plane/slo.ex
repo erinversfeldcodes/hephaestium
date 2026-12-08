@@ -22,7 +22,7 @@ defmodule ControlPlane.Slo do
     PullRequest,
     Repo,
     Soak,
-    Workload,
+    Workloads,
     Stats,
     Config,
     Text,
@@ -537,7 +537,7 @@ defmodule ControlPlane.Slo do
   # ---- the spend for each ticket delivered
 
   defp spend(from, to, objectives) do
-    delivered = merged_ticket_count(from, to)
+    delivered = Workloads.merged_ticket_count(from, to)
 
     spent = Spend.usd_between(from, to) || 0.0
 
@@ -580,17 +580,6 @@ defmodule ControlPlane.Slo do
       "No more than $#{Amounts.dollars(objectives.spend_usd)} for each ticket delivered.",
       "Only dollars are counted: a unit is never converted, so a run that reports tokens only costs nothing here. A ticket delivered through an epic's integration branch is not counted as delivered.",
       Map.merge(%{sample: delivered, sample_unit: "tickets"}, attrs)
-    )
-  end
-
-  # How many tickets had their pull request merge in the window.
-  defp merged_ticket_count(from, to) do
-    Repo.one(
-      from p in PullRequest,
-        join: w in Workload,
-        on: w.repository == p.repository and pr_number(w.record) == p.number,
-        where: p.state == "merged" and p.changed_at >= ^from and p.changed_at < ^to,
-        select: count(fragment("DISTINCT (?, ?)", w.repository, w.ticket_number))
     )
   end
 

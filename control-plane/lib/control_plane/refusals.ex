@@ -9,9 +9,7 @@ defmodule ControlPlane.Refusals do
   the counts are a floor and not the number of refusals there were.
   """
 
-  import Ecto.Query
-
-  alias ControlPlane.{Repo, Workload}
+  alias ControlPlane.Workloads
 
   @doc "The refusals of the `days` days that end with the day of `now`, one entry for each day."
   @spec per_day(DateTime.t(), pos_integer()) :: %{total: non_neg_integer(), days: [map()]}
@@ -21,19 +19,7 @@ defmodule ControlPlane.Refusals do
     from = DateTime.new!(first, ~T[00:00:00], "Etc/UTC")
 
     counted =
-      from(w in Workload,
-        cross_join: r in fragment("jsonb_array_elements(?->'refused')", w.record),
-        where: w.finished_at >= ^from and w.finished_at <= ^now,
-        where: fragment("jsonb_typeof(?->'refused') = 'array'", w.record),
-        group_by: [
-          fragment("(? AT TIME ZONE 'UTC')::date", w.finished_at),
-          fragment("?->>'layer'", r)
-        ],
-        select:
-          {fragment("(? AT TIME ZONE 'UTC')::date", w.finished_at), fragment("?->>'layer'", r),
-           count()}
-      )
-      |> Repo.all()
+      Workloads.refusals_by_day(from, now)
       |> Enum.group_by(&elem(&1, 0), fn {_, layer, count} -> {layer || "unknown", count} end)
 
     days_list =

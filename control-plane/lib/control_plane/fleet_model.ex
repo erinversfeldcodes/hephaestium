@@ -27,7 +27,6 @@ defmodule ControlPlane.FleetModel do
     Repo,
     SlotIdle,
     SpendEntry,
-    Workload,
     Stats,
     Text,
     Workloads,
@@ -137,11 +136,7 @@ defmodule ControlPlane.FleetModel do
       to: to,
       days: days,
       runs: Enum.map(runs, &Map.put(&1, :usd, Map.get(spent, &1.id))),
-      arrivals:
-        Repo.aggregate(
-          from(w in Workload, where: w.inserted_at >= ^from and w.inserted_at < ^to),
-          :count
-        ),
+      arrivals: Workloads.queued_between(from, to),
       delivered: delivered(from, to),
       reports_usd: spent != %{},
       idle_seconds:

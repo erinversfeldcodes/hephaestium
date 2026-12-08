@@ -11,9 +11,7 @@ defmodule ControlPlane.Judgements do
   and none is paid for.
   """
 
-  import Ecto.Query
-
-  alias ControlPlane.{Config, Repo, Workload, WorkloadKind}
+  alias ControlPlane.{Config, WorkloadKind, Workloads}
 
   # The kinds of run that change code, which a judge is asked about.
   @changes ["implementation", "revision"]
@@ -59,20 +57,7 @@ defmodule ControlPlane.Judgements do
   def subjects(judgement, repository, under) do
     field = judgement.field()
 
-    Repo.all(
-      from w in Workload,
-        where:
-          w.repository == ^repository and
-            fragment("?->(?::text) IS NOT NULL", w.record, ^field) and
-            fragment("jsonb_array_length(?->(?::text)) > 0", w.record, ^field),
-        order_by: [desc: w.inserted_at],
-        limit: @looked_through,
-        select: %{
-          id: w.id,
-          ticket: w.ticket_number,
-          judgements: fragment("?->(?::text)", w.record, ^field)
-        }
-    )
+    Workloads.with_judgements(repository, field, @looked_through)
     |> Enum.flat_map(fn run ->
       made = under[run.id] || %{model: nil, version: nil}
 

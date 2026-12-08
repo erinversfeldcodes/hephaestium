@@ -11,7 +11,6 @@ defmodule ControlPlane.PullRequests do
   """
 
   import Ecto.Query
-  import ControlPlane.WorkloadKind.Query
 
   require Logger
 
@@ -100,17 +99,7 @@ defmodule ControlPlane.PullRequests do
   defp opened_by_workloads(repository \\ nil) do
     since = Workloads.fortnight_before(DateTime.utc_now())
 
-    query =
-      from w in Workload,
-        where:
-          w.state == "completed" and w.updated_at >= ^since and
-            change_run?(w.workload) and
-            fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
-        select: %{repository: w.repository, url: fragment("?->'pullRequest'->>'url'", w.record)}
-
-    query = if repository, do: where(query, [w], w.repository == ^repository), else: query
-
-    for workload <- Repo.all(query),
+    for workload <- Workloads.completed_pull_request_urls(since, repository),
         {:ok, number} <- [Workloads.pull_request_number(workload.repository, workload.url)],
         uniq: true,
         do: {workload.repository, String.to_integer(number)}

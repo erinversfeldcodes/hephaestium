@@ -13,9 +13,8 @@ defmodule ControlPlane.LaterFixes do
   """
 
   import Ecto.Query
-  import ControlPlane.WorkloadKind.Query
 
-  alias ControlPlane.{CodeHost, LaterFix, Repo, Tracker, Workload, Workloads, Clock, Config}
+  alias ControlPlane.{CodeHost, LaterFix, Repo, Tracker, Workloads, Clock, Config}
 
   # How far back the commits and tickets are read. A pass reads this much each time, and what it
   # has already kept is not kept again, so a pass that was missed is made up for by the next.
@@ -73,22 +72,7 @@ defmodule ControlPlane.LaterFixes do
   defp delivered(repository, since) do
     from = Clock.days_ago(since, @delivery_slack_days)
 
-    Repo.all(
-      from w in Workload,
-        where:
-          w.repository == ^repository and change_run?(w.workload) and w.inserted_at >= ^from and
-            fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
-        order_by: [
-          fragment("?->'revision' IS NOT NULL", w.workload),
-          w.inserted_at,
-          w.id
-        ],
-        select: %{
-          id: w.id,
-          ticket: w.ticket_number,
-          url: fragment("?->'pullRequest'->>'url'", w.record)
-        }
-    )
+    Workloads.change_runs_with_pull_request(repository, from)
     |> Enum.reduce(%{pulls: %{}, tickets: %{}}, fn run, delivered ->
       case Workloads.pull_request_number(repository, run.url) do
         {:ok, number} ->
