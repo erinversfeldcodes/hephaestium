@@ -22,7 +22,8 @@ defmodule ControlPlane.Api.Read do
     Workload,
     WorkloadView,
     Workloads,
-    Clock
+    Clock,
+    Text
   }
 
   # Where the skills and the releases the executor is built with are kept.
@@ -585,8 +586,11 @@ defmodule ControlPlane.Api.Read do
     under = "Read the change under the #{lens} lens"
 
     case findings do
-      [] -> "#{under} and found nothing."
-      _ -> "#{under}: #{count(length(findings), "finding")}, #{blocking} #{blocks(blocking)}."
+      [] ->
+        "#{under} and found nothing."
+
+      _ ->
+        "#{under}: #{Text.count(length(findings), "finding")}, #{blocking} #{blocks(blocking)}."
     end
   end
 
@@ -594,7 +598,7 @@ defmodule ControlPlane.Api.Read do
   defp blocks(_), do: "block"
 
   defp did_revision(record) do
-    answered = count(length(List.wrap(record["findingAccounts"])), "finding")
+    answered = Text.count(length(List.wrap(record["findingAccounts"])), "finding")
 
     case get_in(record, ["pullRequest", "commit"]) do
       commit when is_binary(commit) and commit != "" ->
@@ -609,14 +613,12 @@ defmodule ControlPlane.Api.Read do
     requirements = List.wrap(judged["requirements"])
     met = Enum.count(requirements, &(is_map(&1) and &1["status"] == "met"))
 
-    "Judged the ticket #{String.replace(verdict, "_", " ")}: #{met} of #{count(length(requirements), "requirement")} met."
+    "Judged the ticket #{String.replace(verdict, "_", " ")}: #{met} of #{Text.count(length(requirements), "requirement")} met."
   end
 
   defp did_judged(_), do: "Judged the ticket."
 
   defp short(commit), do: String.slice(commit, 0, 7)
-  defp count(1, noun), do: "1 #{noun}"
-  defp count(number, noun), do: "#{number} #{noun}s"
 
   # The first gate that failed or timed out, by name; nil for a run with none.
   defp failed_gate(%Workload{record: %{"gates" => gates}}) when is_list(gates) do
@@ -712,9 +714,9 @@ defmodule ControlPlane.Api.Read do
 
     %{
       runtime: ControlPlane.Ledger.runtime(w.workload),
-      model_given: blank(WorkloadView.model_asked(w)),
+      model_given: Text.blank(WorkloadView.model_asked(w)),
       models_answered: answered(record["modelsAnswered"]),
-      configuration_sha256: blank(record["configurationSha256"])
+      configuration_sha256: Text.blank(record["configurationSha256"])
     }
   end
 
@@ -735,7 +737,7 @@ defmodule ControlPlane.Api.Read do
     %{
       known: true,
       commit: commit,
-      commit_time: blank(kept["controlPlaneCommitTime"]),
+      commit_time: Text.blank(kept["controlPlaneCommitTime"]),
       athenaeum_ref: kept["athenaeumRef"]
     }
   end
@@ -746,14 +748,14 @@ defmodule ControlPlane.Api.Read do
   defp control_plane(_), do: %{known: false}
 
   defp executor(_repository, %{"provenance" => %{} = kept} = record) do
-    tag = blank(kept["athenaeumTag"])
+    tag = Text.blank(kept["athenaeumTag"])
 
     %{
       known: true,
       athenaeum_tag: tag,
-      athenaeum_commit: blank(kept["athenaeumCommit"]),
-      commit: blank(kept["executorCommit"]),
-      commit_time: blank(kept["executorCommitTime"]),
+      athenaeum_commit: Text.blank(kept["athenaeumCommit"]),
+      commit: Text.blank(kept["executorCommit"]),
+      commit_time: Text.blank(kept["executorCommitTime"]),
       skills: kept["skills"] || [],
       lenses: kept["lenses"] || [],
       release_url: tag && "#{@athenaeum}/releases/tag/#{tag}",
@@ -770,15 +772,16 @@ defmodule ControlPlane.Api.Read do
     for %{"name" => name} = skill <- skills do
       %{
         name: name,
-        sha256: blank(skill["sha256"]),
+        sha256: Text.blank(skill["sha256"]),
         use:
           skill["use"]
           |> to_string()
           |> String.replace_prefix("USE_", "")
           |> String.downcase()
-          |> blank(),
+          |> Text.blank(),
         url:
-          tag && "#{@athenaeum}/blob/#{tag}/#{blank(skill["path"]) || "skills/#{name}/SKILL.md"}",
+          tag &&
+            "#{@athenaeum}/blob/#{tag}/#{Text.blank(skill["path"]) || "skills/#{name}/SKILL.md"}",
         # What one short call of the runtime judged of whether the run followed the skill, a
         # reading of a summary to be checked and not a fact; nil where the run was not judged.
         judgement: judged[name]
@@ -787,9 +790,6 @@ defmodule ControlPlane.Api.Read do
   end
 
   defp skill_files(_, _, _), do: []
-
-  defp blank(""), do: nil
-  defp blank(value), do: value
 
   @doc """
   The gates a workload ran, each with its name and what it came to: its outcome, why it did not
@@ -1138,8 +1138,11 @@ defmodule ControlPlane.Api.Read do
       question: question |> Enum.join("\n") |> String.trim(),
       about:
         case about do
-          [line | _] -> line |> String.replace_prefix("About:", "") |> String.trim() |> blank()
-          [] -> nil
+          [line | _] ->
+            line |> String.replace_prefix("About:", "") |> String.trim() |> Text.blank()
+
+          [] ->
+            nil
         end,
       recommended: if(recommended in [nil, ""], do: nil, else: recommended)
     }

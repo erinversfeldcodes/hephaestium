@@ -89,9 +89,4 @@ defmodule ControlPlane.Judgements do
       end
     end)
   end
-
-  @doc "The text the judge gave, or nothing where it gave none."
-  @spec blank(String.t() | nil) :: String.t() | nil
-  def blank(""), do: nil
-  def blank(text), do: text
 end

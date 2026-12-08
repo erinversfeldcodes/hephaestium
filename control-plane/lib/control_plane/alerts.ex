@@ -24,7 +24,17 @@ defmodule ControlPlane.Alerts do
 
   import Ecto.Query
 
-  alias ControlPlane.{Backpressure, DeviceTokens, Disk, Repo, Slo, Workload, WorkloadLease, Clock}
+  alias ControlPlane.{
+    Backpressure,
+    DeviceTokens,
+    Disk,
+    Repo,
+    Slo,
+    Workload,
+    WorkloadLease,
+    Clock,
+    Text
+  }
 
   # How long approved work may wait with no executor of its approver before it is an alert. A
   # claim waits 25 seconds and an executor is counted as there for a little over that, so this
@@ -105,7 +115,7 @@ defmodule ControlPlane.Alerts do
       absent ->
         total = absent |> Enum.map(&elem(&1, 1)) |> Enum.sum()
 
-        "#{total} #{plural(total, "workload has", "workloads have")} waited more than #{@absent_minutes} minutes and no executor of #{Enum.map_join(absent, ", ", &elem(&1, 0))} has been there lately"
+        "#{total} #{Text.plural(total, "workload has", "workloads have")} waited more than #{@absent_minutes} minutes and no executor of #{Enum.map_join(absent, ", ", &elem(&1, 0))} has been there lately"
     end
   end
 
@@ -128,7 +138,7 @@ defmodule ControlPlane.Alerts do
         names =
           Enum.map_join(waiting, ", ", fn {repository, number} -> "#{repository}##{number}" end)
 
-        "#{plural(length(waiting), "a branch is", "branches are")} pushed and #{plural(length(waiting), "its", "their")} pull request has not been opened for more than #{@unopened_minutes} minutes: #{names}"
+        "#{Text.plural(length(waiting), "a branch is", "branches are")} pushed and #{Text.plural(length(waiting), "its", "their")} pull request has not been opened for more than #{@unopened_minutes} minutes: #{names}"
     end
   end
 
@@ -166,7 +176,4 @@ defmodule ControlPlane.Alerts do
       indicator -> "#{indicator.name}: #{indicator.objective}"
     end
   end
-
-  defp plural(1, one, _many), do: one
-  defp plural(_, _one, many), do: many
 end

@@ -50,8 +50,8 @@ defmodule ControlPlane.ActionJudgements do
         kind: judgement["kind"],
         call: judgement["call"],
         verdict: verdict,
-        evidence: Judgements.blank(judgement["evidence"]),
-        reason: Judgements.blank(judgement["reason"])
+        evidence: ControlPlane.Text.blank(judgement["evidence"]),
+        reason: ControlPlane.Text.blank(judgement["reason"])
       }
     end
   end

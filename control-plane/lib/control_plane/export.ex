@@ -32,7 +32,8 @@ defmodule ControlPlane.Export do
     Workload,
     WorkloadView,
     Workloads,
-    Clock
+    Clock,
+    Text
   }
 
   @max_days 31
@@ -408,17 +409,17 @@ defmodule ControlPlane.Export do
         lens: get_in(document, ["review", "lens"]),
         state: w.state,
         runtime: ControlPlane.Ledger.runtime(document),
-        model_given: blank(get_in(document, ["runtime", "model"])),
+        model_given: Text.blank(get_in(document, ["runtime", "model"])),
         models_answered: record["modelsAnswered"],
         created_at: w.inserted_at,
         started_at: w.started_at,
         finished_at: w.finished_at,
         settled_at: w.settled_at,
-        athenaeum_tag: blank(provenance["athenaeumTag"]),
-        executor_commit: blank(provenance["executorCommit"]),
+        athenaeum_tag: Text.blank(provenance["athenaeumTag"]),
+        executor_commit: Text.blank(provenance["executorCommit"]),
         completeness_verdict: get_in(record, ["completeness", "verdict"]),
         pull_request_number: pull["number"],
-        pull_request_commit: blank(pull["commit"])
+        pull_request_commit: Text.blank(pull["commit"])
       })
 
     if agent_text do
@@ -437,13 +438,13 @@ defmodule ControlPlane.Export do
     for %{"name" => name} = skill <- skills do
       Map.merge(keys(w), %{
         skill: name,
-        sha256: blank(skill["sha256"]),
+        sha256: Text.blank(skill["sha256"]),
         use:
           skill["use"]
           |> to_string()
           |> String.replace_prefix("USE_", "")
           |> String.downcase()
-          |> blank()
+          |> Text.blank()
       })
     end
   end
@@ -623,9 +624,6 @@ defmodule ControlPlane.Export do
       occurred_at: e.occurred_at
     }
   end
-
-  defp blank(""), do: nil
-  defp blank(value), do: value
 
   # Agent text as the reads of it give it: cleaned of terminal escapes, and nothing when empty.
   defp text(value) when is_binary(value) do

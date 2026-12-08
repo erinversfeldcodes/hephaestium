@@ -14,7 +14,7 @@ defmodule ControlPlane.Findings do
 
   import Ecto.Query
 
-  alias ControlPlane.{FindingMark, Repo, Workload, Workloads}
+  alias ControlPlane.{FindingMark, Repo, Workload, Workloads, Text}
 
   @doc "A ticket's findings, oldest first, each as the API gives it."
   @spec of_ticket(String.t(), integer()) :: [map()]
@@ -42,7 +42,7 @@ defmodule ControlPlane.Findings do
       entry(id, "before the push", finding["lens"], finding["round"] || 1, finding)
       |> Map.merge(%{
         outcome: outcome(finding["outcome"]),
-        said_by: blank(finding["saidBy"])
+        said_by: Text.blank(finding["saidBy"])
       })
     end
   end
@@ -128,9 +128,6 @@ defmodule ControlPlane.Findings do
   defp outcome("OUTCOME_FIXED"), do: "fixed"
   defp outcome("OUTCOME_REJECTED"), do: "rejected"
   defp outcome(_), do: nil
-
-  defp blank(""), do: nil
-  defp blank(text), do: text
 
   defp marks([]), do: %{}
 

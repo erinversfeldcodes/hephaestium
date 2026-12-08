@@ -23,7 +23,7 @@ defmodule ControlPlane.FleetModel do
   import Ecto.Query
   import ControlPlane.WorkloadKind.Query
 
-  alias ControlPlane.{PullRequest, Repo, SlotIdle, SpendEntry, Workload, Stats}
+  alias ControlPlane.{PullRequest, Repo, SlotIdle, SpendEntry, Workload, Stats, Text}
 
   @day 86_400
 
@@ -202,7 +202,7 @@ defmodule ControlPlane.FleetModel do
     {:refused,
      %{
        reason:
-         "#{length(runs)} #{plural(length(runs), "run")} ended in the #{round(observed.days)} days read, and at least #{@min_runs} are needed to predict anything",
+         "#{length(runs)} #{Text.plural(length(runs), "run")} ended in the #{round(observed.days)} days read, and at least #{@min_runs} are needed to predict anything",
        sample: length(runs),
        needed: @min_runs
      }}
@@ -455,7 +455,7 @@ defmodule ControlPlane.FleetModel do
           name: "slots",
           ceiling: predicted.capacity_per_day,
           figure:
-            "#{slots} #{plural(slots, "slot")} at #{round(stretched(model, slots))} seconds a run (#{round(model.base_seconds)} alone, stretched for sharing) finish at most #{Float.round(predicted.capacity_per_day, 1)} runs a day"
+            "#{slots} #{Text.plural(slots, "slot")} at #{round(stretched(model, slots))} seconds a run (#{round(model.base_seconds)} alone, stretched for sharing) finish at most #{Float.round(predicted.capacity_per_day, 1)} runs a day"
         },
         %{
           name: "open-ticket limit",
@@ -468,7 +468,7 @@ defmodule ControlPlane.FleetModel do
               do:
                 "#{open_limit(slots, multiplier)} open tickets, each open #{Float.round(model.cycle_days, 1)} days on average, at #{Float.round(model.runs_per_ticket, 1)} runs a ticket let through at most #{Float.round(open_limit(slots, multiplier) / max(model.cycle_days, 1.0e-9) * model.runs_per_ticket, 1)} runs a day",
               else:
-                "not known: #{model.delivered_tickets} #{plural(model.delivered_tickets, "ticket")} merged in the window and at least #{@min_tickets} are needed"
+                "not known: #{model.delivered_tickets} #{Text.plural(model.delivered_tickets, "ticket")} merged in the window and at least #{@min_tickets} are needed"
             )
         },
         %{
@@ -522,8 +522,6 @@ defmodule ControlPlane.FleetModel do
 
   defp money(value), do: :erlang.float_to_binary(value * 1.0, decimals: 2)
   defp percent(share), do: "#{Float.round(share * 100, 1)}%"
-  defp plural(1, noun), do: noun
-  defp plural(_, noun), do: noun <> "s"
 
   # ---- the back-test
 

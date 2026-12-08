@@ -30,7 +30,8 @@ defmodule ControlPlane.Tickets do
     Tracker,
     Workload,
     WorkloadView,
-    Workloads
+    Workloads,
+    Text
   }
 
   @ready "heph:ready"
@@ -847,7 +848,7 @@ defmodule ControlPlane.Tickets do
       nil
     else
       [
-        "Spent on this ticket so far: #{Amounts.describe(ticket.totals)} across #{count(ticket.workloads, "workload")}.",
+        "Spent on this ticket so far: #{Amounts.describe(ticket.totals)} across #{Text.count(ticket.workloads, "workload")}.",
         kinds(ticket.by_kind),
         epic_spend(repository, workload)
       ]
@@ -869,16 +870,13 @@ defmodule ControlPlane.Tickets do
   defp epic_spend(repository, %Workload{workload: %{"ticket" => %{"parent" => parent}}}) do
     with {epic, ""} when epic > 0 <- Integer.parse(to_string(parent)),
          %{totals: totals} = rollup when totals != %{} <- Spend.epic(repository, epic) do
-      "Its epic ##{epic} has spent #{Amounts.describe(totals)} across #{count(length(rollup.tickets), "ticket")} so far."
+      "Its epic ##{epic} has spent #{Amounts.describe(totals)} across #{Text.count(length(rollup.tickets), "ticket")} so far."
     else
       _ -> nil
     end
   end
 
   defp epic_spend(_repository, _workload), do: nil
-
-  defp count(1, noun), do: "1 #{noun}"
-  defp count(number, noun), do: "#{number} #{noun}s"
 
   @doc """
   What a run spent, as the status comment says it: the total, and for a run that read its own

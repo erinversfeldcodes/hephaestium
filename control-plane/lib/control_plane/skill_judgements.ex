@@ -44,7 +44,7 @@ defmodule ControlPlane.SkillJudgements do
     for %{"name" => name, "verdict" => verdict} = judgement <-
           List.wrap((record || %{})["skillJudgements"]),
         into: %{} do
-      {name, %{verdict: verdict, evidence: Judgements.blank(judgement["evidence"])}}
+      {name, %{verdict: verdict, evidence: ControlPlane.Text.blank(judgement["evidence"])}}
     end
   end
 

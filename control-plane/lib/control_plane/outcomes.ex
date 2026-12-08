@@ -24,7 +24,8 @@ defmodule ControlPlane.Outcomes do
     Workload,
     Workloads,
     Stats,
-    Clock
+    Clock,
+    Text
   }
 
   @groups ~w(skill lens release model)
@@ -234,7 +235,7 @@ defmodule ControlPlane.Outcomes do
       number: number,
       skills: changes |> Enum.flat_map(&skill_names/1) |> Enum.uniq(),
       models: changes |> Enum.flat_map(&List.wrap(&1.models)) |> Enum.uniq(),
-      release: implementations |> Enum.find_value(& &1.tag) |> blank(),
+      release: implementations |> Enum.find_value(& &1.tag) |> Text.blank(),
       lenses: reviews |> Enum.map(& &1.lens) |> Enum.reject(&is_nil/1) |> Enum.uniq(),
       rounds:
         reviews
@@ -265,9 +266,6 @@ defmodule ControlPlane.Outcomes do
     do: for(%{"name" => name} <- skills, is_binary(name), do: name)
 
   defp skill_names(_), do: []
-
-  defp blank(""), do: nil
-  defp blank(value), do: value
 
   # Decided is merged or not: a pull request that merged, one that was closed, or a ticket whose
   # newest run that makes the change ended without one and nothing is left to run. Anything else

@@ -12,7 +12,17 @@ defmodule ControlPlane.Spend do
   import Ecto.Query
   import ControlPlane.WorkloadKind.Query, only: [pr_number: 1]
 
-  alias ControlPlane.{Amounts, PullRequest, Repo, SpendEntry, Workload, Workloads, Stats, Clock}
+  alias ControlPlane.{
+    Amounts,
+    PullRequest,
+    Repo,
+    SpendEntry,
+    Workload,
+    Workloads,
+    Stats,
+    Clock,
+    Text
+  }
 
   @doc """
   What a ticket has spent: its totals, what each kind of step spent, how many workloads spent
@@ -348,11 +358,11 @@ defmodule ControlPlane.Spend do
     else
       lines =
         for ticket <- epic.tickets do
-          "  ##{String.pad_trailing(Integer.to_string(ticket.ticket), 8)}#{Amounts.describe(ticket.totals)} (#{count(ticket.workloads, "workload")})"
+          "  ##{String.pad_trailing(Integer.to_string(ticket.ticket), 8)}#{Amounts.describe(ticket.totals)} (#{Text.count(ticket.workloads, "workload")})"
         end
 
       [
-        "Epic ##{number} in #{repository}: #{Amounts.describe(epic.totals)} across #{count(length(epic.tickets), "ticket")}"
+        "Epic ##{number} in #{repository}: #{Amounts.describe(epic.totals)} across #{Text.count(length(epic.tickets), "ticket")}"
         | lines
       ]
       |> Enum.join("\n")
@@ -383,8 +393,5 @@ defmodule ControlPlane.Spend do
   end
 
   defp summary(%{totals: totals, workloads: workloads}),
-    do: "#{Amounts.describe(totals)} across #{count(workloads, "workload")}"
-
-  defp count(1, noun), do: "1 #{noun}"
-  defp count(number, noun), do: "#{number} #{noun}s"
+    do: "#{Amounts.describe(totals)} across #{Text.count(workloads, "workload")}"
 end

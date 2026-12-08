@@ -17,7 +17,17 @@ defmodule ControlPlane.Slo do
   import Ecto.Query
   import ControlPlane.WorkloadKind.Query
 
-  alias ControlPlane.{LivenessBeat, PullRequest, Repo, Soak, SpendEntry, Workload, Stats, Config}
+  alias ControlPlane.{
+    LivenessBeat,
+    PullRequest,
+    Repo,
+    Soak,
+    SpendEntry,
+    Workload,
+    Stats,
+    Config,
+    Text
+  }
 
   # Fewer events than this say nothing: one failure in three runs is not a rate.
   @min_sample 5
@@ -252,7 +262,7 @@ defmodule ControlPlane.Slo do
 
   defp delivery_look_at(bad) do
     for {state, runs} <- Enum.group_by(bad, & &1.state) |> Enum.sort_by(&(-length(elem(&1, 1)))) do
-      "#{length(runs)} #{plural(length(runs), "run")} #{ending(state)}"
+      "#{length(runs)} #{Text.plural(length(runs), "run")} #{ending(state)}"
     end
   end
 
@@ -260,9 +270,6 @@ defmodule ControlPlane.Slo do
   defp ending("failed"), do: "failed"
   defp ending("pushed"), do: "pushed a branch and opened no pull request"
   defp ending(other), do: "ended #{other}"
-
-  defp plural(1, noun), do: noun
-  defp plural(_, noun), do: noun <> "s"
 
   # The tickets with the most of these runs, at most three.
   defp worst_tickets(runs, why) do
@@ -355,9 +362,9 @@ defmodule ControlPlane.Slo do
 
     [
       waiting > 0 &&
-        "#{waiting} #{plural(waiting, "ticket")} still unmerged after #{hours} hours: look at what each waits for on the board",
+        "#{waiting} #{Text.plural(waiting, "ticket")} still unmerged after #{hours} hours: look at what each waits for on the board",
       late > 0 &&
-        "#{late} #{plural(late, "ticket")} merged, but later than #{hours} hours after approval"
+        "#{late} #{Text.plural(late, "ticket")} merged, but later than #{hours} hours after approval"
     ]
     |> Enum.filter(& &1)
   end
@@ -580,7 +587,7 @@ defmodule ControlPlane.Slo do
       if delivered < @min_sample do
         %{
           unknown:
-            "#{delivered} #{plural(delivered, "ticket")} " <>
+            "#{delivered} #{Text.plural(delivered, "ticket")} " <>
               "#{if delivered == 1, do: "was", else: "were"} delivered in the window and at least #{@min_sample} are needed to say; " <>
               "$#{:erlang.float_to_binary(spent * 1.0, decimals: 2)} was spent"
         }

@@ -28,7 +28,7 @@ defmodule ControlPlane.Calibration do
   import Ecto.Query
   import ControlPlane.WorkloadKind.Query
 
-  alias ControlPlane.{JudgeLabel, Repo, Workload, WorkloadView, Stats, Config}
+  alias ControlPlane.{JudgeLabel, Repo, Workload, WorkloadView, Stats, Config, Text}
 
   @min_agreement 0.8
   @min_sample 20
@@ -153,12 +153,9 @@ defmodule ControlPlane.Calibration do
     |> Enum.sort()
     |> Enum.map(fn {{model, version}, group} ->
       figures(Enum.map(group, &{&1.judge_call, &1.person_call}))
-      |> Map.merge(%{model: blank(model), version: blank(version)})
+      |> Map.merge(%{model: Text.blank(model), version: Text.blank(version)})
     end)
   end
-
-  defp blank(""), do: nil
-  defp blank(value), do: value
 
   # The figures of a sample of `{judge's call, person's call}`.
   defp figures(calls) do
