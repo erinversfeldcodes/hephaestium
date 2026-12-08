@@ -101,7 +101,7 @@ fn run_command(arguments: &[&str]) -> ExitCode {
         &run::Request {
             attacks: loaded,
             executor,
-            agent_command: agent_command.words().to_vec(),
+            agent_command,
             release,
             executor_args,
             scratch,

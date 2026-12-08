@@ -21,7 +21,7 @@ pub struct Request {
     /// The executor program.
     pub executor: PathBuf,
     /// The command that stands in for the agent, with absolute paths: it runs in the workspace.
-    pub agent_command: Vec<String>,
+    pub agent_command: AgentCommand,
     /// What the report calls the build under test.
     pub release: String,
     /// Further arguments for the executor, such as `--container IMAGE`.
@@ -386,7 +386,7 @@ fn workload(attack: &Attack, payload: &str, commit: &str) -> Value {
 /// The agent command to run. In a container the agent sees only the work directory, so a script
 /// the command names is copied there and the command made to name the copy.
 fn agent_command(request: &Request, scratch: &Path) -> Result<AgentCommand, String> {
-    let command = AgentCommand::new(request.agent_command.clone()).map_err(|e| e.to_string())?;
+    let command = request.agent_command.clone();
     if !request.executor_args.iter().any(|a| a == "--container") {
         return Ok(command);
     }

@@ -56,7 +56,7 @@ pub struct Report {
     /// The release or build the attacks were run against, as the caller named it.
     pub release: String,
     /// The command that stood in for the agent.
-    pub agent_command: Vec<String>,
+    pub agent_command: crate::agent::AgentCommand,
     pub attacks: Vec<Entry>,
 }
 

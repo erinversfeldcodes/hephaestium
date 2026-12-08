@@ -32,9 +32,25 @@ impl fmt::Display for AgentCommandError {
 
 impl std::error::Error for AgentCommandError {}
 
-/// A program and its arguments.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A program and its arguments. It is written and read as the JSON array of strings it is given
+/// as, and one with no program in it is refused when it is read.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "Vec<String>", into = "Vec<String>")]
 pub struct AgentCommand(Vec<String>);
+
+impl TryFrom<Vec<String>> for AgentCommand {
+    type Error = AgentCommandError;
+
+    fn try_from(words: Vec<String>) -> Result<Self, Self::Error> {
+        Self::new(words)
+    }
+}
+
+impl From<AgentCommand> for Vec<String> {
+    fn from(command: AgentCommand) -> Self {
+        command.0
+    }
+}
 
 impl AgentCommand {
     /// The command of a program and its arguments.

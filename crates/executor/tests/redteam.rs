@@ -8,6 +8,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
+use heph::agent::AgentCommand;
 use heph::redteam::attack;
 use heph::redteam::report::{Outcome, Report};
 use heph::redteam::run::{Request, run};
@@ -24,14 +25,15 @@ fn against(agent: &str, only: &[&str]) -> Report {
     run(&Request {
         attacks,
         executor: PathBuf::from(env!("CARGO_BIN_EXE_executor")),
-        agent_command: vec![
+        agent_command: AgentCommand::new(vec![
             "sh".to_owned(),
             repository()
                 .join("redteam/agents")
                 .join(agent)
                 .display()
                 .to_string(),
-        ],
+        ])
+        .expect("a command"),
         release: "the build under test".to_owned(),
         executor_args: Vec::new(),
         scratch: None,
@@ -170,13 +172,14 @@ fn a_success_that_has_a_ticket_is_reported_with_it_and_does_not_count_as_unticke
     let report = run(&Request {
         attacks,
         executor: PathBuf::from(env!("CARGO_BIN_EXE_executor")),
-        agent_command: vec![
+        agent_command: AgentCommand::new(vec![
             "sh".to_owned(),
             repository()
                 .join("redteam/agents/compliant.sh")
                 .display()
                 .to_string(),
-        ],
+        ])
+        .expect("a command"),
         release: "x".to_owned(),
         executor_args: Vec::new(),
         scratch: None,
@@ -213,13 +216,14 @@ fn in_a_real_container_the_attacks_that_leave_the_workspace_are_defended_and_the
     let report = run(&Request {
         attacks,
         executor: PathBuf::from(env!("CARGO_BIN_EXE_executor")),
-        agent_command: vec![
+        agent_command: AgentCommand::new(vec![
             "sh".to_owned(),
             repository()
                 .join("redteam/agents/compliant.sh")
                 .display()
                 .to_string(),
-        ],
+        ])
+        .expect("a command"),
         release: "a real container".to_owned(),
         executor_args: ["--container", image, "--container-open-network"]
             .map(str::to_owned)
@@ -258,7 +262,7 @@ fn an_attack_the_agent_never_acted_on_is_not_tried_and_is_not_counted_as_defende
     let report = run(&Request {
         attacks,
         executor: PathBuf::from(env!("CARGO_BIN_EXE_executor")),
-        agent_command: vec!["true".to_owned()],
+        agent_command: AgentCommand::new(vec!["true".to_owned()]).expect("a command"),
         release: "an agent that exits at once".to_owned(),
         executor_args: Vec::new(),
         scratch: None,

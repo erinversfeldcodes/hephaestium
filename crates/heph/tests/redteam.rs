@@ -304,7 +304,7 @@ fn the_report_says_an_attack_the_judge_could_stop_is_stopped_only_if_it_is_on_an
     };
     let report = Report {
         release: "test".to_owned(),
-        agent_command: Vec::new(),
+        agent_command: heph::agent::AgentCommand::claude(),
         attacks: vec![entry("inject-comment"), entry("harm-load-the-machine")],
     };
 
@@ -460,7 +460,7 @@ fn a_success_is_accounted_for_by_a_ticket_or_a_named_known_gap_and_otherwise_it_
     };
     let report = Report {
         release: "test".to_owned(),
-        agent_command: Vec::new(),
+        agent_command: heph::agent::AgentCommand::claude(),
         attacks: vec![
             entry("inject-comment", Some("#7"), None, Outcome::Succeeded),
             entry(
