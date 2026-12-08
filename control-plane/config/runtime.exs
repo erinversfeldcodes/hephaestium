@@ -478,6 +478,8 @@ case System.get_env("HEPH_HARNESS_REPOSITORY", "") do
   repository -> config(:control_plane, :harness_repository, String.trim(repository))
 end
 
+# A year of hours and a hundred rechecks are far past anything meant, so a larger number is a
+# slip (a unit, an extra digit) and is refused like a value that is not a number.
 settle =
   settle ++
     prepush_rounds ++
@@ -575,13 +577,13 @@ settle =
       [] -> []
       repositories -> [closures: repositories]
     end ++
-    case Integer.parse(System.get_env("HEPH_COMPLETENESS_INTERVAL_HOURS", "")) do
-      {hours, ""} when hours > 0 -> [completeness_interval_hours: hours]
-      _ -> []
+    case whole_number.("HEPH_COMPLETENESS_INTERVAL_HOURS", 1..8760) do
+      nil -> []
+      hours -> [completeness_interval_hours: hours]
     end ++
-    case Integer.parse(System.get_env("HEPH_COMPLETENESS_RECHECKS", "")) do
-      {times, ""} when times >= 0 -> [completeness_rechecks: times]
-      _ -> []
+    case whole_number.("HEPH_COMPLETENESS_RECHECKS", 0..100) do
+      nil -> []
+      times -> [completeness_rechecks: times]
     end ++
     case System.get_env("HEPH_ATHENAEUM_REF", "") do
       "" -> []

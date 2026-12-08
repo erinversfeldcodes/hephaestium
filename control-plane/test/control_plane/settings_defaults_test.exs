@@ -51,6 +51,14 @@ defmodule ControlPlane.SettingsDefaultsTest do
     assert number(defaults()["HEPH_CALIBRATION_REPEAT_SUBJECTS"]) == limits.subjects
   end
 
+  test "the hours between judgements of a merged ticket and how many times it is judged again" do
+    assert number(defaults()["HEPH_COMPLETENESS_INTERVAL_HOURS"]) ==
+             source("evaluations.ex", ~r/:completeness_interval_hours, (\d+)\)/)
+
+    assert number(defaults()["HEPH_COMPLETENESS_RECHECKS"]) ==
+             source("evaluations.ex", ~r/:completeness_rechecks, (\d+)\)/)
+  end
+
   test "the rounds a run reads its own change" do
     assert number(defaults()["HEPH_PREPUSH_ROUNDS"]) == Prepush.rounds()
   end

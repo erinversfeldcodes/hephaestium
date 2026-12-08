@@ -425,8 +425,8 @@ The table is made from `deploy/settings.txt` by `scripts/render-settings-tables.
 | `HEPH_BIN` | local | `path` | `heph` | The heph program intake builds workloads with |
 | `HEPH_GH` | local | `path` | `gh` | The gh program calls to GitHub are made with |
 | `HEPH_PREPUSH_ROUNDS` | local | `int:0-` | `2` | Rounds a run reads its own change under lenses before it pushes; 0 reads nothing |
-| `HEPH_COMPLETENESS_INTERVAL_HOURS` | local | `int:1-` | none | Hours between checks of merged tickets for completeness |
-| `HEPH_COMPLETENESS_RECHECKS` | local | `int:0-` | none | Times a ticket judged incomplete is checked again |
+| `HEPH_COMPLETENESS_INTERVAL_HOURS` | local | `int:1-8760` | `24` | Hours between checks of merged tickets for completeness |
+| `HEPH_COMPLETENESS_RECHECKS` | local | `int:0-100` | `7` | Times a ticket judged incomplete is checked again |
 | `HEPH_BUILD_COMMIT` | local | `text` | none | The commit the image was built from, set by the image |
 | `HEPH_BUILD_COMMIT_TIME` | local | `text` | none | When that commit was made, set by the image |
 | `HEPH_MIGRATION_DATABASE_URL` | external | `url` | none | The database as the migrate command connects to it; Neon's direct connection |
