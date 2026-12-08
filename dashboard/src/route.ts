@@ -1,4 +1,5 @@
 import { CHANGE_SIZES, OUTCOME_GROUPS, TICKET_SIZES, type ChangeSize, type OutcomeGroup, type TicketSize } from "./api";
+import { parseRepository } from "./repository";
 
 export type Route =
   | { readonly page: "board" }
@@ -13,6 +14,12 @@ export type Route =
   | { readonly page: "outcomes"; readonly group: OutcomeGroup; readonly changeSize: ChangeSize | null; readonly ticketSize: TicketSize | null }
   | { readonly page: "not-found" };
 
+/** The repository an address asks for, or none when it names none or one that is not `owner/name`. */
+function askedRepository(search: string): string | null {
+  const asked = new URLSearchParams(search).get("repository");
+  return asked !== null && parseRepository(asked) !== null ? asked : null;
+}
+
 /** The page an address names. */
 export function parseRoute(pathname: string, search: string): Route {
   const segments = pathname.split("/").filter((segment) => segment !== "");
@@ -23,7 +30,7 @@ export function parseRoute(pathname: string, search: string): Route {
   if (segments[0] === "tickets" && segments.length === 4) {
     const [, owner, name, raw] = segments;
     const number = Number(raw);
-    if (owner && name && /^[0-9]+$/.test(raw ?? "") && Number.isSafeInteger(number) && number > 0) {
+    if (parseRepository(`${owner}/${name}`) !== null && /^[0-9]+$/.test(raw ?? "") && Number.isSafeInteger(number) && number > 0) {
       return { page: "ticket", repository: `${owner}/${name}`, number };
     }
   }
@@ -49,7 +56,7 @@ export function parseRoute(pathname: string, search: string): Route {
   }
 
   if (segments[0] === "labelling" && segments.length === 1) {
-    return { page: "labelling", repository: new URLSearchParams(search).get("repository") };
+    return { page: "labelling", repository: askedRepository(search) };
   }
 
   // What the address does not say, or says wrongly, is what the page starts from: by skill, every size.
@@ -68,7 +75,7 @@ export function parseRoute(pathname: string, search: string): Route {
   }
 
   if (segments[0] === "spend" && segments.length === 1) {
-    return { page: "spend", repository: new URLSearchParams(search).get("repository") };
+    return { page: "spend", repository: askedRepository(search) };
   }
 
   return { page: "not-found" };

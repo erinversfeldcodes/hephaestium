@@ -25,6 +25,26 @@ describe("the dashboard's routes", () => {
     }
   });
 
+  it("does not take a ticket address whose repository is not one owner and name", () => {
+    for (const path of ["/tickets/-a/b/1", "/tickets/a_b/c/1", "/tickets/a/../1", "/tickets/a/b.git/1", "/tickets/a/b%20c/1"]) {
+      expect(parseRoute(path, ""), path).toEqual({ page: "not-found" });
+    }
+    expect(parseRoute("/tickets/octocat/Hello-World/1", "")).toEqual({
+      page: "ticket",
+      repository: "octocat/Hello-World",
+      number: 1,
+    });
+  });
+
+  it("starts from every repository when the address names one that is not owner/name", () => {
+    for (const asked of ["a/b/c", "-a/b", "a b/c", "nope", ""]) {
+      const search = `?repository=${encodeURIComponent(asked)}`;
+      expect(parseRoute("/spend", search), asked).toEqual({ page: "spend", repository: null });
+      expect(parseRoute("/labelling", search), asked).toEqual({ page: "labelling", repository: null });
+    }
+    expect(parseRoute("/labelling", "?repository=o/r")).toEqual({ page: "labelling", repository: "o/r" });
+  });
+
   it("writes the addresses it reads", () => {
     expect(ticketPath("o/r", 7)).toBe("/tickets/o/r/7");
     expect(parseRoute(ticketPath("o/r", 7), "")).toEqual({ page: "ticket", repository: "o/r", number: 7 });
