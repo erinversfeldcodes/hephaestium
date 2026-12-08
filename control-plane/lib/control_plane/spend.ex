@@ -12,7 +12,7 @@ defmodule ControlPlane.Spend do
   import Ecto.Query
   import ControlPlane.WorkloadKind.Query, only: [pr_number: 1]
 
-  alias ControlPlane.{Amounts, PullRequest, Repo, SpendEntry, Workload, Workloads}
+  alias ControlPlane.{Amounts, PullRequest, Repo, SpendEntry, Workload, Workloads, Stats}
 
   @doc """
   What a ticket has spent: its totals, what each kind of step spent, how many workloads spent
@@ -253,17 +253,11 @@ defmodule ControlPlane.Spend do
 
   defp usd_figures([]), do: nil
 
+  # Summed in order of size, as the figures always have been, so that they do not change in
+  # their last digit with the order the tickets were read in.
   defp usd_figures(amounts) do
     sorted = Enum.sort(amounts)
-    n = length(sorted)
-    middle = div(n, 2)
-
-    median =
-      if rem(n, 2) == 1,
-        do: Enum.at(sorted, middle),
-        else: (Enum.at(sorted, middle - 1) + Enum.at(sorted, middle)) / 2
-
-    %{total: Enum.sum(sorted), mean: Enum.sum(sorted) / n, median: median}
+    %{total: Enum.sum(sorted), mean: Stats.mean(sorted), median: Stats.median(sorted)}
   end
 
   defp rows(query), do: Repo.all(query)

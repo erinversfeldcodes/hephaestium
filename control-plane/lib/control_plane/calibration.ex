@@ -28,7 +28,7 @@ defmodule ControlPlane.Calibration do
   import Ecto.Query
   import ControlPlane.WorkloadKind.Query
 
-  alias ControlPlane.{JudgeLabel, Repo, Workload, WorkloadView}
+  alias ControlPlane.{JudgeLabel, Repo, Workload, WorkloadView, Stats}
 
   @min_agreement 0.8
   @min_sample 20
@@ -167,14 +167,14 @@ defmodule ControlPlane.Calibration do
     n = length(calls)
     false_pass = Enum.count(calls, &(&1 == {"pass", "fail"}))
     false_fail = Enum.count(calls, &(&1 == {"fail", "pass"}))
-    agreement = if n == 0, do: nil, else: (n - false_pass - false_fail) / n
+    agreement = Stats.ratio(n - false_pass - false_fail, n)
     %{min_agreement: min_agreement, min_sample: min_sample} = thresholds()
 
     %{
       n: n,
       agreement: agreement,
-      false_pass: if(n == 0, do: nil, else: false_pass / n),
-      false_fail: if(n == 0, do: nil, else: false_fail / n),
+      false_pass: Stats.ratio(false_pass, n),
+      false_fail: Stats.ratio(false_fail, n),
       enough: n >= min_sample,
       below_threshold: n >= min_sample and agreement < min_agreement
     }
@@ -197,7 +197,7 @@ defmodule ControlPlane.Calibration do
        %{
          inputs: length(repeated),
          flipped: flipped,
-         rate: if(repeated == [], do: nil, else: flipped / length(repeated))
+         rate: Stats.ratio(flipped, length(repeated))
        }}
     end)
   end

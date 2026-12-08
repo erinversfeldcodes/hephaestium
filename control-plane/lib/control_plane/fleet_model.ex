@@ -23,7 +23,7 @@ defmodule ControlPlane.FleetModel do
   import Ecto.Query
   import ControlPlane.WorkloadKind.Query
 
-  alias ControlPlane.{PullRequest, Repo, SlotIdle, SpendEntry, Workload}
+  alias ControlPlane.{PullRequest, Repo, SlotIdle, SpendEntry, Workload, Stats}
 
   @day 86_400
 
@@ -211,7 +211,7 @@ defmodule ControlPlane.FleetModel do
   def fit(%{runs: runs} = observed) do
     seconds = Enum.map(runs, &DateTime.diff(&1.finished_at, &1.started_at, :second))
     n = length(runs)
-    mean = Enum.sum(seconds) / n
+    mean = Stats.mean(seconds)
     variance = Enum.sum(for s <- seconds, do: (s - mean) * (s - mean)) / n
 
     {base, slowdown, shared} = slowdown(runs, seconds, mean)
@@ -239,7 +239,7 @@ defmodule ControlPlane.FleetModel do
        usd_per_run: usd_per_run(runs, observed.reports_usd),
        usd_runs: Enum.count(runs, & &1.usd),
        runs_per_ticket: if(tickets >= @min_tickets, do: n / tickets, else: nil),
-       cycle_days: if(tickets >= @min_tickets, do: Enum.sum(cycles) / tickets, else: nil),
+       cycle_days: if(tickets >= @min_tickets, do: Stats.mean(cycles), else: nil),
        delivered_tickets: tickets,
        busy_slots: busy / (observed.days * @day),
        idle_seconds: observed.idle_seconds
@@ -250,7 +250,7 @@ defmodule ControlPlane.FleetModel do
   # whose cost is not known, and counting it as nothing would understate what a run costs.
   defp usd_per_run(runs, true) do
     reported = for %{usd: usd} when is_number(usd) <- runs, do: usd
-    if reported == [], do: nil, else: Enum.sum(reported) / length(reported)
+    Stats.mean(reported)
   end
 
   defp usd_per_run(_runs, _reports_usd), do: nil
@@ -551,7 +551,7 @@ defmodule ControlPlane.FleetModel do
 
     %{
       cuts: cuts,
-      mean_abs_error: if(measured == [], do: nil, else: Enum.sum(measured) / length(measured)),
+      mean_abs_error: Stats.mean(measured),
       measured: length(measured)
     }
   end
@@ -632,7 +632,7 @@ defmodule ControlPlane.FleetModel do
       runs_per_day: length(seen.runs) / days,
       cost_per_day: if(spent, do: spent / days),
       tickets_per_day: length(seen.delivered) / days,
-      mean_wait_seconds: if(waits != [], do: Enum.sum(waits) / length(waits)),
+      mean_wait_seconds: Stats.mean(waits),
       sample: %{runs: length(seen.runs), tickets: length(seen.delivered), waits: length(waits)}
     }
   end

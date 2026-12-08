@@ -16,7 +16,7 @@ defmodule ControlPlane.Outcomes do
 
   import Ecto.Query
 
-  alias ControlPlane.{LaterFixes, PullRequests, Repo, SpendEntry, Workload, Workloads}
+  alias ControlPlane.{LaterFixes, PullRequests, Repo, SpendEntry, Workload, Workloads, Stats}
 
   @groups ~w(skill lens release model)
 
@@ -394,8 +394,7 @@ defmodule ControlPlane.Outcomes do
   defp rounds(%{rounds: rounds}, _group, _name) when map_size(rounds) == 0, do: nil
   defp rounds(%{rounds: rounds}, _group, _name), do: rounds |> Map.values() |> Enum.max()
 
-  defp rate(_part, 0), do: nil
-  defp rate(part, whole), do: Float.round(part / whole, 3)
+  defp rate(part, whole), do: part |> Stats.ratio(whole) |> Stats.round_to(3)
 
   # The tickets a measure is known for and the ones it is not, and the mean and median of the
   # known: nothing is filled in for the others.
@@ -405,20 +404,9 @@ defmodule ControlPlane.Outcomes do
     %{
       known: length(known),
       unknown: length(values) - length(known),
-      mean: if(known == [], do: nil, else: Float.round(Enum.sum(known) / length(known), 3)),
-      median: median(known)
+      mean: known |> Stats.mean() |> Stats.round_to(3),
+      median: known |> Stats.median() |> Stats.round_to(3)
     }
-  end
-
-  defp median([]), do: nil
-
-  defp median(values) do
-    sorted = Enum.sort(values)
-    middle = div(length(sorted), 2)
-
-    if rem(length(sorted), 2) == 1,
-      do: Float.round(Enum.at(sorted, middle) * 1.0, 3),
-      else: Float.round((Enum.at(sorted, middle - 1) + Enum.at(sorted, middle)) / 2, 3)
   end
 
   defp counts(tickets, field, bands) do

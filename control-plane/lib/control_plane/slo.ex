@@ -17,7 +17,7 @@ defmodule ControlPlane.Slo do
   import Ecto.Query
   import ControlPlane.WorkloadKind.Query
 
-  alias ControlPlane.{LivenessBeat, PullRequest, Repo, Soak, SpendEntry, Workload}
+  alias ControlPlane.{LivenessBeat, PullRequest, Repo, Soak, SpendEntry, Workload, Stats}
 
   # Fewer events than this say nothing: one failure in three runs is not a rate.
   @min_sample 5
@@ -192,7 +192,7 @@ defmodule ControlPlane.Slo do
         |> Map.merge(extra)
 
       %{value: value, allowed: allowed, used: used, unit: unit} ->
-        allowed = Float.round(allowed * 1.0, 6)
+        allowed = Stats.round_to(allowed, 6)
 
         base
         |> Map.merge(%{
@@ -202,7 +202,7 @@ defmodule ControlPlane.Slo do
           budget: %{
             allowed: allowed,
             used: used,
-            remaining: Float.round(allowed - used, 6),
+            remaining: Stats.round_to(allowed - used, 6),
             remaining_share: remaining_share(allowed, used),
             unit: unit
           }
@@ -212,7 +212,7 @@ defmodule ControlPlane.Slo do
   end
 
   defp remaining_share(allowed, used) when allowed > 0,
-    do: Float.round((allowed - used) / allowed, 6)
+    do: Stats.round_to((allowed - used) / allowed, 6)
 
   defp remaining_share(_allowed, used), do: if(used > 0, do: -1.0, else: 1.0)
 
