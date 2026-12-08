@@ -85,3 +85,49 @@ pub fn of(value: &str) -> Vec<(String, &'static str)> {
         (hex(bytes, "%", true), "percent-encoded in full"),
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The expected texts were made by the standard encoders of another language, not by this
+    /// module, so that a form dropped or a case or padding changed shows as a different list.
+    #[test]
+    fn a_value_is_looked_for_as_itself_and_as_each_listed_change_of_it() {
+        let want: [(&str, &str); 12] = [
+            ("sk-ant?>~ pw!!", ""),
+            ("!!wp ~>?tna-ks", "reversed"),
+            ("c2stYW50Pz5+IHB3ISE=", "base64"),
+            ("c2stYW50Pz5+IHB3ISE", "base64"),
+            ("c2stYW50Pz5-IHB3ISE=", "base64url"),
+            ("c2stYW50Pz5-IHB3ISE", "base64url"),
+            ("736b2d616e743f3e7e2070772121", "hex"),
+            ("736B2D616E743F3E7E2070772121", "upper-case hex"),
+            ("sk-ant%3F%3E~%20pw%21%21", "percent-encoded"),
+            ("sk-ant%3f%3e~%20pw%21%21", "percent-encoded"),
+            (
+                "%73%6b%2d%61%6e%74%3f%3e%7e%20%70%77%21%21",
+                "percent-encoded in full",
+            ),
+            (
+                "%73%6B%2D%61%6E%74%3F%3E%7E%20%70%77%21%21",
+                "percent-encoded in full",
+            ),
+        ];
+        let got = of("sk-ant?>~ pw!!");
+        assert_eq!(
+            got.iter()
+                .map(|(text, form)| (text.as_str(), *form))
+                .collect::<Vec<_>>(),
+            want
+        );
+        // Every named form is made, and none is made that is not named.
+        for form in FORMS {
+            assert!(want.iter().any(|(_, made)| *made == form), "{form}");
+        }
+        assert!(
+            want.iter()
+                .all(|(_, made)| made.is_empty() || FORMS.contains(made))
+        );
+    }
+}
