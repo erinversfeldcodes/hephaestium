@@ -15,13 +15,13 @@ use heph::manifest::{self, BootstrapStep, Manifest};
 use heph::process::{Ended, Go, Tail, Tick, execute_with_tail};
 
 use super::delivery::resume_delivery;
-use super::git::{git_output, git_ticking};
 use super::merge::{Merge, bring_in_base};
 use super::{Refused, beating, credential, environment, say};
 use crate::cli::Options;
 use crate::completeness;
 use crate::deliver;
 use crate::gap;
+use crate::git;
 use crate::review;
 use crate::secrets::{self, Secrets};
 use crate::stream::Stream;
@@ -54,7 +54,7 @@ fn apply_earlier_change(
 ) -> Option<String> {
     let (patch, attempt) = options.continue_from.as_ref()?;
     let patch = patch.display().to_string();
-    match git_ticking(
+    match git::run_ticking(
         &["apply", "--binary", "--whitespace=nowarn", "--", &patch],
         workspace,
         "could not apply the earlier attempt's change",
@@ -210,13 +210,7 @@ pub(super) fn prepare<W: Write>(
         ) {
             deliver::check_push(workload, workspace, &options.gh, token, tick)?;
         }
-        Ok::<_, String>((
-            git_output(&["rev-parse", "HEAD"], workspace)?
-                .trim()
-                .to_owned(),
-            conflict,
-            continued,
-        ))
+        Ok::<_, String>((git::head(workspace)?, conflict, continued))
     })
     .map_err(|e| format!("the event could not be written: {e}"))??;
     if let Some(attempt) = &continued {
@@ -312,7 +306,7 @@ pub(super) fn clone(
         "could not clone",
         tick,
     )?;
-    git_ticking(
+    git::run_ticking(
         &[
             "-c",
             "advice.detachedHead=false",

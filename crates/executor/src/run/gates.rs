@@ -10,9 +10,9 @@ use contracts::v1alpha1::{GateFinished, GateStarted};
 use heph::gate;
 use heph::manifest::Manifest;
 
-use super::git::changed_files;
 use super::{Refused, beating, environment, say};
 use crate::deliver;
+use crate::git;
 use crate::secrets::Secrets;
 use crate::stream::{Phase, Stream};
 
@@ -161,7 +161,7 @@ fn run_gates_untimed<W: Write>(
     deadline: Option<Instant>,
     stream: &mut Stream<'_, W>,
 ) -> Result<Result<Vec<deliver::Deferred>, GatesFailed>, Refused> {
-    let changed = match changed_files(workspace, since) {
+    let changed = match git::changed_files(workspace, since) {
         Ok(changed) => changed,
         Err(reason) => {
             return Ok(Err(GatesFailed {

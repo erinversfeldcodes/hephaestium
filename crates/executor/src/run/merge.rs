@@ -9,10 +9,10 @@ use contracts::v1alpha1::finished::Outcome;
 use contracts::v1alpha1::{BaseMoved, Revision, Workload};
 use heph::process::Tick;
 
-use super::git::{changed_files, git, git_exit, git_output, git_ticking, with_identity};
 use super::{Asking, Refused, beating};
 use crate::agent;
 use crate::deliver;
+use crate::git;
 use crate::stream::Stream;
 
 /// A revision works on the branch as it is and on the base branch as it is now,
@@ -37,7 +37,7 @@ pub(super) fn bring_in_base(
         .base_branch;
     let tip = format!("origin/{base}");
     // The clone is fresh, so the base branch's tip is as it is now.
-    if git_ticking(
+    if git::run_ticking(
         &["merge-base", "--is-ancestor", &tip, "HEAD"],
         workspace,
         "could not compare the branch with the base branch",
@@ -47,18 +47,18 @@ pub(super) fn bring_in_base(
     {
         return Ok(None);
     }
-    let commits: Vec<String> = git_output(
+    let commits: Vec<String> = git::output(
         &["log", "--format=%h %s", "-n", "30", &format!("HEAD..{tip}")],
         workspace,
     )?
     .lines()
     .map(str::to_owned)
     .collect();
-    let ours = git_output(
+    let ours = git::output(
         &["diff", "--name-only", &format!("{tip}...HEAD")],
         workspace,
     )?;
-    let gained = git_output(
+    let gained = git::output(
         &["diff", "--name-only", &format!("HEAD...{tip}")],
         workspace,
     )?;
@@ -68,8 +68,8 @@ pub(super) fn bring_in_base(
         .map(str::to_owned)
         .collect();
     let message = format!("Merge branch '{base}' into {}", revision.branch);
-    if git_ticking(
-        &with_identity(&["merge", "--no-ff", "--no-edit", "-m", &message, &tip]),
+    if git::run_ticking(
+        &git::with_identity(&["merge", "--no-ff", "--no-edit", "-m", &message, &tip]),
         workspace,
         "could not merge the base branch",
         Some(tick.reborrow()),
@@ -79,12 +79,12 @@ pub(super) fn bring_in_base(
         return Ok(None);
     }
     let conflicted: Vec<String> =
-        git_output(&["diff", "--name-only", "--diff-filter=U"], workspace)?
+        git::output(&["diff", "--name-only", "--diff-filter=U"], workspace)?
             .lines()
             .map(str::to_owned)
             .collect();
     if conflicted.is_empty() {
-        let _ = git_ticking(
+        let _ = git::run_ticking(
             &["merge", "--abort"],
             workspace,
             "could not abort the merge",
@@ -95,7 +95,7 @@ pub(super) fn bring_in_base(
         ));
     }
     Ok(Some(Merge {
-        tip: git_output(&["rev-parse", &tip], workspace)?
+        tip: git::output(&["rev-parse", &tip], workspace)?
             .trim()
             .to_owned(),
         commits,
@@ -135,19 +135,17 @@ pub(super) fn conclude_conflict(workspace: &Path, merge: &Merge) -> Result<Strin
             left.join(", ")
         ));
     }
-    git(
+    git::run(
         &["add", "--all"],
         workspace,
         "could not stage the resolved merge",
     )?;
-    git(
-        &with_identity(&["commit", "--quiet", "--no-verify", "--no-edit"]),
+    git::run(
+        &git::with_identity(&["commit", "--quiet", "--no-verify", "--no-edit"]),
         workspace,
         "could not commit the resolved merge",
     )?;
-    Ok(git_output(&["rev-parse", "HEAD"], workspace)?
-        .trim()
-        .to_owned())
+    git::head(workspace)
 }
 
 /// What carrying the work onto the base branch came to.
@@ -271,19 +269,19 @@ fn carry_onto_base(
         "could not fetch the base branch",
         tick,
     )?;
-    let tip = git_output(&["rev-parse", "FETCH_HEAD"], workspace)?
+    let tip = git::output(&["rev-parse", "FETCH_HEAD"], workspace)?
         .trim()
         .to_owned();
     if tip == since {
         return Ok(Carried::Onto(tip));
     }
-    let ours = changed_files(workspace, since)?;
+    let ours = git::changed_files(workspace, since)?;
     if ours.is_empty() {
         // Nothing to carry: delivery says the agent changed nothing.
         return Ok(Carried::Onto(since.to_owned()));
     }
     let range = format!("{since}..{tip}");
-    let gained = git_output(&["diff", "--name-only", &range], workspace)?;
+    let gained = git::output(&["diff", "--name-only", &range], workspace)?;
     let overlap: Vec<String> = gained
         .lines()
         .filter(|file| ours.iter().any(|mine| mine == file))
@@ -292,12 +290,12 @@ fn carry_onto_base(
     if !overlap.is_empty() {
         return merge_with_base(workspace, since, &tip, overlap);
     }
-    git(
+    git::run(
         &["stash", "push", "--quiet", "--include-untracked"],
         workspace,
         "could not set the work aside to move it onto the base branch",
     )?;
-    git(
+    git::run(
         &[
             "-c",
             "advice.detachedHead=false",
@@ -309,7 +307,7 @@ fn carry_onto_base(
         workspace,
         "could not check out the base branch's tip",
     )?;
-    git(
+    git::run(
         &["stash", "pop", "--quiet"],
         workspace,
         "could not put the work back on the base branch's tip",
@@ -327,13 +325,13 @@ fn merge_with_base(
     tip: &str,
     overlap: Vec<String>,
 ) -> Result<Carried, String> {
-    git(
+    git::run(
         &["add", "--all"],
         workspace,
         "could not set the work aside to merge it",
     )?;
-    git(
-        &with_identity(&[
+    git::run(
+        &git::with_identity(&[
             "commit",
             "--quiet",
             "--no-verify",
@@ -343,10 +341,8 @@ fn merge_with_base(
         workspace,
         "could not set the work aside to merge it",
     )?;
-    let work = git_output(&["rev-parse", "HEAD"], workspace)?
-        .trim()
-        .to_owned();
-    git(
+    let work = git::head(workspace)?;
+    git::run(
         &[
             "-c",
             "advice.detachedHead=false",
@@ -360,8 +356,8 @@ fn merge_with_base(
     )?;
     // Exit 1 is a merge with conflicts, which is what the agent is for; any other failure
     // is a merge that could not be made.
-    let code = git_exit(
-        &with_identity(&["merge", "--no-commit", "--no-ff", "--quiet", &work]),
+    let code = git::exit_code(
+        &git::with_identity(&["merge", "--no-commit", "--no-ff", "--quiet", &work]),
         workspace,
     )?;
     if code > 1 {
@@ -370,13 +366,13 @@ fn merge_with_base(
         ));
     }
     let conflicted: Vec<String> =
-        git_output(&["diff", "--name-only", "--diff-filter=U"], workspace)?
+        git::output(&["diff", "--name-only", "--diff-filter=U"], workspace)?
             .lines()
             .map(str::to_owned)
             .collect();
     let range = format!("{since}..{tip}");
     let commits: Vec<String> =
-        git_output(&["log", "--format=%h %s", "-n", "30", &range], workspace)?
+        git::output(&["log", "--format=%h %s", "-n", "30", &range], workspace)?
             .lines()
             .map(str::to_owned)
             .collect();
@@ -407,8 +403,8 @@ fn settle_merge(workspace: &Path, merge: &Merge) -> Result<String, String> {
             left.join(", ")
         ));
     }
-    git(&["merge", "--quit"], workspace, "could not leave the merge")?;
-    git(
+    git::run(&["merge", "--quit"], workspace, "could not leave the merge")?;
+    git::run(
         &["reset", "--quiet", "--mixed", &merge.tip],
         workspace,
         "could not put the resolved work on the base branch's tip",

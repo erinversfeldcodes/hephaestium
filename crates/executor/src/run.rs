@@ -28,7 +28,6 @@ mod before_push;
 mod bootstrap;
 mod delivery;
 mod gates;
-mod git;
 mod judging;
 mod log;
 mod merge;

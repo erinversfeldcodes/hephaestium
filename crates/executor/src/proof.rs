@@ -385,9 +385,8 @@ impl Drop for Swap {
 
 /// What the base held at `file`, or none where it held nothing.
 fn base_version(workspace: &Path, base: &str, file: &str) -> Option<Vec<u8>> {
-    let output = std::process::Command::new("git")
+    let output = crate::git::command_in(workspace)
         .args(["show", &format!("{base}:{file}")])
-        .current_dir(workspace)
         .output()
         .ok()?;
     output.status.success().then_some(output.stdout)

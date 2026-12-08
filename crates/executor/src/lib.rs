@@ -12,6 +12,7 @@ pub mod deliver;
 pub mod diagnosis;
 pub mod findings;
 pub mod gap;
+pub(crate) mod git;
 pub mod observe;
 pub mod prepush;
 pub mod proof;

@@ -9,20 +9,16 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
 
 use contracts::v1alpha1::{GateReport, Review, Workload};
-use heph::process::{Ended, execute};
 use serde_json::Value;
 
 use crate::deliver::DESCRIPTION_FILE;
-use crate::run::say;
+use crate::git;
 
 /// Where the agent leaves its verdict, at the workspace root. The executor keeps
 /// it out of the workspace's changes.
 pub const VERDICT_FILE: &str = ".heph-verdict.json";
-
-const GIT_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// What the agent is told for a review: what the change was for, which commit it
 /// is reading and against what, the lens, and where to put the verdict and what
@@ -179,18 +175,16 @@ pub struct Snapshot {
 ///
 /// Returns why git could not say.
 pub fn snapshot(workspace: &Path) -> Result<Snapshot, String> {
-    let head = git_text(workspace, &["rev-parse", "HEAD"])?
-        .trim()
-        .to_owned();
-    let status = git_text(
-        workspace,
+    let head = git::head(workspace)?;
+    let status = git::output(
         &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        workspace,
     )?
     .split('\0')
     .filter(|entry| !entry.is_empty() && !is_tool_state(entry))
     .map(str::to_owned)
     .collect();
-    let diff = git_text(workspace, &["diff", "HEAD", "--binary"])?;
+    let diff = git::output(&["diff", "HEAD", "--binary"], workspace)?;
     Ok(Snapshot { head, status, diff })
 }
 
@@ -292,17 +286,5 @@ pub fn verdict(workspace: &Path, commit: &str, lens: &str) -> Result<Value, Stri
 /// could not be read, which the prompt does not pretend to have.
 #[must_use]
 pub fn commit_message(workspace: &Path) -> Option<String> {
-    git_text(workspace, &["log", "-1", "--format=%B"]).ok()
-}
-
-fn git_text(workspace: &Path, args: &[&str]) -> Result<String, String> {
-    let mut command = vec!["git".to_owned()];
-    command.extend(args.iter().map(|a| (*a).to_owned()));
-    match execute(&command, workspace, GIT_TIMEOUT, true, say) {
-        Ok((Ended::Exited(0), Some(bytes))) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
-        _ => Err(format!(
-            "could not look at the workspace with git {}",
-            args.join(" ")
-        )),
-    }
+    git::output(&["log", "-1", "--format=%B"], workspace).ok()
 }

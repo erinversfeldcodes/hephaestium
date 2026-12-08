@@ -13,12 +13,12 @@ use serde_json::Value;
 
 use super::delivery::{Publishing, publish};
 use super::gates::run_gates;
-use super::git::{changed_files, git_output};
 use super::revision::{account_for_findings, ask_for_message};
 use super::steps::{note_step, step_finished, step_started};
 use super::{Asking, Refused, environment};
 use crate::agent;
 use crate::deliver;
+use crate::git;
 use crate::prepush::{self, Reading};
 use crate::secrets;
 use crate::stream::{Spent, Stream};
@@ -43,7 +43,7 @@ fn lenses_needed<'a>(
     workspace: &Path,
     since: &str,
 ) -> Result<Vec<&'a Lens>, String> {
-    let changed = changed_files(workspace, since)?;
+    let changed = git::changed_files(workspace, since)?;
     let plan = heph::lenses::plan(manifest, &changed).map_err(|error| error.to_string())?;
     let needed: Vec<String> = plan.lenses.iter().map(|lens| lens.pack.clone()).collect();
     Ok(prepush::choose(&workload.lenses, &needed))
@@ -265,8 +265,8 @@ impl Pushing<'_> {
                     "cancelled while the change was being read".to_owned(),
                 )));
             }
-            let head = match git_output(&["rev-parse", "HEAD"], self.workspace) {
-                Ok(head) => head.trim().to_owned(),
+            let head = match git::head(self.workspace) {
+                Ok(head) => head,
                 Err(reason) => return Ok(Some((Outcome::Failed, reason))),
             };
             let chosen =

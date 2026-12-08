@@ -10,7 +10,6 @@
 use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use contracts::v1alpha1::{PullRequestOpened, PushedBranch, Workload};
@@ -230,9 +229,8 @@ pub fn check_ref(name: &str, workspace: &Path) -> Result<(), String> {
             "the branch the manifest's template gives, {name}, has a part longer than {LONGEST_PART} characters, which a file system does not keep"
         ));
     }
-    let output = Command::new("git")
+    let output = crate::git::command_in(workspace)
         .args(["check-ref-format", "--branch", name])
-        .current_dir(workspace)
         .output()
         .map_err(|e| format!("git could not be asked whether {name} is a branch name: {e}"))?;
     if output.status.success() {
@@ -780,7 +778,7 @@ fn base_only(workload: &Workload, workspace: &Path) -> Result<Option<Kind>, Stri
         .as_ref()
         .expect("checked when read")
         .base_commit;
-    let head = head_commit(workspace)?;
+    let head = crate::git::head(workspace)?;
     Ok(Some(if head == *began_at {
         Kind::NothingToBringIn
     } else {
@@ -1072,26 +1070,12 @@ fn change_size(workspace: &Path, base_commit: &str) -> Option<Size> {
     read_numstat(&lines.join("\n"))
 }
 
-/// The commit the workspace is at.
-fn head_commit(workspace: &Path) -> Result<String, String> {
-    Ok(run(
-        &["git", "rev-parse", "HEAD"],
-        workspace,
-        "",
-        "git rev-parse",
-    )?
-    .join("")
-    .trim()
-    .to_owned())
-}
-
 /// The change from `base` to the head, as `git diff` writes it with no lines of context, and
 /// whether it was longer than [`crate::scan::DIFF_LIMIT`] and so was read only that far.
 fn read_diff(workspace: &Path, base: &str) -> Result<(String, bool), String> {
     use std::io::Read as _;
     use std::process::Stdio;
-    let mut child = Command::new("git")
-        .current_dir(workspace)
+    let mut child = crate::git::command_in(workspace)
         .args([
             "-c",
             "core.quotepath=false",
@@ -1252,7 +1236,7 @@ pub fn push_and_open(
     let branch = committed.branch.clone();
     // What the push puts on the branch, which is what the run says it delivered.
     let pushed = if committed.made.get() {
-        head_commit(workspace)?
+        crate::git::head(workspace)?
     } else {
         String::new()
     };
@@ -1424,21 +1408,9 @@ fn push_branch(
         )
     })?;
     let message = format!("Merge branch '{branch}' of origin into {branch}");
+    let merge = crate::git::with_identity(&["merge", "--no-edit", "-m", &message, &remote]);
     let merged = run_ticking(
-        &[
-            "git",
-            "-c",
-            "user.name=Hephaestium",
-            "-c",
-            "user.email=hephaestium@users.noreply.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "merge",
-            "--no-edit",
-            "-m",
-            &message,
-            &remote,
-        ],
+        &std::iter::once("git").chain(merge).collect::<Vec<_>>(),
         workspace,
         token,
         "git merge",

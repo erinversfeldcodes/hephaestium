@@ -14,12 +14,12 @@ use heph::manifest::Manifest;
 
 use super::bootstrap::{read_manifest, set_up_tools};
 use super::gates::run_gates;
-use super::git::{changed_files, git_output};
 use super::judging::judge_actions_if_asked;
 use super::revision::{account_for_findings, ask_for_message, with_branch};
 use super::{Asking, Refused, beating, say};
 use crate::cli::Options;
 use crate::deliver;
+use crate::git;
 use crate::proof;
 use crate::scan;
 use crate::secrets::{self, Secrets};
@@ -118,11 +118,11 @@ fn deliverable(workload: &Workload, workspace: &Path) -> Result<Option<String>, 
     }
     let repository = workload.repository.as_ref().expect("checked when read");
     let expected = deliver::branch_of(workload);
-    let on = git_output(&["rev-parse", "--abbrev-ref", "HEAD"], workspace)?
+    let on = git::output(&["rev-parse", "--abbrev-ref", "HEAD"], workspace)?
         .trim()
         .to_owned();
     let range = format!("{}..HEAD", repository.base_commit);
-    let ahead = git_output(&["rev-list", "--count", &range], workspace)?.trim() != "0";
+    let ahead = git::output(&["rev-list", "--count", &range], workspace)?.trim() != "0";
     if on == expected && ahead {
         return Ok(Some(on));
     }
@@ -302,7 +302,7 @@ fn prove<W: Write>(
     heartbeat: Duration,
     stream: &mut Stream<'_, W>,
 ) -> Result<(), String> {
-    let Ok(changed) = changed_files(workspace, since) else {
+    let Ok(changed) = git::changed_files(workspace, since) else {
         return Ok(());
     };
     let environment =
@@ -406,7 +406,7 @@ pub(super) fn stops_to_ask<W: Write>(
         }
         return Some(question);
     }
-    let unchanged = git_output(&["status", "--porcelain"], workspace).is_ok_and(|s| s.is_empty());
+    let unchanged = git::output(&["status", "--porcelain"], workspace).is_ok_and(|s| s.is_empty());
     if delivering && unchanged {
         return account.map(str::to_owned);
     }
