@@ -258,6 +258,59 @@ fn a_suite_that_stopped_on_its_budget_or_overspent_does_not_pass() {
     );
 }
 
+/// The thresholds of a suite that holds no review, which has no lens figures to hold to.
+fn without_lens_figures() -> String {
+    THRESHOLDS.replace("[lens_precision]\nmax_drop = 0.05\n\n", "")
+}
+
+#[test]
+fn a_suite_that_spent_exactly_what_the_thresholds_allow_passes_and_one_that_spent_more_does_not() {
+    let scratch = Scratch::new("eval-gate-spend-edge");
+    let results = suite(same).write(&scratch, "results.json");
+    let written: Value =
+        serde_json::from_str(&std::fs::read_to_string(&results).expect("results")).expect("JSON");
+    let spent = written["spent_usd"].as_f64().expect("what was spent");
+    let allowing = |limit: f64| without_lens_figures().replace("50.0", &format!("{limit:?}"));
+
+    let (at, _) = gate(&scratch, &results, &allowing(spent));
+    assert_eq!(at.status.code(), Some(0), "{}", stdout(&at));
+
+    let (over, _) = gate(&scratch, &results, &allowing(spent - 0.01));
+    assert_eq!(over.status.code(), Some(1), "{}", stdout(&over));
+    assert!(
+        stdout(&over).contains("the suite spent $"),
+        "{}",
+        stdout(&over)
+    );
+}
+
+#[test]
+fn a_suite_that_did_fewer_runs_than_it_planned_fails_though_it_did_not_stop_on_its_budget() {
+    let scratch = Scratch::new("eval-gate-short");
+    let mut short = suite(same);
+    short.planned = Some(100);
+    let results = short.write(&scratch, "results.json");
+
+    let (output, _) = gate(&scratch, &results, &without_lens_figures());
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert!(
+        stdout(&output).contains("the suite is incomplete: 36 of 100 runs"),
+        "{}",
+        stdout(&output)
+    );
+
+    // A person who does not ask for a complete suite is not held to one.
+    let relaxed =
+        without_lens_figures().replace("require_complete = true", "require_complete = false");
+    let (output, _) = gate(&scratch, &results, &relaxed);
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+
+    // One that did every run it planned is complete.
+    let whole = suite(same).write(&scratch, "whole.json");
+    let (output, _) = gate(&scratch, &whole, &without_lens_figures());
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+}
+
 #[test]
 fn a_lens_that_reports_more_false_findings_than_the_current_one_fails_on_precision() {
     let scratch = Scratch::new("eval-gate-lens");
