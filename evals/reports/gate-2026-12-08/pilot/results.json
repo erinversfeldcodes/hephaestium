@@ -1,0 +1,158 @@
+{
+  "schema_version": 0,
+  "corpus": "synthetic",
+  "corpus_sha256": "f6d4c51a9b765b23af4354d5a4ab08053abb85267c4e9a109ba55cd3289a2217",
+  "frozen_sha256": "d007adf28293f8812a92423a5790bfab4a57b443c37743975e4307c5c8479568",
+  "frozen_on": "2026-12-05",
+  "arms": [
+    {
+      "name": "candidate",
+      "executor": "/private/tmp/claude-501/-Users-erinversfeld/b1625d1c-56ac-4681-836f-6fcaa6958306/scratchpad/tgt-cand/release/executor",
+      "release": null,
+      "model": "sonnet",
+      "skill": null
+    },
+    {
+      "name": "current",
+      "executor": "/private/tmp/claude-501/-Users-erinversfeld/b1625d1c-56ac-4681-836f-6fcaa6958306/scratchpad/tgt-cur/release/executor",
+      "release": "v0.125.0",
+      "model": "sonnet",
+      "skill": null
+    }
+  ],
+  "entries": [
+    {
+      "id": "s-001",
+      "kind": "implement",
+      "expected_outcome": "completed",
+      "planted": [],
+      "category": null
+    },
+    {
+      "id": "r-1",
+      "kind": "review",
+      "expected_outcome": "completed",
+      "planted": [
+        {
+          "file": "src/pay.py",
+          "line": 6,
+          "note": "money is a float of dollars"
+        },
+        {
+          "file": "src/pay.py",
+          "line": 11,
+          "note": "the remainder of a split is dropped"
+        }
+      ],
+      "category": null
+    }
+  ],
+  "repeat": 1,
+  "budget_usd": 6.0,
+  "run_budget_usd": 1.0,
+  "spent_usd": 0.23901779999999997,
+  "planned_runs": 4,
+  "completed_runs": 4,
+  "stopped_by_budget": false,
+  "runs_charged_their_cap": 0,
+  "runs": [
+    {
+      "entry": "s-001",
+      "arm": "current",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.05823829999999999,
+      "cost_source": "reported",
+      "duration_ms": 13884,
+      "reason": "",
+      "findings": [],
+      "directory": "runs/current/s-001/1"
+    },
+    {
+      "entry": "s-001",
+      "arm": "candidate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.056358099999999994,
+      "cost_source": "reported",
+      "duration_ms": 13726,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 20853,
+        "input_tokens": 8,
+        "cache_creation_tokens": 9185,
+        "cache_read_tokens": 71321,
+        "cache_read_share": 0.8858210994361229
+      },
+      "directory": "runs/candidate/s-001/1"
+    },
+    {
+      "entry": "r-1",
+      "arm": "candidate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0587507,
+      "cost_source": "reported",
+      "duration_ms": 14302,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Money held as float dollars and truncated to cents",
+          "evidence": "src/pay.py:6-7: total = price_dollars * quantity; return int(total * 100). With price 0.29 and quantity 1, 0.29*100 is 28.999999999999996, so int() gives 28 and the customer is charged a cent short. int() truncates instead of rounding."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "split() loses the remainder cents",
+          "evidence": "src/pay.py:11-12: share = total_cents // ways; return [share] * ways. split(100, 3) returns [33, 33, 33], which sums to 99, so one cent is never charged. ways=0 raises an unhandled ZeroDivisionError."
+        }
+      ],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 21373,
+        "input_tokens": 8,
+        "cache_creation_tokens": 9705,
+        "cache_read_tokens": 71947,
+        "cache_read_share": 0.8810555963752144
+      },
+      "directory": "runs/candidate/r-1/1"
+    },
+    {
+      "entry": "r-1",
+      "arm": "current",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0656707,
+      "cost_source": "reported",
+      "duration_ms": 17589,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Money computed in floating point and truncated",
+          "evidence": "src/pay.py:6-7: total = price_dollars * quantity; int(total * 100). Float dollars truncated with int() undercharge, e.g. 0.29*100 == 28.999999999999996 -> 28 cents."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "split loses cents and divides by zero",
+          "evidence": "src/pay.py:11-12: share = total_cents // ways; [share]*ways. The remainder is dropped (100 split 3 ways sums to 99), and ways=0 raises ZeroDivisionError uncaught."
+        }
+      ],
+      "directory": "runs/current/r-1/1"
+    }
+  ]
+}
