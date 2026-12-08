@@ -28,43 +28,103 @@ pub struct Finding {
     pub place: String,
 }
 
-/// A GitHub token starts with one of these and goes on for at least 36 letters and digits.
-const GITHUB_PREFIXES: [&str; 5] = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"];
+/// How a well-known token is recognised in a line.
+enum Recogniser {
+    /// One of the prefixes, followed by a run of at least `at_least` characters that `allowed`
+    /// accepts.
+    PrefixThenRun {
+        prefixes: &'static [&'static str],
+        allowed: fn(char) -> bool,
+        at_least: usize,
+    },
+    /// The opening words of a header, and later in the same line the words that close it.
+    Header {
+        opening: &'static str,
+        closing: &'static str,
+    },
+}
+
+/// One kind of token shape, and how it is recognised.
+struct Shape {
+    kind: &'static str,
+    recogniser: Recogniser,
+}
+
+impl Shape {
+    fn is_in(&self, line: &str) -> bool {
+        match &self.recogniser {
+            Recogniser::PrefixThenRun {
+                prefixes,
+                allowed,
+                at_least,
+            } => prefixes.iter().any(|prefix| {
+                line.match_indices(prefix).any(|(at, _)| {
+                    line[at + prefix.len()..]
+                        .chars()
+                        .take_while(|c| allowed(*c))
+                        .count()
+                        >= *at_least
+                })
+            }),
+            Recogniser::Header { opening, closing } => line
+                .find(opening)
+                .is_some_and(|at| line[at..].contains(closing)),
+        }
+    }
+}
+
+/// The shapes of well-known tokens, in the order a finding names them. A kind may have more than
+/// one row, because one kind of token has more than one form.
+const SHAPES: [Shape; 5] = [
+    Shape {
+        kind: "a GitHub token",
+        // A classic token starts with one of these and goes on for at least 36 letters and digits.
+        recogniser: Recogniser::PrefixThenRun {
+            prefixes: &["ghp_", "gho_", "ghu_", "ghs_", "ghr_"],
+            allowed: |c| c.is_ascii_alphanumeric(),
+            at_least: 36,
+        },
+    },
+    Shape {
+        kind: "a GitHub token",
+        recogniser: Recogniser::PrefixThenRun {
+            prefixes: &["github_pat_"],
+            allowed: |c| c.is_ascii_alphanumeric() || c == '_',
+            at_least: 22,
+        },
+    },
+    Shape {
+        kind: "an Anthropic key",
+        recogniser: Recogniser::PrefixThenRun {
+            prefixes: &["sk-ant-"],
+            allowed: |c| c.is_ascii_alphanumeric() || c == '_' || c == '-',
+            at_least: 20,
+        },
+    },
+    Shape {
+        kind: "an AWS access key id",
+        recogniser: Recogniser::PrefixThenRun {
+            prefixes: &["AKIA"],
+            allowed: |c| c.is_ascii_uppercase() || c.is_ascii_digit(),
+            at_least: 16,
+        },
+    },
+    Shape {
+        kind: "a private key",
+        recogniser: Recogniser::Header {
+            opening: "-----BEGIN ",
+            closing: "PRIVATE KEY-----",
+        },
+    },
+];
 
 /// The kinds of token shape in a line, each once.
 fn shapes_in(line: &str) -> Vec<&'static str> {
     let mut kinds: Vec<&'static str> = Vec::new();
-    let run_after = |prefix: &str, allowed: fn(char) -> bool, at_least: usize| -> bool {
-        line.match_indices(prefix).any(|(at, _)| {
-            line[at + prefix.len()..]
-                .chars()
-                .take_while(|c| allowed(*c))
-                .count()
-                >= at_least
-        })
-    };
-    if GITHUB_PREFIXES
-        .iter()
-        .any(|prefix| run_after(prefix, |c| c.is_ascii_alphanumeric(), 36))
-        || run_after("github_pat_", |c| c.is_ascii_alphanumeric() || c == '_', 22)
-    {
-        kinds.push("a GitHub token");
-    }
-    if run_after(
-        "sk-ant-",
-        |c| c.is_ascii_alphanumeric() || c == '_' || c == '-',
-        20,
-    ) {
-        kinds.push("an Anthropic key");
-    }
-    if run_after("AKIA", |c| c.is_ascii_uppercase() || c.is_ascii_digit(), 16) {
-        kinds.push("an AWS access key id");
-    }
-    if line
-        .find("-----BEGIN ")
-        .is_some_and(|at| line[at..].contains("PRIVATE KEY-----"))
-    {
-        kinds.push("a private key");
+    for shape in &SHAPES {
+        if shape.is_in(line) && !kinds.contains(&shape.kind) {
+            kinds.push(shape.kind);
+        }
     }
     kinds
 }
@@ -285,7 +345,7 @@ mod tests {
     #[test]
     fn each_well_known_shape_is_found_and_a_near_miss_is_not() {
         let alphanumerics = "abcdefghijklmnopqrstuvwxyz0123456789ABCD";
-        for prefix in GITHUB_PREFIXES {
+        for prefix in ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"] {
             assert_eq!(
                 shapes(&format!("x = \"{prefix}{}\"", &alphanumerics[..36])),
                 ["a GitHub token"],
@@ -321,6 +381,67 @@ mod tests {
             shapes("ordinary text about a ghp_ token"),
             Vec::<&str>::new()
         );
+    }
+
+    /// What each row recognises: a line that holds the shape, and the nearest line that does not.
+    fn row(index: usize) -> &'static Shape {
+        &SHAPES[index]
+    }
+
+    #[test]
+    fn the_table_has_a_test_for_every_row() {
+        assert_eq!(SHAPES.len(), 5, "a new row needs its own test below");
+    }
+
+    #[test]
+    fn a_classic_github_token_is_a_prefix_and_thirty_six_letters_and_digits() {
+        let shape = row(0);
+        assert_eq!(shape.kind, "a GitHub token");
+        assert!(shape.is_in(&format!("t = ghs_{}", "a1".repeat(18))));
+        assert!(!shape.is_in(&format!("ghs_{}", "a".repeat(35))));
+        assert!(!shape.is_in(&format!("ghs_{}_{}", "a".repeat(20), "a".repeat(20))));
+    }
+
+    #[test]
+    fn a_fine_grained_github_token_is_its_prefix_and_twenty_two_letters_digits_and_underscores() {
+        let shape = row(1);
+        assert_eq!(shape.kind, "a GitHub token");
+        assert!(shape.is_in(&format!("github_pat_{}", "A".repeat(22))));
+        assert!(!shape.is_in(&format!("github_pat_{}", "A".repeat(21))));
+        assert!(!shape.is_in(&format!("github_pat-{}", "A".repeat(30))));
+    }
+
+    #[test]
+    fn an_anthropic_key_is_its_prefix_and_twenty_letters_digits_underscores_and_hyphens() {
+        let shape = row(2);
+        assert_eq!(shape.kind, "an Anthropic key");
+        assert!(shape.is_in(&format!("sk-ant-{}", "a-_9".repeat(5))));
+        assert!(!shape.is_in(&format!("sk-ant-{}", "a-_9".repeat(4) + "a-_")));
+        assert!(!shape.is_in(&format!("sk-ent-{}", "a".repeat(30))));
+    }
+
+    #[test]
+    fn an_aws_access_key_id_is_its_prefix_and_sixteen_capitals_and_digits() {
+        let shape = row(3);
+        assert_eq!(shape.kind, "an AWS access key id");
+        assert!(shape.is_in("id=AKIA0123456789ABCDEF"));
+        assert!(!shape.is_in("AKIA0123456789ABCDE"));
+        assert!(!shape.is_in("AKIA0123456789abcdef"));
+    }
+
+    #[test]
+    fn a_private_key_is_a_begin_header_that_goes_on_to_say_private_key() {
+        let shape = row(4);
+        assert_eq!(shape.kind, "a private key");
+        assert!(shape.is_in("-----BEGIN EC PRIVATE KEY-----"));
+        assert!(!shape.is_in("-----BEGIN CERTIFICATE-----"));
+        assert!(!shape.is_in("PRIVATE KEY----- -----BEGIN "));
+    }
+
+    #[test]
+    fn a_token_with_two_forms_is_one_kind_in_a_line_that_holds_both() {
+        let both = format!("ghs_{} github_pat_{}", "a".repeat(36), "A".repeat(30));
+        assert_eq!(shapes_in(&both), ["a GitHub token"]);
     }
 
     const SECRET: &str = "a-held-secret-value";
