@@ -6,6 +6,8 @@
 
 mod common;
 
+use std::fmt::Write as _;
+
 use common::eval::{freeze, frozen_corpus, stand_in_executor};
 use common::{Scratch, heph_in, stderr};
 
@@ -101,9 +103,10 @@ fn an_entry_that_starts_from_a_repository_gets_the_default_only_where_the_commit
     );
     let mut text = String::from("schema_version = 0\nname = \"from-history\"\n");
     for (id, commit) in [("bare", &bare), ("kept", &kept)] {
-        text.push_str(&format!(
+        let _ = write!(
+            text,
             "\n[[entry]]\nid = \"{id}\"\ntitle = \"Make {id}\"\nbody = \"b\"\nrepository = \"acme/widgets\"\nsource = \"../history\"\nbase_commit = \"{commit}\"\n"
-        ));
+        );
     }
     scratch.write("c/corpus.toml", &text);
     let corpus = scratch.0.join("c");

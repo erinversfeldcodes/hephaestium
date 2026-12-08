@@ -498,7 +498,7 @@ pub fn run(options: &Options) -> Result<Results, String> {
         runs: Vec::new(),
     };
     let mut results = if options.resume {
-        continued(options, fresh)?
+        continued(options, &fresh)?
     } else {
         fresh
     };
@@ -557,7 +557,7 @@ fn write_results(options: &Options, results: &Results) -> Result<(), String> {
 
 /// The results of the suite in `out`, taken up again as the suite `fresh` describes, if it is the
 /// same suite: the same corpus, the same arms, the same entries, repeats and cap for a run.
-fn continued(options: &Options, fresh: Results) -> Result<Results, String> {
+fn continued(options: &Options, fresh: &Results) -> Result<Results, String> {
     let file = options.out.join("results.json");
     let earlier = results::read(&file).map_err(|e| format!("--resume: {e}"))?;
     let refuse = |what: String| Err(format!("--resume: {} {what}", file.display()));
@@ -577,7 +577,7 @@ fn continued(options: &Options, fresh: Results) -> Result<Results, String> {
     let ids = |results: &Results| -> Vec<String> {
         results.entries.iter().map(|e| e.id.clone()).collect()
     };
-    if ids(&earlier) != ids(&fresh) {
+    if ids(&earlier) != ids(fresh) {
         return refuse("holds results of other entries than the ones chosen".to_owned());
     }
     if earlier.repeat != fresh.repeat {
