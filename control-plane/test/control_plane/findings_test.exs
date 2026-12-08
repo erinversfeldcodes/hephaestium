@@ -8,8 +8,6 @@ defmodule ControlPlane.FindingsTest do
 
   use ControlPlane.DataCase, async: false
 
-  import Plug.Conn
-  import Plug.Test
   import Ecto.Query
 
   alias ControlPlane.Api.UsedStates
