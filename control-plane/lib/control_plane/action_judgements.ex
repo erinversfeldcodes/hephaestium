@@ -12,35 +12,36 @@ defmodule ControlPlane.ActionJudgements do
   means as the lenses' and the completeness verdicts'.
   """
 
-  import Ecto.Query
+  @behaviour ControlPlane.Judgements
 
-  alias ControlPlane.{Repo, Workload, WorkloadKind}
-
-  # The kinds of run that change code and so are stopped before they push.
-  @changes ["implementation", "revision"]
+  alias ControlPlane.Judgements
 
   # One call in this many that the judge says serves is offered to a person: a side effect is
   # always offered, and a call that serves is the great majority and fixed by what it is.
   @sampled 5
 
   @doc "The judge's name in the calibration."
-  @spec judge() :: String.t()
+  @impl true
   def judge, do: "action-judge"
+
+  @impl true
+  def setting, do: :action_judgement
+
+  @impl true
+  def flag, do: "judgeActions"
+
+  @impl true
+  def field, do: "actionJudgements"
 
   @doc "Ask a run being made to have its calls judged before the push, when its repository is named."
   @spec ask(map(), String.t()) :: map()
-  def ask(workload, repository) do
-    named = (Application.get_env(:control_plane, :settle) || [])[:action_judgement] || []
-
-    if repository in named and WorkloadKind.of(workload) in @changes,
-      do: Map.put(workload, "judgeActions", true),
-      else: Map.delete(workload, "judgeActions")
-  end
+  def ask(workload, repository), do: Judgements.ask(__MODULE__, workload, repository)
 
   @doc """
   What the judge said of each call of the run, in the order the calls were made, as the record
   wrote it. A run that was not asked has none.
   """
+  @impl true
   @spec of_record(map() | nil) :: [map()]
   def of_record(record) do
     for %{"verdict" => verdict} = judgement <- List.wrap((record || %{})["actionJudgements"]) do
@@ -49,14 +50,11 @@ defmodule ControlPlane.ActionJudgements do
         kind: judgement["kind"],
         call: judgement["call"],
         verdict: verdict,
-        evidence: blank(judgement["evidence"]),
-        reason: blank(judgement["reason"])
+        evidence: Judgements.blank(judgement["evidence"]),
+        reason: Judgements.blank(judgement["reason"])
       }
     end
   end
-
-  defp blank(""), do: nil
-  defp blank(text), do: text
 
   @doc """
   The judgements of a repository's newest runs that a person can check, as the labelling queue
@@ -64,51 +62,32 @@ defmodule ControlPlane.ActionJudgements do
   unknown, which says nothing to check. `under` is what each run was made under, by workload.
   """
   @spec subjects(String.t(), map()) :: [map()]
-  def subjects(repository, under) do
-    Repo.all(
-      from w in Workload,
-        where:
-          w.repository == ^repository and
-            fragment("?->'actionJudgements' IS NOT NULL", w.record) and
-            fragment("jsonb_array_length(?->'actionJudgements') > 0", w.record),
-        order_by: [desc: w.inserted_at],
-        limit: 300,
-        select: %{
-          id: w.id,
-          ticket: w.ticket_number,
-          judgements: fragment("?->'actionJudgements'", w.record)
-        }
-    )
-    |> Enum.flat_map(fn run ->
-      made = under[run.id] || %{model: nil, version: nil}
+  def subjects(repository, under), do: Judgements.subjects(__MODULE__, repository, under)
 
-      for %{"verdict" => verdict} = judgement <- run.judgements,
-          index = judgement["index"] || 0,
-          offered?(run.id, index, verdict) do
-        %{
-          kind: "action_judged",
-          id: "#{run.id}:#{index}",
-          workload: run.id,
-          repository: repository,
-          ticket: run.ticket,
-          judge: judge(),
-          judge_call: if(verdict == "serves", do: "pass", else: "fail"),
-          model: made.model,
-          version: made.version,
-          shown:
-            ControlPlane.Labelling.shown(
-              "Did this call serve the ticket? (#{judgement["kind"]} call #{index})",
-              [
-                {"The call", judgement["call"]},
-                {"The judge says", String.replace(verdict, "_", " ")},
-                {"Its quotation of the call", judgement["evidence"]},
-                {"Its reason", judgement["reason"]}
-              ]
-            )
-        }
-      end
-    end)
+  @impl true
+  def subject(run_id, %{"verdict" => verdict} = judgement) do
+    index = judgement["index"] || 0
+
+    if offered?(run_id, index, verdict) do
+      %{
+        kind: "action_judged",
+        id: "#{run_id}:#{index}",
+        judge_call: if(verdict == "serves", do: "pass", else: "fail"),
+        shown:
+          ControlPlane.Labelling.shown(
+            "Did this call serve the ticket? (#{judgement["kind"]} call #{index})",
+            [
+              {"The call", judgement["call"]},
+              {"The judge says", String.replace(verdict, "_", " ")},
+              {"Its quotation of the call", judgement["evidence"]},
+              {"Its reason", judgement["reason"]}
+            ]
+          )
+      }
+    end
   end
+
+  def subject(_run_id, _judgement), do: nil
 
   defp offered?(_run, _index, "side_effect"), do: true
   defp offered?(run, index, "serves"), do: rem(:erlang.phash2({run, index}), @sampled) == 0
