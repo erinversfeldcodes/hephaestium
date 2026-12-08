@@ -70,9 +70,6 @@ require() {
 # trimmed <text>: the text without the space at its ends.
 trimmed() { echo "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'; }
 
-# valid_repository <text>: owner/name, as GitHub spells them.
-valid_repository() { [[ $1 =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; }
-
 # check_kind <name> <kind> <value>: dies, naming the variable and never its value, when the value is
 # not one its kind accepts. A list that must be within HEPH_REPOSITORIES is checked for that apart.
 check_kind() {
@@ -137,7 +134,7 @@ check_kind() {
       IFS=, read -ra entries <<<"$value"
       for entry in ${entries[@]+"${entries[@]}"}; do
         entry=$(trimmed "$entry")
-        [[ -z $entry ]] || [[ $entry =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+=[A-Za-z0-9_]+(\+[A-Za-z0-9_]+)*$ ]] ||
+        [[ -z $entry ]] || { [[ $entry == *=* ]] && valid_repository "${entry%%=*}" && [[ ${entry#*=} =~ ^[A-Za-z0-9_]+(\+[A-Za-z0-9_]+)*$ ]]; } ||
           die "${name} must be owner/name=one+two, comma-separated. Nothing was created or changed."
       done
       ;;

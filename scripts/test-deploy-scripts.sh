@@ -296,6 +296,31 @@ expect "the App's id without its key is refused" $?
 # shellcheck source=lib/settings.sh
 source "$here/lib/settings.sh"
 read_settings "$here/../deploy/settings.txt"
+
+# The repository shape every `repository` and `repos` setting is held to is the one in
+# cases/repository/, which the Rust, Elixir and TypeScript parsers are tested against too.
+# repository_cases <file>: the lines of a shared case file, comments and empty lines skipped, the
+# rest read exactly as they stand.
+repository_cases() {
+  local line
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ -z $line || $line == '#'* ]] || printf '%s\n' "$line"
+  done <"$here/../cases/repository/$1"
+}
+accepted_all=0 refused_all=0 accepted_count=0 refused_count=0
+while IFS= read -r line; do
+  accepted_count=$((accepted_count + 1))
+  valid_repository "$line" || accepted_all=1
+done < <(repository_cases accepted.txt)
+while IFS= read -r line; do
+  refused_count=$((refused_count + 1))
+  ! valid_repository "$line" || { refused_all=1; echo "taken: ${line}" >&2; }
+done < <(repository_cases rejected.txt)
+[[ $accepted_count -gt 10 && $accepted_all -eq 0 ]]
+expect "every string in cases/repository/accepted.txt is a repository to the deploy" $?
+[[ $refused_count -gt 10 && $refused_all -eq 0 ]] && ! valid_repository ""
+expect "every string in cases/repository/rejected.txt, and the empty one, is refused by the deploy" $?
+
 # sample_for <kind>: a value the kind accepts.
 sample_for() {
   case $1 in
@@ -412,6 +437,19 @@ for i in "${!SETTING_NAME[@]}"; do
   )
   ! grep -q '^deployed ' "$scratch/out" && grep -q "^FAIL deploy: ${name} " "$scratch/out" && ! grep -q . "$CALLS"
   expect "${name} given a value its kind (${SETTING_KIND[$i]}) refuses stops the deploy before Fly is asked anything" $?
+done
+
+# A repository in a setting is held to the same shape wherever it is named, so a value the shared
+# cases refuse stops the deploy, naming the variable.
+for pair in HEPH_SLO_NOTICE_REPOSITORY=a/b/c HEPH_SLO_NOTICE_REPOSITORY=-a/b HEPH_REPOSITORIES=a/b,a_b/c HEPH_OBSERVE=a_b/c=statements HEPH_OBSERVE=a/b=x=y; do
+  reset
+  echo hephaestium-control-plane >>"$FIXTURES/apps-existing"
+  (
+    export "${pair%%=*}=${pair#*=}"
+    run deploy-control-plane.sh production
+  )
+  grep -q "^FAIL deploy: ${pair%%=*} " "$scratch/out" && ! grep -q . "$CALLS"
+  expect "${pair} is refused before Fly is asked anything" $?
 done
 
 # The ends of a range.
