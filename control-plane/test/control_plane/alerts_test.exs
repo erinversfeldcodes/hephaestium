@@ -244,6 +244,22 @@ defmodule ControlPlane.AlertsTest do
       refute "disk" in keys()
     end
 
+    test "the workers are named in the order of their names, whatever order they said it in" do
+      for name <- ["c-laptop", "a-laptop", "b-laptop"] do
+        token(name, %{
+          disk_refusing: true,
+          disk_free_bytes: 1_000_000_000,
+          disk_floor_bytes: 5_000_000_000,
+          disk_reported_at: @now
+        })
+      end
+
+      assert [%{detail: detail}] = Alerts.evaluate(@now)
+
+      assert [_, _, _] = String.split(detail, "; ")
+      assert detail =~ ~r/a-laptop.*b-laptop.*c-laptop/
+    end
+
     test "a worker's disk and the control plane's own are said together" do
       low_disk()
       token("laptop", %{disk_refusing: true, disk_free_bytes: 1_000_000_000, disk_floor_bytes: 5_000_000_000, disk_reported_at: @now})

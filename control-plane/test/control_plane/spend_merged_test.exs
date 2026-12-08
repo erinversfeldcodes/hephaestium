@@ -116,6 +116,23 @@ defmodule ControlPlane.SpendMergedTest do
     assert Map.keys(tickets(report)) == [{@repo, 13}]
   end
 
+  test "a pull request merged exactly at the start of the window and one merged at this instant are both in it" do
+    run(12, 52, [usd(1.0)], "11-30")
+    run(13, 53, [usd(1.0)], "11-30")
+    run(14, 54, [usd(1.0)], "11-30")
+    merged(52, 14)
+    merged(53, 0)
+    merged(54, 14)
+
+    Repo.update_all(from(p in PullRequest, where: p.number == 54),
+      set: [changed_at: DateTime.add(@now, -14 * 86_400 - 1, :second)]
+    )
+
+    report = Spend.merged_tickets(14, @now)
+
+    assert Map.keys(tickets(report)) == [{@repo, 12}, {@repo, 13}]
+  end
+
   test "a merged ticket that spent only tokens is merged and not known, and is not a ticket of $0" do
     run(12, 52, [usd(2.0)], "11-30")
     run(13, 53, [tokens(9_000.0)], "11-30")

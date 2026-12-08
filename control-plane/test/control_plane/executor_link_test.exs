@@ -175,7 +175,28 @@ defmodule ControlPlane.ExecutorLinkTest do
       assert %{status: 400} = StandInWorker.disk(ctx.port, ctx.mine, %{refusing: "yes", freeBytes: 1, floorBytes: 2})
       assert %{status: 400} = StandInWorker.disk(ctx.port, ctx.mine, %{refusing: true, freeBytes: -1, floorBytes: 2})
       assert %{status: 400} = StandInWorker.disk(ctx.port, ctx.mine, %{refusing: true})
+
+      assert %{status: 400} =
+               StandInWorker.disk(ctx.port, ctx.mine, %{
+                 refusing: true,
+                 freeBytes: 1,
+                 floorBytes: -1
+               })
+
       refute Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id).disk_refusing
+    end
+
+    test "says the worker is there, as any other word from it does", ctx do
+      assert Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id).last_seen_at == nil
+
+      assert %{status: 200} =
+               StandInWorker.disk(ctx.port, ctx.mine, %{
+                 refusing: false,
+                 freeBytes: 9,
+                 floorBytes: 2
+               })
+
+      assert Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id).last_seen_at
     end
   end
 
