@@ -4,9 +4,7 @@ defmodule ControlPlane.Api.Read.Verdicts do
   went to.
   """
 
-  import Ecto.Query
-
-  alias ControlPlane.{Finding, Repo, Workload, WorkloadKind, Workloads}
+  alias ControlPlane.{Finding, Workload, WorkloadKind, Workloads}
 
   @doc """
   Every completeness verdict a ticket has had, oldest first. Each is the verdict as it passed
@@ -15,20 +13,7 @@ defmodule ControlPlane.Api.Read.Verdicts do
   """
   @spec verdicts(String.t(), integer()) :: [map()]
   def verdicts(repository, number) do
-    given =
-      Repo.all(
-        from w in Workload,
-          where:
-            w.repository == ^repository and w.ticket_number == ^number and w.state == "completed" and
-              not is_nil(fragment("?->'completeness'", w.record)),
-          order_by: [asc: w.inserted_at, asc: w.id],
-          select: %{
-            workload: w.id,
-            at: coalesce(w.finished_at, w.inserted_at),
-            verdict: fragment("?->'completeness'", w.record),
-            trigger: fragment("?->'completeness'->'trigger'", w.workload)
-          }
-      )
+    given = Workloads.completeness_verdicts(repository, number)
 
     given
     |> Enum.zip([nil | given])

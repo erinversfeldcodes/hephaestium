@@ -377,34 +377,7 @@ defmodule ControlPlane.Api.Read.Tickets do
   end
 
   defp with_workloads(limit, watched) do
-    latest =
-      from w in Workload,
-        where: w.repository in ^watched,
-        distinct: [w.repository, w.ticket_number],
-        order_by: [w.repository, w.ticket_number, desc: w.inserted_at, desc: w.id],
-        select: %{
-          id: w.id,
-          repository: w.repository,
-          number: w.ticket_number,
-          state: w.state,
-          inserted_at: w.inserted_at,
-          title: fragment("?->'ticket'->>'title'", w.workload),
-          kind:
-            fragment(
-              "(select k from unnest(?::text[]) with ordinality as t(k, n) where jsonb_exists(?, k) order by n limit 1)",
-              type(^@kinds, {:array, :string}),
-              w.workload
-            ),
-          settled_at: w.settled_at,
-          approver: fragment("?->'approval'->>'approvedBy'", w.workload),
-          workloads: fragment("count(*) over (partition by ?, ?)", w.repository, w.ticket_number)
-        }
-
-    Repo.all(
-      from l in subquery(latest),
-        order_by: [desc: l.inserted_at, asc: l.repository, asc: l.number],
-        limit: ^limit
-    )
+    Workloads.latest_run_of_each_ticket(watched, limit)
     |> Enum.map(fn row ->
       %{
         repository: row.repository,

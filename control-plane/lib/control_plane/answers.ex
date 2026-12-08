@@ -15,10 +15,7 @@ defmodule ControlPlane.Answers do
   @doc "Keep a person's answer on the workload that asked the question."
   @spec keep(Ecto.UUID.t(), String.t()) :: :ok
   def keep(workload_id, answer) do
-    {1, _} =
-      Repo.update_all(from(w in Workload, where: w.id == ^workload_id), set: [answer: answer])
-
-    :ok
+    Workloads.keep_answer(workload_id, answer)
   end
 
   @doc """

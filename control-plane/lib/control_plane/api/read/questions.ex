@@ -3,9 +3,7 @@ defmodule ControlPlane.Api.Read.Questions do
   The questions that runs stopped to ask, and what each is about and recommends.
   """
 
-  import Ecto.Query
-
-  alias ControlPlane.{Repo, Text, Workload, WorkloadView}
+  alias ControlPlane.{Text, WorkloadView, Workloads}
 
   @doc """
   The questions waiting for a person: workloads that ended blocked with a question, for a ticket
@@ -13,23 +11,7 @@ defmodule ControlPlane.Api.Read.Questions do
   """
   @spec questions() :: [map()]
   def questions do
-    waiting =
-      Repo.all(
-        from w in Workload,
-          as: :asked,
-          where: w.state == "blocked",
-          where: fragment("coalesce(?->>'question', '') <> ''", w.record),
-          where:
-            not exists(
-              from l in Workload,
-                where:
-                  l.repository == parent_as(:asked).repository and
-                    l.ticket_number == parent_as(:asked).ticket_number and
-                    l.inserted_at > parent_as(:asked).inserted_at,
-                select: 1
-            ),
-          order_by: [desc: w.finished_at, desc: w.inserted_at, desc: w.id]
-      )
+    waiting = Workloads.asking()
 
     answers =
       ControlPlane.Answers.for_tickets(Enum.map(waiting, &{&1.repository, &1.ticket_number}))

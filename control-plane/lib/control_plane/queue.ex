@@ -13,7 +13,6 @@ defmodule ControlPlane.Queue do
     Workload,
     WorkloadView,
     WorkloadKind,
-    WorkloadLease,
     Workloads
   }
 
@@ -39,21 +38,7 @@ defmodule ControlPlane.Queue do
   end
 
   # In the order a claim takes them.
-  defp waiting do
-    Repo.all(
-      from w in Workload,
-        left_join: l in WorkloadLease,
-        on: l.workload_id == w.id and l.active,
-        where: w.state == "queued" and is_nil(l.workload_id),
-        order_by: [
-          asc_nulls_last: w.pin_position,
-          asc: w.due_at,
-          asc: w.inserted_at,
-          asc: w.ticket_number,
-          asc: w.id
-        ]
-    )
-  end
+  defp waiting, do: Workloads.waiting_in_claim_order()
 
   @doc """
   Move a waiting run: `%{"to" => "top" | "bottom"}`, `%{"up" => n}`, `%{"down" => n}`, or

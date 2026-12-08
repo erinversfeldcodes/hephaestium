@@ -1745,4 +1745,130 @@ defmodule ControlPlane.Workloads do
         from(w in Workload, where: w.inserted_at >= ^from and w.inserted_at < ^to),
         :count
       )
+
+  @doc """
+  The runs that ended blocked with a question for a ticket that has had no run since (a later run
+  is what an answer starts), the newest asked first.
+  """
+  @spec asking() :: [%Workload{}]
+  def asking do
+    Repo.all(
+      from w in Workload,
+        as: :asked,
+        where: w.state == "blocked",
+        where: fragment("coalesce(?->>'question', '') <> ''", w.record),
+        where:
+          not exists(
+            from l in Workload,
+              where:
+                l.repository == parent_as(:asked).repository and
+                  l.ticket_number == parent_as(:asked).ticket_number and
+                  l.inserted_at > parent_as(:asked).inserted_at,
+              select: 1
+          ),
+        order_by: [desc: w.finished_at, desc: w.inserted_at, desc: w.id]
+    )
+  end
+
+  @doc """
+  The completeness verdict of each completed run of a ticket that has one, oldest first, as the
+  run, when it was given, the verdict and what triggered the judging.
+  """
+  @spec completeness_verdicts(String.t(), integer()) :: [map()]
+  def completeness_verdicts(repository, number) do
+    Repo.all(
+      from w in Workload,
+        where:
+          w.repository == ^repository and w.ticket_number == ^number and w.state == "completed" and
+            not is_nil(fragment("?->'completeness'", w.record)),
+        order_by: [asc: w.inserted_at, asc: w.id],
+        select: %{
+          workload: w.id,
+          at: coalesce(w.finished_at, w.inserted_at),
+          verdict: fragment("?->'completeness'", w.record),
+          trigger: fragment("?->'completeness'->'trigger'", w.workload)
+        }
+    )
+  end
+
+  @doc "Keep a person's answer on the run that asked the question."
+  @spec keep_answer(Ecto.UUID.t(), String.t()) :: :ok
+  def keep_answer(workload_id, answer) do
+    {1, _} =
+      Repo.update_all(from(w in Workload, where: w.id == ^workload_id), set: [answer: answer])
+
+    :ok
+  end
+
+  @doc """
+  The newest run of each ticket of the repositories `watched`, with the columns a list of tickets
+  shows and how many runs the ticket has, the most recently begun tickets first, at most `limit`.
+  """
+  @spec latest_run_of_each_ticket([String.t()], pos_integer()) :: [map()]
+  def latest_run_of_each_ticket(watched, limit) do
+    latest =
+      from w in Workload,
+        where: w.repository in ^watched,
+        distinct: [w.repository, w.ticket_number],
+        order_by: [w.repository, w.ticket_number, desc: w.inserted_at, desc: w.id],
+        select: %{
+          id: w.id,
+          repository: w.repository,
+          number: w.ticket_number,
+          state: w.state,
+          inserted_at: w.inserted_at,
+          title: fragment("?->'ticket'->>'title'", w.workload),
+          kind:
+            fragment(
+              "(select k from unnest(?::text[]) with ordinality as t(k, n) where jsonb_exists(?, k) order by n limit 1)",
+              type(^ControlPlane.WorkloadKind.fields(), {:array, :string}),
+              w.workload
+            ),
+          settled_at: w.settled_at,
+          approver: fragment("?->'approval'->>'approvedBy'", w.workload),
+          workloads: fragment("count(*) over (partition by ?, ?)", w.repository, w.ticket_number)
+        }
+
+    Repo.all(
+      from l in subquery(latest),
+        order_by: [desc: l.inserted_at, asc: l.repository, asc: l.number],
+        limit: ^limit
+    )
+  end
+
+  @doc "The runs waiting for an executor, in the order a claim takes them."
+  @spec waiting_in_claim_order() :: [%Workload{}]
+  def waiting_in_claim_order do
+    Repo.all(
+      from w in Workload,
+        left_join: l in ControlPlane.WorkloadLease,
+        on: l.workload_id == w.id and l.active,
+        where: w.state == "queued" and is_nil(l.workload_id),
+        order_by: [
+          asc_nulls_last: w.pin_position,
+          asc: w.due_at,
+          asc: w.inserted_at,
+          asc: w.ticket_number,
+          asc: w.id
+        ]
+    )
+  end
+
+  @doc """
+  The runs in `states` that were last touched before `before` and are held by no executor, the
+  oldest first. An executor on a developer's machine goes on holding its run across a restart of
+  the control plane: its lease lapsing is what loses it.
+  """
+  @spec unheld_in(list(), DateTime.t()) :: [%Workload{}]
+  def unheld_in(states, before) do
+    Repo.all(
+      from w in Workload,
+        where: w.state in ^states and w.updated_at < ^before,
+        where:
+          w.id not in subquery(
+            from l in ControlPlane.WorkloadLease, where: l.active, select: l.workload_id
+          ),
+        order_by: [w.inserted_at, w.id]
+    )
+  end
 end
