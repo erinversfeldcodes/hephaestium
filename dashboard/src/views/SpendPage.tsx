@@ -1,5 +1,5 @@
 import type { Client, MergedTickets } from "../api";
-import { amount, amounts } from "../format";
+import { amount, amounts, percent } from "../format";
 import { RankedBars } from "../RankedBars";
 import { TableScroll } from "../TableScroll";
 import { Link } from "../Link";
@@ -54,7 +54,7 @@ function AllRepositories({ client, now }: { readonly client: Client; readonly no
               <PerMergedTicket state={merged} />
               <Tile
                 name="Reviews"
-                value={reviews === null ? "-" : `${Math.round(reviews * 100)}%`}
+                value={reviews === null ? "-" : percent(reviews)}
                 note={reviews === null ? `nothing was spent in the last ${WINDOW} days` : `of the last ${WINDOW} days' spend`}
               />
               <Tile name="Runs finished today" value={String(figures.finishedToday)} note="UTC date" />

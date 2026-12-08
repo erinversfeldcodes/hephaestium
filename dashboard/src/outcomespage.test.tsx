@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiError, createClient, type Client } from "./api";
 import { respond as respondWith } from "./test-helpers";
 import { fakeClient, outcomes } from "./fixtures";
-import { judgedWords, mean, oneDecimal, percent, sample, sizeWords } from "./outcomes";
+import { oneDecimal } from "./format";
+import { judgedWords, mean, rateWords, sample, sizeWords } from "./outcomes";
 import { outcomesPath, parseRoute } from "./route";
 import { OutcomesPage } from "./views/OutcomesPage";
 import { wireOutcomes } from "../browser/wire";
@@ -19,7 +20,7 @@ describe("saying a measure with its sample", () => {
   });
 
   it("says a share as a whole percentage and none where nothing was decided", () => {
-    expect([0.8, 0.857, 0, null].map(percent)).toEqual(["80%", "86%", "0%", "-"]);
+    expect([0.8, 0.857, 0, null].map(rateWords)).toEqual(["80%", "86%", "0%", "-"]);
   });
 
   it("says the sizes in the order of the bands, with the unknown counted", () => {

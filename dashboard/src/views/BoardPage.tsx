@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Client, TicketSummary } from "../api";
+import { usd } from "../format";
 import { elapsedWords, grouped, lastEvent, needsText, openWords, type GroupId } from "../board";
 import {
   byStep,
@@ -198,7 +199,7 @@ function Row({ ticket, now }: { readonly ticket: TicketSummary; readonly now: Da
         {ticket.pullRequest === null ? <span className="small">no PR yet</span> : <PullRequestLink pullRequest={ticket.pullRequest} />}
       </div>
       <div role="cell" className="num">
-        {`$${ticket.spendUsd.toFixed(2)}`}
+        {usd(ticket.spendUsd)}
         <small>{ticket.workloads === 0 ? "no run yet" : `${ticket.workloads} ${ticket.workloads === 1 ? "run" : "runs"}`}</small>
       </div>
     </div>

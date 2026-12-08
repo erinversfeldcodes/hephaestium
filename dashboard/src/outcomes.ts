@@ -1,8 +1,9 @@
 import { CHANGE_SIZES, TICKET_SIZES, type OutcomeRow, type Stat } from "./api";
+import { percent } from "./format";
 
 /** A share as a whole percentage, or a dash where nothing was decided. */
-export function percent(rate: number | null): string {
-  return rate === null ? "-" : `${Math.round(rate * 100)}%`;
+export function rateWords(rate: number | null): string {
+  return rate === null ? "-" : percent(rate);
 }
 
 /** What a measure's mean is a mean of: "of 12 known, 2 unknown". The sample is never left out of sight. */
@@ -15,8 +16,6 @@ export function mean(stat: Stat, format: (value: number) => string): string {
   return stat.mean === null ? "-" : format(stat.mean);
 }
 
-export const dollars = (value: number): string => `$${value.toFixed(2)}`;
-export const oneDecimal = (value: number): string => value.toFixed(1);
 export const hours = (value: number): string => `${value.toFixed(1)} h`;
 
 /** The bands a row's tickets fall in, each with its count, in the order of the bands: "small 5, medium 4, large 1, unknown 2". */

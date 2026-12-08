@@ -1,6 +1,7 @@
 import { OUTCOME_GROUPS, CHANGE_SIZES, TICKET_SIZES, type ChangeSize, type Client, type OutcomeGroup, type OutcomeReport, type OutcomeRow, type Stat, type TicketSize } from "../api";
 import { Link } from "../Link";
-import { changeWords, dollars, hours, judgedWords, mean, oneDecimal, percent, sample, ticketWords } from "../outcomes";
+import { oneDecimal, usd } from "../format";
+import { changeWords, hours, judgedWords, mean, rateWords, sample, ticketWords } from "../outcomes";
 import { outcomesPath } from "../route";
 import { TableScroll } from "../TableScroll";
 import { Shown, useRemote } from "../useRemote";
@@ -130,15 +131,15 @@ function Line({ row, all }: { readonly row: OutcomeRow; readonly all: boolean })
       <th scope="row">{all ? "All tickets" : row.name}</th>
       <td className="n">{row.tickets}</td>
       <td className="n">
-        {percent(delivery.rate)}
+        {rateWords(delivery.rate)}
         <Note>{`${delivery.delivered} delivered, ${delivery.notDelivered} not, ${delivery.open} open`}</Note>
       </td>
       <Measure stat={row.reviewRounds} format={oneDecimal} />
       <Measure stat={row.rework} format={oneDecimal} />
-      <Measure stat={row.costUsd} format={dollars} />
+      <Measure stat={row.costUsd} format={usd} />
       <Measure stat={row.hoursToMerge} format={hours} />
       <td className="n">
-        {percent(row.postMerge.rate)}
+        {rateWords(row.postMerge.rate)}
         <Note>{`met; ${judgedWords(row)}`}</Note>
       </td>
       <td>{changeWords(row)}</td>

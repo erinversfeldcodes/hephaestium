@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Client, RunDetail } from "../api";
-import { when } from "../format";
+import { percent, when } from "../format";
 import { TableScroll } from "../TableScroll";
 import { Link } from "../Link";
 import { CancelRun } from "../CancelRun";
@@ -151,7 +151,7 @@ export function RunPage({
             <dt>Compactions reported</dt>
             <dd>{run.contextUse.compactions}</dd>
             <dt>Cache read share</dt>
-            <dd>{run.contextUse.cacheReadShare === null ? "unknown" : `${Math.round(run.contextUse.cacheReadShare * 100)}%`}</dd>
+            <dd>{run.contextUse.cacheReadShare === null ? "unknown" : percent(run.contextUse.cacheReadShare)}</dd>
             <dt>Cache read</dt>
             <dd title={`${run.contextUse.cacheReadTokens} tokens`}>{compactTokens(run.contextUse.cacheReadTokens)}</dd>
             <dt>Cache written</dt>

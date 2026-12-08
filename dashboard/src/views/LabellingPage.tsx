@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Agreement, Call, Calibration, Client, JudgeCalibration, LabelItem } from "../api";
+import { percent } from "../format";
 import { Link } from "../Link";
 import { labellingPath, ticketPath } from "../route";
 import { TableScroll } from "../TableScroll";
@@ -39,7 +40,7 @@ const asks: Readonly<Record<LabelItem["kind"], { readonly question: string; read
   },
 };
 
-const percent = (share: number | null) => (share === null ? "none" : `${Math.round(share * 100)}%`);
+const shareWords = (share: number | null) => (share === null ? "none" : percent(share));
 
 /**
  * What a person labels, one thing at a time, and how far each model judge agrees with what they
@@ -146,7 +147,7 @@ export function LabellingPage({ client, repository }: { readonly client: Client;
 }
 
 function standing(row: Agreement, figures: Calibration): string {
-  if (row.belowThreshold) return `Below ${percent(figures.minAgreement)}: cannot block or approve alone where the repository holds judges to it`;
+  if (row.belowThreshold) return `Below ${shareWords(figures.minAgreement)}: cannot block or approve alone where the repository holds judges to it`;
   if (!row.enough) return `Needs ${figures.minSample - row.n} more labels`;
   return "Within its threshold";
 }
@@ -179,15 +180,15 @@ function CalibrationTable({ figures }: { readonly figures: Calibration }) {
 }
 
 function JudgeRows({ judge, figures }: { readonly judge: JudgeCalibration; readonly figures: Calibration }) {
-  const flip = judge.flip.rate === null ? "no input judged twice" : `${percent(judge.flip.rate)} of ${judge.flip.inputs}`;
+  const flip = judge.flip.rate === null ? "no input judged twice" : `${shareWords(judge.flip.rate)} of ${judge.flip.inputs}`;
   return (
     <>
       <tr>
         <th scope="row">{judge.judge}</th>
         <td>{judge.n}</td>
-        <td>{percent(judge.agreement)}</td>
-        <td>{percent(judge.falsePass)}</td>
-        <td>{percent(judge.falseFail)}</td>
+        <td>{shareWords(judge.agreement)}</td>
+        <td>{shareWords(judge.falsePass)}</td>
+        <td>{shareWords(judge.falseFail)}</td>
         <td>{flip}</td>
         <td>{standing(judge, figures)}</td>
       </tr>
@@ -197,9 +198,9 @@ function JudgeRows({ judge, figures }: { readonly judge: JudgeCalibration; reado
             {judge.judge}: {row.model ?? "model unknown"}, release {row.version ?? "unknown"}
           </th>
           <td>{row.n}</td>
-          <td>{percent(row.agreement)}</td>
-          <td>{percent(row.falsePass)}</td>
-          <td>{percent(row.falseFail)}</td>
+          <td>{shareWords(row.agreement)}</td>
+          <td>{shareWords(row.falsePass)}</td>
+          <td>{shareWords(row.falseFail)}</td>
           <td />
           <td>{standing(row, figures)}</td>
         </tr>

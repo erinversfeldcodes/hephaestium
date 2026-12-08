@@ -1,6 +1,7 @@
 import { useContext, useState, type FormEvent } from "react";
 import type { Client, FleetCut, FleetError, FleetReport } from "../api";
-import { dollars, errorWords, percent, runs, span } from "../fleet";
+import { errorWords, runs } from "../fleet";
+import { percent, span, usd } from "../format";
 import { NavigateContext } from "../Link";
 import { fleetPath } from "../route";
 import { TableScroll } from "../TableScroll";
@@ -81,13 +82,13 @@ function Predicted({ report }: { readonly report: FleetReport }) {
         <dt>Tickets delivered</dt>
         <dd>{p.ticketsPerDay === null ? `not known: ${m.deliveredTickets} merged in the window, at least 3 needed` : runs(p.ticketsPerDay)}</dd>
         <dt>Cost</dt>
-        <dd>{p.costPerDay === null ? "not known: no run reported dollars" : `${dollars(p.costPerDay)} a day`}</dd>
+        <dd>{p.costPerDay === null ? "not known: no run reported dollars" : `${usd(p.costPerDay)} a day`}</dd>
         <dt>Cost for each ticket</dt>
-        <dd>{p.costPerTicket === null ? "not known" : dollars(p.costPerTicket)}</dd>
+        <dd>{p.costPerTicket === null ? "not known" : usd(p.costPerTicket)}</dd>
         <dt>Wait for a slot</dt>
         <dd>{p.stable ? (p.meanWaitSeconds === null ? "not known" : span(p.meanWaitSeconds)) : `no steady wait: runs arrive faster than the slots finish them, and the queue grows by ${p.backlogGrowthPerDay.toFixed(1)} runs a day`}</dd>
         <dt>Slots busy</dt>
-        <dd>{`${p.busySlots.toFixed(1)} of ${p.slots} (${percent(p.utilisation)})`}</dd>
+        <dd>{`${p.busySlots.toFixed(1)} of ${p.slots} (${percent(p.utilisation, 1)})`}</dd>
       </dl>
       {p.extrapolated && <p role="note">{`More slots than the records show runs sharing the machine (up to ${m.runs} runs read), so the cost of sharing is carried past what was seen.`}</p>}
 
@@ -112,7 +113,7 @@ function Predicted({ report }: { readonly report: FleetReport }) {
         <dt>Sharing</dt>
         <dd>{m.slowdownWhy}</dd>
         <dt>Failures</dt>
-        <dd>{`${percent(m.failureShare)} of runs failed or timed out, and ${percent(m.wastedShare)} of worker time went on them`}</dd>
+        <dd>{`${percent(m.failureShare, 1)} of runs failed or timed out, and ${percent(m.wastedShare, 1)} of worker time went on them`}</dd>
       </dl>
     </>
   );
@@ -121,7 +122,7 @@ function Predicted({ report }: { readonly report: FleetReport }) {
 const figures: readonly { readonly key: "runsPerDay" | "costPerDay" | "ticketsPerDay" | "meanWaitSeconds"; readonly name: string; readonly show: (value: number) => string }[] = [
   { key: "runsPerDay", name: "Runs a day", show: (v) => v.toFixed(1) },
   { key: "ticketsPerDay", name: "Tickets a day", show: (v) => v.toFixed(2) },
-  { key: "costPerDay", name: "Cost a day", show: dollars },
+  { key: "costPerDay", name: "Cost a day", show: usd },
   { key: "meanWaitSeconds", name: "Wait for a slot", show: span },
 ];
 
@@ -131,7 +132,7 @@ function Backtest({ report }: { readonly report: FleetReport }) {
     <>
       <h3>Checked against what happened</h3>
       <p>{`The model is made as of an earlier moment from the ${report.windowDays} days before it, and set beside the ${report.horizonDays} days after. The slots it is made for are the most runs seen at once then, since the control plane keeps no history of how many were connected.`}</p>
-      <p>{meanAbsError === null ? "No error could be measured: no earlier moment had enough records." : `Mean error over ${measured} ${measured === 1 ? "figure" : "figures"}: ${percent(meanAbsError)}, ignoring its sign.`}</p>
+      <p>{meanAbsError === null ? "No error could be measured: no earlier moment had enough records." : `Mean error over ${measured} ${measured === 1 ? "figure" : "figures"}: ${percent(meanAbsError, 1)}, ignoring its sign.`}</p>
       {cuts.map((cut) => (
         <Cut key={cut.cut} cut={cut} />
       ))}
