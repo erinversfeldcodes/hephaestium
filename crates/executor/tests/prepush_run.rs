@@ -613,6 +613,23 @@ fn a_reader_that_spends_the_budget_ends_the_run_without_a_push() {
     assert_eq!(outcome, Outcome::Failed, "{reason}");
     assert!(reason.contains("budget"), "{reason}");
     assert_eq!(pushed(&went).len(), 0);
+    // The reader that spent the budget is not tried again within its round: the next reader
+    // to be asked is the one of the next round, and it is refused at once.
+    let steps: Vec<(i32, i32)> = went
+        .ran
+        .record()
+        .steps
+        .iter()
+        .map(|step| (step.kind, step.round))
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            (StepKind::Implementation as i32, 0),
+            (StepKind::Review as i32, 1),
+            (StepKind::Review as i32, 2),
+        ]
+    );
 }
 
 #[test]

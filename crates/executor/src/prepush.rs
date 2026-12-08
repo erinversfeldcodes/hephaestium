@@ -384,3 +384,24 @@ pub fn as_revision(workload: &Workload, round: i32, failures: Vec<FailedCheck>) 
     asked.prepush_rounds = 0;
     asked
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Cause, NoVerdict};
+
+    #[test]
+    fn only_a_reader_that_could_not_run_is_worth_starting_again() {
+        for (cause, again) in [
+            (Cause::Unusable, true),
+            (Cause::ChangedTheWork, false),
+            (Cause::OverBudget, false),
+            (Cause::Stopped, false),
+        ] {
+            assert_eq!(
+                NoVerdict::because(cause, "why").retryable(),
+                again,
+                "{cause:?}"
+            );
+        }
+    }
+}
