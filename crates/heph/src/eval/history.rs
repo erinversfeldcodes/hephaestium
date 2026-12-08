@@ -206,7 +206,15 @@ fn ticket(repository: &str, change: &Change) -> Result<Option<Value>, String> {
     Ok(None)
 }
 
-fn command_for(tests: &[String]) -> (Vec<String>, Option<String>, Vec<String>) {
+/// How an entry's tests are run, and what they need that a sandbox lacks.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct TestPlan {
+    command: Vec<String>,
+    workdir: Option<String>,
+    needs: Vec<String>,
+}
+
+fn command_for(tests: &[String]) -> TestPlan {
     let words = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     let rust: Vec<(&str, &str)> = tests
         .iter()
@@ -221,7 +229,10 @@ fn command_for(tests: &[String]) -> (Vec<String>, Option<String>, Vec<String>) {
         for (_, file) in &rust {
             command.extend(words(&["--test", file]));
         }
-        return (command, None, Vec::new());
+        return TestPlan {
+            command,
+            ..TestPlan::default()
+        };
     }
     if tests.iter().all(|t| {
         t.starts_with("dashboard/") && (t.ends_with(".test.ts") || t.ends_with(".test.tsx"))
@@ -233,7 +244,11 @@ fn command_for(tests: &[String]) -> (Vec<String>, Option<String>, Vec<String>) {
                 .filter_map(|t| t.strip_prefix("dashboard/"))
                 .map(str::to_owned),
         );
-        return (command, Some("dashboard".to_owned()), Vec::new());
+        return TestPlan {
+            command,
+            workdir: Some("dashboard".to_owned()),
+            needs: Vec::new(),
+        };
     }
     if tests
         .iter()
@@ -246,22 +261,21 @@ fn command_for(tests: &[String]) -> (Vec<String>, Option<String>, Vec<String>) {
                 .filter_map(|t| t.strip_prefix("control-plane/"))
                 .map(str::to_owned),
         );
-        return (
+        return TestPlan {
             command,
-            Some("control-plane".to_owned()),
-            words(&["postgres"]),
-        );
+            workdir: Some("control-plane".to_owned()),
+            needs: words(&["postgres"]),
+        };
     }
     let browser = tests.iter().any(|t| t.starts_with("dashboard/browser/"));
-    (
-        Vec::new(),
-        None,
-        if browser {
+    TestPlan {
+        needs: if browser {
             words(&["browser"])
         } else {
             Vec::new()
         },
-    )
+        ..TestPlan::default()
+    }
 }
 
 /// Cut the candidates from a history.
@@ -298,7 +312,11 @@ pub fn build(request: &Request<'_>) -> Result<Cut, String> {
                 )
             }
         };
-        let (test_command, test_workdir, needs) = command_for(&shape.tests);
+        let TestPlan {
+            command: test_command,
+            workdir: test_workdir,
+            needs,
+        } = command_for(&shape.tests);
         entries.push(Entry::Implement(Implement {
             id: format!("change-{}", crate::text::short(&change.sha, 10)),
             title,
@@ -351,23 +369,23 @@ mod tests {
 
     #[test]
     fn a_rust_integration_test_file_becomes_a_cargo_command_for_that_file() {
-        let (command, workdir, needs) = command_for(&[
+        let plan = command_for(&[
             "crates/heph/tests/run.rs".to_owned(),
             "crates/heph/tests/gate.rs".to_owned(),
         ]);
         assert_eq!(
-            command.join(" "),
+            plan.command.join(" "),
             "cargo test -q --locked -p heph --test run --test gate"
         );
-        assert!(workdir.is_none() && needs.is_empty());
+        assert!(plan.workdir.is_none() && plan.needs.is_empty());
     }
 
     #[test]
     fn an_elixir_test_needs_postgres_and_a_browser_spec_a_browser() {
-        let (_, _, needs) = command_for(&["control-plane/test/a_test.exs".to_owned()]);
-        assert_eq!(needs, vec!["postgres"]);
-        let (command, _, needs) = command_for(&["dashboard/browser/a.spec.ts".to_owned()]);
-        assert_eq!(command, Vec::<String>::new());
-        assert_eq!(needs, vec!["browser"]);
+        let plan = command_for(&["control-plane/test/a_test.exs".to_owned()]);
+        assert_eq!(plan.needs, vec!["postgres"]);
+        let plan = command_for(&["dashboard/browser/a.spec.ts".to_owned()]);
+        assert_eq!(plan.command, Vec::<String>::new());
+        assert_eq!(plan.needs, vec!["browser"]);
     }
 }
