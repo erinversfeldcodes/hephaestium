@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. What it leaves undecided is carried, one question at a time, by [ADR 0069](0069-what-adrs-0053-0054-and-0058-left-open-is-settled-or-still-open-as-recorded-here.md).
 
 ## Context
 
@@ -10,15 +10,7 @@ A run lasts 30 to 60 minutes and its agent makes hundreds of model requests. Not
 
 ## What the code does today
 
-Read from `crates/executor/src/claude_code.rs`, `attempts.rs` and `earlier_attempts.ex`; none of it is changed by this decision.
-
-- The agent starts with `claude -p --output-format stream-json --verbose --no-session-persistence`, its prompt on standard input. Nothing of the runtime's own session survives a run: a revision, a retry and a question answered by a person are each a new agent with a new prompt.
-- The prompt holds the ticket's number, title and body; the answers a person already gave (fenced, as data); how each of the latest three earlier attempts ended and why (fenced, as data, bounded to 8,000 bytes together); the reach section when subagents or search are on; what the revision or the unpushed change needs; the instructions for the question, resolution, commit message and description files; and the sections the repository's manifest gives (migrations, tools, testing, time, load).
-- Beside the workspace and not in it is a read-only folder of this ticket's earlier attempts, one folder each, newest first, with gate output, blocking findings, the checks the attempt was made to fix and where its time went, each file bounded. The prompt names the folder and says to read it when it helps. It is the only place a second attempt can read what the first one found.
-- Skills are installed in the runtime's own configuration and the agent loads one when it asks for it; the repository's documents are in the workspace and are read when needed. Neither is pasted into the prompt.
-- The stream is read for `assistant`, `user` and `result` lines. Before this decision only the `result` line's usage was read, and it is a total for the whole run.
-- The one recorded run in the repository (`crates/executor/tests/fixtures/claude-code/read-file.jsonl`) has no usage on its assistant lines, only on its result, so the per-request figures are unknown for it. The assistant-line usage the executor now reads is the runtime's message object with the same four counts as the result's, and the fixture that tests it (`long-run.jsonl`) is written by hand in that shape, not recorded from a live run.
-- Before this decision nothing in the executor or the control plane mentioned compaction. The runtime compacts a conversation by itself when it grows; the executor neither asks for it nor limits it.
+A description, not a decision, so it is kept in [docs/context-use.md](../context-use.md).
 
 ## Decision
 

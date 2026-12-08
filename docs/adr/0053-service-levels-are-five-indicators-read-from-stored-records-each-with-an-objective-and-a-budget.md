@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. Its Open section is carried, one question at a time, by [ADR 0069](0069-what-adrs-0053-0054-and-0058-left-open-is-settled-or-still-open-as-recorded-here.md).
 
 ## Context
 
