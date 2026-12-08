@@ -67,6 +67,10 @@ refuses "a setting the runbook has no row for" docs/runbook-hosted-control-plane
   's.replace("| `HEPH_REVISIONS` |","| `HEPH_REVS` |")' "no table row for HEPH_REVISIONS"
 refuses "a setting the README has no row for" control-plane/README.md \
   's.replace("| `HEPH_PREPUSH_ROUNDS` |","| `HEPH_PREPUSH` |")' "no table row for HEPH_PREPUSH_ROUNDS"
+refuses "a rendered row of the runbook edited by hand" docs/runbook-hosted-control-plane.md \
+  's.replace("| variable | `int:0-` | none | Revisions a failing pull request gets","| variable | `int:0-` | none | Revisions a failing pull request is given")' "differs from deploy/settings.txt"
+refuses "a rendered row of the README edited by hand" control-plane/README.md \
+  's.replace("| local | `int:0-` | `2` |","| local | `int:0-` | `3` |")' "differs from deploy/settings.txt"
 refuses "a name the runbook holds and the file lacks" docs/runbook-hosted-control-plane.md \
   's+"\nHEPH_STRAY_SETTING is mentioned.\n"' "names HEPH_STRAY_SETTING"
 refuses "a name the script holds and the file lacks" scripts/deploy-control-plane.sh \

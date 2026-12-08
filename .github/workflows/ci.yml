@@ -26,10 +26,12 @@ jobs:
           persist-credentials: false
       - name: Every relative link in the documentation resolves
         run: bash scripts/check-doc-links.sh
-      - name: The settings agree with deploy/settings.txt in the code, the workflow and the documents
+      - name: The settings agree with deploy/settings.txt in the code, the workflow and the documents, whose tables are as it renders them
         run: bash scripts/check-settings.sh
       - name: The settings check refuses what it should
         run: bash scripts/test-check-settings.sh
+      - name: The settings tables renderer renders and refuses what it should
+        run: bash scripts/test-render-settings-tables.sh
       - name: The attacks in the guardrails table are the attacks of the red team
         run: bash scripts/check-guardrails-table.sh
       - name: The guardrails table check refuses what it should
@@ -435,6 +437,7 @@ jobs:
             scripts/sweep-preview-orphans.sh scripts/test-deploy-scripts.sh scripts/container-network.sh scripts/lib/*.sh \
             scripts/release.sh scripts/test-release-gate.sh scripts/redteam.sh scripts/test-redteam.sh \
             scripts/check-settings.sh scripts/test-check-settings.sh \
+            scripts/render-settings-tables.sh scripts/test-render-settings-tables.sh \
             scripts/check-control-plane.sh scripts/test-check-control-plane.sh \
             scripts/check-release-config.sh scripts/test-check-release-config.sh
       - name: Tested

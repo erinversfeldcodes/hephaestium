@@ -11,13 +11,19 @@
 #   control-plane/README.md                     every setting but the external, in the first cell of a table row
 #   scripts/deploy-control-plane.sh             no name the file lacks
 #
+# The tables themselves are made from the file by scripts/render-settings-tables.sh, and this check
+# runs its --check, so a document that was edited by hand between its markers fails here too.
+#
 # A prose mention is not a table row: the table is what a person looks a setting up in.
 # With a directory argument, the files are read from there (the test of this check uses that).
 set -euo pipefail
 
-cd "${1:-$(cd "$(dirname "$0")/.." && pwd)}"
+here=$(cd "$(dirname "$0")" && pwd)
+cd "${1:-$here/..}"
+root=$PWD
 
-exec python3 -I - <<'PYTHON'
+status=0
+python3 -I - <<'PYTHON' || status=1
 import re
 import sys
 
@@ -128,3 +134,7 @@ if problems:
     sys.exit(1)
 print(f"ok   {len(rows)} settings agree across runtime.exs, the deploy workflow, the runbook and the control plane's README")
 PYTHON
+
+# The settings tables of the runbook and the README are rendered from the file, not written.
+"$here/render-settings-tables.sh" --check "$root" || status=1
+exit "$status"

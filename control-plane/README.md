@@ -359,59 +359,136 @@ the app, the Neon project and the secrets is done by hand once, and is not part 
 
 ### Settings
 
-| Variable | Effect |
-| --- | --- |
-| `DATABASE_URL` | The database. A release will not start without it. |
-| `HEPH_MIGRATION_DATABASE_URL` | The database as the migrate command connects to it, if it is not `DATABASE_URL`: Neon's direct connection, because a migration holds an advisory lock for its whole run and the pooler does not keep a session. |
-| `HEPH_DB_SSL` | `true` connects over TLS, verifying the server's certificate against the system's roots and its hostname. Neon requires TLS. |
-| `HEPH_DB_POOL_SIZE` | The size of the connection pool (10 if not set). |
-| `HEPH_LOG_LEVEL` | `debug`, `info`, `warning` or `error`. A release logs at `info` if not set, which leaves out every SQL query (they are logged at `debug`, with their parameters); development and tests keep their own level. Raise it to `debug` to find a fault, no rebuild. |
-| `HEPH_OBAN_NOTIFIER` | `pg` or `postgres` (the default); see below. |
-| `HEPH_HEALTH_PORT` | Starts the health listener on this port. Off if not set. |
-| `HEPH_REPOSITORIES` | The repositories whose tickets intake takes in, `owner/name` comma-separated. None named means every one the control plane is told of. |
-| `HEPH_REVIEWS` | Repositories whose pull requests are reviewed under lenses. |
-| `HEPH_ATHENAEUM_REF` | The Athenaeum release that lenses and skills are read from, such as `v0.17.0`. |
-| `HEPH_COMPLETENESS` | Repositories whose merged tickets are judged complete or not. |
-| `HEPH_CLOSURES` | Repositories where a ticket is closed when its verdict is met; each must also be in `HEPH_COMPLETENESS`, which the deploy script checks. |
-| `HEPH_COMPLETENESS_INTERVAL_HOURS`, `HEPH_COMPLETENESS_RECHECKS` | Hours between checks of merged tickets, and how many times a ticket judged incomplete is checked again. A number above zero, and a whole number of at least zero. |
-| `HEPH_AUTOMERGE` | Repositories whose approved, green pull requests are merged. |
-| `HEPH_REVISIONS`, `HEPH_RERUNS` | Revisions a failing pull request gets, and re-runs of a cancelled check. A whole number of at least zero; both off if not set. |
-| `HEPH_PREPUSH_ROUNDS` | Rounds a run reads its own change under lenses before it pushes (2 if not set; 0 reads nothing). |
-| `HEPH_WORKLOAD_TIMEOUT` | Seconds a workload may run, 60 to 14400 (3600 if not set). |
-| `HEPH_DIAGNOSE` | `off` stops failed runs being diagnosed. |
-| `HEPH_HARNESS_REPOSITORY` | The repository a cause that stops several tickets is proposed in, as `owner/name`. |
-| `HEPH_EXECUTOR`, `HEPH_RUNS_DIR`, `HEPH_BIN`, `HEPH_GH` | The executor program, where runs are kept, the `heph` program and the `gh` program a local run uses. |
-| `HEPH_WORKSPACE_KEEP_HOURS`, `HEPH_MIN_FREE_MB` | Hours a run that did not complete keeps its checkout (72), and the megabytes free below which no run is started (10240; 0 turns the check off). |
-| `HEPH_PG_SOCKET_DIR` | Connect through the Postgres Unix socket in this directory instead of TCP. |
-| `HEPH_RECURRING_JOBS` | `on` (the default) or `off`: off stops the recurring jobs, so that a preview's database can suspend. |
-| `HEPH_BUILD_COMMIT`, `HEPH_BUILD_COMMIT_TIME` | The commit the image was built from and when it was made, set by the image from its build arguments. |
-| `HEPH_SUBAGENTS`, `HEPH_SEARCH` | Repositories (comma-separated) whose runs may start subagents, and may search the web for documentation. Both are off for a repository not listed; see ADR 0047. | none |
-| `HEPH_FETCH_DOMAINS` | Hosts a run may fetch a page from, for the repositories `HEPH_SEARCH` lists. None means no page is fetched. | none |
-| `HEPH_SKILL_JUDGEMENT` | Repositories (comma-separated) whose runs that change code have each skill they loaded or were given judged after the run, by one short call of the runtime for each skill: followed, not followed or unknown, with a quotation of the run. Each call is a paid step of the run. Off for a repository not listed; see ADR 0056. | none |
-| `HEPH_ACTION_JUDGEMENT` | Repositories (comma-separated) whose runs that change code have each call that could change or reach something (a command, a write, an edit, a fetch, a search, a subagent) judged after the agent has finished and before anything is pushed, by one short call of the runtime: serves, side effect or unknown, with a quotation of the call. A call judged a side effect ends the run as failed with the workspace kept and nothing pushed. The call is a paid step of the run. Off for a repository not listed; see ADR 0065. | none |
-| `HEPH_CALIBRATION_GATE` | Repositories (comma-separated) where a model judge whose agreement with a person's labels is below its threshold cannot block or approve alone: a lens is then advisory and a person approves, and a completeness verdict does not close its ticket. Off for a repository not listed; see ADR 0056. | none |
-| `HEPH_CALIBRATION_MIN_AGREEMENT`, `HEPH_CALIBRATION_MIN_SAMPLE` | The share of a judge's labelled sample that must agree with the person (a number above 0 and at most 1), and how many labels it needs before it can be below that. | 0.8 and 20 |
-| `HEPH_INTEGRATION` | Repositories (comma-separated) whose epics are delivered on an integration branch `epic/<number>`, with one pull request for the whole epic; see ADR 0051. An epic's label `heph:integration` or `heph:per-child` overrides it. | none |
-| `HEPH_OBSERVE` | Named read-only observations a run may make, per repository: `owner/name=statements+logs`. The machine defines each in the file `HEPH_OBSERVATIONS_FILE` names; see ADR 0048. | none |
-| `HEPH_SLO_NOTICE_REPOSITORY` | The one repository (`owner/name`) where a burnt service-level budget is told, as a ticket that says what to look at, once for each budget and window, and where each alert (ADR 0061) is told, once a day while it stays true. Nothing is raised unless it is set; see ADR 0053. | none |
-| `HEPH_SLO_OBJECTIVES` | `key=value,key=value` objectives of the service levels (`GET /api/slo`, the dashboard's Health page): `window_days` (28), `delivery` (0.8), `merge` (0.8), `merge_hours` (24), `waste` (0.35), `availability` (0.99), `spend_usd` (10). Each replaces its default; an unknown key or a value out of range stops the start. | the defaults |
-| `HEPH_OTEL_ENDPOINT` | An `http://` or `https://` address of an OTLP collector. Set, the spans of each run (the workload, its steps and its gates, with what each cost as the unit and the amount) are sent to `<address>/v1/traces` when the run's record is kept, in a process of its own, so a collector that is down loses spans and delays nothing; see ADR 0062. | none: nothing is made or sent |
-| `HEPH_OPEN_LIMIT_MULTIPLIER` | How many tickets may be open at once, as a multiple of the connected slots (default 1.5); see ADR 0046. A number above zero. |
-| `HEPH_PROVEN_SLOTS` | The most slots a worker is counted at, once a soak (`GET /api/soak?hours=24&slots=N`) has passed at that many with no collision, loss or intervention; see `docs/isolation.md`. With none set a worker is counted at one slot until a soak has passed at more. |
-| `HEPH_APP_ID`, `HEPH_APP_KEY` | The App the control plane acts as on GitHub, with its private key held in the variable itself (`HEPH_APP_KEY_FILE`, a path, is what a laptop uses; the variable wins if both are set). With these, each call about a repository is made with a short-lived token of the App's installation on it and a repository the App is not installed on is refused; without them `gh` acts with the credential it holds. |
-| `HEPH_REVIEW_APP_ID`, `HEPH_REVIEW_APP_KEY` | The review App, with its private key held in the variable itself, for a platform whose secrets are variables. `HEPH_REVIEW_APP_KEY_FILE` (a path) still works and is what the laptop uses; if both are set the variable is used. |
-| `HEPH_API_PORT` | Starts the HTTP API (the login and the read-only endpoints) on this port. Off if not set. When it is set the next four are needed, and the control plane does not start without them. |
-| `HEPH_API_SECRET_KEY_BASE` | The key sessions are signed with, at least 32 bytes (`openssl rand -base64 48`). `HEPH_API_SECRET_KEY_BASE_FILE` names a file that holds it. Changing it signs everyone out. |
-| `HEPH_API_GITHUB_CLIENT_ID`, `HEPH_API_GITHUB_CLIENT_SECRET` | The GitHub App's client id and a client secret, for its user authorization. `HEPH_API_GITHUB_CLIENT_SECRET_FILE` (and `_ID_FILE`) name files that hold them. |
-| `HEPH_API_ALLOWED_LOGINS` | The GitHub logins that may sign in, comma-separated, compared without regard to case. Empty lets no one in. |
-| `HEPH_EXECUTOR_LINK` | `workers` lets executors on developers' machines run the workloads over the API (see below); `local` or unset keeps the control plane starting an executor itself. `workers` needs `HEPH_API_PORT`. |
-| `HEPH_LEASE_SECONDS` | With the link on: how long a claimed workload stays held after the last event or heartbeat (120). |
-| `HEPH_CLAIM_WAIT_SECONDS` | With the link on: how long a claim waits for a workload before answering that there is none (25; keep it under the idle time of any proxy in front). |
-| `HEPH_API_STATIC_DIR` | A directory holding the built dashboard (`index.html` and its assets), which the API then serves on its own listener. The image sets it. Off if not set: the API then answers exactly as it did without it. The control plane does not start if it is set to a directory with no `index.html`. |
-| `HEPH_WEBHOOK_SECRET` | The webhook secret itself, for a platform that keeps secrets as variables (Fly). Turns on `POST /webhooks/github` as the file variable does, is read for each delivery, and is refused together with `HEPH_WEBHOOK_SECRET_FILE`. |
-| `HEPH_WEBHOOK_SECRET_FILE` | The path of a file holding the webhook secret, which turns on `POST /webhooks/github` (see below). Off if not set; it needs `HEPH_API_PORT`, and the control plane does not start if the file is empty or cannot be read. The file is read again for each delivery, so the secret can be rotated without a restart. |
-| `HEPH_DASHBOARD_URL` | The dashboard's public address, such as `https://heph.example`. Set, the comments on a ticket and a pull request carry the outcome, the spend and a link to the run, and not what the agent wrote (its account, its question, the diagnosis of a failed run, what a revision says of each finding, a run's reason, and a review's findings and notes), which is read on the run's page behind the login. A run's reason becomes one of a few fixed phrases (a gate failed, the push was refused, the run timed out); a review's comment says how many findings there are, and where to read them. Not set, those comments carry the agent's words as they always did. Separate from `HEPH_API_BASE_URL` on purpose: a laptop sets that for the login and has no public address to point to. |
-| `HEPH_API_BASE_URL` | The address the API is served at, such as `https://heph.example`. The callback is `<base>/auth/callback`. Cookies are marked secure unless this is `http://`. |
+`DATABASE_URL` is the database; a release will not start without it. It is not a `HEPH_` setting and is not in `deploy/settings.txt`.
+
+The table is made from `deploy/settings.txt` by `scripts/render-settings-tables.sh --write`; change the setting there, never here. The class says where a setting is given (`secret` and `variable` by the deploy workflow, `local` on the machine, `external` by something else) and the kind how it is checked; both are explained at the top of that file.
+
+<!-- settings:begin ; generated from deploy/settings.txt by scripts/render-settings-tables.sh, do not edit between the markers -->
+| Setting | Class | Kind | Default | What it is |
+| --- | --- | --- | --- | --- |
+| `HEPH_API_SECRET_KEY_BASE` | secret | `secret` | none | The key sessions are signed with, at least 32 bytes |
+| `HEPH_API_GITHUB_CLIENT_ID` | secret | `text` | none | The GitHub App's client id, for sign-in |
+| `HEPH_API_GITHUB_CLIENT_SECRET` | secret | `secret` | none | The GitHub App's client secret, for sign-in |
+| `HEPH_WEBHOOK_SECRET` | secret | `secret` | none | The webhook secret, which turns on POST /webhooks/github |
+| `HEPH_APP_KEY` | secret | `secret` | none | The private key of the App the control plane acts as |
+| `HEPH_REVIEW_APP_KEY` | secret | `secret` | none | The private key of the review App, which approves a pull request |
+| `HEPH_API_ALLOWED_LOGINS` | variable | `text` | none | The GitHub logins that may sign in, comma-separated |
+| `HEPH_REPOSITORIES` | variable | `repositories` | none | The repositories whose tickets are taken in |
+| `HEPH_APP_ID` | variable | `text` | none | The id of the App the control plane acts as |
+| `HEPH_REVIEW_APP_ID` | variable | `text` | none | The id of the review App |
+| `HEPH_ATHENAEUM_REF` | variable | `text` | none | The Athenaeum release lenses and skills are read from |
+| `HEPH_REVISIONS` | variable | `int:0-` | none | Revisions a failing pull request gets |
+| `HEPH_RERUNS` | variable | `int:0-` | none | Re-runs of a cancelled check |
+| `HEPH_WORKLOAD_TIMEOUT` | variable | `int:60-14400` | `3600` | Seconds a workload may run |
+| `HEPH_DIAGNOSE` | variable | `flag:on/off` | `on` | off stops failed runs being diagnosed |
+| `HEPH_HARNESS_REPOSITORY` | variable | `repository` | none | Where a cause that stops several tickets is proposed |
+| `HEPH_REVIEWS` | variable | `repos` | none | Repositories whose pull requests are reviewed under lenses |
+| `HEPH_COMPLETENESS` | variable | `repos` | none | Repositories whose merged tickets are judged complete or not |
+| `HEPH_CLOSURES` | variable | `repos` | none | Repositories where a ticket is closed when its verdict is met; each must also be in HEPH_COMPLETENESS |
+| `HEPH_AUTOMERGE` | variable | `repos` | none | Repositories whose approved, green pull requests are merged |
+| `HEPH_OPEN_LIMIT_MULTIPLIER` | variable | `multiplier` | `1.5` | Open tickets as a multiple of the connected slots |
+| `HEPH_PROVEN_SLOTS` | variable | `int:1-64` | `1` | The most slots a worker is counted at, after a passing soak |
+| `HEPH_INTEGRATION` | variable | `repos` | none | Repositories whose epics are delivered on one integration branch |
+| `HEPH_SUBAGENTS` | variable | `repos` | none | Repositories whose runs may start subagents |
+| `HEPH_SEARCH` | variable | `repos` | none | Repositories whose runs may search the web |
+| `HEPH_FETCH_DOMAINS` | variable | `hosts` | none | Hosts a run may fetch a page from, where it may search |
+| `HEPH_OBSERVE` | variable | `observe` | none | Named read-only observations a run may make, as owner/name=one+two |
+| `HEPH_SLO_NOTICE_REPOSITORY` | variable | `repo` | none | The one repository a burnt service-level budget is told in |
+| `HEPH_SLO_OBJECTIVES` | variable | `kv` | `window_days=28,delivery=0.8,merge=0.8,merge_hours=24,waste=0.35,availability=0.99,spend_usd=10.0` | The objectives of the service levels, replacing the defaults one by one |
+| `HEPH_OTEL_ENDPOINT` | variable | `url` | none | Where the spans of each run are sent, as OTLP over HTTP |
+| `HEPH_SKILL_JUDGEMENT` | variable | `repos` | none | Repositories whose runs have each skill they loaded judged as followed or not |
+| `HEPH_ACTION_JUDGEMENT` | variable | `repos` | none | Repositories whose runs have what they did judged, before the push, as serving the ticket or not |
+| `HEPH_CALIBRATION_GATE` | variable | `repos` | none | Repositories where a judge below its threshold cannot block or approve alone |
+| `HEPH_CALIBRATION_MIN_AGREEMENT` | variable | `share` | `0.8` | The share of a person's labels a judge must agree with |
+| `HEPH_CALIBRATION_MIN_SAMPLE` | variable | `int:1-` | `20` | The labels a judge needs before it can be below its threshold |
+| `HEPH_API_PORT` | local | `int:1-65535` | none | Starts the HTTP API on this port |
+| `HEPH_API_BASE_URL` | local | `url` | none | The address the API is served at, which the sign-in callback is built from |
+| `HEPH_API_STATIC_DIR` | local | `path` | none | A directory holding the built dashboard, which the API serves |
+| `HEPH_DASHBOARD_URL` | local | `url` | none | The dashboard's public address, which comments link to |
+| `HEPH_HEALTH_PORT` | local | `int:1-65535` | none | Starts the health listener on this port |
+| `HEPH_DB_SSL` | local | `flag:true` | none | true connects over TLS and verifies the server |
+| `HEPH_DB_POOL_SIZE` | local | `int:1-1000` | `10` | The size of the connection pool |
+| `HEPH_PG_SOCKET_DIR` | local | `path` | none | Connect through the Postgres Unix socket in this directory |
+| `HEPH_LOG_LEVEL` | local | `enum:debug/info/warning/error` | `info` | The log level of a release |
+| `HEPH_OBAN_NOTIFIER` | local | `enum:pg/postgres` | `postgres` | How Oban nodes are told of a job |
+| `HEPH_RECURRING_JOBS` | local | `enum:on/off` | `on` | off stops the recurring jobs, so a preview's database can suspend |
+| `HEPH_EXECUTOR_LINK` | local | `enum:local/workers` | `local` | workers lets executors on developers' machines run the workloads |
+| `HEPH_LEASE_SECONDS` | local | `int:10-3600` | `120` | How long a claimed workload stays held after the last event or heartbeat |
+| `HEPH_CLAIM_WAIT_SECONDS` | local | `int:1-55` | `25` | How long a claim waits for a workload before answering there is none |
+| `HEPH_WORKSPACE_KEEP_HOURS` | local | `int:0-` | `72` | Hours a run that did not complete keeps its checkout |
+| `HEPH_MIN_FREE_MB` | local | `int:0-` | `10240` | Megabytes free below which no run is started; 0 turns the check off |
+| `HEPH_EXECUTOR` | local | `path` | `executor` | The executor program a local run starts |
+| `HEPH_RUNS_DIR` | local | `path` | none | Where runs are kept |
+| `HEPH_BIN` | local | `path` | `heph` | The heph program intake builds workloads with |
+| `HEPH_GH` | local | `path` | `gh` | The gh program calls to GitHub are made with |
+| `HEPH_PREPUSH_ROUNDS` | local | `int:0-` | `2` | Rounds a run reads its own change under lenses before it pushes; 0 reads nothing |
+| `HEPH_COMPLETENESS_INTERVAL_HOURS` | local | `int:1-` | none | Hours between checks of merged tickets for completeness |
+| `HEPH_COMPLETENESS_RECHECKS` | local | `int:0-` | none | Times a ticket judged incomplete is checked again |
+| `HEPH_BUILD_COMMIT` | local | `text` | none | The commit the image was built from, set by the image |
+| `HEPH_BUILD_COMMIT_TIME` | local | `text` | none | When that commit was made, set by the image |
+| `HEPH_MIGRATION_DATABASE_URL` | external | `url` | none | The database as the migrate command connects to it; Neon's direct connection |
+| `HEPH_OBSERVATIONS_FILE` | external | `path` | none | The file on the machine that runs work which defines each observation HEPH_OBSERVE names |
+| `HEPH_PROBE_URL` | external | `url` | none | The host the probe workflow asks; the production host when unset |
+| `HEPH_CONTAINER` | external | `text` | none | The image a worker runs agent work in |
+| `HEPH_CONTAINER_NETWORK` | external | `text` | none | The network a worker's container is given |
+| `HEPH_CONTAINER_PROXY` | external | `url` | none | The proxy a worker's container reaches the network through |
+| `HEPH_WORKER_TOKEN` | external | `secret` | none | The token a worker claims work with |
+| `HEPH_STACK_SERVICES` | external | `text` | none | The services (docker, browser) a worker's machine provides to a repository's stack, comma-separated |
+| `HEPH_SKIP_UNAVAILABLE` | external | `text` | none | Names (docker, mix, or all) a test run may skip because the machine lacks them; a test that needs one fails otherwise |
+<!-- settings:end -->
+
+What more there is to know of each setting:
+
+- `HEPH_MIGRATION_DATABASE_URL`: The database as the migrate command connects to it, if it is not `DATABASE_URL`: Neon's direct connection, because a migration holds an advisory lock for its whole run and the pooler does not keep a session.
+- `HEPH_DB_SSL`: `true` connects over TLS, verifying the server's certificate against the system's roots and its hostname. Neon requires TLS.
+- `HEPH_DB_POOL_SIZE`: The size of the connection pool (10 if not set).
+- `HEPH_LOG_LEVEL`: `debug`, `info`, `warning` or `error`. A release logs at `info` if not set, which leaves out every SQL query (they are logged at `debug`, with their parameters); development and tests keep their own level. Raise it to `debug` to find a fault, no rebuild.
+- `HEPH_OBAN_NOTIFIER`: `pg` or `postgres` (the default); see below.
+- `HEPH_HEALTH_PORT`: Starts the health listener on this port. Off if not set.
+- `HEPH_REPOSITORIES`: The repositories whose tickets intake takes in, `owner/name` comma-separated. None named means every one the control plane is told of.
+- `HEPH_REVIEWS`: Repositories whose pull requests are reviewed under lenses.
+- `HEPH_ATHENAEUM_REF`: The Athenaeum release that lenses and skills are read from, such as `v0.17.0`.
+- `HEPH_COMPLETENESS`: Repositories whose merged tickets are judged complete or not.
+- `HEPH_CLOSURES`: Repositories where a ticket is closed when its verdict is met; each must also be in `HEPH_COMPLETENESS`, which the deploy script checks.
+- `HEPH_COMPLETENESS_INTERVAL_HOURS`, `HEPH_COMPLETENESS_RECHECKS`: Hours between checks of merged tickets, and how many times a ticket judged incomplete is checked again. A number above zero, and a whole number of at least zero.
+- `HEPH_AUTOMERGE`: Repositories whose approved, green pull requests are merged.
+- `HEPH_REVISIONS`, `HEPH_RERUNS`: Revisions a failing pull request gets, and re-runs of a cancelled check. A whole number of at least zero; both off if not set.
+- `HEPH_PREPUSH_ROUNDS`: Rounds a run reads its own change under lenses before it pushes (2 if not set; 0 reads nothing).
+- `HEPH_WORKLOAD_TIMEOUT`: Seconds a workload may run, 60 to 14400 (3600 if not set).
+- `HEPH_DIAGNOSE`: `off` stops failed runs being diagnosed.
+- `HEPH_HARNESS_REPOSITORY`: The repository a cause that stops several tickets is proposed in, as `owner/name`.
+- `HEPH_EXECUTOR`, `HEPH_RUNS_DIR`, `HEPH_BIN`, `HEPH_GH`: The executor program, where runs are kept, the `heph` program and the `gh` program a local run uses.
+- `HEPH_WORKSPACE_KEEP_HOURS`, `HEPH_MIN_FREE_MB`: Hours a run that did not complete keeps its checkout (72), and the megabytes free below which no run is started (10240; 0 turns the check off).
+- `HEPH_PG_SOCKET_DIR`: Connect through the Postgres Unix socket in this directory instead of TCP.
+- `HEPH_RECURRING_JOBS`: `on` (the default) or `off`: off stops the recurring jobs, so that a preview's database can suspend.
+- `HEPH_BUILD_COMMIT`, `HEPH_BUILD_COMMIT_TIME`: The commit the image was built from and when it was made, set by the image from its build arguments.
+- `HEPH_SUBAGENTS`, `HEPH_SEARCH`: Repositories (comma-separated) whose runs may start subagents, and may search the web for documentation. Both are off for a repository not listed; see ADR 0047. Default: none.
+- `HEPH_FETCH_DOMAINS`: Hosts a run may fetch a page from, for the repositories `HEPH_SEARCH` lists. None means no page is fetched. Default: none.
+- `HEPH_SKILL_JUDGEMENT`: Repositories (comma-separated) whose runs that change code have each skill they loaded or were given judged after the run, by one short call of the runtime for each skill: followed, not followed or unknown, with a quotation of the run. Each call is a paid step of the run. Off for a repository not listed; see ADR 0056. Default: none.
+- `HEPH_ACTION_JUDGEMENT`: Repositories (comma-separated) whose runs that change code have each call that could change or reach something (a command, a write, an edit, a fetch, a search, a subagent) judged after the agent has finished and before anything is pushed, by one short call of the runtime: serves, side effect or unknown, with a quotation of the call. A call judged a side effect ends the run as failed with the workspace kept and nothing pushed. The call is a paid step of the run. Off for a repository not listed; see ADR 0065. Default: none.
+- `HEPH_CALIBRATION_GATE`: Repositories (comma-separated) where a model judge whose agreement with a person's labels is below its threshold cannot block or approve alone: a lens is then advisory and a person approves, and a completeness verdict does not close its ticket. Off for a repository not listed; see ADR 0056. Default: none.
+- `HEPH_CALIBRATION_MIN_AGREEMENT`, `HEPH_CALIBRATION_MIN_SAMPLE`: The share of a judge's labelled sample that must agree with the person (a number above 0 and at most 1), and how many labels it needs before it can be below that. Default: 0.8 and 20.
+- `HEPH_INTEGRATION`: Repositories (comma-separated) whose epics are delivered on an integration branch `epic/<number>`, with one pull request for the whole epic; see ADR 0051. An epic's label `heph:integration` or `heph:per-child` overrides it. Default: none.
+- `HEPH_OBSERVE`: Named read-only observations a run may make, per repository: `owner/name=statements+logs`. The machine defines each in the file `HEPH_OBSERVATIONS_FILE` names; see ADR 0048. Default: none.
+- `HEPH_SLO_NOTICE_REPOSITORY`: The one repository (`owner/name`) where a burnt service-level budget is told, as a ticket that says what to look at, once for each budget and window, and where each alert (ADR 0061) is told, once a day while it stays true. Nothing is raised unless it is set; see ADR 0053. Default: none.
+- `HEPH_SLO_OBJECTIVES`: `key=value,key=value` objectives of the service levels (`GET /api/slo`, the dashboard's Health page): `window_days` (28), `delivery` (0.8), `merge` (0.8), `merge_hours` (24), `waste` (0.35), `availability` (0.99), `spend_usd` (10). Each replaces its default; an unknown key or a value out of range stops the start. Default: the defaults.
+- `HEPH_OTEL_ENDPOINT`: An `http://` or `https://` address of an OTLP collector. Set, the spans of each run (the workload, its steps and its gates, with what each cost as the unit and the amount) are sent to `<address>/v1/traces` when the run's record is kept, in a process of its own, so a collector that is down loses spans and delays nothing; see ADR 0062. Default: none: nothing is made or sent.
+- `HEPH_OPEN_LIMIT_MULTIPLIER`: How many tickets may be open at once, as a multiple of the connected slots (default 1.5); see ADR 0046. A number above zero.
+- `HEPH_PROVEN_SLOTS`: The most slots a worker is counted at, once a soak (`GET /api/soak?hours=24&slots=N`) has passed at that many with no collision, loss or intervention; see `docs/isolation.md`. With none set a worker is counted at one slot until a soak has passed at more.
+- `HEPH_APP_ID`, `HEPH_APP_KEY`: The App the control plane acts as on GitHub, with its private key held in the variable itself (`HEPH_APP_KEY_FILE`, a path, is what a laptop uses; the variable wins if both are set). With these, each call about a repository is made with a short-lived token of the App's installation on it and a repository the App is not installed on is refused; without them `gh` acts with the credential it holds.
+- `HEPH_REVIEW_APP_ID`, `HEPH_REVIEW_APP_KEY`: The review App, with its private key held in the variable itself, for a platform whose secrets are variables. `HEPH_REVIEW_APP_KEY_FILE` (a path) still works and is what the laptop uses; if both are set the variable is used.
+- `HEPH_API_PORT`: Starts the HTTP API (the login and the read-only endpoints) on this port. Off if not set. When it is set the next four are needed, and the control plane does not start without them.
+- `HEPH_API_SECRET_KEY_BASE`: The key sessions are signed with, at least 32 bytes (`openssl rand -base64 48`). `HEPH_API_SECRET_KEY_BASE_FILE` names a file that holds it. Changing it signs everyone out.
+- `HEPH_API_GITHUB_CLIENT_ID`, `HEPH_API_GITHUB_CLIENT_SECRET`: The GitHub App's client id and a client secret, for its user authorization. `HEPH_API_GITHUB_CLIENT_SECRET_FILE` (and `_ID_FILE`) name files that hold them.
+- `HEPH_API_ALLOWED_LOGINS`: The GitHub logins that may sign in, comma-separated, compared without regard to case. Empty lets no one in.
+- `HEPH_EXECUTOR_LINK`: `workers` lets executors on developers' machines run the workloads over the API (see below); `local` or unset keeps the control plane starting an executor itself. `workers` needs `HEPH_API_PORT`.
+- `HEPH_LEASE_SECONDS`: With the link on: how long a claimed workload stays held after the last event or heartbeat (120).
+- `HEPH_CLAIM_WAIT_SECONDS`: With the link on: how long a claim waits for a workload before answering that there is none (25; keep it under the idle time of any proxy in front).
+- `HEPH_API_STATIC_DIR`: A directory holding the built dashboard (`index.html` and its assets), which the API then serves on its own listener. The image sets it. Off if not set: the API then answers exactly as it did without it. The control plane does not start if it is set to a directory with no `index.html`.
+- `HEPH_WEBHOOK_SECRET`: The webhook secret itself, for a platform that keeps secrets as variables (Fly). Turns on `POST /webhooks/github` as the file variable does, is read for each delivery, and is refused together with `HEPH_WEBHOOK_SECRET_FILE`.
+- `HEPH_WEBHOOK_SECRET_FILE`: The path of a file holding the webhook secret, which turns on `POST /webhooks/github` (see below). Off if not set; it needs `HEPH_API_PORT`, and the control plane does not start if the file is empty or cannot be read. The file is read again for each delivery, so the secret can be rotated without a restart.
+- `HEPH_DASHBOARD_URL`: The dashboard's public address, such as `https://heph.example`. Set, the comments on a ticket and a pull request carry the outcome, the spend and a link to the run, and not what the agent wrote (its account, its question, the diagnosis of a failed run, what a revision says of each finding, a run's reason, and a review's findings and notes), which is read on the run's page behind the login. A run's reason becomes one of a few fixed phrases (a gate failed, the push was refused, the run timed out); a review's comment says how many findings there are, and where to read them. Not set, those comments carry the agent's words as they always did. Separate from `HEPH_API_BASE_URL` on purpose: a laptop sets that for the login and has no public address to point to.
+- `HEPH_API_BASE_URL`: The address the API is served at, such as `https://heph.example`. The callback is `<base>/auth/callback`. Cookies are marked secure unless this is `http://`.
 
 The settings that name repositories (`HEPH_REVIEWS`, `HEPH_COMPLETENESS`, `HEPH_CLOSURES`, `HEPH_AUTOMERGE`, `HEPH_INTEGRATION`, `HEPH_SUBAGENTS`, `HEPH_SEARCH`, `HEPH_SKILL_JUDGEMENT`, `HEPH_ACTION_JUDGEMENT`, `HEPH_CALIBRATION_GATE`, `HEPH_SLO_NOTICE_REPOSITORY`, and the repository before the `=` of `HEPH_OBSERVE`) may name only repositories in `HEPH_REPOSITORIES`. The deploy script checks that, and the kind and range of each setting, before it changes anything; the control plane does not check membership at start. Every setting is listed once, with its kind and default, in `deploy/settings.txt`, and `scripts/check-settings.sh` fails when this table, the runbook, `config/runtime.exs` or the deploy workflow disagrees with it.
 
