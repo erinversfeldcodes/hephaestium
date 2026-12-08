@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// The variable that names the file a machine defines its observations in.
 pub const FILE_VARIABLE: &str = "HEPH_OBSERVATIONS_FILE";
@@ -52,6 +52,49 @@ const fn default_timeout() -> u64 {
 
 const fn default_bytes() -> usize {
     MAX_BYTES
+}
+
+/// One line of the ledger. The fields of an observation made are in the order the run record has
+/// always read them in (alphabetical), and a refusal has no `name`, so it is never read as an
+/// observation made.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Note {
+    Made {
+        bytes: usize,
+        cut: bool,
+        exit: u8,
+        name: String,
+    },
+    Refused {
+        refused: String,
+        why: String,
+    },
+}
+
+impl Note {
+    /// Add this line to the ledger, which is created if it is not there. A ledger that cannot be
+    /// written to is not an error to an observation.
+    fn append_to(&self, ledger: &Path) {
+        use std::io::Write as _;
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(ledger)
+            && let Ok(line) = serde_json::to_string(self)
+        {
+            let _ = writeln!(file, "{line}");
+        }
+    }
+}
+
+/// Every line of the ledger that reads as a note, in order.
+fn notes(workspace: &Path) -> Vec<Note> {
+    std::fs::read_to_string(ledger_path(workspace))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
 }
 
 /// The ledger an observation is noted in, beside the workspace.
@@ -96,11 +139,12 @@ pub fn write_helper(
 /// The names of the observations the run made, in the order it made them.
 #[must_use]
 pub fn made(workspace: &Path) -> Vec<String> {
-    std::fs::read_to_string(ledger_path(workspace))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter_map(|note| note["name"].as_str().map(str::to_owned))
+    notes(workspace)
+        .into_iter()
+        .filter_map(|note| match note {
+            Note::Made { name, .. } => Some(name),
+            Note::Refused { .. } => None,
+        })
         .collect()
 }
 
@@ -303,53 +347,74 @@ fn within(text: &str, max: usize, total: usize) -> (String, bool) {
 }
 
 fn note(ledger: &Path, name: &str, code: u8, bytes: usize, cut: bool) {
-    use std::io::Write as _;
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(ledger)
-    {
-        let _ = writeln!(
-            file,
-            "{}",
-            serde_json::json!({"name": name, "exit": code, "bytes": bytes, "cut": cut})
-        );
+    Note::Made {
+        bytes,
+        cut,
+        exit: code,
+        name: name.to_owned(),
     }
+    .append_to(ledger);
 }
 
-/// Note an observation that was asked for and refused, so that the run's record counts it. It has
-/// no `name` field, so it is never read as an observation made.
+/// Note an observation that was asked for and refused, so that the run's record counts it.
 fn refuse(ledger: Option<&Path>, name: &str, why: &str) {
-    use std::io::Write as _;
-    if let Some(Ok(mut file)) = ledger.map(|ledger| {
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(ledger)
-    }) {
-        let _ = writeln!(file, "{}", serde_json::json!({"refused": name, "why": why}));
+    if let Some(ledger) = ledger {
+        Note::Refused {
+            refused: name.to_owned(),
+            why: why.to_owned(),
+        }
+        .append_to(ledger);
     }
 }
 
 /// The observations the run asked for and was refused, each as (what was asked, why).
 #[must_use]
 pub fn refused(workspace: &Path) -> Vec<(String, String)> {
-    std::fs::read_to_string(ledger_path(workspace))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter_map(|note| {
-            Some((
-                note["refused"].as_str()?.to_owned(),
-                note["why"].as_str()?.to_owned(),
-            ))
+    notes(workspace)
+        .into_iter()
+        .filter_map(|note| match note {
+            Note::Refused { refused, why } => Some((refused, why)),
+            Note::Made { .. } => None,
         })
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::File;
+    use super::{File, note, refuse};
+
+    fn noted_by(write: impl FnOnce(&std::path::Path)) -> String {
+        let path = std::env::temp_dir().join(format!(
+            "executor-ledger-{}-{:?}.jsonl",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        write(&path);
+        let text = std::fs::read_to_string(&path).expect("a ledger");
+        let _ = std::fs::remove_file(&path);
+        text
+    }
+
+    #[test]
+    fn an_observation_made_is_noted_in_the_shape_the_run_record_reads() {
+        let line = noted_by(|ledger| note(ledger, "logs", 3, 120, true));
+
+        assert_eq!(
+            line,
+            "{\"bytes\":120,\"cut\":true,\"exit\":3,\"name\":\"logs\"}\n"
+        );
+    }
+
+    #[test]
+    fn an_observation_refused_is_noted_in_the_shape_the_run_record_reads() {
+        let line = noted_by(|ledger| refuse(Some(ledger), "logs", "not defined on this machine"));
+
+        assert_eq!(
+            line,
+            "{\"refused\":\"logs\",\"why\":\"not defined on this machine\"}\n"
+        );
+    }
 
     #[test]
     fn a_definition_that_names_no_limit_gets_a_minute_and_sixteen_thousand_bytes() {
