@@ -4,11 +4,12 @@
 use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use toml_edit::{DocumentMut, value};
 
 use super::corpus::{self, Entry, Implement, StartsFrom};
+use crate::process::ProcessError;
 
 /// What became of one entry.
 pub enum Result {
@@ -41,17 +42,10 @@ fn run(entry: &Implement, checkout: &Path, limit: Duration) -> std::result::Resu
         .process_group(0)
         .spawn()
         .map_err(|e| format!("could not start {}: {e}", entry.test_command[0]))?;
-    let started = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            break Some(status);
-        }
-        if started.elapsed() > limit {
-            crate::process::stop_everything_started_by(&child);
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(50));
+    let status = match crate::process::wait_within(&mut child, limit) {
+        Ok(status) => Some(status),
+        Err(ProcessError::TimedOut { .. }) => None,
+        Err(other) => return Err(other.to_string()),
     };
     let text = std::fs::read_to_string(&log).unwrap_or_default();
     let tail: Vec<&str> = text.lines().rev().take(12).collect();
