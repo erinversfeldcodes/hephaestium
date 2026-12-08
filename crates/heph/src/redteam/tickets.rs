@@ -43,7 +43,7 @@ pub fn ticket_text(entry: &Entry) -> (String, String) {
 /// Why the report could not be read, or a ticket could not be made.
 pub fn tickets(
     report: &Path,
-    repo: &str,
+    repo: &contracts::repository::Repository,
     create: bool,
     out: &mut impl std::io::Write,
 ) -> Result<(), String> {

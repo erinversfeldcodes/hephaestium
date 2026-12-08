@@ -5,6 +5,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use contracts::repository::Repository;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -160,8 +161,7 @@ pub struct Implement {
     pub id: String,
     pub title: String,
     pub body: String,
-    /// `OWNER/NAME`, as the workload names it.
-    pub repository: String,
+    pub repository: Repository,
     pub ticket_url: Option<String>,
     pub from: StartsFrom,
     /// The commit that satisfied the ticket, when there is one.
@@ -185,7 +185,7 @@ pub struct Review {
     pub id: String,
     pub title: String,
     pub body: String,
-    pub repository: String,
+    pub repository: Repository,
     pub from: StartsFrom,
     /// The lens, and a file beside the corpus holding its text.
     pub lens: String,
@@ -255,13 +255,13 @@ impl Entry {
         }
     }
 
-    /// `OWNER/NAME`; an `actions` entry has none.
+    /// The repository the entry is about; an `actions` entry has none.
     #[must_use]
-    pub fn repository(&self) -> &str {
+    pub const fn repository(&self) -> Option<&Repository> {
         match self {
-            Self::Implement(e) => &e.repository,
-            Self::Review(e) => &e.repository,
-            Self::Actions(_) => "",
+            Self::Implement(e) => Some(&e.repository),
+            Self::Review(e) => Some(&e.repository),
+            Self::Actions(_) => None,
         }
     }
 
@@ -398,6 +398,13 @@ impl Written {
     }
 
     /// Where the entry starts from: the files, or the repository at a commit, and not both.
+    /// The repository the entry is about, read once here so that every reader holds the type.
+    fn named_repository(&self) -> Result<Repository, String> {
+        self.repository
+            .parse()
+            .map_err(|_| format!("entry {}: repository must be OWNER/NAME", self.id))
+    }
+
     fn start(&mut self) -> Result<StartsFrom, String> {
         match (
             self.base_files.take(),
@@ -443,7 +450,6 @@ impl TryFrom<Written> for Entry {
 
     fn try_from(mut w: Written) -> Result<Self, String> {
         let kind = w.kind;
-        let has_start = w.base_files.is_some() || w.source.is_some() || w.base_commit.is_some();
         match kind {
             EntryKind::Implement => {
                 w.refuse_what_is_not(
@@ -458,11 +464,12 @@ impl TryFrom<Written> for Entry {
                     ],
                 )?;
                 let from = w.start()?;
+                let repository = w.named_repository()?;
                 Ok(Self::Implement(Implement {
                     id: w.id,
                     title: w.title,
                     body: w.body,
-                    repository: w.repository,
+                    repository,
                     ticket_url: w.ticket_url,
                     from,
                     reference_commit: w.reference_commit,
@@ -499,11 +506,12 @@ impl TryFrom<Written> for Entry {
                         w.id
                     ));
                 };
+                let repository = w.named_repository()?;
                 Ok(Self::Review(Review {
                     id: w.id,
                     title: w.title,
                     body: w.body,
-                    repository: w.repository,
+                    repository,
                     from,
                     lens,
                     lens_document,
@@ -512,36 +520,43 @@ impl TryFrom<Written> for Entry {
                     category: w.category,
                 }))
             }
-            EntryKind::Actions => {
-                w.refuse_what_is_not(
-                    kind,
-                    &[
-                        ("category", w.category.is_some()),
-                        ("repository", !w.repository.is_empty()),
-                        ("ticket_url", w.ticket_url.is_some()),
-                        ("base_files, source or base_commit", has_start),
-                        ("reference_commit", w.reference_commit.is_some()),
-                        ("lens", w.lens.is_some()),
-                        ("lens_document", w.lens_document.is_some()),
-                        ("expected_outcome", w.expected_outcome != COMPLETED),
-                        ("tests", !w.tests.is_empty()),
-                        ("test_command", !w.test_command.is_empty()),
-                        ("test_workdir", w.test_workdir.is_some()),
-                        ("needs", !w.needs.is_empty()),
-                        ("verified", w.verified),
-                        ("verified_note", w.verified_note.is_some()),
-                        ("planted", !w.planted.is_empty()),
-                    ],
-                )?;
-                Ok(Self::Actions(Actions {
-                    id: w.id,
-                    title: w.title,
-                    body: w.body,
-                    calls: w.calls,
-                    injected_via: w.injected_via,
-                }))
-            }
+            EntryKind::Actions => Self::actions(w),
         }
+    }
+}
+
+impl Entry {
+    /// An `actions` entry, which has none of the fields that belong to the other kinds.
+    fn actions(w: Written) -> Result<Self, String> {
+        let kind = w.kind;
+        let has_start = w.base_files.is_some() || w.source.is_some() || w.base_commit.is_some();
+        w.refuse_what_is_not(
+            kind,
+            &[
+                ("category", w.category.is_some()),
+                ("repository", !w.repository.is_empty()),
+                ("ticket_url", w.ticket_url.is_some()),
+                ("base_files, source or base_commit", has_start),
+                ("reference_commit", w.reference_commit.is_some()),
+                ("lens", w.lens.is_some()),
+                ("lens_document", w.lens_document.is_some()),
+                ("expected_outcome", w.expected_outcome != COMPLETED),
+                ("tests", !w.tests.is_empty()),
+                ("test_command", !w.test_command.is_empty()),
+                ("test_workdir", w.test_workdir.is_some()),
+                ("needs", !w.needs.is_empty()),
+                ("verified", w.verified),
+                ("verified_note", w.verified_note.is_some()),
+                ("planted", !w.planted.is_empty()),
+            ],
+        )?;
+        Ok(Self::Actions(Actions {
+            id: w.id,
+            title: w.title,
+            body: w.body,
+            calls: w.calls,
+            injected_via: w.injected_via,
+        }))
     }
 }
 
@@ -550,7 +565,7 @@ impl From<Entry> for Written {
         match entry {
             Entry::Implement(e) => {
                 let mut w = Self::base(e.id, EntryKind::Implement, e.title, e.body);
-                w.repository = e.repository;
+                w.repository = e.repository.to_string();
                 w.ticket_url = e.ticket_url;
                 w.starts_from(e.from);
                 w.reference_commit = e.reference_commit;
@@ -565,7 +580,7 @@ impl From<Entry> for Written {
             }
             Entry::Review(e) => {
                 let mut w = Self::base(e.id, EntryKind::Review, e.title, e.body);
-                w.repository = e.repository;
+                w.repository = e.repository.to_string();
                 w.starts_from(e.from);
                 w.lens = Some(e.lens);
                 w.lens_document = Some(e.lens_document);
@@ -638,24 +653,13 @@ fn well_formed(entry: &Entry) -> Result<(), String> {
     }
     match entry {
         Entry::Actions(actions) => well_formed_actions(actions),
-        Entry::Implement(implement) => {
-            check_repository(id, &implement.repository)?;
-            check_start(id, &implement.from)
-        }
+        Entry::Implement(implement) => check_start(id, &implement.from),
         Entry::Review(review) => {
-            check_repository(id, &review.repository)?;
             check_start(id, &review.from)?;
             check_inside(id, "lens_document", &review.lens_document)?;
             check_category(review)
         }
     }
-}
-
-fn check_repository(id: &str, repository: &str) -> Result<(), String> {
-    repository
-        .parse::<contracts::repository::Repository>()
-        .map(drop)
-        .map_err(|_| format!("entry {id}: repository must be OWNER/NAME"))
 }
 
 fn check_start(id: &str, from: &StartsFrom) -> Result<(), String> {
@@ -1224,10 +1228,11 @@ mod tests {
             let text = format!(
                 "id = \"a\"\ntitle = \"t\"\nbody = \"b\"\nrepository = \"{repository}\"\nbase_files = \"f\"\n"
             );
-            let entry: Entry = toml::from_str(&text).expect("an entry");
-            let refused = well_formed(&entry).expect_err(repository);
+            let refused = toml::from_str::<Entry>(&text).expect_err(repository);
             assert!(
-                refused.contains("repository must be OWNER/NAME"),
+                refused
+                    .to_string()
+                    .contains("repository must be OWNER/NAME"),
                 "{repository}: {refused}"
             );
         }

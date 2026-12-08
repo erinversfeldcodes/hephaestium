@@ -136,7 +136,7 @@ impl std::fmt::Display for IssueError {
 ///
 /// Returns that `gh` could not be run, or that GitHub refused it.
 pub fn create_issue(
-    repository: &str,
+    repository: &Repository,
     title: &str,
     body: &str,
 ) -> Result<Option<String>, IssueError> {
@@ -217,7 +217,7 @@ pub fn write_returning(
 /// repository itself could not be read. A setting that cannot be read is not an
 /// error here: it is [`Fetched::Failed`], and the item is reported as not
 /// checked.
-pub fn read(repository: &str) -> Result<State, CouldNotRead> {
+pub fn read(repository: &Repository) -> Result<State, CouldNotRead> {
     let base = format!("repos/{repository}");
 
     let repo = match get(&base)? {
@@ -278,16 +278,18 @@ fn read_rulesets(base: &str) -> Result<Rulesets, CouldNotRead> {
     Ok(Rulesets::Known(active))
 }
 
-/// The repository, as `OWNER/NAME`, from `--repo` if given and otherwise from
-/// the `origin` remote of the repository at `root`, if that is on github.com.
+/// The repository, from `--repo` if given and otherwise from the `origin` remote of the
+/// repository at `root`, if that is on github.com. This is where the text is read as a
+/// repository, once; everything after it carries the type.
 ///
 /// # Errors
 ///
 /// Returns why the repository could not be named.
-pub fn repository_of(root: &Path, flag: Option<&str>) -> Result<String, CouldNotRead> {
+pub fn repository_of(root: &Path, flag: Option<&str>) -> Result<Repository, CouldNotRead> {
     if let Some(flag) = flag {
-        return valid(flag)
-            .ok_or_else(|| CouldNotRead(format!("--repo '{flag}' is not OWNER/NAME")));
+        return flag
+            .parse()
+            .map_err(|_| CouldNotRead(format!("--repo '{flag}' is not OWNER/NAME")));
     }
     // Said apart from a checkout with no remote, because what to do differs: this is not run
     // from a project at all.
@@ -332,16 +334,9 @@ fn without_credentials(url: &str) -> String {
     }
 }
 
-/// `owner/name` if that is what the text is.
-fn valid(text: &str) -> Option<String> {
-    text.parse::<Repository>()
-        .ok()
-        .map(|repository| repository.to_string())
-}
-
 /// The repository a github.com remote URL names, as https, scp-style ssh or
 /// `ssh://`.
-fn from_remote(url: &str) -> Option<String> {
+fn from_remote(url: &str) -> Option<Repository> {
     let path = url
         .strip_prefix("https://github.com/")
         .or_else(|| url.strip_prefix("git@github.com:"))
@@ -350,7 +345,7 @@ fn from_remote(url: &str) -> Option<String> {
         .strip_suffix(".git")
         .unwrap_or(path)
         .trim_end_matches('/');
-    valid(path)
+    path.parse().ok()
 }
 
 #[cfg(test)]
@@ -361,7 +356,12 @@ mod tests {
     fn a_repository_named_by_the_flag_is_one_every_reader_accepts() {
         let root = Path::new(".");
         for flag in ["a/b", "octocat/Hello-World", "owner/.github"] {
-            assert_eq!(repository_of(root, Some(flag)).as_deref().ok(), Some(flag));
+            assert_eq!(
+                repository_of(root, Some(flag))
+                    .ok()
+                    .map(|named| named.to_string()),
+                Some(flag.to_owned())
+            );
         }
         for flag in [
             "a/b/c", "-a/b", "a_b/c", "a/..", "a/b.git", "a/b c", "nope", "",
@@ -392,7 +392,11 @@ mod tests {
             "git@github.com:owner/name.git",
             "ssh://git@github.com/owner/name.git",
         ] {
-            assert_eq!(from_remote(url).as_deref(), Some("owner/name"), "{url}");
+            assert_eq!(
+                from_remote(url).map(|named| named.to_string()).as_deref(),
+                Some("owner/name"),
+                "{url}"
+            );
         }
         for url in [
             "https://example.org/owner/name.git",

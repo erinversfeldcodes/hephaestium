@@ -29,7 +29,7 @@ const SECRETS: [(&str, &str, bool); 2] = [
 
 /// What `run` was asked to do.
 pub struct Options {
-    pub repository: String,
+    pub repository: contracts::repository::Repository,
     pub ticket: i64,
     pub model: String,
     pub timeout_seconds: u64,
@@ -200,7 +200,7 @@ pub fn run(options: &Options) -> Result<Ended, String> {
         eprintln!("heph: {said}");
     }
     let directory = runs
-        .join(options.repository.replace('/', "-"))
+        .join(options.repository.to_string().replace('/', "-"))
         .join(format!("{}-{}", options.ticket, workload.id));
     std::fs::DirBuilder::new()
         .recursive(true)

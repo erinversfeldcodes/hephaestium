@@ -97,7 +97,10 @@ fn build_from(parsed: &Parsed) -> Result<(), String> {
     if !crate::civil::is_date(before) {
         return Err("--before is a date, YYYY-MM-DD".to_owned());
     }
-    let repository = parsed.required("repository")?;
+    let repository: contracts::repository::Repository = parsed
+        .required("repository")?
+        .parse()
+        .map_err(|error| format!("--repository: {error}"))?;
     let tickets = match parsed.one("tickets").unwrap_or("gh") {
         "gh" => history::Tickets::GitHub,
         "none" => history::Tickets::None,
@@ -109,7 +112,7 @@ fn build_from(parsed: &Parsed) -> Result<(), String> {
         repo: Path::new(parsed.required("repo")?),
         rev: parsed.one("rev").unwrap_or("HEAD"),
         before,
-        repository,
+        repository: &repository,
         name,
         source: parsed.one("source").unwrap_or(&default_source),
         tickets,

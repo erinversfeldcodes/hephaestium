@@ -127,13 +127,10 @@ struct Planned {
 pub fn apply(
     root: &Path,
     answers_path: &Path,
-    repository: &str,
+    repository: &contracts::repository::Repository,
     year: u32,
     dry_run: bool,
 ) -> Result<Applied, CouldNotApply> {
-    let repository: contracts::repository::Repository = repository
-        .parse()
-        .map_err(|error: contracts::repository::NotARepository| CouldNotApply(error.to_string()))?;
     let answers_text = std::fs::read_to_string(answers_path).map_err(|error| {
         CouldNotApply(format!(
             "the repository's answers are needed to fill in the templates, and {}: {error}",
@@ -147,7 +144,7 @@ pub fn apply(
     let items: Items = toml::from_str(athenaeum::baseline::ITEMS)
         .expect("the pinned baseline to be readable as a list of items");
 
-    let variables = variables_for(&repository, year, &answers);
+    let variables = variables_for(repository, year, &answers);
 
     let (planned, skipped) = plan(root, &before.report, &items, &variables, &answers.licence)?;
 
@@ -555,17 +552,15 @@ mod tests {
 
     #[test]
     fn a_repository_that_is_not_owner_and_name_is_refused_before_anything_is_read() {
-        let nowhere = Path::new("/nonexistent-heph-apply");
+        // The repository is read once, where `--repo` or the remote is, so `apply` is never
+        // given text that is not one.
         for repository in ["nope", "a/b/c", "-a/b", "a/b c", ""] {
-            let refused = apply(
-                nowhere,
-                &nowhere.join("answers.toml"),
-                repository,
-                2026,
-                true,
-            )
-            .expect_err(repository);
-            assert!(refused.0.contains("OWNER/NAME"), "{repository}: {refused}");
+            let refused = crate::github::repository_of(Path::new("."), Some(repository))
+                .expect_err(repository);
+            assert!(
+                refused.to_string().contains("OWNER/NAME"),
+                "{repository}: {refused}"
+            );
         }
     }
 

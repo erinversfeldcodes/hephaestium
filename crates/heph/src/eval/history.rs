@@ -32,7 +32,7 @@ pub struct Request<'a> {
     pub rev: &'a str,
     /// Changes committed on this date or later are left out, `YYYY-MM-DD`.
     pub before: &'a str,
-    pub repository: &'a str,
+    pub repository: &'a contracts::repository::Repository,
     pub name: &'a str,
     pub source: &'a str,
     pub tickets: Tickets,
@@ -177,7 +177,10 @@ fn after_keywords(text: &str, keywords: &[&str]) -> Vec<i64> {
 
 /// The ticket a change was made for: the issue its pull request closed, else the one it
 /// referred to. `None` when GitHub names no pull request for it or no issue can be read.
-fn ticket(repository: &str, change: &Change) -> Result<Option<Value>, String> {
+fn ticket(
+    repository: &contracts::repository::Repository,
+    change: &Change,
+) -> Result<Option<Value>, String> {
     let pulls = match github::get(&format!("repos/{repository}/commits/{}/pulls", change.sha))
         .map_err(|e| e.to_string())?
     {
@@ -321,7 +324,7 @@ pub fn build(request: &Request<'_>) -> Result<Cut, String> {
             id: format!("change-{}", crate::text::short(&change.sha, 10)),
             title,
             body,
-            repository: request.repository.to_owned(),
+            repository: request.repository.clone(),
             ticket_url: url,
             from: StartsFrom::Repository {
                 source: request.source.to_owned(),

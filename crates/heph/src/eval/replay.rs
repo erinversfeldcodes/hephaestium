@@ -190,10 +190,9 @@ fn workload_for(
     options: &Options,
     lens_document: &str,
 ) -> Result<Value, String> {
-    let named: contracts::repository::Repository = entry
+    let named = entry
         .repository()
-        .parse()
-        .map_err(|error| format!("entry {}: {error}", entry.id()))?;
+        .ok_or_else(|| format!("entry {}: names no repository", entry.id()))?;
     let review = match entry {
         Entry::Review(review) => Some(Review {
             // A review is of a pull request; a replayed one is of the starting files, so the number

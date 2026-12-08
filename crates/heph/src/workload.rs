@@ -9,7 +9,7 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use contracts::repository::{NotARepository, Repository as RepositoryName};
+use contracts::repository::Repository as RepositoryName;
 use contracts::v1alpha1::{
     AgentRuntime, Approval, Budget, CostUnit, Limits, Repository, Review, Ticket, Workload,
     agent_runtime,
@@ -30,8 +30,7 @@ pub const DEFAULT_BUDGET_USD: f64 = 5.0;
 
 /// What to build a workload from.
 pub struct Request<'a> {
-    /// `OWNER/NAME`.
-    pub repository: &'a str,
+    pub repository: &'a RepositoryName,
     pub ticket: i64,
     pub model: &'a str,
     pub timeout_seconds: u64,
@@ -92,7 +91,7 @@ struct Facts {
 
 /// Read the default branch and its tip, the issue, and the signed-in user.
 fn read(
-    repository: &str,
+    repository: &RepositoryName,
     number: i64,
     approver: Option<&str>,
     base_branch: Option<&str>,
@@ -217,10 +216,6 @@ fn count(issue: &Value, summary: &str, key: &str) -> i32 {
 /// ticket is not an open issue.
 pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, CouldNotBuild> {
     let repository = request.repository;
-    let parsed: RepositoryName = repository
-        .parse()
-        .map_err(|error: NotARepository| CouldNotBuild(error.to_string()))?;
-    let (owner, name) = (parsed.owner(), parsed.name());
     let Facts {
         branch,
         tip,
@@ -258,8 +253,8 @@ pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, C
             key: String::new(),
         },
         repository: Repository {
-            owner: owner.to_owned(),
-            name: name.to_owned(),
+            owner: repository.owner().to_owned(),
+            name: repository.name().to_owned(),
             base_branch: branch,
             base_commit: tip,
             ..Repository::default()
@@ -385,23 +380,16 @@ mod tests {
 
     #[test]
     fn a_repository_that_is_not_owner_and_name_is_refused_before_github_is_asked() {
+        // A workload can no longer be asked for with text: the repository is read once, where
+        // `--repo` or the remote is, and so is refused before a request could be made.
         for repository in ["nope", "a/b/c", "-a/b", "a/b c", "a_b/c", ""] {
-            let refused = build(
-                &Request {
-                    repository,
-                    ticket: 1,
-                    model: "m",
-                    timeout_seconds: 60,
-                    budget_usd: 1.0,
-                    approver: Some("someone"),
-                    approved_at: None,
-                    base_branch: None,
-                },
-                None,
-            )
-            .err()
-            .unwrap_or_else(|| panic!("{repository} was taken"));
-            assert!(refused.0.contains("OWNER/NAME"), "{repository}: {refused}");
+            let refused = crate::github::repository_of(Path::new("."), Some(repository))
+                .err()
+                .unwrap_or_else(|| panic!("{repository} was taken"));
+            assert!(
+                refused.to_string().contains("OWNER/NAME"),
+                "{repository}: {refused}"
+            );
         }
     }
 }

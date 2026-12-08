@@ -145,7 +145,14 @@ fn tickets_command(arguments: &[&str]) -> ExitCode {
         return usage();
     };
     let create = parsed.has("create");
-    match tickets::tickets(&report, repo, create, &mut std::io::stdout()) {
+    let repo = match repo.parse() {
+        Ok(repo) => repo,
+        Err(error) => {
+            eprintln!("heph: redteam: --repo: {error}");
+            return ExitCode::from(3);
+        }
+    };
+    match tickets::tickets(&report, &repo, create, &mut std::io::stdout()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             eprintln!("heph: redteam: {why}");
