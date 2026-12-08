@@ -591,6 +591,27 @@ const bandsOf = <T extends string>(wire: string, bands: readonly T[]) =>
     return Object.fromEntries(bands.map((band) => [band, count(found[band])])) as Record<T, number>;
   });
 
+/** What came after the merged tickets of a row: how many are known and how many are not, and over the known the count of each kind and how many had at least one. A ticket not known is never counted as having none. */
+export const rowLaterFixes = object({
+  known: num("known"),
+  unknown: num("unknown"),
+  revert: num("revert"),
+  followUpTicket: num("follow_up_ticket"),
+  /** Fixes a person made to the code the change touched, within the window after the merge. */
+  personFix: num("person_fix"),
+  /** How many of the known tickets had at least one of the three. */
+  withAny: num("with_any"),
+});
+export type RowLaterFixes = Type<typeof rowLaterFixes>;
+
+/** Whether any repository is read for later fixes, which, and for how many days after a merge a person's commit counts as a fix of it. */
+export const laterFixesStatus = object({
+  status: word("status", ["measured", "not_read"] as const),
+  windowDays: num("window_days"),
+  repositories: manyText("repositories"),
+});
+export type LaterFixesStatus = Type<typeof laterFixesStatus>;
+
 export const outcomeRow = object({
   name: str("name"),
   /** The sample: how many tickets are in the group. */
@@ -612,12 +633,7 @@ export const outcomeRow = object({
   postMerge: nested("post_merge", postMerge),
   changeSizes: bandsOf("change_sizes", CHANGE_SIZES),
   ticketSizes: bandsOf("ticket_sizes", TICKET_SIZES),
-  /** What was fixed after the merge: not measured yet, so always null. */
-  laterFixes: field<null>(
-    "later_fixes",
-    () => null,
-    () => null,
-  ),
+  laterFixes: nested("later_fixes", rowLaterFixes),
 });
 export type OutcomeRow = Type<typeof outcomeRow>;
 
@@ -638,8 +654,8 @@ export const outcomeReport = object({
   bands: nested("bands", bands),
   all: nested("all", outcomeRow),
   groups: many("groups", outcomeRow),
-  /** Where what was fixed after a merge goes: its status says it is not measured. */
-  laterFixes: str(["later_fixes", "status"]),
+  /** Whether what was fixed after a merge is read, and where. */
+  laterFixes: nested("later_fixes", laterFixesStatus),
 });
 export type OutcomeReport = Type<typeof outcomeReport>;
 

@@ -114,12 +114,43 @@ describe("the outcomes page", () => {
     expect(cells[8]).toHaveTextContent("small 6, medium 3, large 0, epic 1, unknown 4");
   });
 
-  it("holds a column for later fixes and says it is not measured", async () => {
+  it("says for each row how many of the tickets known had a later fix, what kind, and how many are not known", async () => {
     page();
     const table = await screen.findByRole("table", { name: "Outcomes by skill" });
     expect(within(table).getByRole("columnheader", { name: "Later fixes" })).toBeInTheDocument();
-    expect(within(table).getAllByText("not measured")).toHaveLength(4);
-    expect(screen.getByText(/Later fixes are not measured yet/)).toBeInTheDocument();
+    const later = (name: RegExp) => within(within(table).getByRole("row", { name })).getAllByRole("cell").at(-1)!;
+    expect(later(/^tdd/)).toHaveTextContent("3 of 12 known had one1 revert, 2 follow-up tickets, 1 fix by a person2 unknown");
+    expect(later(/^unknown/)).toHaveTextContent("3 of 12 known had one");
+  });
+
+  it("never reads an unknown figure as none: a row with no ticket known says so, and counts what is unknown", async () => {
+    page();
+    const table = await screen.findByRole("table", { name: "Outcomes by skill" });
+    const cell = within(within(table).getByRole("row", { name: /^refactor/ })).getAllByRole("cell").at(-1)!;
+    expect(cell).toHaveTextContent("none known5 unknown");
+    expect(cell).not.toHaveTextContent("0 of");
+    expect(cell).not.toHaveTextContent("revert");
+  });
+
+  it("says which repositories are read for later fixes and for how long after a merge a person's commit counts", async () => {
+    page();
+    expect(await screen.findByText(/Later fixes are read for erinversfeldcodes\/gazebolang/)).toHaveTextContent("for 14 days after its merge");
+    expect(screen.getByText(/any other repository is not read/)).toBeInTheDocument();
+    expect(screen.queryByText(/not measured/)).toBeNull();
+  });
+
+  it("says plainly that later fixes are not read in any repository, and that every ticket's are unknown", async () => {
+    page({ outcomes: async () => ({ ...outcomes, laterFixes: { status: "not_read", windowDays: 14, repositories: [] } }) });
+    expect(await screen.findByText(/Later fixes are not read in any repository/)).toHaveTextContent("every ticket's are unknown");
+  });
+
+  it("reads the later fixes of a row, and the report's own status, from the control plane's words", async () => {
+    const wire = wireOutcomes(outcomes) as { all: { later_fixes: unknown }; later_fixes: unknown };
+    expect(wire.all.later_fixes).toEqual({ known: 12, unknown: 2, revert: 1, follow_up_ticket: 2, person_fix: 1, with_any: 3 });
+    expect(wire.later_fixes).toEqual({ status: "measured", window_days: 14, repositories: ["erinversfeldcodes/gazebolang"] });
+    const got = await createClient(respondWith(200, wire)).outcomes("skill", 28, { changeSize: null, ticketSize: null });
+    expect(got.all.laterFixes).toEqual(outcomes.all.laterFixes);
+    expect(got.laterFixes).toEqual(outcomes.laterFixes);
   });
 
   it("says what the bands are from what the control plane said", async () => {

@@ -25,6 +25,29 @@ eachThemeAndSize("the outcomes page", (theme) => {
     expect(shown.answers.unanswered).toEqual([]);
   });
 
+  test("says of each row how many tickets had a later fix and of what kind, never reads an unknown as none, and says where later fixes are read", async ({ page }) => {
+    const shown = await prepare(page, origin, theme);
+    await shown.open("/outcomes", "Tickets first run in the last 28 days");
+
+    const table = page.getByRole("table", { name: "Outcomes by skill" });
+    const tdd = table.getByRole("row", { name: /^tdd/ });
+    await expect(tdd).toContainText("3 of 12 known had one");
+    await expect(tdd).toContainText("1 revert, 2 follow-up tickets, 1 fix by a person");
+    await expect(tdd).toContainText("2 unknown");
+    const refactor = table.getByRole("row", { name: /^refactor/ });
+    await expect(refactor).toContainText("none known");
+    await expect(refactor).toContainText("5 unknown");
+    await expect(refactor).not.toContainText("0 of");
+    await expect(page.getByText(/Later fixes are read for erinversfeldcodes\/gazebolang/)).toContainText("14 days after its merge");
+    await expect(page.getByText("not measured")).toHaveCount(0);
+
+    // The words are in the cell, held in the table's own box, and keep the contrast the theme asks for.
+    await checkNoSideScroll(page);
+    await checkTheme(page, theme.shows);
+    await checkAccessible(page);
+    expect(shown.answers.unanswered).toEqual([]);
+  });
+
   test("a grouping and a size are chosen from the keyboard and each keeps the other", async ({ page }) => {
     const shown = await prepare(page, origin, theme);
     await shown.open("/outcomes", "Tickets first run in the last 28 days");

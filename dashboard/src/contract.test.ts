@@ -200,11 +200,8 @@ describe("what the control plane really sends, read by the dashboard's own parse
     ["device_tokens", async () => wireTokens(await client.deviceTokens())],
   ];
 
-  /** A row's `later_fixes` is what the control plane counts after a merge, which the page does not read yet: its type says null, so it is not written back. */
-  const withoutLaterFixes = (body: unknown): unknown => JSON.parse(JSON.stringify(body, (key, value: unknown) => (key === "later_fixes" && (value === null || (typeof value === "object" && "with_any" in value)) ? undefined : value)));
-
   it.each(written)("writes what the control plane sent as %s under the names the control plane used", async (name, write) => {
-    expect(withoutLaterFixes(kept(name))).toMatchObject(withoutLaterFixes(await write()) as object);
+    expect(kept(name)).toMatchObject(JSON.parse(JSON.stringify(await write())));
   });
 
   it("reads the token the control plane gave for a write, and sends the write with it", async () => {

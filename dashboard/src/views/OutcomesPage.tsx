@@ -119,7 +119,7 @@ function Report({ report }: { readonly report: OutcomeReport }) {
         {bandList(report.bands.change)}
         <p className="sub">{`Ticket size is ${report.bands.ticket["measured_by"] ?? ""}.`}</p>
         {bandList(report.bands.ticket)}
-        <p className="sub">{`Later fixes are ${report.laterFixes.replaceAll("_", " ")} yet: that column is held for what was fixed after a merge.`}</p>
+        <p className="sub">{laterFixesWords(report.laterFixes)}</p>
       </section>
     </>
   );
@@ -145,7 +145,7 @@ function Line({ row, all }: { readonly row: OutcomeRow; readonly all: boolean })
       </td>
       <td>{changeWords(row)}</td>
       <td>{ticketWords(row)}</td>
-      <td>not measured</td>
+      <LaterFixes fixes={row.laterFixes} />
     </tr>
   );
 }
@@ -165,5 +165,31 @@ function Note({ children }: { readonly children: string }) {
       <br />
       <small className="sub">{children}</small>
     </>
+  );
+}
+
+/** What the report says of where later fixes are read, so that a repository not read is never taken for one with no fixes. */
+function laterFixesWords(status: OutcomeReport["laterFixes"]): string {
+  if (status.status === "not_read" || status.repositories.length === 0) {
+    return "Later fixes are not read in any repository, so every ticket's are unknown.";
+  }
+  return `Later fixes are read for ${status.repositories.join(", ")}, and a person's commit counts as a fix of a change for ${status.windowDays} days after its merge. A ticket of any other repository is not read, so its later fixes are unknown.`;
+}
+
+/** How many of the tickets known had a later fix and of what kind; what is unknown is said beside it and never counted as none. */
+function LaterFixes({ fixes }: { readonly fixes: OutcomeRow["laterFixes"] }) {
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  return (
+    <td>
+      {fixes.known === 0 ? (
+        "none known"
+      ) : (
+        <>
+          {`${fixes.withAny} of ${fixes.known} known had one`}
+          <Note>{`${plural(fixes.revert, "revert", "reverts")}, ${plural(fixes.followUpTicket, "follow-up ticket", "follow-up tickets")}, ${fixes.personFix} ${fixes.personFix === 1 ? "fix" : "fixes"} by a person`}</Note>
+        </>
+      )}
+      <Note>{`${fixes.unknown} unknown`}</Note>
+    </td>
   );
 }

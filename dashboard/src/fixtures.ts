@@ -643,7 +643,7 @@ const outcomeRow = (name: string, tickets: number, rest: Partial<OutcomeRow> = {
   postMerge: { met: 6, notMet: 1, owed: 0, other: 0, unjudged: 1, rate: 0.857 },
   changeSizes: { small: 5, medium: 4, large: 1, unknown: tickets - 10 },
   ticketSizes: { small: 6, medium: 3, large: 0, epic: 1, unknown: tickets - 10 },
-  laterFixes: null,
+  laterFixes: { known: 12, unknown: 2, revert: 1, followUpTicket: 2, personFix: 1, withAny: 3 },
   ...rest,
 });
 
@@ -679,8 +679,9 @@ export const outcomes: OutcomeReport = {
       costUsd: stat(0, 5, null, null),
       hoursToMerge: stat(0, 5, null, null),
       postMerge: { met: 0, notMet: 0, owed: 0, other: 0, unjudged: 0, rate: null },
+      laterFixes: { known: 0, unknown: 5, revert: 0, followUpTicket: 0, personFix: 0, withAny: 0 },
     }),
     outcomeRow("unknown", 3),
   ],
-  laterFixes: "not_measured",
+  laterFixes: { status: "measured", windowDays: 14, repositories: ["erinversfeldcodes/gazebolang"] },
 };
