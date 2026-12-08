@@ -1025,7 +1025,11 @@ fn a_worker_runs_one_workload_at_a_time_unless_asked_for_more() {
         !s.to(&format!("/worker/workloads/{FIRST}/events"))
             .is_empty()
     });
-    std::thread::sleep(Duration::from_millis(1500));
+    // The worker says it is running the first before it is stopped, and a stop ends every slot
+    // it has before it returns, so a second slot that was going to claim has done so by then.
+    // A fixed wait would show only that nothing was claimed in that time.
+    waits_for_output(&worker, &format!("workload {FIRST}: running"));
+    worker.stops();
     assert_eq!(
         server.to("/worker/claim").len(),
         1,
@@ -1033,7 +1037,6 @@ fn a_worker_runs_one_workload_at_a_time_unless_asked_for_more() {
     );
     let claim: Value = serde_json::from_str(&server.to("/worker/claim")[0].body).expect("JSON");
     assert_eq!(claim["slots"], 1);
-    worker.stops();
 }
 
 #[test]
@@ -1474,7 +1477,8 @@ fn a_worker_whose_run_hit_the_usage_limit_claims_nothing_until_it_resets() {
     // What it said is sent as any run's is: the control plane queues the work again.
     assert_eq!(sequences(&server), ["1", "2"]);
     let claims = server.to("/worker/claim").len();
-    std::thread::sleep(Duration::from_secs(4));
+    // The worker says so when it reaches the point where it would have claimed and holds back.
+    waits_for_output(&worker, "the usage limit still holds");
 
     assert_eq!(
         server.to("/worker/claim").len(),
@@ -2005,7 +2009,7 @@ fn a_limit_with_no_reset_time_stops_claiming_for_a_quarter_of_an_hour() {
             .is_empty()
     });
     let claims = server.to("/worker/claim").len();
-    std::thread::sleep(Duration::from_secs(4));
+    waits_for_output(&worker, "the usage limit still holds");
 
     assert_eq!(
         server.to("/worker/claim").len(),

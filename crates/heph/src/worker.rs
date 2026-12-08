@@ -735,12 +735,24 @@ fn slot_reading(
 ) -> Result<(), String> {
     let mut failures: u32 = 0;
     let mut refusing = false;
+    let mut limited = false;
     while !stop() {
         stop_what_finished_runs_left(options);
         if seconds_now() < CLAIM_AGAIN_AT.load(Ordering::SeqCst) {
+            // Said once for each limit, where the worker would have asked for work, so that a
+            // person reading the log, and a test, can see that it held back and did not merely
+            // not get round to it.
+            if !limited {
+                limited = true;
+                let _ = writeln!(
+                    log,
+                    "heph: worker: the usage limit still holds, so no work is asked for"
+                );
+            }
             pause(SHORTEST_POLL, stop);
             continue;
         }
+        limited = false;
         // Looked at when the worker would next ask for work, on the pace it already keeps.
         // The control plane cannot see a worker's disk, and a worker under the floor claims
         // nothing, so it is told here; a notice that does not get through is not worth a stop.
