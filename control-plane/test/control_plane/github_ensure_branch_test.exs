@@ -45,6 +45,52 @@ defmodule ControlPlane.GitHubEnsureBranchTest do
     assert {:error, _} = GitHub.CodeHost.ensure_branch(@repo, "epic/7")
   end
 
+  test "a read of the branch that fails for any reason but its not being there makes nothing",
+       %{gh: gh} do
+    StandInGitHub.fail(gh, "repos/#{@repo}/git/ref/heads/epic/7", "gh: Server Error (HTTP 502)")
+
+    assert {:error, message} = GitHub.CodeHost.ensure_branch(@repo, "epic/7")
+    assert message =~ "502"
+    assert StandInGitHub.writes(gh) == [], "a branch that may be there is not made over"
+  end
+
+  test "a branch made by another caller between the read and the write is an error, and is there on the next try",
+       %{gh: gh} do
+    StandInGitHub.fail_write(
+      gh,
+      "POST",
+      "repos/#{@repo}/git/refs",
+      "gh: Reference already exists (HTTP 422)"
+    )
+
+    assert {:error, message} = GitHub.CodeHost.ensure_branch(@repo, "epic/7")
+    assert message =~ "already exists"
+
+    StandInGitHub.clear_write_failure(gh, "POST", "repos/#{@repo}/git/refs")
+
+    StandInGitHub.respond(gh, "repos/#{@repo}/git/ref/heads/epic/7", %{
+      "object" => %{"sha" => @tip}
+    })
+
+    assert {:ok, :exists} = GitHub.CodeHost.ensure_branch(@repo, "epic/7")
+  end
+
+  test "a default branch that cannot be read makes nothing, and says so", %{gh: gh} do
+    StandInGitHub.fail(gh, "repos/#{@repo}", "gh: Server Error (HTTP 500)")
+
+    assert {:error, message} = GitHub.CodeHost.ensure_branch(@repo, "epic/7")
+    assert message =~ "500"
+    assert StandInGitHub.writes(gh) == []
+  end
+
+  test "a repository that does not say its default branch makes nothing", %{gh: gh} do
+    StandInGitHub.respond(gh, "repos/#{@repo}", %{"name" => "gazebolang"})
+
+    assert {:error, message} = GitHub.CodeHost.ensure_branch(@repo, "epic/7")
+    assert message =~ "default branch"
+    assert StandInGitHub.writes(gh) == []
+  end
+
   test "a name that could be read as anything but a branch is refused before GitHub is asked", %{
     gh: gh
   } do

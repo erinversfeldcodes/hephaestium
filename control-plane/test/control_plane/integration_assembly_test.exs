@@ -21,24 +21,13 @@ defmodule ControlPlane.IntegrationAssemblyTest do
   @tip "f6f2dc5f9df5fb32ff2a5c36ebee4e3bc9e159d5"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-assembly-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    intake = Application.get_env(:control_plane, :intake)
-    settle = Application.get_env(:control_plane, :settle)
-
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [])
+    gh = StandInGitHub.install_for_test("assembly")
 
     Application.put_env(:control_plane, :settle,
       completeness: [@repo],
       integration: [@repo],
       athenaeum_ref: @ref
     )
-
-    on_exit(fn ->
-      Application.put_env(:control_plane, :intake, intake)
-      Application.put_env(:control_plane, :settle, settle)
-      File.rm_rf(dir)
-    end)
 
     StandInGitHub.respond_text(gh, @skill, "the ticket-completeness skill")
 
@@ -269,6 +258,35 @@ defmodule ControlPlane.IntegrationAssemblyTest do
     assert judgements() == []
   end
 
+  test "the stage of a delivery is read from the workload that carries the epic's branch, and no other",
+       %{gh: gh} do
+    assert Integration.stage(@repo, 20) == :assemble
+
+    {:ok, _} =
+      workload(Ecto.UUID.generate())
+      |> put_in(["ticket", "number"], "20")
+      |> Workloads.create()
+
+    assert Integration.stage(@repo, 20) == :assemble,
+           "an ordinary run of the epic's own ticket is not its delivery"
+
+    epic_is(gh)
+    assert [{:assembled, _}] = Evaluations.epics()
+    assert Integration.stage(@repo, 20) == :wait, "the pull request is not yet settled"
+  end
+
+  test "a delivery that failed before its pull request was opened is waited on, not made again",
+       %{gh: gh} do
+    epic_is(gh)
+    assert [{:assembled, id}] = Evaluations.epics()
+
+    Repo.update_all(from(w in Workload, where: w.id == ^id), set: [state: "failed"])
+
+    assert Integration.stage(@repo, 20) == :wait
+    assert Evaluations.epics() == []
+    assert length(assemblies()) == 1
+  end
+
   describe "once the pull request has ended" do
     setup %{gh: gh} do
       epic_is(gh)
@@ -318,6 +336,7 @@ defmodule ControlPlane.IntegrationAssemblyTest do
 
     test "merged, the epic is judged", %{opened: opened} do
       opened.("merged")
+      assert Integration.stage(@repo, 20) == :judge
 
       assert [{:started, _}] = Evaluations.epics()
       assert length(judgements()) == 1
@@ -325,6 +344,7 @@ defmodule ControlPlane.IntegrationAssemblyTest do
 
     test "closed without merging, nothing is done: a person decided", %{opened: opened} do
       opened.("closed")
+      assert Integration.stage(@repo, 20) == :stopped
 
       assert Evaluations.epics() == []
       assert judgements() == []

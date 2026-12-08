@@ -275,17 +275,32 @@ defmodule ControlPlane.OutcomesTest do
           )
         )
 
+    defp revising_run(ticket),
+      do:
+        Repo.one(
+          from(w in Workload,
+            where:
+              w.ticket_number == ^ticket and not is_nil(fragment("?->'revision'", w.workload)),
+            limit: 1,
+            select: w.id
+          )
+        )
+
     test "later fixes are counted for a merged ticket in a repository that is read, and unknown for any other" do
       Application.put_env(:control_plane, :settle, completeness: [@repository])
       later_fix(delivering_run(1), "revert", "aaa")
       later_fix(delivering_run(1), "follow_up_ticket", "90")
+      later_fix(delivering_run(1), "follow_up_ticket", "91")
+      later_fix(revising_run(1), "revert", "bbb")
+      later_fix(revising_run(1), "follow_up_ticket", "92")
 
       report = Outcomes.report("skill", 28)
       assert report.later_fixes.status == "measured"
       assert report.later_fixes.window_days == ControlPlane.LaterFixes.window_days()
 
-      # #1 merged and has two; #2 and #3 did not merge, so there is nothing for a fix to follow.
-      assert %{known: 1, unknown: 1, revert: 1, follow_up_ticket: 1, person_fix: 0, with_any: 1} =
+      # #1 merged, and what came after the runs that delivered it is added up: two reverts and
+      # three follow-up tickets. #2 and #3 did not merge, so there is nothing for a fix to follow.
+      assert %{known: 1, unknown: 1, revert: 2, follow_up_ticket: 3, person_fix: 0, with_any: 1} =
                group(report, "tdd").later_fixes
 
       Application.put_env(:control_plane, :settle, completeness: [])

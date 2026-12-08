@@ -21,16 +21,8 @@ defmodule ControlPlane.LaterFixesTest do
   @sha70 String.duplicate("7", 40)
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-later-fixes-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    intake = Application.get_env(:control_plane, :intake)
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [])
+    gh = StandInGitHub.install_for_test("later-fixes")
     Application.put_env(:control_plane, :settle, completeness: [@repo])
-
-    on_exit(fn ->
-      Application.put_env(:control_plane, :intake, intake)
-      File.rm_rf(dir)
-    end)
 
     # Three runs, each of which opened a pull request: 52 for ticket 12, 60 for ticket 13,
     # 70 for ticket 14.
@@ -289,5 +281,18 @@ defmodule ControlPlane.LaterFixesTest do
              })
 
     assert Repo.aggregate(LaterFix, :count) == 5
+  end
+
+  test "the job performed again, as Oban does after a failure, leaves the same rows" do
+    job = %Oban.Job{args: %{"now" => DateTime.to_iso8601(@now)}}
+
+    assert :ok = ControlPlane.Jobs.FindLaterFixes.perform(job)
+    first = Repo.all(from f in LaterFix, order_by: [f.kind, f.ref], select: {f.kind, f.ref, f.workload_id})
+
+    assert :ok = ControlPlane.Jobs.FindLaterFixes.perform(job)
+    second = Repo.all(from f in LaterFix, order_by: [f.kind, f.ref], select: {f.kind, f.ref, f.workload_id})
+
+    assert length(first) == 5
+    assert second == first
   end
 end

@@ -9,10 +9,10 @@ defmodule ControlPlane.CalibrationTest do
   use ControlPlane.DataCase
 
   import Ecto.Query
-  import Plug.Conn
-  import Plug.Test
+  import ControlPlane.Fixtures, only: [configure_settle: 1]
 
-  alias ControlPlane.Api.{Csrf, Router, Session, UsedStates}
+  alias ControlPlane.Api.UsedStates
+  alias ControlPlane.ApiClient
   alias ControlPlane.{Calibration, Evaluations, Fixtures, JudgeLabel, Labelling, Repo, Reviews}
   alias ControlPlane.{Workload, Workloads}
 
@@ -26,8 +26,6 @@ defmodule ControlPlane.CalibrationTest do
     Application.put_env(:control_plane, :settle, [])
     :ok
   end
-
-  defp settle(extra), do: Application.put_env(:control_plane, :settle, extra)
 
   defp finding(title),
     do: %{
@@ -51,7 +49,7 @@ defmodule ControlPlane.CalibrationTest do
 
     Repo.update_all(from(w in Workload, where: w.id == ^created.id),
       set: [
-        state: "completed",
+        state: Keyword.get(opts, :state, "completed"),
         record:
           %{
             "review" => %{
@@ -123,6 +121,43 @@ defmodule ControlPlane.CalibrationTest do
     end
   end
 
+  describe "the model a judgement is measured under" do
+    test "is the model that answered, in one name for several, whatever order or repeats they came in" do
+      assert Calibration.model_of("asked", ["opus"]) == "opus"
+      assert Calibration.model_of("asked", ["opus", "haiku"]) == "haiku+opus"
+      assert Calibration.model_of("asked", ["opus", "haiku", "opus"]) == "haiku+opus"
+    end
+
+    test "leaves out a name that is empty or not text, and falls back to what was asked for, marked" do
+      assert Calibration.model_of("asked", ["", "opus", 7, nil]) == "opus"
+      assert Calibration.model_of("asked", [""]) == "asked:asked"
+      assert Calibration.model_of("asked", nil) == "asked:asked"
+      assert Calibration.model_of("asked", []) == "asked:asked"
+    end
+
+    test "is nothing when nothing was asked for or answered" do
+      assert Calibration.model_of(nil, nil) == nil
+      assert Calibration.model_of("", []) == nil
+      assert Calibration.model_of(nil, [""]) == nil
+    end
+
+    test "of a workload is what its record says answered, else what its request asked for, with its release" do
+      workload = %Workload{
+        workload: %{"runtime" => %{"model" => "opus"}},
+        record: %{"modelsAnswered" => ["haiku"]},
+        provenance: %{"athenaeumRef" => "v7"}
+      }
+
+      assert Calibration.made_under(workload) == %{model: "haiku", version: "v7"}
+
+      assert Calibration.made_under(%{workload | record: %{}}) ==
+               %{model: "asked:opus", version: "v7"}
+
+      assert Calibration.made_under(%{workload | record: nil, provenance: nil}) ==
+               %{model: "asked:opus", version: nil}
+    end
+  end
+
   describe "the queue" do
     test "offers the findings the lenses raised and the requirements a verdict judged, each with the judge's call" do
       review("rust", "needs_revision", [finding("an unwrap")])
@@ -158,6 +193,13 @@ defmodule ControlPlane.CalibrationTest do
     test "offers a review that reached no verdict, or only asked for a revision, as no approval" do
       review("rust", "needs_revision")
       review("spec", "failed")
+
+      assert Enum.filter(Labelling.subjects(@repo), &(&1.kind == "lens_approval")) == []
+    end
+
+    test "offers an approval only of a review that completed, not of one that was cut short after saying it" do
+      review("rust", "approved", [], state: "failed")
+      review("spec", "approved", [], state: "cancelled")
 
       assert Enum.filter(Labelling.subjects(@repo), &(&1.kind == "lens_approval")) == []
     end
@@ -262,7 +304,7 @@ defmodule ControlPlane.CalibrationTest do
     end
 
     test "flag a judge below its threshold only with a large enough sample" do
-      settle(calibration_min_agreement: 0.8, calibration_min_sample: 5)
+      configure_settle(calibration_min_agreement: 0.8, calibration_min_sample: 5)
       labels("rust", List.duplicate({"fail", "pass"}, 4))
       assert [%{below_threshold: false, enough: false}] = Calibration.report(@repo).judges
 
@@ -272,7 +314,7 @@ defmodule ControlPlane.CalibrationTest do
     end
 
     test "an agreement exactly at the minimum is not below it, and one label less is" do
-      settle(calibration_min_agreement: 0.8, calibration_min_sample: 5)
+      configure_settle(calibration_min_agreement: 0.8, calibration_min_sample: 5)
 
       labels("rust", List.duplicate({"fail", "fail"}, 4) ++ [{"fail", "pass"}])
 
@@ -311,7 +353,7 @@ defmodule ControlPlane.CalibrationTest do
     @asked %{requested: [], existing: ["rust"], missing: [], unpacked: [], unowned: []}
 
     defp below(judge, opts \\ []) do
-      settle(
+      configure_settle(
         calibration_gate: Keyword.get(opts, :gate, [@repo]),
         calibration_min_agreement: 0.8,
         calibration_min_sample: 3
@@ -360,7 +402,13 @@ defmodule ControlPlane.CalibrationTest do
 
     test "is trusted with a sample smaller than the minimum" do
       review("rust", "approved")
-      settle(calibration_gate: [@repo], calibration_min_sample: 4, calibration_min_agreement: 0.8)
+
+      configure_settle(
+        calibration_gate: [@repo],
+        calibration_min_sample: 4,
+        calibration_min_agreement: 0.8
+      )
+
       labels("rust", List.duplicate({"fail", "pass"}, 3))
 
       assert {:approved, _} = Reviews.assess(parent(), "52", @sha, @asked)
@@ -375,7 +423,13 @@ defmodule ControlPlane.CalibrationTest do
 
     test "is trusted exactly at the minimum agreement" do
       review("rust", "approved")
-      settle(calibration_gate: [@repo], calibration_min_sample: 5, calibration_min_agreement: 0.8)
+
+      configure_settle(
+        calibration_gate: [@repo],
+        calibration_min_sample: 5,
+        calibration_min_agreement: 0.8
+      )
+
       labels("rust", List.duplicate({"fail", "fail"}, 4) ++ [{"fail", "pass"}])
 
       assert {:approved, _} = Reviews.assess(parent(), "52", @sha, @asked)
@@ -383,7 +437,13 @@ defmodule ControlPlane.CalibrationTest do
 
     test "is trusted when it agrees enough" do
       review("rust", "approved")
-      settle(calibration_gate: [@repo], calibration_min_sample: 3, calibration_min_agreement: 0.8)
+
+      configure_settle(
+        calibration_gate: [@repo],
+        calibration_min_sample: 3,
+        calibration_min_agreement: 0.8
+      )
+
       labels("rust", List.duplicate({"fail", "fail"}, 3))
 
       assert {:approved, _} = Reviews.assess(parent(), "52", @sha, @asked)
@@ -394,14 +454,24 @@ defmodule ControlPlane.CalibrationTest do
       workload = Workloads.get(id)
       verdict = workload.record["completeness"]
 
-      settle(calibration_gate: [@repo], calibration_min_agreement: 0.8, calibration_min_sample: 3)
+      configure_settle(
+        calibration_gate: [@repo],
+        calibration_min_agreement: 0.8,
+        calibration_min_sample: 3
+      )
+
       assert Evaluations.may_close?(workload, verdict)
 
       labels("completeness", List.duplicate({"pass", "fail"}, 3))
       refute Evaluations.may_close?(workload, verdict)
       assert Evaluations.closes?(verdict)
 
-      settle(calibration_gate: [], calibration_min_agreement: 0.8, calibration_min_sample: 3)
+      configure_settle(
+        calibration_gate: [],
+        calibration_min_agreement: 0.8,
+        calibration_min_sample: 3
+      )
+
       assert Evaluations.may_close?(workload, verdict)
     end
   end
@@ -409,33 +479,8 @@ defmodule ControlPlane.CalibrationTest do
   describe "through the API" do
     defp settings, do: Fixtures.api_settings(@secret, @person)
 
-    defp request(method, path, body \\ nil, opts \\ []) do
-      conn =
-        conn(method, path, body && Jason.encode!(body))
-        |> put_req_header("content-type", "application/json")
-
-      cookies =
-        conn(:get, "/")
-        |> Session.start(@person, settings(), "token")
-        |> then(fn c -> for {name, %{value: value}} <- c.resp_cookies, do: "#{name}=#{value}" end)
-        |> Enum.join("; ")
-
-      conn =
-        cond do
-          opts[:session] == false ->
-            conn
-
-          opts[:csrf] == false ->
-            put_req_header(conn, "cookie", cookies)
-
-          true ->
-            conn
-            |> put_req_header("cookie", cookies)
-            |> put_req_header("x-csrf-token", Csrf.token(settings(), @person))
-        end
-
-      Router.call(conn, Router.init(settings: settings()))
-    end
+    defp request(method, path, body \\ nil, opts \\ []),
+      do: ApiClient.request(method, path, body, opts, settings(), @person)
 
     test "the queue and the figures are read behind the login, and a label needs the session and the token" do
       review("rust", "needs_revision", [finding("an unwrap")])

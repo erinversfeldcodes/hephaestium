@@ -87,6 +87,69 @@ defmodule ControlPlane.TraceEventsTest do
     end
   end
 
+  describe "reading and pruning" do
+    use Oban.Testing, repo: ControlPlane.Repo
+
+    defp kept(subject, number, kind, at, detail \\ %{}) do
+      Repo.insert!(%TraceEvents{
+        repository: @repo,
+        subject: subject,
+        number: number,
+        kind: kind,
+        detail: detail,
+        at: at
+      })
+    end
+
+    test "keeps what is exactly as old as the time given, and removes what is older" do
+      at = ~U[2026-12-01 12:00:00.000000Z]
+      kept("ticket", 7, "webhook", at)
+
+      assert TraceEvents.prune(at) == 0
+      assert TraceEvents.prune(DateTime.add(at, 1, :microsecond)) == 1
+    end
+
+    test "is not the same event as another kind that said the same" do
+      TraceEvents.note(@repo, :ticket, 7, "webhook", %{"event" => "ticket_closed"})
+      TraceEvents.note(@repo, :ticket, 7, "settle", %{"event" => "ticket_closed"})
+
+      assert [{"webhook", _}, {"settle", _}] = kinds("ticket", 7)
+    end
+
+    test "gives the events of the ticket and of its pull requests only, oldest first" do
+      kept("ticket", 12, "settle", ~U[2026-12-01 12:00:02.000000Z], %{"n" => 2})
+      kept("ticket", 12, "webhook", ~U[2026-12-01 12:00:01.000000Z], %{"n" => 1})
+      kept("pull_request", 52, "checks", ~U[2026-12-01 12:00:03.000000Z], %{"n" => 3})
+      kept("ticket", 13, "webhook", ~U[2026-12-01 12:00:04.000000Z])
+      kept("pull_request", 53, "checks", ~U[2026-12-01 12:00:05.000000Z])
+      kept("ticket", 52, "webhook", ~U[2026-12-01 12:00:06.000000Z])
+
+      Repo.insert!(%TraceEvents{
+        repository: "someone/else",
+        subject: "ticket",
+        number: 12,
+        kind: "webhook",
+        detail: %{},
+        at: ~U[2026-12-01 12:00:07.000000Z]
+      })
+
+      assert [%{detail: %{"n" => 1}}, %{detail: %{"n" => 2}}, %{detail: %{"n" => 3}}] =
+               TraceEvents.of_ticket(@repo, 12, [52])
+
+      assert TraceEvents.of_ticket(@repo, 12, []) |> length() == 2
+    end
+
+    test "the pruning job removes what is older than ninety days and keeps what is not" do
+      now = DateTime.utc_now()
+      kept("ticket", 7, "webhook", DateTime.add(now, -91 * 86_400, :second), %{"old" => true})
+      kept("ticket", 7, "settle", DateTime.add(now, -89 * 86_400, :second), %{"recent" => true})
+
+      assert :ok = perform_job(ControlPlane.Jobs.PruneDeliveries, %{})
+
+      assert [{"settle", %{"recent" => true}}] = kinds("ticket", 7)
+    end
+  end
+
   describe "where it is noted" do
     defp an_event(kind, number, extra \\ []) do
       struct!(

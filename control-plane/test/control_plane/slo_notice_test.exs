@@ -169,6 +169,8 @@ defmodule ControlPlane.SloNoticeTest do
 
       NoticeClaim.release("delivery", 7)
       assert NoticeClaim.claim("delivery", 7)
+      refute NoticeClaim.claim("delivery", 8), "giving up one window leaves the others claimed"
+      refute NoticeClaim.claim("waste", 7), "and the other budgets"
     end
 
     test "that was made and never completed, because its caller died, is taken over after a while" do
@@ -180,6 +182,9 @@ defmodule ControlPlane.SloNoticeTest do
       later = DateTime.add(DateTime.utc_now(), 3600, :second)
       assert NoticeClaim.claim("delivery", 7, later)
       refute NoticeClaim.claim("delivery", 7, later), "and only one caller takes it over"
+
+      refute NoticeClaim.claim("delivery", 7, DateTime.add(later, 60, :second)),
+             "a take-over is itself a caller at it, not taken over a minute on"
     end
 
     test "that was completed with a ticket is never taken over" do
@@ -188,6 +193,35 @@ defmodule ControlPlane.SloNoticeTest do
 
       refute NoticeClaim.claim("delivery", 7, DateTime.add(DateTime.utc_now(), 86_400, :second))
     end
+
+    test "that was completed for one window leaves another window's claim to be taken over" do
+      assert NoticeClaim.claim("delivery", 7)
+      assert NoticeClaim.claim("delivery", 8)
+      NoticeClaim.raised("delivery", 7, "91")
+
+      later = DateTime.add(DateTime.utc_now(), 3600, :second)
+      refute NoticeClaim.claim("delivery", 7, later)
+      assert NoticeClaim.claim("delivery", 8, later), "a ticket is the ticket of its own window"
+    end
+
+    test "is held by exactly one of callers that claim at the same moment" do
+      claims =
+        1..8
+        |> Task.async_stream(fn _ -> NoticeClaim.claim("delivery", 7) end, max_concurrency: 8)
+        |> Enum.map(fn {:ok, claimed} -> claimed end)
+
+      assert Enum.count(claims, & &1) == 1
+    end
+  end
+
+  test "a claim that cannot be taken gives back the ones taken before it, so none is left to silence the notice" do
+    assert {:error, message} =
+             Notice.tell(@repo, 1, [%{key: "delivery"}, %{key: "waste\0"}], "", fn _ ->
+               flunk("no ticket is made when a claim could not be taken")
+             end)
+
+    assert is_binary(message)
+    assert Repo.all(NoticeClaim) == []
   end
 
   test "a crash between the claim and the ticket gives the claims back, so the next run tells it" do

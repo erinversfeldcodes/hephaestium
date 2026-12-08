@@ -12,21 +12,7 @@ defmodule ControlPlane.IntakeTest do
   @approved_at "2026-11-18T07:00:00Z"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-intake-#{System.unique_integer([:positive])}")
-    stand_in = StandInGitHub.install(dir)
-
-    previous = Application.get_env(:control_plane, :intake)
-
-    Application.put_env(:control_plane, :intake,
-      gh: stand_in.gh,
-      heph: stand_in.heph,
-      repositories: [@repo]
-    )
-
-    on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
-      File.rm_rf(dir)
-    end)
+    stand_in = StandInGitHub.install_for_test("intake", [@repo])
 
     # The base case: ticket 12 is labelled by a maintainer, who can write, and
     # nobody has edited it since.
@@ -189,6 +175,22 @@ defmodule ControlPlane.IntakeTest do
       assert [%{ticket: 12, result: :started}] = results()
       assert [call] = StandInGitHub.heph_calls(gh)
       refute call =~ "--base-branch"
+      assert StandInGitHub.writes(gh) == []
+    end
+
+    test "an epic that could not be looked up, for any reason but there being none, is no workload and is said",
+         %{gh: gh} do
+      integration([@repo])
+
+      StandInGitHub.fail(
+        gh,
+        "repos/#{@repo}/issues/12/parent",
+        "gh: Server Error (HTTP 502)"
+      )
+
+      assert [%{ticket: 12, result: {:skipped, {:could_not_build, message}}}] = results()
+      assert message =~ "502"
+      assert Repo.all(ControlPlane.Workload) == []
       assert StandInGitHub.writes(gh) == []
     end
 

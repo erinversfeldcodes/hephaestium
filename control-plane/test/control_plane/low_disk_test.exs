@@ -148,6 +148,20 @@ defmodule ControlPlane.LowDiskTest do
       assert Workloads.get(id).state == "completed"
     end
 
+    test "is run once when the job is performed again, as a retry after the run is done",
+         %{dir: dir, id: id} do
+      configure(dir, id, df: df(dir, 1024), min_free_mb: 1024)
+
+      assert :ok = quietly(id)
+      assert started?(dir)
+      File.rm!(Path.join(dir, "stand-in/args.txt"))
+
+      assert :ok = quietly(id)
+
+      refute started?(dir), "the work is not done a second time"
+      assert Workloads.get(id).state == "completed"
+    end
+
     test "is started whatever the disk says when the limit is 0", %{dir: dir, id: id} do
       configure(dir, id, df: df(dir, 0), min_free_mb: 0)
 
