@@ -58,7 +58,7 @@ defmodule ControlPlane.LaterFixes do
 
     with {:ok, commits} <- CodeHost.recent_commits(repository, since),
          {:ok, tickets} <- Tracker.tickets_since(repository, "bug", since) do
-      found = classify(commits, tickets, delivered, now)
+      found = classify(commits, tickets, delivered)
       keep(repository, found, now)
 
       Map.new(@kinds, fn kind -> {kind, Enum.count(found, &(&1.kind == Atom.to_string(kind)))} end)
@@ -112,8 +112,8 @@ defmodule ControlPlane.LaterFixes do
   kind, what it is, the pull request, the run and when it was. Commits are newest first, as the
   code host lists them.
   """
-  @spec classify([map()], [struct()], map(), DateTime.t()) :: [map()]
-  def classify(commits, tickets, delivered, _now) do
+  @spec classify([map()], [struct()], map()) :: [map()]
+  def classify(commits, tickets, delivered) do
     merged = merged_at(commits, delivered)
     shas = Map.new(commits, &{&1.sha, &1})
 
@@ -234,20 +234,25 @@ defmodule ControlPlane.LaterFixes do
   defp ticket_reference(ticket, delivered, merged) do
     text = "#{ticket.title}\n#{ticket.body}"
 
-    for [_, number] <- Regex.scan(~r/(?<![\w\/])#(\d+)\b/, text),
-        number = String.to_integer(number),
-        number != ticket.key,
-        entry = resolve(delivered, number),
-        made_after?(ticket.created_at, merged[entry.pull_request]) do
-      %{
-        kind: "follow_up_ticket",
-        ref: Integer.to_string(ticket.key),
-        pull_request: entry.pull_request,
-        workload: entry.workload,
-        at: ticket.created_at
-      }
-    end
-    |> List.first()
+    ~r/(?<![\w\/])#(\d+)\b/
+    |> Regex.scan(text)
+    |> Enum.find_value(fn [_, number] ->
+      number = String.to_integer(number)
+
+      with true <- number != ticket.key,
+           %{} = entry <- resolve(delivered, number),
+           true <- made_after?(ticket.created_at, merged[entry.pull_request]) do
+        %{
+          kind: "follow_up_ticket",
+          ref: Integer.to_string(ticket.key),
+          pull_request: entry.pull_request,
+          workload: entry.workload,
+          at: ticket.created_at
+        }
+      else
+        _ -> nil
+      end
+    end)
   end
 
   defp made_after?(%DateTime{} = made, %DateTime{} = merged),

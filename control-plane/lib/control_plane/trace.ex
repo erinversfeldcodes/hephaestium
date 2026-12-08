@@ -18,7 +18,16 @@ defmodule ControlPlane.Trace do
 
   require Logger
 
-  alias ControlPlane.{Workload, WorkloadView, WorkloadKind, WorkloadState, Workloads, Config}
+  alias ControlPlane.{
+    Workload,
+    WorkloadView,
+    WorkloadKind,
+    WorkloadState,
+    Workloads,
+    Config,
+    Text,
+    Trace.Attrs
+  }
 
   @type span :: %{
           trace_id: String.t(),
@@ -118,8 +127,10 @@ defmodule ControlPlane.Trace do
     record = workload.record || %{}
     trace = trace_id(workload.repository, workload.ticket_number)
     id = span_id("workload", workload.id)
-    started = time(record["startedAt"]) || workload.started_at || first_time(events)
-    finished = time(record["finishedAt"]) || workload.finished_at || last_time(events) || started
+    started = Attrs.time(record["startedAt"]) || workload.started_at || first_time(events)
+
+    finished =
+      Attrs.time(record["finishedAt"]) || workload.finished_at || last_time(events) || started
 
     root = %{
       trace_id: trace,
@@ -138,14 +149,14 @@ defmodule ControlPlane.Trace do
           "heph.ticket.number" => workload.ticket_number
         }
         |> put_costs(record["costs"])
-        |> put_present("heph.models", record["modelsAnswered"])
-        |> put_present("heph.outcome", record["outcome"])
-        |> put_present(
+        |> Attrs.put_present("heph.models", record["modelsAnswered"])
+        |> Attrs.put_present("heph.outcome", record["outcome"])
+        |> Attrs.put_present(
           "heph.verdict",
           get_in(record, ["review", "verdict"]) || get_in(record, ["completeness", "verdict"])
         )
-        |> put_present("heph.review.lens", WorkloadView.lens(workload))
-        |> put_present("heph.workload.reason", workload.reason)
+        |> Attrs.put_present("heph.review.lens", WorkloadView.lens(workload))
+        |> Attrs.put_present("heph.workload.reason", workload.reason)
         |> Map.merge(options[:attributes] || %{}),
       status: status(workload)
     }
@@ -188,7 +199,7 @@ defmodule ControlPlane.Trace do
     |> Enum.map(fn {step, index} ->
       window = Enum.at(from_events, index)
       kind = kind_name(step["kind"])
-      lens = non_empty(step["lens"]) || (window && window.lens)
+      lens = Text.blank(step["lens"]) || (window && window.lens)
 
       %{
         trace_id: trace,
@@ -206,12 +217,12 @@ defmodule ControlPlane.Trace do
             "heph.step.round" => step["round"] || 0,
             "heph.step.time_known" => window != nil and window.end != nil
           }
-          |> put_present("heph.step.lens", lens)
-          |> put_present(
+          |> Attrs.put_present("heph.step.lens", lens)
+          |> Attrs.put_present(
             "heph.step.verdict",
-            non_empty(step["verdict"]) || (window && window.verdict)
+            Text.blank(step["verdict"]) || (window && window.verdict)
           )
-          |> put_present("heph.models", step["models"])
+          |> Attrs.put_present("heph.models", step["models"])
           |> put_costs(step["costs"]),
         status: :unset
       }
@@ -230,7 +241,7 @@ defmodule ControlPlane.Trace do
               %{
                 kind: started["kind"],
                 round: started["round"] || 0,
-                lens: non_empty(started["lens"]),
+                lens: Text.blank(started["lens"]),
                 start: event.time,
                 end: nil,
                 verdict: nil
@@ -251,7 +262,7 @@ defmodule ControlPlane.Trace do
            windows,
            &(&1.end == nil and &1.kind == finished["kind"] and
                &1.round == (finished["round"] || 0) and
-               &1.lens == non_empty(finished["lens"]))
+               &1.lens == Text.blank(finished["lens"]))
          ) do
       nil ->
         windows
@@ -260,7 +271,7 @@ defmodule ControlPlane.Trace do
         List.update_at(
           windows,
           index,
-          &%{&1 | end: time, verdict: non_empty(finished["verdict"])}
+          &%{&1 | end: time, verdict: Text.blank(finished["verdict"])}
         )
     end
   end
@@ -298,7 +309,7 @@ defmodule ControlPlane.Trace do
             "heph.workload.id" => workload.id,
             "heph.gate.name" => name
           }
-          |> put_present("heph.gate.outcome", get_in(finished, ["result", "outcome"])),
+          |> Attrs.put_present("heph.gate.outcome", get_in(finished, ["result", "outcome"])),
         status: :unset
       }
     end)
@@ -328,23 +339,6 @@ defmodule ControlPlane.Trace do
 
   defp kind_name("KIND_" <> kind), do: String.downcase(kind)
   defp kind_name(_), do: "implementation"
-
-  defp put_present(attributes, _key, nil), do: attributes
-  defp put_present(attributes, _key, ""), do: attributes
-  defp put_present(attributes, _key, []), do: attributes
-  defp put_present(attributes, key, value), do: Map.put(attributes, key, value)
-
-  defp non_empty(""), do: nil
-  defp non_empty(value), do: value
-
-  defp time(text) when is_binary(text) do
-    case DateTime.from_iso8601(text) do
-      {:ok, time, _} -> time
-      _ -> nil
-    end
-  end
-
-  defp time(_), do: nil
 
   defp first_time([%{time: time} | _]), do: time
   defp first_time(_), do: DateTime.utc_now()

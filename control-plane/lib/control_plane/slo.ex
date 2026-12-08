@@ -27,7 +27,8 @@ defmodule ControlPlane.Slo do
     Config,
     Text,
     Workloads,
-    Spend
+    Spend,
+    Amounts
   }
 
   # Fewer events than this say nothing: one failure in three runs is not a rate.
@@ -564,7 +565,7 @@ defmodule ControlPlane.Slo do
           unknown:
             "#{delivered} #{Text.plural(delivered, "ticket")} " <>
               "#{if delivered == 1, do: "was", else: "were"} delivered in the window and at least #{@min_sample} are needed to say; " <>
-              "$#{:erlang.float_to_binary(spent * 1.0, decimals: 2)} was spent"
+              "$#{Amounts.dollars(spent)} was spent"
         }
       else
         %{
@@ -573,7 +574,7 @@ defmodule ControlPlane.Slo do
           used: spent,
           unit: "usd",
           look_at: [
-            "$#{:erlang.float_to_binary(spent * 1.0, decimals: 2)} was spent over #{delivered} tickets delivered, against $#{:erlang.float_to_binary(objectives.spend_usd * delivered, decimals: 2)} allowed"
+            "$#{Amounts.dollars(spent)} was spent over #{delivered} tickets delivered, against $#{Amounts.dollars(objectives.spend_usd * delivered)} allowed"
           ],
           tickets:
             costliest
@@ -581,7 +582,7 @@ defmodule ControlPlane.Slo do
               %{
                 repository: repository,
                 number: number,
-                why: "$#{:erlang.float_to_binary(amount * 1.0, decimals: 2)} spent"
+                why: "$#{Amounts.dollars(amount)} spent"
               }
             end)
         }
@@ -591,7 +592,7 @@ defmodule ControlPlane.Slo do
       "spend",
       "Spend for each ticket delivered",
       "The dollars the spend ledger records in the window, on every ticket and every kind of run, divided by the number of tickets whose pull request merged in the window. What was spent on work that failed, or on tickets not yet merged, counts: it is the cost of what was delivered.",
-      "No more than $#{:erlang.float_to_binary(objectives.spend_usd * 1.0, decimals: 2)} for each ticket delivered.",
+      "No more than $#{Amounts.dollars(objectives.spend_usd)} for each ticket delivered.",
       "Only dollars are counted: a unit is never converted, so a run that reports tokens only costs nothing here. A ticket delivered through an epic's integration branch is not counted as delivered.",
       Map.merge(%{sample: delivered, sample_unit: "tickets"}, attrs)
     )

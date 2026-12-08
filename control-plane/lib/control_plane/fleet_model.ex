@@ -31,7 +31,8 @@ defmodule ControlPlane.FleetModel do
     Stats,
     Text,
     Workloads,
-    Spend
+    Spend,
+    Amounts
   }
 
   @day 86_400
@@ -505,7 +506,7 @@ defmodule ControlPlane.FleetModel do
   defp budget(%{cost_per_ticket: cost}, objective),
     do: "a ticket costs $#{money(cost)} against an objective of $#{money(objective)}: within it"
 
-  defp money(value), do: :erlang.float_to_binary(value * 1.0, decimals: 2)
+  defp money(value), do: Amounts.dollars(value)
   defp percent(share), do: "#{Float.round(share * 100, 1)}%"
 
   # ---- the back-test

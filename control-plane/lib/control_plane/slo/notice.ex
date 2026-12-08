@@ -12,7 +12,7 @@ defmodule ControlPlane.Slo.Notice do
   newly burnt, so one bad day is one notice and not five.
   """
 
-  alias ControlPlane.{Notices, Slo, Clock}
+  alias ControlPlane.{Notices, Slo, Clock, Amounts}
 
   @doc "Raise a notice for the budgets burnt in the window ending `now` that nobody has been told of."
   @spec raise_burnt(DateTime.t()) :: Notices.result()
@@ -69,7 +69,7 @@ defmodule ControlPlane.Slo.Notice do
   end
 
   defp figure(%{key: "spend", value: value}),
-    do: "$#{:erlang.float_to_binary(value * 1.0, decimals: 2)} for each ticket"
+    do: "$#{Amounts.dollars(value)} for each ticket"
 
   defp figure(%{value: value}), do: "#{Float.round(value * 100, 1)}%"
 

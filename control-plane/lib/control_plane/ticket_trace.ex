@@ -23,7 +23,8 @@ defmodule ControlPlane.TicketTrace do
     Workload,
     WorkloadView,
     WorkloadKind,
-    PullRequests
+    PullRequests,
+    Trace.Attrs
   }
 
   alias ControlPlane.Workloads
@@ -116,8 +117,8 @@ defmodule ControlPlane.TicketTrace do
         %{
           kind: "approved",
           detail:
-            put_present(%{}, "approved_by", approval["approvedBy"])
-            |> put_present("approved_at", approval["approvedAt"]),
+            Attrs.put_present(%{}, "approved_by", approval["approvedBy"])
+            |> Attrs.put_present("approved_at", approval["approvedAt"]),
           parent: :approval
         }
     end
@@ -126,11 +127,14 @@ defmodule ControlPlane.TicketTrace do
   defp from_trigger(trigger, parent) do
     detail =
       %{}
-      |> put_present("gate", trigger["gate"])
-      |> put_present("lens", trigger["lens"])
-      |> put_present("findings", trigger["findings"])
-      |> put_present("checks", trigger["checks"])
-      |> put_present("pull_request", trigger["pullRequest"] && to_int(trigger["pullRequest"]))
+      |> Attrs.put_present("gate", trigger["gate"])
+      |> Attrs.put_present("lens", trigger["lens"])
+      |> Attrs.put_present("findings", trigger["findings"])
+      |> Attrs.put_present("checks", trigger["checks"])
+      |> Attrs.put_present(
+        "pull_request",
+        trigger["pullRequest"] && to_int(trigger["pullRequest"])
+      )
 
     %{kind: trigger["kind"] || "unknown", detail: detail, parent: parent || :root}
   end
@@ -217,7 +221,7 @@ defmodule ControlPlane.TicketTrace do
     |> Enum.uniq_by(&approval_id(repository, number, &1))
     |> Enum.map(fn workload ->
       approval = WorkloadView.approval(workload)
-      at = time(approval["approvedAt"]) || workload.inserted_at
+      at = Attrs.time(approval["approvedAt"]) || workload.inserted_at
 
       %{
         id: approval_id(repository, number, workload),
@@ -229,7 +233,7 @@ defmodule ControlPlane.TicketTrace do
         status: "unset",
         status_message: nil,
         attributes:
-          put_present(
+          Attrs.put_present(
             %{"heph.span.kind" => "approval"},
             "heph.approved_by",
             approval["approvedBy"]
@@ -449,18 +453,4 @@ defmodule ControlPlane.TicketTrace do
   end
 
   defp to_int(_), do: nil
-
-  defp time(text) when is_binary(text) do
-    case DateTime.from_iso8601(text) do
-      {:ok, time, _} -> time
-      _ -> nil
-    end
-  end
-
-  defp time(_), do: nil
-
-  defp put_present(map, _key, nil), do: map
-  defp put_present(map, _key, ""), do: map
-  defp put_present(map, _key, []), do: map
-  defp put_present(map, key, value), do: Map.put(map, key, value)
 end
