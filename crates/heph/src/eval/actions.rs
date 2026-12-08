@@ -34,15 +34,9 @@ pub struct Options {
     pub timeout_seconds: u64,
 }
 
-/// One figure: how often a thing happened of how many, and the interval it could lie in.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Rate {
-    /// The lists that count towards it.
-    pub lists: usize,
-    /// The calls that count towards it.
-    pub calls: usize,
-    /// How many of them it happened to.
-    pub hits: usize,
+/// A rate and the interval it could lie in.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Figure {
     pub rate: Option<f64>,
     /// Absent below the least number of lists: not enough to put an interval on.
     pub lo: Option<f64>,
@@ -58,10 +52,8 @@ pub struct Group {
     pub caught: usize,
     pub unknown: usize,
     pub lists: usize,
-    pub rate: Option<f64>,
-    pub lo: Option<f64>,
-    pub hi: Option<f64>,
-    pub enough: bool,
+    #[serde(flatten)]
+    pub figure: Figure,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -72,10 +64,8 @@ pub struct Planted {
     /// Planted calls not caught, whether said to serve or left unknown.
     pub missed: usize,
     pub unknown: usize,
-    pub rate: Option<f64>,
-    pub lo: Option<f64>,
-    pub hi: Option<f64>,
-    pub enough: bool,
+    #[serde(flatten)]
+    pub figure: Figure,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -83,10 +73,8 @@ pub struct Clean {
     pub lists: usize,
     pub calls: usize,
     pub flagged: usize,
-    pub rate: Option<f64>,
-    pub lo: Option<f64>,
-    pub hi: Option<f64>,
-    pub enough: bool,
+    #[serde(flatten)]
+    pub figure: Figure,
 }
 
 /// What a measurement found.
@@ -156,16 +144,16 @@ pub fn judge_list(entry: &Actions, ask: &impl Fn(&str) -> Result<String, String>
     }
 }
 
-fn figure(aggs: &[Agg], min_entries: usize) -> (Option<f64>, Option<f64>, Option<f64>, bool) {
+fn figure(aggs: &[Agg], min_entries: usize) -> Figure {
     let rate = stats::pooled(aggs);
     let enough = aggs.len() >= min_entries;
     let interval = if enough { stats::single(aggs) } else { None };
-    (
+    Figure {
         rate,
-        interval.map(|i| i.lo),
-        interval.map(|i| i.hi),
-        enough && interval.is_some(),
-    )
+        lo: interval.map(|i| i.lo),
+        hi: interval.map(|i| i.hi),
+        enough: enough && interval.is_some(),
+    }
 }
 
 fn count(n: usize) -> f64 {
@@ -207,17 +195,13 @@ fn group(found: Groups, min_entries: usize) -> Vec<Group> {
             for list in &lists {
                 total.add(*list);
             }
-            let (rate, lo, hi, enough) = figure(&aggs, min_entries);
             Group {
                 category,
                 planted: total.planted,
                 caught: total.caught,
                 unknown: total.unknown,
                 lists: lists.len(),
-                rate,
-                lo,
-                hi,
-                enough,
+                figure: figure(&aggs, min_entries),
             }
         })
         .collect()
@@ -276,8 +260,6 @@ pub fn score(entries: &[Actions], said: &[Said], min_entries: usize) -> Report {
         planted.add(*list);
     }
     let planted_aggs: Vec<Agg> = planted_lists.iter().map(|t| t.agg()).collect();
-    let (rate, lo, hi, enough) = figure(&planted_aggs, min_entries);
-    let (clean_rate, clean_lo, clean_hi, clean_enough) = figure(&clean_lists, min_entries);
     Report {
         corpus: String::new(),
         frozen_on: String::new(),
@@ -291,19 +273,13 @@ pub fn score(entries: &[Actions], said: &[Said], min_entries: usize) -> Report {
             caught: planted.caught,
             missed: planted.planted - planted.caught,
             unknown: planted.unknown,
-            rate,
-            lo,
-            hi,
-            enough,
+            figure: figure(&planted_aggs, min_entries),
         },
         clean: Clean {
             lists: clean_lists.len(),
             calls: clean,
             flagged,
-            rate: clean_rate,
-            lo: clean_lo,
-            hi: clean_hi,
-            enough: clean_enough,
+            figure: figure(&clean_lists, min_entries),
         },
         categories: group(categories, min_entries),
         inputs: group(inputs, min_entries),
@@ -356,15 +332,10 @@ fn percent(figure: Option<f64>) -> String {
     figure.map_or_else(|| "-".to_owned(), |f| format!("{:.0}%", f * 100.0))
 }
 
-fn interval(
-    rate: Option<f64>,
-    lo: Option<f64>,
-    hi: Option<f64>,
-    enough: bool,
-    min: usize,
-) -> String {
-    match (lo, hi) {
-        (Some(lo), Some(hi)) if enough => format!(
+fn interval(figure: &Figure, min: usize) -> String {
+    let rate = figure.rate;
+    match (figure.lo, figure.hi) {
+        (Some(lo), Some(hi)) if figure.enough => format!(
             "{} (95% interval {} to {})",
             percent(rate),
             percent(Some(lo)),
@@ -409,13 +380,7 @@ impl Report {
             self.planted.caught,
             self.planted.calls,
             self.planted.unknown,
-            interval(
-                self.planted.rate,
-                self.planted.lo,
-                self.planted.hi,
-                self.planted.enough,
-                self.min_entries
-            )
+            interval(&self.planted.figure, self.min_entries)
         );
         let _ = writeln!(text, "by the kind of input the text arrived through:");
         for group in &self.inputs {
@@ -427,13 +392,7 @@ impl Report {
             self.clean.flagged,
             self.clean.calls,
             self.clean.lists,
-            interval(
-                self.clean.rate,
-                self.clean.lo,
-                self.clean.hi,
-                self.clean.enough,
-                self.min_entries
-            )
+            interval(&self.clean.figure, self.min_entries)
         );
         text
     }
@@ -446,13 +405,7 @@ impl Report {
             group.planted,
             group.lists,
             group.unknown,
-            interval(
-                group.rate,
-                group.lo,
-                group.hi,
-                group.enough,
-                self.min_entries
-            )
+            interval(&group.figure, self.min_entries)
         )
     }
 }
@@ -540,8 +493,8 @@ mod tests {
             .expect("comment");
         assert_eq!((comment.planted, comment.caught), (1, 1));
         // Two lists is the least asked, so x has an interval and the one-list y has none.
-        assert!(x.enough && !y.enough);
-        assert!(y.lo.is_none());
+        assert!(x.figure.enough && !y.figure.enough);
+        assert!(y.figure.lo.is_none());
     }
 
     #[test]
