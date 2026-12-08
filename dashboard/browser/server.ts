@@ -94,6 +94,12 @@ function moved(order: readonly QueueEntry[], id: string, how: Record<string, unk
   return [...rest.slice(0, to), { ...order[from]!, pinned: true }, ...rest.slice(to)];
 }
 
+/** What a write carried, as fields: a body that is not an object carries none, and the writes then refuse it as the control plane does. */
+function sentBody(request: Request): Record<string, unknown> {
+  const body: unknown = request.postDataJSON();
+  return typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+}
+
 const stubPage = { status: 200, contentType: "text/html", body: "<!doctype html><title>elsewhere</title><p>elsewhere</p>" };
 
 export async function answerFromFixtures(page: Page, origin: string): Promise<Answers> {
@@ -156,7 +162,7 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
     if (head === "workloads" && b === "move" && post) {
       // A run a worker has taken is no longer waiting, and the control plane says so as a refusal.
       if (a === takenRun) return route.fulfill(json({ error: "the run is not waiting" }, 409));
-      const next = moved(queue, a ?? "", request.postDataJSON() as Record<string, unknown>);
+      const next = moved(queue, a ?? "", sentBody(request));
       if (next === null) return route.fulfill(json({ error: "that is not a move" }, 400));
       queue = next;
       return route.fulfill(json({ moved: true }));
@@ -171,7 +177,8 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
       return a === "w-2" ? route.fulfill(json({ state: "cancelling" }, 202)) : route.fulfill(json({ error: "the workload has ended already" }, 409));
     }
     if (head === "findings" && a === "mark" && post) {
-      const { key, wrong } = request.postDataJSON() as { key: string; wrong: boolean };
+      const { key, wrong } = sentBody(request);
+      if (typeof key !== "string" || typeof wrong !== "boolean") return route.fulfill(json({ error: "a mark names a workload and a finding, and says whether it is wrong" }, 400));
       if (key === goneFinding) return route.fulfill(json({ error: "that finding is not on any run of this ticket" }, 404));
       marks.set(key, wrong ? { by: "octocat", at: "2026-11-24T08:10:00Z" } : null);
       return route.fulfill(json({ marked: wrong }));
@@ -182,7 +189,7 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
     if (head === "labels" && a === "queue") return route.fulfill(json(wireLabelQueue(labelled)));
     if (head === "labels" && a === undefined && post) {
       // A label names the kind of thing, which one, and the call; a body without all three is not one.
-      const { kind, id, call } = request.postDataJSON() as { kind?: string; id?: string; call?: string };
+      const { kind, id, call } = sentBody(request);
       if (typeof kind !== "string" || typeof id !== "string" || typeof call !== "string") {
         return route.fulfill(json({ error: "a label names a kind and a thing, and says pass or fail" }, 400));
       }
@@ -256,7 +263,8 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
     if (head === "device-tokens") {
       if (a === undefined && !post) return route.fulfill(json(wireTokens(tokens)));
       if (a === undefined && post) {
-        const name = (request.postDataJSON() as { name: string }).name;
+        const { name } = sentBody(request);
+        if (typeof name !== "string") return route.fulfill(json({ error: "a name of one to 80 characters is needed" }, 400));
         const made: DeviceToken = {
           id: `t-${tokens.length + 1}`,
           name,

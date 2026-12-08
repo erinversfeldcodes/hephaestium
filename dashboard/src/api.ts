@@ -1014,15 +1014,18 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
     return parse(await response.json());
   }
 
+  /** `read`, where an answer of the status `none` says there is nothing there and is `null`, not an error. */
+  async function readOrNone<T>(path: string, none: number, parse: (body: unknown) => T): Promise<T | null> {
+    const response = await get(path);
+    if (response.status === none) return null;
+    if (!response.ok) throw new ApiError(response.status, response.statusText);
+    return parse(await response.json());
+  }
+
   const allQuestions = () => read("/api/questions", parseQuestions);
 
   return {
-    async session() {
-      const response = await get("/api/session");
-      if (response.status === 401) return null;
-      if (!response.ok) throw new ApiError(response.status, response.statusText);
-      return parseSession(await response.json());
-    },
+    session: () => readOrNone("/api/session", 401, parseSession),
 
     tickets: () => read("/api/tickets?limit=200", parseTickets),
     queue: () => read("/api/queue", parseQueue),
@@ -1042,19 +1045,8 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
       read(`/api/tickets/${repository}/${number}/attempts/diff?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`, parseAttemptDiff),
     fleet: (slots) => read(slots === null ? "/api/fleet" : `/api/fleet?slots=${slots}`, parseFleet),
 
-    async workload(id) {
-      const response = await get(`/api/workloads/${encodeURIComponent(id)}`);
-      if (response.status === 404) return null;
-      if (!response.ok) throw new ApiError(response.status, response.statusText);
-      return parseRun(await response.json());
-    },
-
-    async ticket(repository, number) {
-      const response = await get(`/api/tickets/${repository}/${number}`);
-      if (response.status === 404) return null;
-      if (!response.ok) throw new ApiError(response.status, response.statusText);
-      return parseTicket(await response.json());
-    },
+    workload: (id) => readOrNone(`/api/workloads/${encodeURIComponent(id)}`, 404, parseRun),
+    ticket: (repository, number) => readOrNone(`/api/tickets/${repository}/${number}`, 404, parseTicket),
 
     spendDays: (repository, days) =>
       read(`/api/spend/days?repository=${encodeURIComponent(repository)}&days=${days}`, parseDays),
@@ -1133,8 +1125,8 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
       });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
-        const error = body !== null && typeof body === "object" ? (body as Fields)["error"] : null;
-        return { ok: false, error: typeof error === "string" ? error : "The change was not made." };
+        const error = errorOf(body);
+        return { ok: false, error: error ?? "The change was not made." };
       }
       return { ok: true, value: parse(body) };
     } catch {
@@ -1213,6 +1205,12 @@ function maybeOneOf<T extends string>(value: unknown, allowed: readonly T[]): T 
 
 function maybeFields(value: unknown): Fields | null {
   return value === null || value === undefined ? null : fields(value);
+}
+
+/** The `error` an answer carries as text, or null where it carries none or is not an object. */
+function errorOf(body: unknown): string | null {
+  const error = typeof body === "object" && body !== null ? (body as Fields)["error"] : undefined;
+  return typeof error === "string" ? error : null;
 }
 
 function totals(value: unknown): Totals {
@@ -1808,7 +1806,7 @@ async function parseReply(response: Response): Promise<ReplyResult> {
   } catch {
     return unsent(NOT_SENT);
   }
-  const error = typeof body["error"] === "string" ? body["error"] : null;
+  const error = errorOf(body);
   const commented = body["commented"] === true;
   const approved = body["approved"] === true;
   if (response.ok) return commented && approved ? { commented, approved, error: null } : unsent(NOT_SENT);

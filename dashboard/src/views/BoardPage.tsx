@@ -83,6 +83,12 @@ const columns: readonly { readonly key: SortKey; readonly label: string; readonl
   { key: "spend", label: "Spend", className: "c-spend" },
 ];
 
+/** How a column sorted one way says so, to a reader of the table and to the eye. */
+const directions = {
+  asc: { aria: "ascending", arrow: " ↑" },
+  desc: { aria: "descending", arrow: " ↓" },
+} as const;
+
 function Group({
   id,
   title,
@@ -111,24 +117,22 @@ function Group({
       </div>
       <div id={`rows-${id}`} role="table" aria-label={title} hidden={folded}>
         <div role="row" className="rowhead">
-          {columns.map((column) => (
-            <div
-              key={column.key}
-              role="columnheader"
-              className={column.className}
-              aria-sort={sort.by === column.key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
-            >
-              <button type="button" onClick={() => change({ sort: pressed(sort, column.key) })}>
-                {column.label}
-                <span aria-hidden="true">{sort.by === column.key ? (sort.dir === "asc" ? " ↑" : " ↓") : ""}</span>
-              </button>
-              {column.key === "step" && (
-                <button type="button" className="group-toggle" aria-pressed={byStepOn} onClick={() => change({ grouped: !byStepOn })}>
-                  Group by step
+          {columns.map((column) => {
+            const sorted = sort.by === column.key ? directions[sort.dir] : null;
+            return (
+              <div key={column.key} role="columnheader" className={column.className} aria-sort={sorted?.aria ?? "none"}>
+                <button type="button" onClick={() => change({ sort: pressed(sort, column.key) })}>
+                  {column.label}
+                  <span aria-hidden="true">{sorted?.arrow ?? ""}</span>
                 </button>
-              )}
-            </div>
-          ))}
+                {column.key === "step" && (
+                  <button type="button" className="group-toggle" aria-pressed={byStepOn} onClick={() => change({ grouped: !byStepOn })}>
+                    Group by step
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
         {byStepOn ? (
           byStep(tickets, sort).map((step) => (
