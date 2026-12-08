@@ -18,13 +18,13 @@ defmodule ControlPlane.Api.Endpoints do
   def tickets(conn, _params, _settings, _login) do
     with {:ok, limit} <- Params.query_integer(conn, "limit", 50, 1..200),
          {:ok, offset} <- Params.query_integer(conn, "offset", 0, 0..1_000_000) do
-      json(conn, 200, %{tickets: Read.tickets(limit, offset)})
+      json(conn, 200, %{tickets: Read.Tickets.tickets(limit, offset)})
     else
       :error -> bad(conn, "limit and offset must be whole numbers in range")
     end
   end
 
-  def schedule(conn, _params, _settings, _login), do: json(conn, 200, Read.schedule())
+  def schedule(conn, _params, _settings, _login), do: json(conn, 200, Read.Tickets.schedule())
 
   def queue(conn, _params, _settings, _login),
     do: json(conn, 200, %{waiting: ControlPlane.Queue.list()})
@@ -216,7 +216,7 @@ defmodule ControlPlane.Api.Endpoints do
 
   def ticket(conn, params, _settings, _login) do
     with {:ok, repository, number} <- ticket_params(params),
-         %{} = ticket <- Read.ticket(repository, number) do
+         %{} = ticket <- Read.Tickets.ticket(repository, number) do
       json(conn, 200, ticket)
     else
       _ -> not_found(conn)
@@ -226,15 +226,15 @@ defmodule ControlPlane.Api.Endpoints do
   def workload(conn, %{"id" => id}, _settings, _login) do
     case find(id) do
       nil -> not_found(conn)
-      workload -> json(conn, 200, Read.workload(workload))
+      workload -> json(conn, 200, Read.Workload.workload(workload))
     end
   end
 
   def events(conn, %{"id" => id}, _settings, _login) do
     with %{} <- find(id),
          {:ok, after_sequence} <- Params.query_integer(conn, "after", 0, 0..1_000_000_000),
-         {:ok, limit} <- Params.query_integer(conn, "limit", @default_page, 1..Read.max_page()) do
-      json(conn, 200, Read.events(id, after_sequence, limit))
+         {:ok, limit} <- Params.query_integer(conn, "limit", @default_page, 1..Read.Events.max_page()) do
+      json(conn, 200, Read.Events.events(id, after_sequence, limit))
     else
       nil -> not_found(conn)
       :error -> bad(conn, "after and limit must be whole numbers in range")
@@ -244,20 +244,20 @@ defmodule ControlPlane.Api.Endpoints do
   def steps(conn, %{"id" => id}, _settings, _login) do
     case find(id) do
       nil -> not_found(conn)
-      workload -> json(conn, 200, %{steps: Read.steps(workload)})
+      workload -> json(conn, 200, %{steps: Read.Workload.steps(workload)})
     end
   end
 
   def gates(conn, %{"id" => id}, _settings, _login) do
     case find(id) do
       nil -> not_found(conn)
-      workload -> json(conn, 200, %{gates: Read.gates(workload)})
+      workload -> json(conn, 200, %{gates: Read.Workload.gates(workload)})
     end
   end
 
   def verdicts(conn, params, _settings, _login) do
     with {:ok, repository, number} <- ticket_params(params) do
-      json(conn, 200, %{verdicts: Read.verdicts(repository, number)})
+      json(conn, 200, %{verdicts: Read.Verdicts.verdicts(repository, number)})
     else
       _ -> not_found(conn)
     end
@@ -265,7 +265,7 @@ defmodule ControlPlane.Api.Endpoints do
 
   def review_effort(conn, params, _settings, _login) do
     with {:ok, repository, number} <- ticket_params(params) do
-      json(conn, 200, Read.review_effort(repository, number))
+      json(conn, 200, Read.Verdicts.review_effort(repository, number))
     else
       _ -> not_found(conn)
     end
@@ -274,7 +274,7 @@ defmodule ControlPlane.Api.Endpoints do
   def account(conn, %{"id" => id}, _settings, _login) do
     case find(id) do
       nil -> not_found(conn)
-      workload -> json(conn, 200, Read.agent_text(workload))
+      workload -> json(conn, 200, Read.Events.agent_text(workload))
     end
   end
 
@@ -391,7 +391,7 @@ defmodule ControlPlane.Api.Endpoints do
   end
 
   def questions(conn, _params, _settings, _login),
-    do: json(conn, 200, %{questions: Read.questions()})
+    do: json(conn, 200, %{questions: Read.Questions.questions()})
 
   @doc """
   A stream of a workload's events as server-sent events: those after the cursor (the `after`
@@ -430,7 +430,7 @@ defmodule ControlPlane.Api.Endpoints do
   end
 
   defp follow(conn, id, cursor, settings, last_sent) do
-    case Read.events_after(id, cursor, Read.max_page()) do
+    case Read.Events.events_after(id, cursor, Read.Events.max_page()) do
       [] ->
         Process.sleep(settings.poll_ms)
         idle(conn, id, cursor, settings, last_sent)
@@ -479,7 +479,7 @@ defmodule ControlPlane.Api.Endpoints do
   end
 
   defp frame(event) do
-    data = Jason.encode!(Read.event(event))
+    data = Jason.encode!(Read.Events.event(event))
     "id: #{event.sequence}\nevent: #{event.kind}\ndata: #{data}\n\n"
   end
 

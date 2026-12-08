@@ -278,7 +278,7 @@ defmodule ControlPlane.ApiReplyTest do
       assert reply([]).status == 200
       ask_again(12, "which database?")
 
-      assert [%{earlier_answer: "Use Postgres."}] = ControlPlane.Api.Read.questions()
+      assert [%{earlier_answer: "Use Postgres."}] = ControlPlane.Api.Read.Questions.questions()
     end
   end
 

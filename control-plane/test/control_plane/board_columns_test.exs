@@ -86,14 +86,14 @@ defmodule ControlPlane.BoardColumnsTest do
   end
 
   test "the board query selects no whole document" do
-    bytes = returned_bytes(fn -> Read.tickets(@tickets, 0) end)
+    bytes = returned_bytes(fn -> Read.Tickets.tickets(@tickets, 0) end)
 
     # Selecting either document of even one row would be 40,000 bytes on its own.
     assert bytes < @document_bytes, "the board returned #{bytes} bytes"
   end
 
   test "the board still names the failed gate, the kind and the runs of each ticket" do
-    [ticket | _] = Read.tickets(1, 0)
+    [ticket | _] = Read.Tickets.tickets(1, 0)
 
     assert [%{kind: "implementation", failed_gate: "test"}, %{failed_gate: "test"}] = ticket.runs
   end
@@ -183,18 +183,18 @@ defmodule ControlPlane.BoardColumnsTest do
       ])
 
       [run] =
-        Read.tickets(500, 0)
+        Read.Tickets.tickets(500, 0)
         |> Enum.find(&(&1.number == ticket))
         |> Map.fetch!(:runs)
 
       run
     end
 
-    test "kind and lens equal what Read.kind/1 and the document give" do
+    test "kind and lens equal what the kind of the document and the document give" do
       for {document, index} <- Enum.with_index(@document_cases) do
         run = insert_one(1_000 + index, document, %{})
 
-        assert run.kind == Read.kind(document), "kind of #{inspect(document)}"
+        assert run.kind == ControlPlane.WorkloadKind.of(document), "kind of #{inspect(document)}"
         assert run.lens == get_in(document, ["review", "lens"]), "lens of #{inspect(document)}"
       end
     end

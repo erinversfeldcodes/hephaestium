@@ -97,7 +97,7 @@ defmodule ControlPlane.SkillJudgementsTest do
           }
         ])
 
-      files = Read.provenance(run).executor.skill_files
+      files = Read.Workload.provenance(run).executor.skill_files
 
       assert %{judgement: %{verdict: "followed", evidence: "I wrote the test first."}} =
                Enum.find(files, &(&1.name == "tdd"))
@@ -112,13 +112,13 @@ defmodule ControlPlane.SkillJudgementsTest do
         ])
 
       assert %{judgement: %{verdict: "unknown", evidence: nil}} =
-               Enum.find(Read.provenance(run).executor.skill_files, &(&1.name == "tdd"))
+               Enum.find(Read.Workload.provenance(run).executor.skill_files, &(&1.name == "tdd"))
     end
 
     test "is nothing for a run that was not asked" do
       run = judged(made_workload(), [])
       assert SkillJudgements.of_record(run.record) == %{}
-      assert Enum.all?(Read.provenance(run).executor.skill_files, &(&1.judgement == nil))
+      assert Enum.all?(Read.Workload.provenance(run).executor.skill_files, &(&1.judgement == nil))
     end
   end
 
