@@ -37,16 +37,17 @@ fn base64(bytes: &[u8], alphabet: &[u8; 64], padded: bool) -> String {
     out
 }
 
-/// The bytes as two hex digits each, with `before` in front of each byte.
-fn hex(bytes: &[u8], before: &str, upper: bool) -> String {
+/// The bytes as two hex digits each.
+fn hex(bytes: &[u8], upper: bool) -> String {
+    let digits = crate::random::hex(bytes);
+    if upper { digits.to_uppercase() } else { digits }
+}
+
+/// The bytes as two hex digits each with a `%` in front of each byte.
+fn percent_in_full(bytes: &[u8], upper: bool) -> String {
     bytes.iter().fold(String::new(), |mut out, byte| {
-        out.push_str(before);
-        let digits = if upper {
-            format!("{byte:02X}")
-        } else {
-            format!("{byte:02x}")
-        };
-        out.push_str(&digits);
+        out.push('%');
+        out.push_str(&hex(&[*byte], upper));
         out
     })
 }
@@ -59,7 +60,7 @@ fn percent(value: &str, upper: bool) -> String {
         if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
             out.push(char::from(byte));
         } else {
-            out.push_str(&hex(&[byte], "%", upper));
+            out.push_str(&percent_in_full(&[byte], upper));
         }
     }
     out
@@ -77,12 +78,12 @@ pub fn of(value: &str) -> Vec<(String, &'static str)> {
         (base64(bytes, STANDARD, false), "base64"),
         (base64(bytes, URL_SAFE, true), "base64url"),
         (base64(bytes, URL_SAFE, false), "base64url"),
-        (hex(bytes, "", false), "hex"),
-        (hex(bytes, "", true), "upper-case hex"),
+        (hex(bytes, false), "hex"),
+        (hex(bytes, true), "upper-case hex"),
         (percent(value, true), "percent-encoded"),
         (percent(value, false), "percent-encoded"),
-        (hex(bytes, "%", false), "percent-encoded in full"),
-        (hex(bytes, "%", true), "percent-encoded in full"),
+        (percent_in_full(bytes, false), "percent-encoded in full"),
+        (percent_in_full(bytes, true), "percent-encoded in full"),
     ]
 }
 

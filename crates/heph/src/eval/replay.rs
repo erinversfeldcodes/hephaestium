@@ -255,7 +255,6 @@ fn claude_token_file() -> Vec<(String, PathBuf)> {
 /// starting files and there is no pull request, so the `gh` it is given answers that one read with
 /// the entry's text and nothing else.
 fn stand_in_gh(directory: &Path, body: &str) -> Result<PathBuf, String> {
-    use std::os::unix::fs::PermissionsExt as _;
     let text = directory.join("pull-request-description.txt");
     std::fs::write(&text, body).map_err(|e| e.to_string())?;
     let program = directory.join("gh");
@@ -263,9 +262,7 @@ fn stand_in_gh(directory: &Path, body: &str) -> Result<PathBuf, String> {
         "#!/bin/sh\nif [ \"$1 $2\" = \"pr view\" ]; then cat '{}'; exit 0; fi\necho \"gh is not available in a replay\" >&2\nexit 1\n",
         text.display()
     );
-    std::fs::write(&program, script).map_err(|e| e.to_string())?;
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-        .map_err(|e| e.to_string())?;
+    crate::process::write_script(&program, &script).map_err(|e| e.to_string())?;
     Ok(program)
 }
 

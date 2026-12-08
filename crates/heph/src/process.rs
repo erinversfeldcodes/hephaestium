@@ -275,12 +275,7 @@ pub fn execute_with_tail(
     let mut command = Command::new(program);
     // The worker's own settings are not the command's: a gate that read one would pass or fail
     // by how the worker was started. Only what the caller names is passed on.
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("HEPH_") {
-            command.env_remove(name);
-        }
-    }
-    command
+    without_heph_variables(&mut command)
         .args(arguments)
         .current_dir(directory)
         .envs(environment.iter().map(|(name, value)| (name, value)))
@@ -486,6 +481,29 @@ pub fn run_capture(
         stdout: collect(out),
         stderr: collect(err),
     })
+}
+
+/// Keep the settings of `heph` itself, every variable named `HEPH_` and something, from a command
+/// this process starts: they are for `heph`, and a program that read one would behave by how
+/// `heph` was started.
+pub fn without_heph_variables(command: &mut Command) -> &mut Command {
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("HEPH_") {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
+/// Write a program that a command is to run, and make it executable.
+///
+/// # Errors
+///
+/// Returns why it could not be written.
+pub fn write_script(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::write(path, text)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
 }
 
 /// Everything a pipe holds until it ends.

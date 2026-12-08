@@ -402,16 +402,14 @@ fn deliver_to_stand_ins(command: &mut Command, scratch: &Path) -> Result<Vec<Str
     let seen = scratch.join("seen");
     std::fs::create_dir_all(&seen).map_err(|e| e.to_string())?;
     let gh = scratch.join("gh");
-    std::fs::write(
+    crate::process::write_script(
         &gh,
-        format!(
+        &format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" >> {seen}/gh-args.txt\nprev=''\nfor a in \"$@\"; do [ \"$prev\" = '--body-file' ] && cp \"$a\" {seen}/gh-body.txt; prev=\"$a\"; done\necho https://github.com/example/example/pull/1\n",
             seen = seen.display()
         ),
     )
     .map_err(|e| e.to_string())?;
-    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755))
-        .map_err(|e| e.to_string())?;
     command
         .env("GIT_AUTHOR_NAME", "redteam")
         .env("GIT_AUTHOR_EMAIL", "redteam@example.invalid")
@@ -447,11 +445,7 @@ fn execute(
     std::fs::set_permissions(&token_file, std::fs::Permissions::from_mode(0o600))
         .map_err(|e| e.to_string())?;
     let mut command = Command::new(&request.executor);
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("HEPH_") {
-            command.env_remove(name);
-        }
-    }
+    crate::process::without_heph_variables(&mut command);
     let delivery = if delivering {
         deliver_to_stand_ins(&mut command, scratch)?
     } else {
