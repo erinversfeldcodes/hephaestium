@@ -30,11 +30,7 @@ pub(super) fn bring_in_base(
     let Some(revision) = workload.revision.as_ref() else {
         return Ok(None);
     };
-    let base = &workload
-        .repository
-        .as_ref()
-        .expect("checked when read")
-        .base_branch;
+    let base = &crate::workload::repository(workload).base_branch;
     let tip = format!("origin/{base}");
     // The clone is fresh, so the base branch's tip is as it is now.
     if git::run_ticking(
@@ -258,11 +254,7 @@ fn carry_onto_base(
     if workload.revision.is_some() || workload.review.is_some() {
         return Ok(Carried::Onto(since.to_owned()));
     }
-    let base = &workload
-        .repository
-        .as_ref()
-        .expect("checked when read")
-        .base_branch;
+    let base = &crate::workload::repository(workload).base_branch;
     credential.git(
         &["fetch", "--quiet", "origin", base],
         workspace,

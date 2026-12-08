@@ -320,11 +320,7 @@ fn evaluated(
     workspace: &Path,
     before: Option<&review::Snapshot>,
 ) -> Result<serde_json::Value, String> {
-    let commit = &workload
-        .repository
-        .as_ref()
-        .expect("checked when read")
-        .base_commit;
+    let commit = &crate::workload::repository(workload).base_commit;
     let ticket = workload.ticket.as_ref().map_or(0, |t| t.number);
     if let Some(before) = before {
         let after = review::snapshot(workspace)?;
@@ -361,11 +357,7 @@ fn reviewed(
     before: Option<&review::Snapshot>,
 ) -> Result<serde_json::Value, String> {
     let review = workload.review.as_ref().expect("checked by the caller");
-    let commit = &workload
-        .repository
-        .as_ref()
-        .expect("checked when read")
-        .base_commit;
+    let commit = &crate::workload::repository(workload).base_commit;
     if let Some(before) = before {
         let after = review::snapshot(workspace)?;
         if let Some(changed) = review::changed_since(before, &after) {

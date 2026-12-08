@@ -2,7 +2,7 @@
 
 use std::path::{Component, Path};
 
-use contracts::v1alpha1::Workload;
+use contracts::v1alpha1::{Repository, Workload};
 
 /// Where a manifest is when the workload does not say.
 pub const DEFAULT_MANIFEST: &str = ".athenaeum/manifest.toml";
@@ -17,6 +17,20 @@ pub fn read(text: &str) -> Result<Workload, String> {
     let workload: Workload = serde_json::from_str(text).map_err(|error| error.to_string())?;
     check_values(&workload)?;
     Ok(workload)
+}
+
+/// The repository a workload is about. Reading a workload refuses one that names none, so every
+/// workload the executor holds has one.
+///
+/// # Panics
+///
+/// If the workload was not read by [`read`] and names no repository.
+#[must_use]
+pub fn repository(workload: &Workload) -> &Repository {
+    workload
+        .repository
+        .as_ref()
+        .expect("a workload that was read names a repository")
 }
 
 /// The values the executor uses directly. The commit goes to git, the id names a

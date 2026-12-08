@@ -116,7 +116,7 @@ fn deliverable(workload: &Workload, workspace: &Path) -> Result<Option<String>, 
             workspace.display()
         ));
     }
-    let repository = workload.repository.as_ref().expect("checked when read");
+    let repository = crate::workload::repository(workload);
     let expected = deliver::branch_of(workload);
     let on = git::output(&["rev-parse", "--abbrev-ref", "HEAD"], workspace)?
         .trim()

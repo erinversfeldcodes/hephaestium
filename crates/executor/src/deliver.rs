@@ -773,11 +773,7 @@ fn base_only(workload: &Workload, workspace: &Path) -> Result<Option<Kind>, Stri
     {
         return Ok(None);
     }
-    let began_at = &workload
-        .repository
-        .as_ref()
-        .expect("checked when read")
-        .base_commit;
+    let began_at = &crate::workload::repository(workload).base_commit;
     let head = crate::git::head(workspace)?;
     Ok(Some(if head == *began_at {
         Kind::NothingToBringIn
@@ -990,7 +986,7 @@ pub fn check_push(
     token: &str,
     tick: &mut Tick<'_>,
 ) -> Result<(), String> {
-    let repository = workload.repository.as_ref().expect("checked when read");
+    let repository = crate::workload::repository(workload);
     let helper = format!("credential.helper=!{gh} auth git-credential");
     let refspec = format!(
         "{}:refs/heads/{}",
@@ -1143,7 +1139,7 @@ pub fn check_outgoing(
     committed: &Committed,
     redactor: &Redactor,
 ) -> Result<(), Blocked> {
-    let repository = workload.repository.as_ref().expect("checked when read");
+    let repository = crate::workload::repository(workload);
     let what = format!("push of {}", committed.branch);
     let blocked = |reason: String| Blocked {
         what: what.clone(),
@@ -1575,7 +1571,7 @@ fn update_pull_request(
     tick: &mut Tick<'_>,
 ) -> Result<(), String> {
     let subject = description.message.lines().next().unwrap_or_default();
-    let repository = workload.repository.as_ref().expect("checked when read");
+    let repository = crate::workload::repository(workload);
     let repository_name = format!("{}/{}", repository.owner, repository.name);
     let body_path = write_body(workload, workspace, description)?;
     // Setting the title and description again to the same text is safe.
@@ -1613,7 +1609,7 @@ fn open_pull_request(
     tick: &mut Tick<'_>,
 ) -> Result<PullRequestOpened, Failure> {
     let subject = description.message.lines().next().unwrap_or_default();
-    let repository = workload.repository.as_ref().expect("checked when read");
+    let repository = crate::workload::repository(workload);
     let body_path = write_body(workload, workspace, description)?;
     let repository_name = format!("{}/{}", repository.owner, repository.name);
     // A call that failed in a passing way may still have opened the pull request, so before
@@ -1672,7 +1668,7 @@ pub fn open_resolved_draft(
     checked: &str,
     tick: &mut Tick<'_>,
 ) -> Result<PullRequestOpened, String> {
-    let repository = workload.repository.as_ref().expect("checked when read");
+    let repository = crate::workload::repository(workload);
     let name = format!("{}/{}", repository.owner, repository.name);
     let ticket = workload.ticket.clone().unwrap_or_default();
     let branch = format!("{}-already-fixed", branch_of(workload));

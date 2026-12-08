@@ -289,7 +289,7 @@ pub(super) fn clone(
     workspace: &Path,
     tick: &mut Tick<'_>,
 ) -> Result<(), String> {
-    let repository = workload.repository.as_ref().expect("checked when read");
+    let repository = crate::workload::repository(workload);
     let source = options.source.clone().unwrap_or_else(|| {
         format!(
             "https://github.com/{}/{}.git",
