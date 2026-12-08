@@ -15,7 +15,18 @@ defmodule ControlPlane.Evaluations do
   """
 
   import ControlPlane.WorkloadState, only: [is_failed: 1]
-  alias ControlPlane.{CodeHost, Integration, Intake, Runner, Tracker, Workload, Workloads, Clock}
+
+  alias ControlPlane.{
+    CodeHost,
+    Integration,
+    Intake,
+    Runner,
+    Tracker,
+    Workload,
+    Workloads,
+    Clock,
+    Config
+  }
 
   @athenaeum "erinversfeldcodes/athenaeum"
   @skill "ticket-completeness"
@@ -25,11 +36,11 @@ defmodule ControlPlane.Evaluations do
 
   @doc "Whether this repository's merged tickets are evaluated."
   @spec enabled?(String.t()) :: boolean()
-  def enabled?(repository), do: repository in (settings()[:completeness] || [])
+  def enabled?(repository), do: repository in Config.list(:settle, :completeness)
 
   @doc "Whether this repository lets Hephaestium close a ticket whose verdict the evidence decides."
   @spec closing?(String.t()) :: boolean()
-  def closing?(repository), do: repository in (settings()[:closures] || [])
+  def closing?(repository), do: repository in Config.list(:settle, :closures)
 
   @doc """
   Whether a verdict closes its ticket. The contract's `decides` already says so; it is the
@@ -182,7 +193,7 @@ defmodule ControlPlane.Evaluations do
   """
   @spec merged(DateTime.t()) :: [result()]
   def merged(now \\ DateTime.utc_now()) do
-    repositories = settings()[:completeness] || []
+    repositories = Config.list(:settle, :completeness)
 
     judged =
       repositories
@@ -257,7 +268,7 @@ defmodule ControlPlane.Evaluations do
   # The repositories whose epics have something to do at their end: judging, where the repository
   # judges, and delivery, where it delivers its epics on an integration branch.
   defp epic_repositories,
-    do: Enum.uniq((settings()[:completeness] || []) ++ (settings()[:integration] || []))
+    do: Enum.uniq(Config.list(:settle, :completeness) ++ Config.list(:settle, :integration))
 
   defp epics_of(repository) do
     case Tracker.open_epics(repository) do
@@ -354,7 +365,7 @@ defmodule ControlPlane.Evaluations do
   """
   @spec recheck(DateTime.t()) :: [result()]
   def recheck(now \\ DateTime.utc_now()) do
-    (settings()[:completeness] || [])
+    Config.list(:settle, :completeness)
     |> Workloads.evaluations([])
     |> Workloads.flat_map_tickets(fn _ticket, latest, evaluations ->
       # Only the newest of a ticket's is read in full.
@@ -474,8 +485,8 @@ defmodule ControlPlane.Evaluations do
     }
   end
 
-  defp interval_hours, do: settings()[:completeness_interval_hours] || 24
-  defp rechecks, do: settings()[:completeness_rechecks] || 7
+  defp interval_hours, do: Config.get(:settle, :completeness_interval_hours, 24)
+  defp rechecks, do: Config.get(:settle, :completeness_rechecks, 7)
 
   defp enabled(repository),
     do: if(enabled?(repository), do: :ok, else: {:skip, :not_enabled})
@@ -551,11 +562,11 @@ defmodule ControlPlane.Evaluations do
   end
 
   defp athenaeum_ref do
-    case settings()[:athenaeum_ref] do
-      ref when is_binary(ref) and ref != "" ->
+    case Config.athenaeum_ref() do
+      {:ok, ref} ->
         {:ok, ref}
 
-      _ ->
+      :error ->
         {:error, "HEPH_ATHENAEUM_REF is not set, so there is no release to read the skill from"}
     end
   end
@@ -571,6 +582,4 @@ defmodule ControlPlane.Evaluations do
     evaluation = if refused == "", do: evaluation, else: Map.put(evaluation, "refused", refused)
     Map.put(workload, "completeness", evaluation)
   end
-
-  defp settings, do: Application.get_env(:control_plane, :settle) || []
 end

@@ -10,8 +10,7 @@ defmodule ControlPlane.Jobs.SettleTickets do
         results = ControlPlane.Settle.run()
         ControlPlane.Settle.closed_tickets()
 
-        Application.get_env(:control_plane, :intake, [])
-        |> Keyword.get(:repositories, [])
+        ControlPlane.Intake.repositories()
         |> ControlPlane.DoubleLabels.correct()
 
         {results, Enum.any?(results, &match?(%{result: {:error, _}}, &1))}

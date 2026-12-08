@@ -15,7 +15,7 @@ defmodule ControlPlane.LaterFixes do
   import Ecto.Query
   import ControlPlane.WorkloadKind.Query
 
-  alias ControlPlane.{CodeHost, LaterFix, Repo, Tracker, Workload, Workloads, Clock}
+  alias ControlPlane.{CodeHost, LaterFix, Repo, Tracker, Workload, Workloads, Clock, Config}
 
   # How far back the commits and tickets are read. A pass reads this much each time, and what it
   # has already kept is not kept again, so a pass that was missed is made up for by the next.
@@ -50,7 +50,7 @@ defmodule ControlPlane.LaterFixes do
 
   @doc "Whether the repository's changes are followed. It is those whose merged tickets are judged."
   @spec enabled() :: [String.t()]
-  def enabled, do: (Application.get_env(:control_plane, :settle) || [])[:completeness] || []
+  def enabled, do: Config.list(:settle, :completeness)
 
   defp detect_one(repository, now) do
     since = Clock.days_ago(now, @lookback_days)

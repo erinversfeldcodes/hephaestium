@@ -28,7 +28,7 @@ defmodule ControlPlane.Calibration do
   import Ecto.Query
   import ControlPlane.WorkloadKind.Query
 
-  alias ControlPlane.{JudgeLabel, Repo, Workload, WorkloadView, Stats}
+  alias ControlPlane.{JudgeLabel, Repo, Workload, WorkloadView, Stats, Config}
 
   @min_agreement 0.8
   @min_sample 20
@@ -36,17 +36,15 @@ defmodule ControlPlane.Calibration do
   @doc "The minimum agreement and the minimum sample, as set or by default."
   @spec thresholds() :: %{min_agreement: float(), min_sample: pos_integer()}
   def thresholds do
-    settings = settings()
-
     %{
-      min_agreement: settings[:calibration_min_agreement] || @min_agreement,
-      min_sample: settings[:calibration_min_sample] || @min_sample
+      min_agreement: Config.get(:settle, :calibration_min_agreement, @min_agreement),
+      min_sample: Config.get(:settle, :calibration_min_sample, @min_sample)
     }
   end
 
   @doc "Whether this repository holds a judge below its threshold to be advisory."
   @spec gated?(String.t()) :: boolean()
-  def gated?(repository), do: repository in (settings()[:calibration_gate] || [])
+  def gated?(repository), do: repository in Config.list(:settle, :calibration_gate)
 
   @doc """
   What a workload was judged under: the model that answered and the Athenaeum release its text
@@ -244,6 +242,4 @@ defmodule ControlPlane.Calibration do
 
   defp repo_is(nil), do: dynamic(true)
   defp repo_is(repository), do: dynamic([w], w.repository == ^repository)
-
-  defp settings, do: Application.get_env(:control_plane, :settle) || []
 end

@@ -18,7 +18,7 @@ defmodule ControlPlane.Reviews do
 
   import Ecto.Query
 
-  alias ControlPlane.{Calibration, CodeHost, Finding, Programs, Repo, Workload, Workloads}
+  alias ControlPlane.{Calibration, CodeHost, Finding, Programs, Repo, Workload, Workloads, Config}
 
   @athenaeum "erinversfeldcodes/athenaeum"
 
@@ -32,7 +32,7 @@ defmodule ControlPlane.Reviews do
 
   @doc "Whether reviews are asked for on this repository's pull requests."
   @spec enabled?(String.t()) :: boolean()
-  def enabled?(repository), do: repository in (settings()[:reviews] || [])
+  def enabled?(repository), do: repository in Config.list(:settle, :reviews)
 
   @doc "Whether a workload is a review."
   @spec review?(%Workload{}) :: boolean()
@@ -266,11 +266,11 @@ defmodule ControlPlane.Reviews do
   end
 
   defp athenaeum_ref do
-    case settings()[:athenaeum_ref] do
-      ref when is_binary(ref) and ref != "" ->
+    case Config.athenaeum_ref() do
+      {:ok, ref} ->
         {:ok, ref}
 
-      _ ->
+      :error ->
         {:error, "HEPH_ATHENAEUM_REF is not set, so there is no release to read the lenses from"}
     end
   end
@@ -372,7 +372,7 @@ defmodule ControlPlane.Reviews do
   end
 
   defp heph(arguments) do
-    command = Application.get_env(:control_plane, :intake, []) |> Keyword.get(:heph, "heph")
+    command = Config.get(:intake, :heph, "heph")
 
     if Programs.allowed?(command) do
       errors = Path.join(System.tmp_dir!(), "heph-errors-#{System.unique_integer([:positive])}")
@@ -652,6 +652,4 @@ defmodule ControlPlane.Reviews do
       )
     )
   end
-
-  defp settings, do: Application.get_env(:control_plane, :settle) || []
 end

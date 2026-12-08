@@ -13,7 +13,7 @@ defmodule ControlPlane.Judgements do
 
   import Ecto.Query
 
-  alias ControlPlane.{Repo, Workload, WorkloadKind}
+  alias ControlPlane.{Config, Repo, Workload, WorkloadKind}
 
   # The kinds of run that change code, which a judge is asked about.
   @changes ["implementation", "revision"]
@@ -44,7 +44,7 @@ defmodule ControlPlane.Judgements do
   @doc "Ask a run being made to be judged, when its repository is named and the run changes code."
   @spec ask(module(), map(), String.t()) :: map()
   def ask(judgement, workload, repository) do
-    named = (Application.get_env(:control_plane, :settle) || [])[judgement.setting()] || []
+    named = Config.list(:settle, judgement.setting())
 
     if repository in named and WorkloadKind.of(workload) in @changes,
       do: Map.put(workload, judgement.flag(), true),

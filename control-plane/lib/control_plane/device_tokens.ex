@@ -11,7 +11,7 @@ defmodule ControlPlane.DeviceTokens do
 
   import Ecto.Query
 
-  alias ControlPlane.{DeviceToken, ExecutorLink, Repo, WorkloadLease}
+  alias ControlPlane.{DeviceToken, ExecutorLink, Repo, WorkloadLease, Config}
   alias ControlPlane.Api.Settings
 
   @prefix "hdt_"
@@ -72,7 +72,7 @@ defmodule ControlPlane.DeviceTokens do
   @spec slots(%DeviceToken{}, term()) :: :ok
   def slots(%DeviceToken{id: id}, slots) when is_integer(slots) and slots >= 1 and slots <= 64 do
     slots =
-      case (Application.get_env(:control_plane, :parallelism) || [])[:proven] do
+      case Config.get(:parallelism, :proven) do
         proven when is_integer(proven) and proven >= 1 -> min(slots, proven)
         _ -> slots
       end

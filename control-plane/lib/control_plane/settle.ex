@@ -47,7 +47,8 @@ defmodule ControlPlane.Settle do
     Tracker,
     Workload,
     WorkloadView,
-    Workloads
+    Workloads,
+    Config
   }
 
   @good ["success", "skipped", "neutral"]
@@ -1304,10 +1305,7 @@ defmodule ControlPlane.Settle do
   defp reruns, do: setting(:reruns)
 
   # A setting of settling, zero (none) unless set.
-  defp setting(name),
-    do: (Application.get_env(:control_plane, :settle) || []) |> Keyword.get(name, 0)
+  defp setting(name), do: Config.get(:settle, name, 0)
 
-  defp automerge?(repository) do
-    repository in ((Application.get_env(:control_plane, :settle) || [])[:automerge] || [])
-  end
+  defp automerge?(repository), do: repository in Config.list(:settle, :automerge)
 end

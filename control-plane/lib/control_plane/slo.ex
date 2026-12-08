@@ -17,7 +17,7 @@ defmodule ControlPlane.Slo do
   import Ecto.Query
   import ControlPlane.WorkloadKind.Query
 
-  alias ControlPlane.{LivenessBeat, PullRequest, Repo, Soak, SpendEntry, Workload, Stats}
+  alias ControlPlane.{LivenessBeat, PullRequest, Repo, Soak, SpendEntry, Workload, Stats, Config}
 
   # Fewer events than this say nothing: one failure in three runs is not a rate.
   @min_sample 5
@@ -54,7 +54,7 @@ defmodule ControlPlane.Slo do
 
   @doc "The repository a burnt budget is told in, or nil: nothing is raised."
   @spec notice_repository() :: String.t() | nil
-  def notice_repository, do: (Application.get_env(:control_plane, :slo) || [])[:notice_repository]
+  def notice_repository, do: Config.get(:slo, :notice_repository)
 
   @doc """
   Read `key=value,key=value` as objectives. A key not named above, a value out of its range,
@@ -131,7 +131,7 @@ defmodule ControlPlane.Slo do
     end
   end
 
-  defp configured_text, do: (Application.get_env(:control_plane, :slo) || [])[:objectives]
+  defp configured_text, do: Config.get(:slo, :objectives)
 
   defp configured do
     with text when is_binary(text) <- configured_text(), {:ok, found} <- parse(text) do

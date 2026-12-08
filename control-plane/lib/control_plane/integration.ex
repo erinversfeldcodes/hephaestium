@@ -13,14 +13,14 @@ defmodule ControlPlane.Integration do
   pull request is refused stays waiting, and the alert `pull_request_not_opened` says so.
   """
 
-  alias ControlPlane.{CodeHost, PullRequests, Tracker, Workload, Workloads}
+  alias ControlPlane.{CodeHost, PullRequests, Tracker, Workload, Workloads, Config}
 
   @on "heph:integration"
   @off "heph:per-child"
 
   @doc "Whether the repository chose to deliver its epics on an integration branch."
   @spec enabled?(String.t()) :: boolean()
-  def enabled?(repository), do: repository in (settings()[:integration] || [])
+  def enabled?(repository), do: repository in Config.list(:settle, :integration)
 
   @doc "The name of an epic's integration branch."
   @spec branch(integer() | String.t()) :: String.t()
@@ -134,6 +134,4 @@ defmodule ControlPlane.Integration do
         {:error, "the integration branch #{name} could not be made: #{message}"}
     end
   end
-
-  defp settings, do: Application.get_env(:control_plane, :settle) || []
 end

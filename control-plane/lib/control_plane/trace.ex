@@ -18,7 +18,7 @@ defmodule ControlPlane.Trace do
 
   require Logger
 
-  alias ControlPlane.{Workload, WorkloadView, WorkloadKind, WorkloadState, Workloads}
+  alias ControlPlane.{Workload, WorkloadView, WorkloadKind, WorkloadState, Workloads, Config}
 
   @type span :: %{
           trace_id: String.t(),
@@ -53,7 +53,7 @@ defmodule ControlPlane.Trace do
   end
 
   defp exporter, do: config()[:exporter] || ControlPlane.Trace.Otlp
-  defp config, do: Application.get_env(:control_plane, :otel) || []
+  defp config, do: Config.group(:otel)
 
   @doc """
   Send the spans of a workload whose record has been kept. Does nothing without an endpoint.

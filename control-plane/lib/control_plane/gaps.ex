@@ -13,7 +13,7 @@ defmodule ControlPlane.Gaps do
   """
 
   import ControlPlane.WorkloadState, only: [is_failed: 1]
-  alias ControlPlane.{Evaluations, Intake, Runner, Tracker, Workload, Workloads, Clock}
+  alias ControlPlane.{Evaluations, Intake, Runner, Tracker, Workload, Workloads, Clock, Config}
 
   @skill "close-the-gap"
   @active ControlPlane.WorkloadState.active()
@@ -111,7 +111,7 @@ defmodule ControlPlane.Gaps do
   """
   @spec unquestioned() :: [result()]
   def unquestioned do
-    (Application.get_env(:control_plane, :settle)[:completeness] || [])
+    Config.list(:settle, :completeness)
     |> Workloads.evaluations([])
     |> Workloads.flat_map_tickets(fn {repository, number}, latest, _evaluations ->
       with %Workload{
@@ -224,7 +224,7 @@ defmodule ControlPlane.Gaps do
 
   defp only(workloads, number), do: Enum.filter(workloads, &(&1.ticket_number == number))
 
-  defp setting(key), do: Application.get_env(:control_plane, :settle)[key] || []
+  defp setting(key), do: Config.list(:settle, key)
 
   defp waiting?(%Workload{state: state}) when is_failed(state), do: true
 

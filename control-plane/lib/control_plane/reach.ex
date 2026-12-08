@@ -10,6 +10,7 @@ defmodule ControlPlane.Reach do
   """
 
   alias ControlPlane.WorkloadKind
+  alias ControlPlane.Config
 
   @changes ["implementation", "revision"]
   # A judgement of a ticket may be given the observations, to settle what it owes as seen after a
@@ -19,7 +20,7 @@ defmodule ControlPlane.Reach do
   @doc "Put what was switched on for the repository in the workload, when anything was."
   @spec add(map(), String.t()) :: map()
   def add(workload, repository) do
-    settings = Application.get_env(:control_plane, :reach) || []
+    settings = Config.group(:reach)
     kind = WorkloadKind.of(workload)
     changes? = kind in @changes
 
