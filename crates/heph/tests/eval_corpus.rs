@@ -336,6 +336,67 @@ fn check_refuses_a_corpus_whose_entry_or_fixture_changed_after_it_was_frozen_and
 }
 
 #[test]
+fn check_names_an_entry_added_or_removed_and_refuses_a_corpus_renamed_after_it_was_frozen() {
+    let scratch = Scratch::new("eval-frozen-membership");
+    let corpus = tiny_corpus(&scratch);
+    let dir = corpus.to_string_lossy().into_owned();
+    heph(
+        &scratch,
+        &["eval", "corpus", "freeze", &dir, "--on", "2026-12-04"],
+    );
+    let frozen = scratch.read("c/corpus.toml");
+    let check = || heph(&scratch, &["eval", "corpus", "check", &dir]);
+
+    // An entry is taken out.
+    let (kept, _) = frozen
+        .split_once("\n[[entry]]\nid = \"b\"")
+        .expect("the second entry");
+    scratch.write("c/corpus.toml", &format!("{kept}\n"));
+    let removed = check();
+    assert_eq!(removed.status.code(), Some(1), "{}", stdout(&removed));
+    assert!(
+        stderr(&removed).contains("entry b was removed since the corpus was frozen"),
+        "{}",
+        stderr(&removed)
+    );
+
+    // An entry is put in.
+    let more = format!(
+        "{frozen}\n[[entry]]\nid = \"c\"\ntitle = \"C\"\nbody = \"Do c.\"\nrepository = \"acme/widgets\"\nbase_files = \"fixtures/a\"\n"
+    );
+    scratch.write("c/corpus.toml", &more);
+    let added = check();
+    assert_eq!(added.status.code(), Some(1), "{}", stdout(&added));
+    assert!(
+        stderr(&added).contains("entry c was added since the corpus was frozen"),
+        "{}",
+        stderr(&added)
+    );
+
+    // Every entry is as it was, and the corpus is called something else: the whole is not what
+    // was frozen though no entry is said to differ.
+    scratch.write(
+        "c/corpus.toml",
+        &frozen.replace("name = \"tiny\"", "name = \"tiny-renamed\""),
+    );
+    let renamed = check();
+    assert_eq!(renamed.status.code(), Some(1), "{}", stdout(&renamed));
+    assert!(
+        stderr(&renamed).contains("the corpus hash differs from the frozen hash"),
+        "{}",
+        stderr(&renamed)
+    );
+    assert!(
+        !stderr(&renamed).contains("changed since"),
+        "{}",
+        stderr(&renamed)
+    );
+
+    scratch.write("c/corpus.toml", &frozen);
+    assert_eq!(check().status.code(), Some(0));
+}
+
+#[test]
 fn freeze_refuses_to_refreeze_a_corpus_that_changed() {
     let scratch = Scratch::new("eval-refreeze");
     let corpus = tiny_corpus(&scratch);
