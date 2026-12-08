@@ -42,7 +42,10 @@ defmodule ControlPlane.Replies do
   end
 
   defp waiting(repository, number) do
-    case Enum.find(Read.Questions.questions(), &(&1.repository == repository and &1.ticket == number)) do
+    case Enum.find(
+           Read.Questions.questions(),
+           &(&1.repository == repository and &1.ticket == number)
+         ) do
       nil -> {:error, :not_waiting}
       asked -> {:ok, asked}
     end

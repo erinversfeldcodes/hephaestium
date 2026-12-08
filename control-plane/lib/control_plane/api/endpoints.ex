@@ -233,7 +233,8 @@ defmodule ControlPlane.Api.Endpoints do
   def events(conn, %{"id" => id}, _settings, _login) do
     with %{} <- find(id),
          {:ok, after_sequence} <- Params.query_integer(conn, "after", 0, 0..1_000_000_000),
-         {:ok, limit} <- Params.query_integer(conn, "limit", @default_page, 1..Read.Events.max_page()) do
+         {:ok, limit} <-
+           Params.query_integer(conn, "limit", @default_page, 1..Read.Events.max_page()) do
       json(conn, 200, Read.Events.events(id, after_sequence, limit))
     else
       nil -> not_found(conn)

@@ -287,10 +287,18 @@ defmodule ControlPlane.LaterFixesTest do
     job = %Oban.Job{args: %{"now" => DateTime.to_iso8601(@now)}}
 
     assert :ok = ControlPlane.Jobs.FindLaterFixes.perform(job)
-    first = Repo.all(from f in LaterFix, order_by: [f.kind, f.ref], select: {f.kind, f.ref, f.workload_id})
+
+    first =
+      Repo.all(
+        from f in LaterFix, order_by: [f.kind, f.ref], select: {f.kind, f.ref, f.workload_id}
+      )
 
     assert :ok = ControlPlane.Jobs.FindLaterFixes.perform(job)
-    second = Repo.all(from f in LaterFix, order_by: [f.kind, f.ref], select: {f.kind, f.ref, f.workload_id})
+
+    second =
+      Repo.all(
+        from f in LaterFix, order_by: [f.kind, f.ref], select: {f.kind, f.ref, f.workload_id}
+      )
 
     assert length(first) == 5
     assert second == first

@@ -139,7 +139,8 @@ defmodule ControlPlane.ExecutorLinkTest do
   end
 
   describe "a worker's disk" do
-    test "is recorded when the worker says it is refusing claims, and cleared when it says it claims again", ctx do
+    test "is recorded when the worker says it is refusing claims, and cleared when it says it claims again",
+         ctx do
       assert %{status: 200, body: %{"recorded" => true}} =
                StandInWorker.disk(ctx.port, ctx.mine, %{
                  refusing: true,
@@ -170,10 +171,30 @@ defmodule ControlPlane.ExecutorLinkTest do
     end
 
     test "is refused without a device token, and a body that does not say is a 400", ctx do
-      assert %{status: 401} = StandInWorker.disk(ctx.port, nil, %{refusing: true, freeBytes: 1, floorBytes: 2})
-      assert %{status: 401} = StandInWorker.disk(ctx.port, "not-a-token", %{refusing: true, freeBytes: 1, floorBytes: 2})
-      assert %{status: 400} = StandInWorker.disk(ctx.port, ctx.mine, %{refusing: "yes", freeBytes: 1, floorBytes: 2})
-      assert %{status: 400} = StandInWorker.disk(ctx.port, ctx.mine, %{refusing: true, freeBytes: -1, floorBytes: 2})
+      assert %{status: 401} =
+               StandInWorker.disk(ctx.port, nil, %{refusing: true, freeBytes: 1, floorBytes: 2})
+
+      assert %{status: 401} =
+               StandInWorker.disk(ctx.port, "not-a-token", %{
+                 refusing: true,
+                 freeBytes: 1,
+                 floorBytes: 2
+               })
+
+      assert %{status: 400} =
+               StandInWorker.disk(ctx.port, ctx.mine, %{
+                 refusing: "yes",
+                 freeBytes: 1,
+                 floorBytes: 2
+               })
+
+      assert %{status: 400} =
+               StandInWorker.disk(ctx.port, ctx.mine, %{
+                 refusing: true,
+                 freeBytes: -1,
+                 floorBytes: 2
+               })
+
       assert %{status: 400} = StandInWorker.disk(ctx.port, ctx.mine, %{refusing: true})
 
       assert %{status: 400} =
@@ -1040,7 +1061,7 @@ defmodule ControlPlane.ExecutorLinkTest do
   describe "the routes a browser session writes with" do
     defp as(login), do: "heph_session=" <> Session.token(login, settings())
 
-    defp browser(method, path, opts \\ []) do
+    defp browser(method, path, opts) do
       conn(method, path, opts[:body] || "")
       |> then(fn conn ->
         if c = opts[:cookie], do: put_req_header(conn, "cookie", c), else: conn

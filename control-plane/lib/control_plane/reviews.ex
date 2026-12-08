@@ -18,7 +18,17 @@ defmodule ControlPlane.Reviews do
 
   import Ecto.Query
 
-  alias ControlPlane.{Calibration, CodeHost, Finding, Programs, Repo, Workload, Workloads, Config, WorkloadView}
+  alias ControlPlane.{
+    Calibration,
+    CodeHost,
+    Finding,
+    Programs,
+    Repo,
+    Workload,
+    Workloads,
+    Config,
+    WorkloadView
+  }
 
   @athenaeum "erinversfeldcodes/athenaeum"
 
@@ -495,7 +505,10 @@ defmodule ControlPlane.Reviews do
   # What each gate came to is given to the reviewer only where the run that is asked about pushed
   # this very commit: its gates read that commit and no other. Where it did not, or kept none, the
   # reviewer is told that none were supplied and does not run them to find out.
-  defp gate_results(%Workload{record: %{"pullRequest" => %{"commit" => sha}, "gates" => gates}}, sha)
+  defp gate_results(
+         %Workload{record: %{"pullRequest" => %{"commit" => sha}, "gates" => gates}},
+         sha
+       )
        when is_list(gates) do
     for %{"name" => name} = gate <- gates, is_binary(name) do
       result = if is_map(gate["result"]), do: gate["result"], else: %{}

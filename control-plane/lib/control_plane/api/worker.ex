@@ -156,7 +156,9 @@ defmodule ControlPlane.Api.Worker do
         json(conn, 200, %{recorded: true})
 
       _ ->
-        json(conn, 400, %{error: ~s(a body of {"refusing": bool, "freeBytes": n, "floorBytes": n} is needed)})
+        json(conn, 400, %{
+          error: ~s(a body of {"refusing": bool, "freeBytes": n, "floorBytes": n} is needed)
+        })
     end
   end
 

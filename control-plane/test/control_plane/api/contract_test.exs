@@ -52,7 +52,8 @@ defmodule ControlPlane.Api.ContractTest do
     {"slo", "/api/slo", ["indicators", 0, "key"]},
     {"alerts", "/api/alerts", nil},
     {"trace", "/api/tickets/#{@repository}/12/trace", nil},
-    {"attempt_diff", "/api/tickets/#{@repository}/12/attempts/diff?a=#{@implementation}&b=#{@review}", nil},
+    {"attempt_diff",
+     "/api/tickets/#{@repository}/12/attempts/diff?a=#{@implementation}&b=#{@review}", nil},
     {"fleet", "/api/fleet", nil},
     {"run", "/api/workloads/#{@implementation}", ["id"]},
     {"spend_days", "/api/spend/days?repository=#{@repository}&days=14", nil},
@@ -73,7 +74,9 @@ defmodule ControlPlane.Api.ContractTest do
     start_supervised!(ControlPlane.StandInSystems)
     StandInGitHubLogin.accept(%{"good" => "octocat"})
 
-    saved = for key <- [:systems, :intake, :executor_link], do: {key, Application.fetch_env(:control_plane, key)}
+    saved =
+      for key <- [:systems, :intake, :executor_link],
+          do: {key, Application.fetch_env(:control_plane, key)}
 
     # The device tokens are served only where the control plane accepts executors.
     Application.put_env(:control_plane, :executor_link, enabled: true)
@@ -116,7 +119,9 @@ defmodule ControlPlane.Api.ContractTest do
   test "every file kept is one the dashboard reads, so that none is left behind" do
     kept = @directory |> File.ls!() |> Enum.filter(&String.ends_with?(&1, ".json")) |> Enum.sort()
     expected = @answers |> Enum.map(fn {name, _, _} -> name <> ".json" end) |> Enum.sort()
-    assert kept -- expected == [], "files with no answer to compare them with: #{inspect(kept -- expected)}"
+
+    assert kept -- expected == [],
+           "files with no answer to compare them with: #{inspect(kept -- expected)}"
   end
 
   # --- the world the answers are about ---
@@ -140,7 +145,9 @@ defmodule ControlPlane.Api.ContractTest do
   defp events(id, kinds) do
     kinds
     |> Enum.with_index(1)
-    |> Enum.each(fn {kind, sequence} -> {:ok, _} = Events.append(id, Fixtures.event(id, sequence, kind)) end)
+    |> Enum.each(fn {kind, sequence} ->
+      {:ok, _} = Events.append(id, Fixtures.event(id, sequence, kind))
+    end)
   end
 
   defp seed do
@@ -160,7 +167,9 @@ defmodule ControlPlane.Api.ContractTest do
         "outcome" => "OUTCOME_COMPLETED",
         "gates" => [%{"name" => "format", "result" => %{"outcome" => "passed"}}],
         "finishedAt" => DateTime.utc_now() |> DateTime.to_iso8601(),
-        "costs" => [%{"unit" => "COST_UNIT_USD", "source" => "SOURCE_REPORTED_BY_RUNTIME", "amount" => 0.5}],
+        "costs" => [
+          %{"unit" => "COST_UNIT_USD", "source" => "SOURCE_REPORTED_BY_RUNTIME", "amount" => 0.5}
+        ],
         "pullRequest" => %{"number" => "52", "url" => "https://github.com/#{@repository}/pull/52"}
       })
 
@@ -183,7 +192,8 @@ defmodule ControlPlane.Api.ContractTest do
     :ok =
       Workloads.keep_record(@asked, %{
         "outcome" => "OUTCOME_BLOCKED",
-        "question" => "Which database should the guards be stored in?\nAbout: Guards survive a restart\nRecommended answer: Postgres."
+        "question" =>
+          "Which database should the guards be stored in?\nAbout: Guards survive a restart\nRecommended answer: Postgres."
       })
 
     make(@queued, 40, %{}, "queued", 20)
@@ -203,7 +213,10 @@ defmodule ControlPlane.Api.ContractTest do
 
       :ok =
         Workloads.keep_record(id, %{
-          "completeness" => %{"verdict" => verdict, "requirements" => [%{"text" => "Guards parse", "status" => status}]}
+          "completeness" => %{
+            "verdict" => verdict,
+            "requirements" => [%{"text" => "Guards parse", "status" => status}]
+          }
         })
     end
 
@@ -245,7 +258,8 @@ defmodule ControlPlane.Api.ContractTest do
         _, _ -> {:halt, nil}
       end)
 
-    assert found != nil, "#{name} has nothing at #{inspect(path)}: the seeded data did not reach the answer"
+    assert found != nil,
+           "#{name} has nothing at #{inspect(path)}: the seeded data did not reach the answer"
   end
 
   # --- keeping, and comparing ---
@@ -275,7 +289,9 @@ defmodule ControlPlane.Api.ContractTest do
 
   # What differs from one run to the next is put in one form: an id the database made, a time of day,
   # and a signed token. Everything else, the names, the order and the numbers, stays as it was sent.
-  defp stabilise(value) when is_map(value), do: Map.new(value, fn {k, v} -> {k, stabilise_field(k, v)} end)
+  defp stabilise(value) when is_map(value),
+    do: Map.new(value, fn {k, v} -> {k, stabilise_field(k, v)} end)
+
   defp stabilise(value) when is_list(value), do: Enum.map(value, &stabilise/1)
 
   defp stabilise(value) when is_binary(value) do
@@ -296,7 +312,11 @@ defmodule ControlPlane.Api.ContractTest do
   defp clock_free(body, _name), do: body
 
   defp clock_free(%{} = map),
-    do: Map.new(map, fn {k, v} when k in ["mean", "median"] and is_float(v) -> {k, 0.0}; {k, v} -> {k, clock_free(v)} end)
+    do:
+      Map.new(map, fn
+        {k, v} when k in ["mean", "median"] and is_float(v) -> {k, 0.0}
+        {k, v} -> {k, clock_free(v)}
+      end)
 
   defp clock_free(list) when is_list(list), do: Enum.map(list, &clock_free/1)
   defp clock_free(value), do: value
@@ -336,7 +356,9 @@ defmodule ControlPlane.Api.ContractTest do
     fields =
       map
       |> Enum.sort_by(&elem(&1, 0))
-      |> Enum.map_join(",\n", fn {k, v} -> inner <> Jason.encode!(k) <> ": " <> pretty(v, depth + 1) end)
+      |> Enum.map_join(",\n", fn {k, v} ->
+        inner <> Jason.encode!(k) <> ": " <> pretty(v, depth + 1)
+      end)
 
     "{\n" <> fields <> "\n" <> String.duplicate("  ", depth) <> "}"
   end
