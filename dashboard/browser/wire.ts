@@ -1,59 +1,38 @@
 // The control plane's answers, written from the fixtures the dashboard's other tests already
 // use. The fixtures hold what the client reads; this writes what the API sends, the same fields
-// under their wire names, so the real client reads them back as the fixtures. A test in src
-// proves the round trip, and each function here is typed against the client's own types, so a
-// field one side adds or renames is a compile error and not a drifted answer.
+// under their wire names, so the real client reads them back as the fixtures. The names are those
+// of the descriptions in `src/shapes.ts` that the client reads by, so there is one list of them; a test
+// in src proves the round trip, and another that the names are the ones the control plane sends.
 import type {
   Calibration,
   DeviceToken,
   LabelItem,
   Finding,
-  FleetCut,
-  FleetError,
-  FleetFacts,
-  FleetPrediction,
   FleetReport,
   Gate,
   PullRequest,
   QueueEntry,
   Question,
   ReviewEffort,
-  LensEffort,
-  LensFinding,
   MergedTickets,
   OutcomeReport,
-  OutcomeRow,
   OverviewDay,
-  PostMerge,
   Provenance,
   Pushed,
   Run,
   RunDetail,
-  ContextUse,
-  ActionJudgement,
-  RunSpend,
   Schedule,
-  SloBudget,
-  SloIndicator,
   SloReport,
   Alert,
   AttemptDiff,
-  Cite,
-  DiffRow,
-  Diagnosis,
   TicketTrace,
-  TraceSpan,
-  SloTicket,
   SpendDay,
   SpendOverview,
-  Stat,
   TicketDetail,
   TicketSummary,
-  TrackRun,
   Verdict,
-  VerdictTrigger,
-  Waiting,
 } from "../src/api";
+import * as shapes from "../src/shapes";
 import {
   deviceTokens,
   detail,
@@ -69,218 +48,6 @@ import {
   summary,
 } from "../src/fixtures";
 
-/** Every field of a client type, each with the name it has on the wire. A field added to the type has no name yet, which is the error. */
-type Names<T> = { readonly [K in keyof T]-?: string };
-
-type Body = Record<string, unknown>;
-
-/** A value written under its wire names. */
-function onTheWire<T extends object>(value: T, names: Names<T>): Body {
-  const own = value as Record<string, unknown>;
-  return Object.fromEntries(Object.entries(names).map(([field, wire]) => [wire, own[field]]));
-}
-
-const queueNames: Names<QueueEntry> = {
-  id: "id",
-  repository: "repository",
-  ticket: "ticket",
-  title: "title",
-  kind: "kind",
-  lens: "lens",
-  createdAt: "created_at",
-  dueAt: "due_at",
-  pinned: "pinned",
-  waitsFor: "waits_for",
-};
-
-const findingNames: Names<Finding> = {
-  workload: "workload",
-  key: "key",
-  source: "source",
-  lens: "lens",
-  round: "round",
-  title: "title",
-  severity: "severity",
-  location: "location",
-  evidence: "evidence",
-  revision: "revision",
-  outcome: "outcome",
-  saidBy: "said_by",
-  wrong: "wrong",
-};
-
-const scheduleNames: Names<Schedule> = { open: "open", limit: "limit", inFlight: "in_flight", needsYou: "needs_you" };
-
-const summaryNames: Names<TicketSummary> = {
-  repository: "repository",
-  number: "number",
-  title: "title",
-  workloads: "workloads",
-  settledAt: "settled_at",
-  latest: "latest",
-  waiting: "waiting",
-  pullRequest: "pull_request",
-  runs: "runs",
-  spendUsd: "spend_usd",
-  needs: "needs",
-  held: "held",
-  approvedAt: "approved_at",
-  mergedAt: "merged_at",
-};
-
-const waitingNames: Names<Waiting> = { since: "since", approvedBy: "approved_by", noWorker: "no_worker" };
-
-const trackRunNames: Names<TrackRun> = {
-  kind: "kind",
-  state: "state",
-  lens: "lens",
-  at: "at",
-  failedGate: "failed_gate",
-  verdict: "verdict",
-};
-
-const detailNames: Names<TicketDetail> = {
-  repository: "repository",
-  number: "number",
-  title: "title",
-  url: "url",
-  pullRequest: "pull_request",
-  approvedAt: "approved_at",
-  mergedAt: "merged_at",
-  needs: "needs",
-  workloads: "workloads",
-  spend: "spend",
-};
-
-const spendNames: Names<TicketDetail["spend"]> = { totals: "totals", byKind: "by_kind", workloads: "workloads" };
-
-const runNames: Names<Run> = {
-  id: "id",
-  kind: "kind",
-  state: "state",
-  approvedBy: "approved_by",
-  createdAt: "created_at",
-  startedAt: "started_at",
-  finishedAt: "finished_at",
-  lens: "lens",
-  ticketText: "ticket_sha256",
-  verdict: "verdict",
-  trigger: "trigger",
-  pushed: "pushed",
-  branch: "branch",
-  failedGate: "failed_gate",
-  worker: "worker",
-  did: "did",
-  spend: "spend",
-  provenance: "provenance",
-};
-
-const planeNames: Names<Extract<Provenance["controlPlane"], { known: true }>> = { known: "known", commit: "commit", commitTime: "commit_time", athenaeumRef: "athenaeum_ref" };
-
-const executorNames: Names<Extract<Provenance["executor"], { known: true }>> = {
-  known: "known",
-  athenaeumTag: "athenaeum_tag",
-  athenaeumCommit: "athenaeum_commit",
-  commit: "commit",
-  commitTime: "commit_time",
-  skills: "skills",
-  lenses: "lenses",
-  releaseUrl: "release_url",
-  skillFiles: "skill_files",
-};
-
-/** What the API writes of what ran a run: the known parts under their wire names, an unknown one as `known: false` alone. */
-function wireProvenance(p: Provenance) {
-  return {
-    control_plane: p.controlPlane.known ? onTheWire(p.controlPlane, planeNames) : { known: false },
-    executor: p.executor.known ? onTheWire(p.executor, executorNames) : { known: false },
-  };
-}
-
-const runSpendNames: Names<RunSpend> = { usd: "usd", tokens: "tokens", tokensByKind: "tokens_by_kind", running: "running" };
-
-const kindNames: Names<RunSpend["tokensByKind"]> = { input: "input", output: "output", cacheCreation: "cache_creation", cacheRead: "cache_read" };
-
-const pushedNames: Names<Pushed> = { sha: "sha", url: "url" };
-
-const lensFindingNames: Names<LensFinding> = {
-  title: "title",
-  severity: "severity",
-  blocking: "blocking",
-  state: "state",
-  location: "location",
-  evidence: "evidence",
-  revision: "revision",
-  raisedRound: "raised_round",
-  rounds: "rounds",
-  fixedRound: "fixed_round",
-  commentUrl: "comment_url",
-};
-
-const lensNames: Names<LensEffort> = { lens: "lens", reviews: "reviews", found: "found", resolved: "resolved", remaining: "remaining", findings: "findings" };
-
-const runDetailNames: Names<RunDetail> = {
-  id: "id",
-  repository: "repository",
-  ticket: "ticket_number",
-  kind: "kind",
-  state: "state",
-  startedAt: "started_at",
-  finishedAt: "finished_at",
-  did: "did",
-  branch: "branch",
-  failedGate: "failed_gate",
-  contextUse: "context_use",
-  refused: "refused",
-  actionJudgements: "action_judgements",
-};
-
-const actionJudgementNames: Names<ActionJudgement> = {
-  index: "index",
-  kind: "kind",
-  call: "call",
-  verdict: "verdict",
-  evidence: "evidence",
-  reason: "reason",
-};
-
-const contextUseNames: Names<ContextUse> = {
-  requests: "requests",
-  peakInputTokens: "peak_input_tokens",
-  inputTokens: "input_tokens",
-  cacheCreationTokens: "cache_creation_tokens",
-  cacheReadTokens: "cache_read_tokens",
-  cacheReadShare: "cache_read_share",
-  compactions: "compactions",
-};
-
-const questionNames: Names<Question> = {
-  workload: "workload",
-  repository: "repository",
-  ticket: "ticket",
-  title: "title",
-  question: "question",
-  askedAt: "asked_at",
-  earlierAnswer: "earlier_answer",
-  about: "about",
-  recommended: "recommended",
-};
-
-const overviewNames: Names<SpendOverview> = { days: "days", repositories: "repositories", byKind: "by_kind", totals: "totals" };
-
-
-const overviewDayNames: Names<OverviewDay> = { day: "day", totals: "totals", byRepository: "by_repository", byKind: "by_kind", runsFinished: "runs_finished" };
-
-const gateNames: Names<Gate> = {
-  name: "name",
-  outcome: "outcome",
-  reason: "reason",
-  ciCheck: "ci_check",
-  durationMs: "duration_ms",
-  exitCode: "exit_code",
-  output: "output",
-  omittedLines: "omitted_lines",
-};
 
 export const pullRequest: PullRequest = {
   number: 14,
@@ -654,201 +421,47 @@ export const failedRunDetail: RunDetail = {
 };
 
 export function wireTickets(tickets: readonly TicketSummary[]) {
-  return {
-    tickets: tickets.map((t) => ({
-      ...onTheWire(t, summaryNames),
-      waiting: t.waiting && onTheWire(t.waiting, waitingNames),
-      runs: t.runs.map((r) => onTheWire(r, trackRunNames)),
-    })),
-  };
+  return { tickets: tickets.map(shapes.ticketSummary.write) };
 }
 
-export function wireTicket(t: TicketDetail) {
-  return {
-    ...onTheWire(t, detailNames),
-    workloads: t.workloads.map((w) => ({
-      ...onTheWire(w, runNames),
-      pushed: w.pushed && onTheWire(w.pushed, pushedNames),
-      provenance: wireProvenance(w.provenance),
-      spend: { ...onTheWire(w.spend, runSpendNames), tokens_by_kind: onTheWire(w.spend.tokensByKind, kindNames) },
-    })),
-    spend: onTheWire(t.spend, spendNames),
-  };
+export function wireTicket(ticket: TicketDetail) {
+  return shapes.ticketDetail.write(ticket) as Record<string, unknown> & { readonly workloads: Record<string, unknown>[] };
 }
 
-export function wireRun(run: RunDetail) {
-  return {
-    ...onTheWire(run, runDetailNames),
-    context_use: run.contextUse && onTheWire(run.contextUse, contextUseNames),
-    action_judgements: run.actionJudgements.map((j) => onTheWire(j, actionJudgementNames)),
-  };
+export function wireRun(detail: RunDetail) {
+  return shapes.runDetail.write(detail);
 }
 
 export function wireQueue(entries: readonly QueueEntry[]) {
-  return { waiting: entries.map((e) => onTheWire(e, queueNames)) };
+  return { waiting: entries.map(shapes.queueEntry.write) };
 }
 
-export function wireFindings(findings: readonly Finding[]) {
-  return { findings: findings.map((f) => onTheWire(f, findingNames)) };
+export function wireFindings(found: readonly Finding[]) {
+  return { findings: found.map(shapes.finding.write) };
 }
 
-export function wireSchedule(schedule: Schedule) {
-  return onTheWire(schedule, scheduleNames);
+export function wireSchedule(scheduled: Schedule) {
+  return shapes.schedule.write(scheduled);
 }
 
-const sloNames: Names<SloReport> = { from: "from", to: "to", windowDays: "window_days", minSample: "min_sample", indicators: "indicators" };
-const sloBudgetNames: Names<SloBudget> = { allowed: "allowed", used: "used", remaining: "remaining", remainingShare: "remaining_share", unit: "unit" };
-const sloTicketNames: Names<SloTicket> = { repository: "repository", number: "number", why: "why" };
-const sloIndicatorNames: Names<SloIndicator> = {
-  key: "key",
-  name: "name",
-  measures: "measures",
-  objective: "objective",
-  cannotKnow: "cannot_know",
-  status: "status",
-  unknown: "unknown",
-  value: "value",
-  sample: "sample",
-  sampleUnit: "sample_unit",
-  budget: "budget",
-  lookAt: "look_at",
-  tickets: "tickets",
-  causes: "causes",
-};
-
-const alertNames: Names<Alert> = { key: "key", name: "name", detail: "detail", runbook: "runbook" };
-
-const traceSpanNames: Names<TraceSpan> = {
-  id: "id",
-  parentId: "parent_id",
-  name: "name",
-  kind: "kind",
-  start: "start",
-  end: "end",
-  status: "status",
-  statusMessage: "status_message",
-  attributes: "attributes",
-  children: "children",
-};
-const traceNames: Names<TicketTrace> = { traceId: "trace_id", root: "root", notRecorded: "not_recorded", diagnosis: "diagnosis" };
-const diagnosisNames: Names<Diagnosis> = { category: "category", rule: "rule", said: "said", cites: "cites" };
-const citeNames: Names<Cite> = { id: "id", name: "name" };
-const diffRowNames: Names<DiffRow> = { field: "field", label: "label", a: "a", b: "b" };
-const diffNames: Names<AttemptDiff> = { a: "a", b: "b", differences: "differences", same: "same" };
-
-function wireSpan(span: TraceSpan): Body {
-  return { ...onTheWire(span, traceSpanNames), children: span.children.map(wireSpan) };
-}
-
-export function wireTrace(trace: TicketTrace) {
-  return {
-    ...onTheWire(trace, traceNames),
-    root: wireSpan(trace.root),
-    diagnosis: { ...onTheWire(trace.diagnosis, diagnosisNames), cites: trace.diagnosis.cites.map((c) => onTheWire(c, citeNames)) },
-  };
+export function wireTrace(traced: TicketTrace) {
+  return shapes.ticketTrace.write(traced);
 }
 
 export function wireAttemptDiff(diff: AttemptDiff) {
-  return {
-    ...onTheWire(diff, diffNames),
-    differences: diff.differences.map((row) => onTheWire(row, diffRowNames)),
-  };
+  return shapes.attemptDiff.write(diff);
 }
 
-export function wireAlerts(alerts: readonly Alert[]) {
-  return { alerts: alerts.map((a) => onTheWire(a, alertNames)) };
+export function wireAlerts(raised: readonly Alert[]) {
+  return { alerts: raised.map(shapes.alert.write) };
 }
 
 export function wireSlo(report: SloReport) {
-  return {
-    ...onTheWire(report, sloNames),
-    indicators: report.indicators.map((i) => ({
-      ...onTheWire(i, sloIndicatorNames),
-      budget: i.budget && onTheWire(i.budget, sloBudgetNames),
-      tickets: i.tickets.map((t) => onTheWire(t, sloTicketNames)),
-      // Only the indicator that divides by cause sends them.
-      ...(i.causes === null ? { causes: undefined } : {}),
-    })),
-  };
+  return shapes.sloReport.write(report);
 }
 
-const fleetPredictionNames: Names<FleetPrediction> = {
-  slots: "slots",
-  limit: "limit",
-  arrivalsPerDay: "arrivals_per_day",
-  admittedPerDay: "admitted_per_day",
-  capacityPerDay: "capacity_per_day",
-  runsPerDay: "runs_per_day",
-  busySlots: "busy_slots",
-  runSeconds: "run_seconds",
-  utilisation: "utilisation",
-  stable: "stable",
-  backlogGrowthPerDay: "backlog_growth_per_day",
-  meanWaitSeconds: "mean_wait_seconds",
-  costPerDay: "cost_per_day",
-  ticketsPerDay: "tickets_per_day",
-  costPerTicket: "cost_per_ticket",
-  extrapolated: "extrapolated",
-};
-
-// The sharing of the machine is one object on the wire and two fields in the client.
-const fleetFactNames: Names<Omit<FleetFacts, "slowdownMeasured" | "slowdownWhy">> = {
-  runs: "runs",
-  arrivalsPerDay: "arrivals_per_day",
-  baseSeconds: "base_seconds",
-  meanSeconds: "mean_seconds",
-  slowdown: "slowdown",
-  failureShare: "failure_share",
-  wastedShare: "wasted_share",
-  usdPerRun: "usd_per_run",
-  runsPerTicket: "runs_per_ticket",
-  cycleDays: "cycle_days",
-  deliveredTickets: "delivered_tickets",
-  busySlots: "busy_slots",
-};
-
-const fleetErrorNames: Names<FleetError> = { predicted: "predicted", actual: "actual", error: "error" };
-
-const fleetCutNames: Names<Omit<FleetCut, "runsPerDay" | "costPerDay" | "ticketsPerDay" | "meanWaitSeconds">> = {
-  cut: "cut",
-  ends: "ends",
-  slots: "slots",
-  refused: "refused",
-};
-
 export function wireFleet(report: FleetReport) {
-  const p = report.prediction;
-  const m = report.model;
-  const c = report.constraints;
-  return {
-    to: report.to,
-    slots: report.slots,
-    limit: report.limit,
-    window_days: report.windowDays,
-    horizon_days: report.horizonDays,
-    min_runs: report.minRuns,
-    observed: { days: report.observed.days, runs: report.observed.runs, arrivals: report.observed.arrivals, delivered_tickets: report.observed.deliveredTickets },
-    prediction: p && onTheWire(p, fleetPredictionNames),
-    refused: report.refused,
-    model: m && { ...onTheWire(m, fleetFactNames), slowdown_basis: { measured: m.slowdownMeasured, most: 1, why: m.slowdownWhy } },
-    constraints: c && { all: c.all, binds: c.binds, next: c.next, budget_binds: c.budgetBinds },
-    backtest: {
-      cuts: report.backtest.cuts.map((cut) => ({
-        ...onTheWire(cut, fleetCutNames),
-        errors:
-          cut.runsPerDay === null || cut.costPerDay === null || cut.ticketsPerDay === null || cut.meanWaitSeconds === null
-            ? null
-            : {
-                runs_per_day: onTheWire(cut.runsPerDay, fleetErrorNames),
-                cost_per_day: onTheWire(cut.costPerDay, fleetErrorNames),
-                tickets_per_day: onTheWire(cut.ticketsPerDay, fleetErrorNames),
-                mean_wait_seconds: onTheWire(cut.meanWaitSeconds, fleetErrorNames),
-              },
-      })),
-      mean_abs_error: report.backtest.meanAbsError,
-      measured: report.backtest.measured,
-    },
-  };
+  return shapes.fleetReport.write(report);
 }
 
 /** The answer the browser tests are given for a number of slots: a prediction for any, and none where the page asks for 5, which is too many slots for the few runs recorded. */
@@ -862,22 +475,20 @@ export const alertsWorld: readonly Alert[] = alerts;
 export const traceWorld: TicketTrace = trace;
 export const attemptDiffWorld: AttemptDiff = attemptDiff;
 
-export function wireQuestions(questions: readonly Question[]) {
-  return { questions: questions.map((q) => onTheWire(q, questionNames)) };
+export function wireQuestions(asked: readonly Question[]) {
+  return { questions: asked.map(shapes.question.write) };
 }
 
-export function wireGates(gates: readonly Gate[]) {
-  return { gates: gates.map((g) => onTheWire(g, gateNames)) };
+export function wireGates(kept: readonly Gate[]) {
+  return { gates: kept.map(shapes.gate.write) };
 }
-
-const verdictTriggerNames: Names<Extract<VerdictTrigger, { kind: "merged" }>> = { kind: "kind", pullRequest: "pullRequest" };
 
 export function wireVerdicts(verdicts: readonly Verdict[]) {
   return {
     verdicts: verdicts.map((v) => ({
       workload: v.workload,
       at: v.at,
-      trigger: v.trigger.kind === "merged" ? onTheWire(v.trigger, verdictTriggerNames) : v.trigger,
+      trigger: shapes.verdictTrigger.write(v.trigger),
       changes: v.changes,
       verdict: {
         verdict: v.verdict,
@@ -902,55 +513,12 @@ export function wireVerdicts(verdicts: readonly Verdict[]) {
 }
 
 export function wireReviewEffort(effort: ReviewEffort) {
-  return {
-    local_rounds: effort.localRounds,
-    reviews: effort.reviews,
-    revisions: effort.revisions,
-    lenses: effort.lenses.map((lens) => ({ ...onTheWire(lens, lensNames), findings: lens.findings.map((f) => onTheWire(f, lensFindingNames)) })),
-  };
-}
-
-const statNames: Names<Stat> = { known: "known", unknown: "unknown", mean: "mean", median: "median" };
-const deliveryNames: Names<OutcomeRow["delivery"]> = { delivered: "delivered", notDelivered: "not_delivered", open: "open", rate: "rate" };
-const postMergeNames: Names<PostMerge> = { met: "met", notMet: "not_met", owed: "owed", other: "other", unjudged: "unjudged", rate: "rate" };
-const outcomeRowNames: Names<OutcomeRow> = {
-  name: "name",
-  tickets: "tickets",
-  delivery: "delivery",
-  reviewRounds: "review_rounds",
-  rework: "rework",
-  costUsd: "cost_usd",
-  hoursToMerge: "hours_to_merge",
-  postMerge: "post_merge",
-  changeSizes: "change_sizes",
-  ticketSizes: "ticket_sizes",
-  laterFixes: "later_fixes",
-};
-
-function wireOutcomeRow(row: OutcomeRow) {
-  return {
-    ...onTheWire(row, outcomeRowNames),
-    delivery: onTheWire(row.delivery, deliveryNames),
-    review_rounds: onTheWire(row.reviewRounds, statNames),
-    rework: onTheWire(row.rework, statNames),
-    cost_usd: onTheWire(row.costUsd, statNames),
-    hours_to_merge: onTheWire(row.hoursToMerge, statNames),
-    post_merge: onTheWire(row.postMerge, postMergeNames),
-  };
+  return shapes.reviewEffort.write(effort);
 }
 
 /** The outcomes report as the API writes it: the filters together, the later fixes as a status. */
 export function wireOutcomes(report: OutcomeReport) {
-  return {
-    group: report.group,
-    days: report.days,
-    tickets: report.tickets,
-    filters: { change_size: report.changeSize, ticket_size: report.ticketSize },
-    bands: report.bands,
-    all: wireOutcomeRow(report.all),
-    groups: report.groups.map(wireOutcomeRow),
-    later_fixes: { status: report.laterFixes },
-  };
+  return shapes.outcomeReport.write(report);
 }
 
 /** What narrowing the fixture report to one change size or ticket size leaves: some of its tickets, said in the same shape. */
@@ -959,15 +527,12 @@ export function narrowedOutcomes(report: OutcomeReport, group: OutcomeReport["gr
   return { ...report, group, changeSize, ticketSize, tickets: narrowed ? 4 : report.tickets, groups: narrowed ? report.groups.slice(0, 1).map((row) => ({ ...row, tickets: 4 })) : report.groups };
 }
 
-export function wireDays(spent: readonly SpendDay[]) {
-  return { days: spent };
+export function wireDays(days: readonly SpendDay[]) {
+  return { days: days.map(shapes.spendDay.write) };
 }
 
 export function wireOverview(overview: SpendOverview) {
-  return {
-    ...onTheWire(overview, overviewNames),
-    days: overview.days.map((d) => onTheWire(d, overviewDayNames)),
-  };
+  return shapes.spendOverview.write(overview);
 }
 
 /**
@@ -1002,7 +567,7 @@ export function recentMergedTickets(days: number): MergedTickets {
 }
 
 export function wireMergedTickets(merged: MergedTickets) {
-  return { ...merged, tickets: [] };
+  return shapes.mergedTickets.write(merged);
 }
 
 /**
@@ -1017,7 +582,7 @@ export function recentDays(count: number, now = Date.now()): SpendDay[] {
 }
 
 export function wireTokens(tokens: readonly DeviceToken[]) {
-  return { tokens };
+  return { tokens: tokens.map(shapes.deviceToken.write) };
 }
 
 /** The events of a run as the stream writes them: one frame each, ending with the one that finishes the run. */
@@ -1070,25 +635,7 @@ export const labelItems: readonly LabelItem[] = [
 
 /** The queue as the API writes it, with this many things labelled so far. */
 export function wireLabelQueue(labelled: number) {
-  const item = labelItems[labelled];
-  return {
-    item:
-      item === undefined
-        ? null
-        : {
-            kind: item.kind,
-            id: item.id,
-            judge: item.judge,
-            judge_call: item.judgeCall,
-            repository: item.repository,
-            ticket: item.ticket,
-            model: item.model,
-            version: item.version,
-            shown: { summary: item.summary, details: item.details },
-          },
-    labelled,
-    remaining: labelItems.length - labelled,
-  };
+  return shapes.labelQueue.write({ item: labelItems[labelled] ?? null, labelled, remaining: labelItems.length - labelled });
 }
 
 /** What the labels so far say of two judges: one below its threshold, one with too few labels to say. */
@@ -1124,22 +671,6 @@ export const calibrationFixture: Calibration = {
   ],
 };
 
-export function wireCalibration(c: Calibration) {
-  const agreement = (a: Calibration["judges"][number]) => ({
-    n: a.n,
-    agreement: a.agreement,
-    false_pass: a.falsePass,
-    false_fail: a.falseFail,
-    enough: a.enough,
-    below_threshold: a.belowThreshold,
-  });
-  return {
-    thresholds: { min_agreement: c.minAgreement, min_sample: c.minSample },
-    judges: c.judges.map((j) => ({
-      ...agreement(j),
-      judge: j.judge,
-      by_version: j.byVersion.map((v) => ({ ...agreement({ ...j, ...v }), model: v.model, version: v.version })),
-      flip: j.flip,
-    })),
-  };
+export function wireCalibration(counted: Calibration) {
+  return shapes.calibration.write(counted);
 }

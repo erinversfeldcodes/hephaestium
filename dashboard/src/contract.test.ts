@@ -1,6 +1,28 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import {
+  wireAlerts,
+  wireAttemptDiff,
+  wireCalibration,
+  wireDays,
+  wireFindings,
+  wireFleet,
+  wireGates,
+  wireMergedTickets,
+  wireOutcomes,
+  wireOverview,
+  wireQueue,
+  wireQuestions,
+  wireReviewEffort,
+  wireRun,
+  wireSchedule,
+  wireSlo,
+  wireTicket,
+  wireTickets,
+  wireTokens,
+  wireTrace,
+} from "../browser/wire";
 import { createClient, type Client } from "./api";
 
 // What the control plane really sends, kept by its own test in `contract/` (the Elixir test
@@ -150,6 +172,39 @@ describe("what the control plane really sends, read by the dashboard's own parse
 
   it.each(writes)("makes of the answer the control plane kept for the write %s what the page needs", async (name, write, expected) => {
     expect(await write(answeredAs(name))).toEqual(expected);
+  });
+
+  // The browser tests are answered by the stand-in, which writes the client's values under the names the
+  // descriptions in `shapes.ts` give them. Written back from what the control plane really sent, they are
+  // what it sent, so the names the stand-in uses are the control plane's.
+  const written: readonly (readonly [string, () => Promise<unknown>])[] = [
+    ["tickets", async () => wireTickets(await client.tickets())],
+    ["ticket", async () => wireTicket((await client.ticket(repository, 12))!)],
+    ["run", async () => wireRun((await client.workload(implementation))!)],
+    ["queue", async () => wireQueue(await client.queue())],
+    ["findings", async () => wireFindings(await client.findings(repository, 12))],
+    ["schedule", async () => wireSchedule(await client.schedule())],
+    ["slo", async () => wireSlo(await client.slo(null))],
+    ["alerts", async () => wireAlerts(await client.alerts())],
+    ["trace", async () => wireTrace(await client.trace(repository, 12))],
+    ["attempt_diff", async () => wireAttemptDiff(await client.attemptDiff(repository, 12, implementation, review))],
+    ["fleet", async () => wireFleet(await client.fleet(null))],
+    ["calibration", async () => wireCalibration(await client.calibration(null))],
+    ["spend_days", async () => wireDays(await client.spendDays(repository, 14))],
+    ["spend_overview", async () => wireOverview(await client.spendOverview(28))],
+    ["spend_merged", async () => wireMergedTickets(await client.mergedTickets(14))],
+    ["outcomes", async () => wireOutcomes(await client.outcomes("skill", 28, { changeSize: null, ticketSize: null }))],
+    ["questions", async () => wireQuestions(await client.questions())],
+    ["gates", async () => wireGates(await client.gates(implementation))],
+    ["review_effort", async () => wireReviewEffort(await client.reviewEffort(repository, 12))],
+    ["device_tokens", async () => wireTokens(await client.deviceTokens())],
+  ];
+
+  /** A row's `later_fixes` is what the control plane counts after a merge, which the page does not read yet: its type says null, so it is not written back. */
+  const withoutLaterFixes = (body: unknown): unknown => JSON.parse(JSON.stringify(body, (key, value: unknown) => (key === "later_fixes" && (value === null || (typeof value === "object" && "with_any" in value)) ? undefined : value)));
+
+  it.each(written)("writes what the control plane sent as %s under the names the control plane used", async (name, write) => {
+    expect(withoutLaterFixes(kept(name))).toMatchObject(withoutLaterFixes(await write()) as object);
   });
 
   it("reads the token the control plane gave for a write, and sends the write with it", async () => {

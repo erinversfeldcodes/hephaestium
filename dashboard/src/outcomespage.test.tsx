@@ -60,7 +60,7 @@ describe("the client's read of the outcomes", () => {
   });
 
   it("raises on a stat with no count of what is unknown", async () => {
-    const wire = wireOutcomes(outcomes);
+    const wire = wireOutcomes(outcomes) as { all: Record<string, unknown> };
     const bad = { ...wire, all: { ...wire.all, cost_usd: { known: 3, mean: 1, median: 1 } } };
     await expect(createClient(respond(bad)).outcomes("skill", 28, { changeSize: null, ticketSize: null })).rejects.toBeInstanceOf(ApiError);
   });
