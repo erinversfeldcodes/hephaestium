@@ -9,14 +9,15 @@
 use std::fmt::Write as _;
 use std::io::{BufRead, Write};
 use std::path::Path;
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::agent::AgentCommand;
 use crate::args::Parsed;
-use crate::{github, process};
+use crate::github;
 
 /// The most questions a refinement asks before it is given up.
 const MOST_QUESTIONS: usize = 12;
@@ -57,7 +58,7 @@ struct Request {
     text: String,
     repo: Option<String>,
     root: String,
-    agent: Vec<String>,
+    agent: AgentCommand,
     timeout: Duration,
 }
 
@@ -69,10 +70,8 @@ fn parse(arguments: &[&str]) -> Option<Request> {
     )
     .ok()?;
     let agent = match parsed.one("agent-command") {
-        Some(text) => serde_json::from_str::<Vec<String>>(text)
-            .ok()
-            .filter(|command| !command.is_empty())?,
-        None => vec!["claude".to_owned(), "-p".to_owned()],
+        Some(text) => AgentCommand::from_json(text).ok()?,
+        None => AgentCommand::claude(),
     };
     let seconds = match parsed.number::<u64>("timeout-seconds") {
         Ok(Some(seconds)) if seconds > 0 => seconds,
@@ -239,15 +238,12 @@ fn ask_agent(
     prompt.push_str(
         "Reply in exactly one of two forms and nothing else. To ask what you still need, one question only: a single line `QUESTION: <the question>`. When you can write the ticket: a line `TICKET`, then one line of JSON with `title`, `do` and `done_when` (a list). Do not propose labels.\n",
     );
-    let (program, arguments) = request.agent.split_first().ok_or("no agent command")?;
     // The prompt goes in and the reply comes out on threads of their own, so that an agent which
     // reads nothing, or says nothing, cannot hold this one past the time it was given.
-    let output = process::run_capture(
-        Command::new(program).args(arguments).current_dir(root),
-        &prompt,
-        request.timeout,
-    )
-    .map_err(|e| format!("the agent could not be run: {e}"))?;
+    let output = request
+        .agent
+        .run(&prompt, root, request.timeout)
+        .map_err(|e| format!("the agent could not be run: {e}"))?;
     if !output.status.success() {
         return Err(format!(
             "the agent failed: {}",

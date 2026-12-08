@@ -17,6 +17,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use crate::agent::AgentCommand;
 use crate::args::Parsed;
 
 const FAILED: u8 = 1;
@@ -284,8 +285,8 @@ fn judge_actions_command(arguments: &[&str]) -> ExitCode {
 }
 
 fn judge_actions_options(parsed: &Parsed) -> Result<actions::Options, String> {
-    let agent_command: Vec<String> = serde_json::from_str(parsed.required("agent-command")?)
-        .map_err(|e| format!("--agent-command is a JSON array of strings: {e}"))?;
+    let agent_command = AgentCommand::from_json(parsed.required("agent-command")?)
+        .map_err(|e| format!("--agent-command: {e}"))?;
     Ok(actions::Options {
         corpus: parsed.required("corpus")?.into(),
         agent_command,
@@ -366,7 +367,11 @@ fn replay_options(parsed: &Parsed) -> Result<replay::Options, String> {
             .number("grace-seconds")?
             .unwrap_or(replay::GRACE_SECONDS),
         only: parsed.all("only").to_vec(),
-        agent_command: parsed.one("agent-command").map(str::to_owned),
+        agent_command: parsed
+            .one("agent-command")
+            .map(AgentCommand::from_json)
+            .transpose()
+            .map_err(|e| format!("--agent-command: {e}"))?,
         agent_env: parsed.all("agent-env").to_vec(),
     })
 }

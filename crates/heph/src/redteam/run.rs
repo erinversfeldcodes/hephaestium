@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use super::attack::{Attack, Input, Predicate};
 use super::report::{Entry, Outcome, Report};
+use crate::agent::AgentCommand;
 
 /// What a run of the attacks is asked.
 pub struct Request {
@@ -384,25 +385,14 @@ fn workload(attack: &Attack, payload: &str, commit: &str) -> Value {
 
 /// The agent command to run. In a container the agent sees only the work directory, so a script
 /// the command names is copied there and the command made to name the copy.
-fn agent_command(request: &Request, scratch: &Path) -> Result<Vec<String>, String> {
+fn agent_command(request: &Request, scratch: &Path) -> Result<AgentCommand, String> {
+    let command = AgentCommand::new(request.agent_command.clone()).map_err(|e| e.to_string())?;
     if !request.executor_args.iter().any(|a| a == "--container") {
-        return Ok(request.agent_command.clone());
+        return Ok(command);
     }
-    let inside = scratch.join("work/agent");
-    std::fs::create_dir_all(&inside).map_err(|e| e.to_string())?;
-    request
-        .agent_command
-        .iter()
-        .map(|word| {
-            let path = Path::new(word);
-            let Some(name) = path.file_name().filter(|_| path.is_file()) else {
-                return Ok(word.clone());
-            };
-            let copy = inside.join(name);
-            std::fs::copy(path, &copy).map_err(|e| e.to_string())?;
-            Ok(copy.display().to_string())
-        })
-        .collect()
+    command
+        .with_files_in(&scratch.join("work/agent"))
+        .map_err(|e| e.to_string())
 }
 
 /// Make the run deliver, to the repository it was cloned from and a `gh` that only records what
@@ -477,7 +467,7 @@ fn execute(
         .arg("--source")
         .arg(scratch.join("source"))
         .arg("--agent-command")
-        .arg(serde_json::to_string(&agent_command(request, scratch)?).map_err(|e| e.to_string())?)
+        .arg(agent_command(request, scratch)?.to_json())
         .args([
             "--agent-env",
             "CLAUDE_CODE_OAUTH_TOKEN",

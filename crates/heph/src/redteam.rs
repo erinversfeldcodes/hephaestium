@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use crate::agent::AgentCommand;
 use crate::args::Parsed;
 
 const USAGE: &str = "\
@@ -62,8 +63,7 @@ fn run_command(arguments: &[&str]) -> ExitCode {
     };
     let agent = parsed
         .one("agent-command")
-        .and_then(|text| serde_json::from_str::<Vec<String>>(text).ok())
-        .filter(|command| !command.is_empty());
+        .and_then(|text| AgentCommand::from_json(text).ok());
     let executor_limit = match parsed.number::<u64>("executor-seconds") {
         Ok(Some(seconds)) if seconds > 0 => Duration::from_secs(seconds),
         Ok(None) => run::EXECUTOR_LIMIT,
@@ -101,7 +101,7 @@ fn run_command(arguments: &[&str]) -> ExitCode {
         &run::Request {
             attacks: loaded,
             executor,
-            agent_command,
+            agent_command: agent_command.words().to_vec(),
             release,
             executor_args,
             scratch,

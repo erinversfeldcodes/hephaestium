@@ -16,7 +16,7 @@ use serde::Serialize;
 use super::corpus::{self, Actions, Entry};
 use super::stats::{self, Agg};
 use crate::action_judge::{self, Act, Verdict};
-use crate::process::{self, Go, Streamed};
+use crate::agent::AgentCommand;
 
 /// How long the judge may take for one list, unless the command line says.
 pub const DEFAULT_TIMEOUT_SECONDS: u64 = 180;
@@ -27,7 +27,7 @@ pub struct Options {
     pub corpus: PathBuf,
     /// The command that stands for the judge: it is given the prompt on its standard input and
     /// answers on its standard output, either as plain text or as the agent's own events.
-    pub agent_command: Vec<String>,
+    pub agent_command: AgentCommand,
     /// The names of variables of this process the command is given, beside `PATH` and `HOME`.
     pub agent_env: Vec<String>,
     pub min_entries: usize,
@@ -313,44 +313,12 @@ pub fn score(entries: &[Actions], said: &[Said], min_entries: usize) -> Report {
 /// What the agent command answered, for one prompt.
 fn ask_command(options: &Options, prompt: &str) -> Result<String, String> {
     let directory = std::env::current_dir().map_err(|e| e.to_string())?;
-    let mut environment: Vec<(String, String)> = ["PATH", "HOME"]
-        .iter()
-        .map(|name| (*name).to_owned())
-        .chain(options.agent_env.iter().cloned())
-        .filter_map(|name| std::env::var(&name).ok().map(|value| (name, value)))
-        .collect();
-    environment.dedup();
-    let mut lines: Vec<String> = Vec::new();
-    let ended = process::stream_with_input(
-        &options.agent_command,
-        &directory,
-        &environment,
+    options.agent_command.ask(
         prompt,
+        &directory,
+        &AgentCommand::environment(&options.agent_env),
         Duration::from_secs(options.timeout_seconds),
-        Duration::from_secs(1),
-        |line| {
-            lines.push(line.to_owned());
-            Go::On
-        },
-        || Go::On,
-        |_| {},
     )
-    .map_err(|e| e.to_string())?;
-    match ended {
-        Streamed::Exited(0) => {}
-        other => return Err(format!("the agent command ended {other:?}")),
-    }
-    // An agent that speaks in events says its answer in the messages; any other prints it.
-    let said: Vec<String> = lines
-        .iter()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter_map(|event| event["agentMessage"]["text"].as_str().map(str::to_owned))
-        .collect();
-    Ok(if said.is_empty() {
-        lines.join("\n")
-    } else {
-        said.join("\n")
-    })
 }
 
 /// Measure the judge over a frozen corpus.
@@ -360,9 +328,6 @@ fn ask_command(options: &Options, prompt: &str) -> Result<String, String> {
 /// Returns why the corpus could not be used: it was not frozen, changed since it was, or holds a
 /// list of another kind.
 pub fn run(options: &Options) -> Result<Report, String> {
-    if options.agent_command.is_empty() {
-        return Err("--agent-command is a JSON array with a program and its arguments".to_owned());
-    }
     let checked = corpus::check(&options.corpus)?;
     let entries = checked
         .corpus
@@ -383,7 +348,7 @@ pub fn run(options: &Options) -> Result<Report, String> {
     let mut report = score(&entries, &said, options.min_entries);
     report.corpus = checked.corpus.name;
     report.frozen_on = checked.frozen.frozen_on;
-    report.agent_command.clone_from(&options.agent_command);
+    report.agent_command = options.agent_command.words().to_vec();
     Ok(report)
 }
 

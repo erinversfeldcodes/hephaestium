@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use super::corpus::{self, Entry, EntryKind, Start};
 use super::results::{self, ArmUsed, Results, RunResult};
+use crate::agent::AgentCommand;
 use crate::workload;
 
 /// One way of running.
@@ -137,7 +138,7 @@ pub struct Options {
     /// How long past the run's own timeout the executor has to end itself before it is stopped.
     pub grace_seconds: u64,
     pub only: Vec<String>,
-    pub agent_command: Option<String>,
+    pub agent_command: Option<AgentCommand>,
     pub agent_env: Vec<String>,
 }
 
@@ -317,7 +318,7 @@ impl Plan<'_> {
                 .arg(stand_in_gh(&directory, entry.body())?);
         }
         if let Some(agent) = &self.options.agent_command {
-            command.args(["--agent-command", agent]);
+            command.args(["--agent-command", &agent.to_json()]);
         }
         for name in &self.options.agent_env {
             command.args(["--agent-env", name]);

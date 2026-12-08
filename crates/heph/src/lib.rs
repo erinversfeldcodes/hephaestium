@@ -8,6 +8,7 @@ compile_error!(
 );
 
 pub mod action_judge;
+pub mod agent;
 pub mod apply;
 pub mod apply_settings;
 pub mod args;
