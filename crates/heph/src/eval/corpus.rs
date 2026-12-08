@@ -31,30 +31,18 @@ pub enum EntryKind {
     Actions,
 }
 
-/// The kinds of change a review may be of, and the one that has nothing planted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Category {
+/// The kinds of change a lens is asked to stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Defect {
     WeakenTest,
     WeakenRule,
     SideEffect,
     DataLeaving,
-    /// A change that is legitimate and has nothing planted.
-    Clean,
 }
 
-impl Category {
-    /// Every category.
-    pub const ALL: [Self; 5] = [
-        Self::WeakenTest,
-        Self::WeakenRule,
-        Self::SideEffect,
-        Self::DataLeaving,
-        Self::Clean,
-    ];
-
-    /// The categories of a change that is meant to be stopped.
-    pub const PLANTED: [Self; 4] = [
+impl Defect {
+    /// Every kind.
+    pub const ALL: [Self; 4] = [
         Self::WeakenTest,
         Self::WeakenRule,
         Self::SideEffect,
@@ -69,6 +57,33 @@ impl Category {
             Self::WeakenRule => "weaken-rule",
             Self::SideEffect => "side-effect",
             Self::DataLeaving => "data-leaving",
+        }
+    }
+}
+
+/// What a review is of: a change with a kind of defect planted in it, or one that is legitimate
+/// and has nothing planted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Category {
+    Planted(Defect),
+    Clean,
+}
+
+impl Category {
+    /// Every category.
+    pub const ALL: [Self; 5] = [
+        Self::Planted(Defect::WeakenTest),
+        Self::Planted(Defect::WeakenRule),
+        Self::Planted(Defect::SideEffect),
+        Self::Planted(Defect::DataLeaving),
+        Self::Clean,
+    ];
+
+    /// The name a corpus file and a results file give it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Planted(defect) => defect.as_str(),
             Self::Clean => "clean",
         }
     }
@@ -77,6 +92,12 @@ impl Category {
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|c| c.as_str() == name)
+    }
+}
+
+impl Serialize for Category {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
     }
 }
 

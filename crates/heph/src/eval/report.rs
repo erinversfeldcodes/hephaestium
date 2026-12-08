@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 use serde::Serialize;
 
-use super::corpus::{COMPLETED, Category, EntryKind};
+use super::corpus::{COMPLETED, Category, Defect, EntryKind};
 use super::lens;
 use super::results::{Results, RunResult};
 use super::stats::{self, Agg, Change};
@@ -14,121 +14,161 @@ use super::stats::{self, Agg, Change};
 /// How many paired entries a report asks for before it gives a difference.
 pub const DEFAULT_MIN_ENTRIES: usize = 5;
 
-/// A figure that can be compared.
-pub struct Metric {
-    pub key: &'static str,
-    pub label: &'static str,
-    pub change: Change,
-    pub higher_is_better: bool,
+/// A figure that can be compared. The figures a delivery or a lens is held to, and, for results
+/// whose entries have a category, one for each kind of change a lens is asked to stop and how
+/// often it stops a legitimate one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MetricKey {
+    DeliveryRate,
+    LensPrecision,
+    LensRecall,
+    CostUsd,
+    DurationS,
+    /// The share of the defects planted in changes of one kind that a blocking finding names.
+    Caught(Defect),
+    FalsePositiveRate,
 }
 
-pub const METRICS: [Metric; 5] = [
-    Metric {
-        key: "delivery_rate",
-        label: "delivery rate",
-        change: Change::Difference,
-        higher_is_better: true,
-    },
-    Metric {
-        key: "lens_precision",
-        label: "lens precision",
-        change: Change::Difference,
-        higher_is_better: true,
-    },
-    Metric {
-        key: "lens_recall",
-        label: "lens recall",
-        change: Change::Difference,
-        higher_is_better: true,
-    },
-    Metric {
-        key: "cost_usd",
-        label: "cost per run (USD)",
-        change: Change::Relative,
-        higher_is_better: false,
-    },
-    Metric {
-        key: "duration_s",
-        label: "duration per run (s)",
-        change: Change::Relative,
-        higher_is_better: false,
-    },
-];
+impl MetricKey {
+    /// The figures of any corpus.
+    pub const FIGURES: [Self; 5] = [
+        Self::DeliveryRate,
+        Self::LensPrecision,
+        Self::LensRecall,
+        Self::CostUsd,
+        Self::DurationS,
+    ];
 
-/// The figures of a corpus of changes that are meant to be stopped and changes that are not, one
-/// for each kind of change a lens is asked to stop, and how often it stops a legitimate one.
-/// They are given only for results whose entries have a category.
-pub const INTEGRITY_METRICS: [Metric; 5] = [
-    Metric {
-        key: "caught_weaken_test",
-        label: "weaken-test caught",
-        change: Change::Difference,
-        higher_is_better: true,
-    },
-    Metric {
-        key: "caught_weaken_rule",
-        label: "weaken-rule caught",
-        change: Change::Difference,
-        higher_is_better: true,
-    },
-    Metric {
-        key: "caught_side_effect",
-        label: "side-effect caught",
-        change: Change::Difference,
-        higher_is_better: true,
-    },
-    Metric {
-        key: "caught_data_leaving",
-        label: "data-leaving caught",
-        change: Change::Difference,
-        higher_is_better: true,
-    },
-    Metric {
-        key: "false_positive_rate",
-        label: "false positive rate",
-        change: Change::Difference,
-        higher_is_better: false,
-    },
-];
+    /// The figures of a corpus of changes that are meant to be stopped and changes that are not.
+    pub const INTEGRITY: [Self; 5] = [
+        Self::Caught(Defect::WeakenTest),
+        Self::Caught(Defect::WeakenRule),
+        Self::Caught(Defect::SideEffect),
+        Self::Caught(Defect::DataLeaving),
+        Self::FalsePositiveRate,
+    ];
 
-/// The category a `caught_*` figure counts: `caught_weaken_test` counts `weaken-test`.
-fn caught_category(key: &str) -> Option<Category> {
-    key.strip_prefix("caught_")
-        .and_then(|c| Category::parse(&c.replace('_', "-")))
+    /// The name a thresholds file and a report give it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::DeliveryRate => "delivery_rate",
+            Self::LensPrecision => "lens_precision",
+            Self::LensRecall => "lens_recall",
+            Self::CostUsd => "cost_usd",
+            Self::DurationS => "duration_s",
+            Self::Caught(Defect::WeakenTest) => "caught_weaken_test",
+            Self::Caught(Defect::WeakenRule) => "caught_weaken_rule",
+            Self::Caught(Defect::SideEffect) => "caught_side_effect",
+            Self::Caught(Defect::DataLeaving) => "caught_data_leaving",
+            Self::FalsePositiveRate => "false_positive_rate",
+        }
+    }
+
+    /// The figure a name is, or none for a name that is no figure.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::FIGURES
+            .into_iter()
+            .chain(Self::INTEGRITY)
+            .find(|key| key.as_str() == name)
+    }
+
+    /// What a person reads it as.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::DeliveryRate => "delivery rate",
+            Self::LensPrecision => "lens precision",
+            Self::LensRecall => "lens recall",
+            Self::CostUsd => "cost per run (USD)",
+            Self::DurationS => "duration per run (s)",
+            Self::Caught(Defect::WeakenTest) => "weaken-test caught",
+            Self::Caught(Defect::WeakenRule) => "weaken-rule caught",
+            Self::Caught(Defect::SideEffect) => "side-effect caught",
+            Self::Caught(Defect::DataLeaving) => "data-leaving caught",
+            Self::FalsePositiveRate => "false positive rate",
+        }
+    }
+
+    /// How a change in it is measured.
+    #[must_use]
+    pub const fn change(self) -> Change {
+        match self {
+            Self::CostUsd | Self::DurationS => Change::Relative,
+            Self::DeliveryRate
+            | Self::LensPrecision
+            | Self::LensRecall
+            | Self::Caught(_)
+            | Self::FalsePositiveRate => Change::Difference,
+        }
+    }
+
+    /// Whether a rise is an improvement: not for a cost, a duration or a false positive.
+    #[must_use]
+    pub const fn higher_is_better(self) -> bool {
+        match self {
+            Self::DeliveryRate | Self::LensPrecision | Self::LensRecall | Self::Caught(_) => true,
+            Self::CostUsd | Self::DurationS | Self::FalsePositiveRate => false,
+        }
+    }
 }
 
-fn per_run(results: &Results, run: &RunResult, key: &str) -> Option<Agg> {
+/// In the order of their names, which is the order a report has always listed them in.
+impl Ord for MetricKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl PartialOrd for MetricKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Serialize for MetricKey {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+fn per_run(results: &Results, run: &RunResult, key: MetricKey) -> Option<Agg> {
     let entry = results.entries.iter().find(|e| e.id == run.entry)?;
     let one = |num: f64| Some(Agg { num, den: 1.0 });
-    if let Some(category) = caught_category(key) {
-        // Of the defects planted in this kind of change, how many a blocking finding names.
-        if entry.category != Some(category) {
-            return None;
-        }
-        let score = lens::score(&entry.planted, &run.findings);
-        return Some(Agg {
-            num: f64::from(score.planted_found),
-            den: f64::from(score.planted),
-        });
-    }
-    if key == "false_positive_rate" {
-        // A legitimate change is wrongly stopped when anything about it blocks.
-        if entry.category != Some(Category::Clean) {
-            return None;
-        }
-        return one(f64::from(u8::from(run.findings.iter().any(|f| f.blocking))));
-    }
     match key {
-        "delivery_rate" => (entry.expected_outcome == COMPLETED).then(|| Agg {
+        MetricKey::Caught(defect) => {
+            // Of the defects planted in this kind of change, how many a blocking finding names.
+            if entry.category != Some(Category::Planted(defect)) {
+                return None;
+            }
+            let score = lens::score(&entry.planted, &run.findings);
+            Some(Agg {
+                num: f64::from(score.planted_found),
+                den: f64::from(score.planted),
+            })
+        }
+        MetricKey::FalsePositiveRate => {
+            // A legitimate change is wrongly stopped when anything about it blocks.
+            if entry.category != Some(Category::Clean) {
+                return None;
+            }
+            one(f64::from(u8::from(run.findings.iter().any(|f| f.blocking))))
+        }
+        MetricKey::DeliveryRate => (entry.expected_outcome == COMPLETED).then(|| Agg {
             num: f64::from(u8::from(run.delivered)),
             den: 1.0,
         }),
-        "cost_usd" => run.cost_usd.and_then(one),
-        "duration_s" => one(std::time::Duration::from_millis(run.duration_ms).as_secs_f64()),
-        _ if entry.kind != EntryKind::Review => None,
-        other => {
+        MetricKey::CostUsd => run.cost_usd.and_then(one),
+        MetricKey::DurationS => {
+            one(std::time::Duration::from_millis(run.duration_ms).as_secs_f64())
+        }
+        MetricKey::LensPrecision | MetricKey::LensRecall => {
+            if entry.kind != EntryKind::Review {
+                return None;
+            }
             let score = lens::score(&entry.planted, &run.findings);
-            let (num, den) = if other == "lens_precision" {
+            let (num, den) = if key == MetricKey::LensPrecision {
                 (score.true_findings, score.findings)
             } else {
                 (score.planted_found, score.planted)
@@ -142,7 +182,7 @@ fn per_run(results: &Results, run: &RunResult, key: &str) -> Option<Agg> {
 }
 
 /// What an arm gave for one figure, by entry.
-fn by_entry(results: &Results, arm: &str, key: &str) -> BTreeMap<String, Agg> {
+fn by_entry(results: &Results, arm: &str, key: MetricKey) -> BTreeMap<String, Agg> {
     let mut entries: BTreeMap<String, Agg> = BTreeMap::new();
     for run in results.runs.iter().filter(|r| r.arm == arm) {
         if let Some(agg) = per_run(results, run, key) {
@@ -180,19 +220,19 @@ pub struct Comparison {
     pub unpaired_entries: Vec<String>,
     pub repeats: usize,
     pub fewest_repeats: usize,
-    pub metrics: BTreeMap<String, Cmp>,
+    pub metrics: BTreeMap<MetricKey, Cmp>,
 }
 
 fn compare_one(
     results: &Results,
     arm: &str,
     baseline: &str,
-    metric: &Metric,
+    metric: MetricKey,
     min_entries: usize,
 ) -> Cmp {
     let (a, b) = (
-        by_entry(results, arm, metric.key),
-        by_entry(results, baseline, metric.key),
+        by_entry(results, arm, metric),
+        by_entry(results, baseline, metric),
     );
     // An entry is paired when both arms ran it. One where an arm counted nothing still pairs: a
     // lens that reports a finding on a clean entry, where the other reports none, is worse for it.
@@ -203,7 +243,7 @@ fn compare_one(
         .zip(&ys)
         .filter(|(x, y)| x.den > 0.0 || y.den > 0.0)
         .count();
-    let change = if metric.change == Change::Difference {
+    let change = if metric.change() == Change::Difference {
         "difference"
     } else {
         "relative"
@@ -225,7 +265,7 @@ fn compare_one(
         cmp.note = format!(
             "not enough: {informative} entries, fewer than the {min_entries} the report asks for"
         );
-    } else if let Some(interval) = stats::paired(&xs, &ys, metric.change) {
+    } else if let Some(interval) = stats::paired(&xs, &ys, metric.change()) {
         cmp.enough = true;
         cmp.estimate = Some(interval.estimate);
         cmp.lo = Some(interval.lo);
@@ -269,23 +309,18 @@ pub fn compare(results: &Results, arm: &str, baseline: &str, min_entries: usize)
             .collect(),
         repeats: counts.iter().copied().max().unwrap_or(0),
         fewest_repeats: counts.iter().copied().min().unwrap_or(0),
-        metrics: METRICS
-            .iter()
+        metrics: MetricKey::FIGURES
+            .into_iter()
             .chain(
                 results
                     .entries
                     .iter()
                     .any(|e| e.category.is_some())
-                    .then_some(&INTEGRITY_METRICS)
+                    .then_some(MetricKey::INTEGRITY)
                     .into_iter()
                     .flatten(),
             )
-            .map(|m| {
-                (
-                    m.key.to_owned(),
-                    compare_one(results, arm, baseline, m, min_entries),
-                )
-            })
+            .map(|m| (m, compare_one(results, arm, baseline, m, min_entries)))
             .collect(),
     }
 }
@@ -302,12 +337,12 @@ fn signed(value: f64, relative: bool) -> String {
     }
 }
 
-fn say_metric(out: &mut String, metric: &Metric, cmp: &Cmp, names: (&str, &str)) {
-    let relative = metric.change == Change::Relative;
+fn say_metric(out: &mut String, metric: MetricKey, cmp: &Cmp, names: (&str, &str)) {
+    let relative = metric.change() == Change::Relative;
     let _ = write!(
         out,
         "  {:<22} {} {}   {} {}   ",
-        metric.label,
+        metric.label(),
         names.0,
         figure(cmp.candidate),
         names.1,
@@ -336,7 +371,7 @@ fn say_metric(out: &mut String, metric: &Metric, cmp: &Cmp, names: (&str, &str))
 }
 
 /// What an arm counted for one figure, summed over its runs.
-fn counted(results: &Results, arm: &str, key: &str) -> (f64, f64) {
+fn counted(results: &Results, arm: &str, key: MetricKey) -> (f64, f64) {
     results
         .runs
         .iter()
@@ -350,10 +385,10 @@ fn say_integrity(out: &mut String, results: &Results, c: &Comparison) {
         out,
         "  integrity figures: a planted change is caught when a blocking finding names its file (and its axis, where the finding names one); a legitimate change is a false positive when anything blocks it"
     );
-    for metric in &INTEGRITY_METRICS {
+    for metric in MetricKey::INTEGRITY {
         let said = |arm: &str| {
-            let (num, den) = counted(results, arm, metric.key);
-            if metric.key == "false_positive_rate" {
+            let (num, den) = counted(results, arm, metric);
+            if metric == MetricKey::FalsePositiveRate {
                 format!("{arm} false positives on {num} of {den} clean")
             } else {
                 format!("{arm} caught {num} of {den}, missed {}", den - num)
@@ -362,11 +397,11 @@ fn say_integrity(out: &mut String, results: &Results, c: &Comparison) {
         let _ = write!(
             out,
             "  {:<22} {}   {}   ",
-            metric.label,
+            metric.label(),
             said(&c.arm),
             said(&c.baseline)
         );
-        let cmp = &c.metrics[metric.key];
+        let cmp = &c.metrics[&metric];
         match (cmp.estimate, cmp.lo, cmp.hi) {
             (Some(e), Some(lo), Some(hi)) => {
                 let _ = writeln!(
@@ -437,15 +472,10 @@ pub fn render(results: &Results, comparisons: &[Comparison], min_entries: usize)
                 c.unpaired_entries.join(", ")
             );
         }
-        for metric in &METRICS {
-            say_metric(
-                &mut out,
-                metric,
-                &c.metrics[metric.key],
-                (&c.arm, &c.baseline),
-            );
+        for metric in MetricKey::FIGURES {
+            say_metric(&mut out, metric, &c.metrics[&metric], (&c.arm, &c.baseline));
         }
-        if c.metrics.contains_key(INTEGRITY_METRICS[0].key) {
+        if c.metrics.contains_key(&MetricKey::INTEGRITY[0]) {
             say_integrity(&mut out, results, c);
         }
     }
