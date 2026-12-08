@@ -107,6 +107,68 @@ mod tests {
         );
     }
 
+    fn tree(name: &str) -> std::path::PathBuf {
+        let at = std::env::temp_dir().join(format!("heph-hash-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&at);
+        std::fs::create_dir_all(&at).expect("a directory");
+        at
+    }
+
+    #[test]
+    fn a_link_in_a_hashed_directory_is_refused_whether_it_points_at_a_file_or_a_directory() {
+        let outside = tree("outside");
+        std::fs::write(outside.join("file"), "x").expect("a file");
+        for (name, target) in [
+            ("file", outside.join("file")),
+            ("directory", outside.clone()),
+        ] {
+            let root = tree(&format!("link-{name}"));
+            std::fs::write(root.join("a.txt"), "a").expect("a file");
+            std::os::unix::fs::symlink(&target, root.join("link")).expect("a link");
+
+            let refused = directory(&root).expect_err(name);
+
+            assert!(refused.contains("is a link"), "{name}: {refused}");
+        }
+    }
+
+    #[test]
+    fn a_directory_is_hashed_by_the_names_and_bytes_of_its_files_and_by_nothing_else() {
+        let first = tree("same-a");
+        let second = tree("same-b");
+        for root in [&first, &second] {
+            std::fs::create_dir_all(root.join("d")).expect("a directory");
+            std::fs::write(root.join("a.txt"), "a").expect("a file");
+            std::fs::write(root.join("d/b.txt"), "b").expect("a file");
+        }
+        assert_eq!(directory(&first), directory(&second));
+
+        std::fs::write(second.join("d/b.txt"), "c").expect("a changed file");
+        assert_ne!(directory(&first), directory(&second));
+
+        std::fs::write(second.join("d/b.txt"), "b").expect("the file put back");
+        std::fs::rename(second.join("a.txt"), second.join("z.txt")).expect("a renamed file");
+        assert_ne!(directory(&first), directory(&second));
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_an_error_and_not_left_out_of_the_hash() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = tree("unreadable");
+        std::fs::write(root.join("a.txt"), "a").expect("a file");
+        std::fs::write(root.join("b.txt"), "b").expect("a file");
+        std::fs::set_permissions(root.join("b.txt"), std::fs::Permissions::from_mode(0o000))
+            .expect("a file nobody can read");
+        // A superuser reads it all the same, and then there is nothing to refuse.
+        if std::fs::read(root.join("b.txt")).is_ok() {
+            return;
+        }
+
+        let refused = directory(&root).expect_err("an unreadable file");
+
+        assert!(refused.contains("b.txt"), "{refused}");
+    }
+
     #[test]
     fn the_same_object_in_another_key_order_is_the_same_text() {
         let a: Value = serde_json::from_str(r#"{"b":1,"a":[2,{"d":1,"c":2}]}"#).unwrap();
