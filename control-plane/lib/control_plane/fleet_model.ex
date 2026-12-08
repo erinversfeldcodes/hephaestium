@@ -21,9 +21,18 @@ defmodule ControlPlane.FleetModel do
   """
 
   import Ecto.Query
-  import ControlPlane.WorkloadKind.Query
 
-  alias ControlPlane.{PullRequest, Repo, SlotIdle, SpendEntry, Workload, Stats, Text}
+  alias ControlPlane.{
+    PullRequest,
+    Repo,
+    SlotIdle,
+    SpendEntry,
+    Workload,
+    Stats,
+    Text,
+    Workloads,
+    Spend
+  }
 
   @day 86_400
 
@@ -103,8 +112,7 @@ defmodule ControlPlane.FleetModel do
 
     runs =
       Repo.all(
-        from w in Workload,
-          where: not is_nil(w.started_at) and w.started_at >= ^from and w.started_at < ^to,
+        from w in Workloads.started_between(from, to),
           where: not is_nil(w.finished_at),
           select: %{
             id: w.id,
@@ -146,36 +154,13 @@ defmodule ControlPlane.FleetModel do
     }
   end
 
-  defp started_in(from, to),
-    do:
-      from(w in Workload,
-        where: not is_nil(w.started_at) and w.started_at >= ^from and w.started_at < ^to,
-        select: w.id
-      )
+  defp started_in(from, to), do: from(w in Workloads.started_between(from, to), select: w.id)
 
   # The tickets whose pull request merged in the window, with how long each had been open: from
   # the first run of the ticket that made a change to the merge.
   defp delivered(from, to) do
-    first =
-      from w in Workload,
-        where: change_run?(w.workload) and not revision?(w.workload),
-        group_by: [w.repository, w.ticket_number],
-        select: %{
-          repository: w.repository,
-          ticket: w.ticket_number,
-          approved: min(w.inserted_at),
-          pr:
-            max(
-              fragment(
-                "CASE WHEN ?->'pullRequest'->>'number' ~ '^[0-9]+$' THEN (?->'pullRequest'->>'number')::bigint END",
-                w.record,
-                w.record
-              )
-            )
-        }
-
     Repo.all(
-      from t in subquery(first),
+      from t in subquery(Workloads.first_change_runs()),
         join: p in PullRequest,
         on: p.repository == t.repository and p.number == t.pr,
         where: p.state == "merged" and p.changed_at >= ^from and p.changed_at < ^to,
@@ -609,19 +594,10 @@ defmodule ControlPlane.FleetModel do
   defp happened(seen, from, to) do
     days = seen.days
 
-    spent =
-      Repo.one(
-        from e in SpendEntry,
-          where: e.unit == "usd" and e.occurred_at >= ^from and e.occurred_at < ^to,
-          select: sum(e.amount)
-      )
+    spent = Spend.usd_between(from, to)
 
     waits =
-      Repo.all(
-        from w in Workload,
-          where: not is_nil(w.claimed_at) and w.claimed_at >= ^from and w.claimed_at < ^to,
-          select: {w.inserted_at, w.claimed_at}
-      )
+      Workloads.claims_between(from, to)
       |> Enum.map(fn {queued, claimed} ->
         max(DateTime.diff(claimed, queued, :microsecond) / 1.0e6, 0.0)
       end)

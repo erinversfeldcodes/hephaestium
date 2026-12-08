@@ -22,18 +22,14 @@ defmodule ControlPlane.Alerts do
       `scripts/check-control-plane.sh`, and is named here so that it has a runbook like the rest.
   """
 
-  import Ecto.Query
-
   alias ControlPlane.{
     Backpressure,
     DeviceTokens,
     Disk,
-    Repo,
     Slo,
-    Workload,
-    WorkloadLease,
     Clock,
-    Text
+    Text,
+    Workloads
   }
 
   # How long approved work may wait with no executor of its approver before it is an alert. A
@@ -92,15 +88,7 @@ defmodule ControlPlane.Alerts do
   defp workers_absent(now) do
     since = DateTime.add(now, -@absent_minutes * 60, :second)
 
-    waiting =
-      Repo.all(
-        from w in Workload,
-          left_join: l in WorkloadLease,
-          on: l.workload_id == w.id and l.active,
-          where: w.state == "queued" and is_nil(l.workload_id) and w.inserted_at <= ^since,
-          group_by: fragment("lower(?->'approval'->>'approvedBy')", w.workload),
-          select: {fragment("lower(?->'approval'->>'approvedBy')", w.workload), count(w.id)}
-      )
+    waiting = Workloads.waiting_by_approver(since)
 
     absent =
       for {login, count} <- waiting,
@@ -122,13 +110,7 @@ defmodule ControlPlane.Alerts do
   defp pull_request_not_opened(now) do
     since = DateTime.add(now, -@unopened_minutes * 60, :second)
 
-    waiting =
-      Repo.all(
-        from w in Workload,
-          where: w.state in ["pushed", "opening"] and w.finished_at <= ^since,
-          order_by: [w.finished_at, w.id],
-          select: {w.repository, w.ticket_number}
-      )
+    waiting = Workloads.unopened_since(since)
 
     case waiting do
       [] ->

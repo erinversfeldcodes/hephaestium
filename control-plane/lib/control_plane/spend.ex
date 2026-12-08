@@ -270,6 +270,31 @@ defmodule ControlPlane.Spend do
     %{total: Enum.sum(sorted), mean: Stats.mean(sorted), median: Stats.median(sorted)}
   end
 
+  @doc "The dollars the ledger holds for `[from, to)`, or nothing where it holds none."
+  @spec usd_between(DateTime.t(), DateTime.t()) :: float() | nil
+  def usd_between(from, to) do
+    Repo.one(from e in usd_in(from, to), select: sum(e.amount))
+  end
+
+  @doc "The tickets that spent the most dollars in `[from, to)`, costliest first: repository, number, dollars."
+  @spec costliest_tickets(DateTime.t(), DateTime.t(), pos_integer()) ::
+          [{String.t(), integer(), float()}]
+  def costliest_tickets(from, to, limit) do
+    Repo.all(
+      from e in usd_in(from, to),
+        group_by: [e.repository, e.ticket_number],
+        order_by: [desc: sum(e.amount), asc: e.repository, asc: e.ticket_number],
+        limit: ^limit,
+        select: {e.repository, e.ticket_number, sum(e.amount)}
+    )
+  end
+
+  defp usd_in(from, to),
+    do:
+      from(e in SpendEntry,
+        where: e.unit == "usd" and e.occurred_at >= ^from and e.occurred_at < ^to
+      )
+
   defp rows(query), do: Repo.all(query)
 
   # Spend by what produced it: the model that answered and the runtime that ran, with what is

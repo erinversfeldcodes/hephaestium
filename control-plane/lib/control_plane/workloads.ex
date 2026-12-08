@@ -350,6 +350,69 @@ defmodule ControlPlane.Workloads do
         )
   end
 
+  @doc "The runs that started in `[from, to)`."
+  @spec started_between(DateTime.t(), DateTime.t()) :: Ecto.Query.t()
+  def started_between(from, to) do
+    from w in Workload,
+      where: not is_nil(w.started_at) and w.started_at >= ^from and w.started_at < ^to
+  end
+
+  @doc """
+  The first run of each ticket that made a change, with when it was queued, when the ticket
+  closed and the number of the pull request its runs named: what a ticket's life is measured
+  from. A revision, a review and a judgement do not begin a ticket's life.
+  """
+  @spec first_change_runs() :: Ecto.Query.t()
+  def first_change_runs do
+    from w in Workload,
+      where: change_run?(w.workload) and not revision?(w.workload),
+      group_by: [w.repository, w.ticket_number],
+      select: %{
+        repository: w.repository,
+        ticket: w.ticket_number,
+        approved: min(w.inserted_at),
+        closed: max(w.ticket_closed_at),
+        pr: max(pr_number(w.record))
+      }
+  end
+
+  @doc "When each run claimed in `[from, to)` was queued and when it was claimed."
+  @spec claims_between(DateTime.t(), DateTime.t()) :: [{DateTime.t(), DateTime.t()}]
+  def claims_between(from, to) do
+    Repo.all(
+      from w in Workload,
+        where: not is_nil(w.claimed_at) and w.claimed_at >= ^from and w.claimed_at < ^to,
+        select: {w.inserted_at, w.claimed_at}
+    )
+  end
+
+  @doc """
+  How many queued runs with no lease have waited since `since` or before, for each person who
+  approved them (by login, in lower case).
+  """
+  @spec waiting_by_approver(DateTime.t()) :: [{String.t() | nil, non_neg_integer()}]
+  def waiting_by_approver(since) do
+    Repo.all(
+      from w in Workload,
+        left_join: l in ControlPlane.WorkloadLease,
+        on: l.workload_id == w.id and l.active,
+        where: w.state == "queued" and is_nil(l.workload_id) and w.inserted_at <= ^since,
+        group_by: fragment("lower(?->'approval'->>'approvedBy')", w.workload),
+        select: {fragment("lower(?->'approval'->>'approvedBy')", w.workload), count(w.id)}
+    )
+  end
+
+  @doc "The tickets whose branch was pushed at or before `since` and has no pull request yet."
+  @spec unopened_since(DateTime.t()) :: [{String.t(), integer()}]
+  def unopened_since(since) do
+    Repo.all(
+      from w in Workload,
+        where: w.state in ["pushed", "opening"] and w.finished_at <= ^since,
+        order_by: [w.finished_at, w.id],
+        select: {w.repository, w.ticket_number}
+    )
+  end
+
   @doc """
   The workloads of a ticket, oldest first. Workloads made in the same instant are ordered by id,
   so the order is the same on every call rather than whatever the database happens to return.

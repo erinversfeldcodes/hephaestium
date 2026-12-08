@@ -15,18 +15,15 @@ defmodule ControlPlane.TicketTrace do
   that a missing span is never read as something that did not happen.
   """
 
-  import Ecto.Query
-
   alias ControlPlane.{
     Events,
-    PullRequest,
-    Repo,
     SettleAnnouncement,
     Trace,
     TraceEvents,
     Workload,
     WorkloadView,
-    WorkloadKind
+    WorkloadKind,
+    PullRequests
   }
 
   alias ControlPlane.Workloads
@@ -305,17 +302,8 @@ defmodule ControlPlane.TicketTrace do
     if numbers == [] do
       %{spans: []}
     else
-      rows =
-        Repo.all(
-          from p in PullRequest, where: p.repository == ^repository and p.number in ^numbers
-        )
-
-      announcements =
-        Repo.all(
-          from a in SettleAnnouncement,
-            where: a.repository == ^repository and a.number in ^numbers,
-            order_by: [a.announced_at, a.head_sha, a.state]
-        )
+      rows = PullRequests.numbered(repository, numbers)
+      announcements = SettleAnnouncement.of_pull_requests(repository, numbers)
 
       pulls =
         for row <- rows do

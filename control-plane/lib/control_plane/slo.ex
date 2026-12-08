@@ -22,11 +22,12 @@ defmodule ControlPlane.Slo do
     PullRequest,
     Repo,
     Soak,
-    SpendEntry,
     Workload,
     Stats,
     Config,
-    Text
+    Text,
+    Workloads,
+    Spend
   }
 
   # Fewer events than this say nothing: one failure in three runs is not a rate.
@@ -372,17 +373,8 @@ defmodule ControlPlane.Slo do
   # The tickets whose first run was queued in the window, with when they merged.
   defp approved_tickets(from, to) do
     first =
-      from w in Workload,
-        where: change_run?(w.workload) and not revision?(w.workload),
-        group_by: [w.repository, w.ticket_number],
-        having: min(w.inserted_at) >= ^from and min(w.inserted_at) < ^to,
-        select: %{
-          repository: w.repository,
-          ticket: w.ticket_number,
-          approved: min(w.inserted_at),
-          closed: max(w.ticket_closed_at),
-          pr: max(pr_number(w.record))
-        }
+      from w in Workloads.first_change_runs(),
+        having: min(w.inserted_at) >= ^from and min(w.inserted_at) < ^to
 
     Repo.all(
       from t in subquery(first),
@@ -476,7 +468,7 @@ defmodule ControlPlane.Slo do
   # ---- the availability of the control plane
 
   defp availability(from, to, objectives) do
-    first = Repo.aggregate(LivenessBeat, :min, :at)
+    first = LivenessBeat.first()
 
     attrs =
       cond do
@@ -518,13 +510,7 @@ defmodule ControlPlane.Slo do
           "the control plane has been watched for #{div(observed, 3600)} hours in this window and a day is needed to say"
       }
     else
-      beats =
-        Repo.all(
-          from b in LivenessBeat,
-            where: b.at >= ^observed_from and b.at < ^to,
-            order_by: b.at,
-            select: b.at
-        )
+      beats = LivenessBeat.between(observed_from, to)
 
       expected = div(observed, unit)
       present = min(length(beats), expected)
@@ -567,21 +553,10 @@ defmodule ControlPlane.Slo do
   defp spend(from, to, objectives) do
     delivered = merged_ticket_count(from, to)
 
-    in_window =
-      from e in SpendEntry,
-        where: e.unit == "usd" and e.occurred_at >= ^from and e.occurred_at < ^to
-
-    spent = Repo.one(from e in in_window, select: coalesce(sum(e.amount), 0.0))
+    spent = Spend.usd_between(from, to) || 0.0
 
     # Only the three costliest tickets are named, so the rest are never read.
-    costliest =
-      Repo.all(
-        from e in in_window,
-          group_by: [e.repository, e.ticket_number],
-          order_by: [desc: sum(e.amount), asc: e.repository, asc: e.ticket_number],
-          limit: 3,
-          select: {e.repository, e.ticket_number, sum(e.amount)}
-      )
+    costliest = Spend.costliest_tickets(from, to, 3)
 
     attrs =
       if delivered < @min_sample do
@@ -638,10 +613,7 @@ defmodule ControlPlane.Slo do
   # The runs that started in the window and have ended: the columns a reading needs, and not the
   # request or the record.
   defp ended_runs(from, to, options \\ []) do
-    query =
-      from w in Workload,
-        where: not is_nil(w.started_at) and w.started_at >= ^from and w.started_at < ^to,
-        where: not is_nil(w.finished_at)
+    query = from w in Workloads.started_between(from, to), where: not is_nil(w.finished_at)
 
     # The runs that make a change and end for a reason of the work, chosen in the database.
     query =

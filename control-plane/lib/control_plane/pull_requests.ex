@@ -262,4 +262,10 @@ defmodule ControlPlane.PullRequests do
 
   defp to_integer(number) when is_integer(number), do: number
   defp to_integer(number) when is_binary(number), do: String.to_integer(number)
+
+  @doc "The records of these pull requests of a repository, as last kept."
+  @spec numbered(String.t(), [integer()]) :: [%PullRequest{}]
+  def numbered(repository, numbers),
+    do:
+      Repo.all(from p in PullRequest, where: p.repository == ^repository and p.number in ^numbers)
 end

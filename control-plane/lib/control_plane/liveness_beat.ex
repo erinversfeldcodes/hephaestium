@@ -34,4 +34,16 @@ defmodule ControlPlane.LivenessBeat do
     Repo.delete_all(from b in __MODULE__, where: b.at < ^Clock.days_ago(now, @keep_days))
     :ok
   end
+
+  @doc "The first mark there is, or nothing where none has been made."
+  @spec first() :: DateTime.t() | nil
+  def first, do: Repo.aggregate(__MODULE__, :min, :at)
+
+  @doc "The marks in `[from, to)`, oldest first."
+  @spec between(DateTime.t(), DateTime.t()) :: [DateTime.t()]
+  def between(from, to) do
+    Repo.all(
+      from b in __MODULE__, where: b.at >= ^from and b.at < ^to, order_by: b.at, select: b.at
+    )
+  end
 end
