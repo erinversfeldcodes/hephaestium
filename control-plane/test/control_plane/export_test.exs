@@ -239,7 +239,7 @@ defmodule ControlPlane.ExportTest do
       starts = ["@SUM(1+1)", "+1+cmd", "\tcmd", "\rcmd", "=1+1", "-1+cmd"]
 
       csv =
-        ControlPlane.Export.csv(%{columns: [:cell], rows: Enum.map(starts, &%{cell: &1})})
+        ControlPlane.Export.Csv.render(%{columns: [:cell], rows: Enum.map(starts, &%{cell: &1})})
         |> IO.iodata_to_binary()
 
       for text <- starts do

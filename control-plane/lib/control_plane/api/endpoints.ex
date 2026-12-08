@@ -367,7 +367,7 @@ defmodule ControlPlane.Api.Endpoints do
   def export(conn, _params, _settings, _login) do
     conn = fetch_query_params(conn)
 
-    case ControlPlane.Export.request(conn.query_params) do
+    case ControlPlane.Export.Request.parse(conn.query_params) do
       {:ok, request} ->
         page = ControlPlane.Export.page(request)
         conn = if page.next, do: put_resp_header(conn, "x-next-cursor", page.next), else: conn
@@ -387,7 +387,7 @@ defmodule ControlPlane.Api.Endpoints do
     conn
     |> put_resp_content_type("text/csv")
     |> put_resp_header("content-disposition", ~s(attachment; filename="#{name}"))
-    |> send_resp(200, ControlPlane.Export.csv(page))
+    |> send_resp(200, ControlPlane.Export.Csv.render(page))
   end
 
   def questions(conn, _params, _settings, _login),
