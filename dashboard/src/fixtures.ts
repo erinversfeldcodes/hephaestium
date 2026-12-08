@@ -115,6 +115,8 @@ export const runDetail: RunDetail = {
   contextUse: null,
   refused: [],
   actionJudgements: [],
+  subagentsStarted: 0,
+  reached: [],
 };
 
 export const replied: ReplyResult = { commented: true, approved: true, error: null };

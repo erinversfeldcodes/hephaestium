@@ -196,6 +196,29 @@ function RunBody({
         )}
       </section>
 
+      {reachedShown(run.subagentsStarted, run.reached) && (
+        <section aria-labelledby="reached-heading">
+          <h3 id="reached-heading">Reached</h3>
+          {run.subagentsStarted === null || run.reached === null ? (
+            <p>What this run reached is not recorded: it was made before the record held it.</p>
+          ) : (
+            <>
+              {run.subagentsStarted > 0 && <p>{run.subagentsStarted === 1 ? "1 subagent started" : `${run.subagentsStarted} subagents started`}</p>}
+              {run.reached.length > 0 && (
+                <ul aria-label="Looked up" className="acts">
+                  {keyed(run.reached, (item) => `${item.kind} ${item.target}`).map(([key, item]) => (
+                    <li key={key}>
+                      {item.kind === null ? "" : `${item.kind}: `}
+                      <code>{item.target}</code>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+        </section>
+      )}
+
       <section aria-labelledby="actions-heading">
         <h3 id="actions-heading">Actions judged</h3>
         <ActionsJudged judged={run.actionJudgements} />
@@ -224,6 +247,11 @@ function RunBody({
       </section>
     </>
   );
+}
+
+/** Whether there is anything to say of what a run reached: it is not recorded, or it reached something. Nothing is shown for a run that reached nothing. */
+function reachedShown(subagents: RunDetail["subagentsStarted"], reached: RunDetail["reached"]): boolean {
+  return subagents === null || reached === null || subagents > 0 || reached.length > 0;
 }
 
 function streamText(stream: Stream): string {

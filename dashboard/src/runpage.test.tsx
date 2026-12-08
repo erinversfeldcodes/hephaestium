@@ -121,6 +121,46 @@ describe("a run's page", () => {
     expect(within(panel).queryByText("0")).toBeNull();
   });
 
+  it("says how many subagents the run started and lists what it reached, in order", async () => {
+    const reached = [
+      { kind: "search", target: "tokio spawn_blocking docs" },
+      { kind: "fetch", target: "https://docs.rs/tokio/latest/tokio/" },
+    ];
+    const client = fakeClient({ workload: async () => ({ ...runDetail, subagentsStarted: 2, reached }) });
+    render(<RunPage client={client} id="w-2" follow={driven().follow} />);
+
+    const panel = await screen.findByRole("region", { name: "Reached" });
+    expect(within(panel).getByText("2 subagents started")).toBeInTheDocument();
+    const items = within(within(panel).getByRole("list", { name: "Looked up" })).getAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual(["search: tokio spawn_blocking docs", "fetch: https://docs.rs/tokio/latest/tokio/"]);
+  });
+
+  it("says one subagent in the singular, and shows only what there is to show", async () => {
+    const client = fakeClient({ workload: async () => ({ ...runDetail, subagentsStarted: 1, reached: [] }) });
+    render(<RunPage client={client} id="w-2" follow={driven().follow} />);
+
+    const panel = await screen.findByRole("region", { name: "Reached" });
+    expect(within(panel).getByText("1 subagent started")).toBeInTheDocument();
+    expect(within(panel).queryByRole("list")).toBeNull();
+  });
+
+  it("shows nothing of reach for a run that started no subagent and looked nothing up", async () => {
+    const client = fakeClient({ workload: async () => ({ ...runDetail, subagentsStarted: 0, reached: [] }) });
+    render(<RunPage client={client} id="w-2" follow={driven().follow} />);
+    await screen.findByRole("region", { name: "Context" });
+
+    expect(screen.queryByRole("region", { name: "Reached" })).toBeNull();
+  });
+
+  it("says what a run reached was not recorded where it was made before that was, which is not none", async () => {
+    const client = fakeClient({ workload: async () => ({ ...runDetail, subagentsStarted: null, reached: null }) });
+    render(<RunPage client={client} id="w-2" follow={driven().follow} />);
+
+    const panel = await screen.findByRole("region", { name: "Reached" });
+    expect(within(panel).getByText(/not recorded/)).toBeInTheDocument();
+    expect(within(panel).queryByText(/subagent/)).toBeNull();
+  });
+
   it("shows no cache share where the run's input was not reported", async () => {
     const client = fakeClient({ workload: async () => ({ ...runDetail, contextUse: { ...usedContext, cacheReadShare: null } }) });
     render(<RunPage client={client} id="w-2" follow={driven().follow} />);

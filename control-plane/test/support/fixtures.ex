@@ -31,6 +31,20 @@ defmodule ControlPlane.Fixtures do
   @doc "Set the settle configuration; the data case puts back what a test found."
   def configure_settle(settings), do: Application.put_env(:control_plane, :settle, settings)
 
+  @doc """
+  Put the workload in the hands of the executor of a device token: an active lease that has not
+  run out, as a claim leaves one. A person's cancel of it is then answered by asking the
+  executor to stop, not by ending it.
+  """
+  def hold(workload_id, token_id) do
+    ControlPlane.Repo.insert!(%ControlPlane.WorkloadLease{
+      workload_id: workload_id,
+      token_id: token_id,
+      active: true,
+      expires_at: DateTime.add(DateTime.utc_now(), 3600, :second)
+    })
+  end
+
   @base ~U[2026-11-18 07:00:00Z]
 
   @doc "An event of the workload, the given number in its stream, of the given kind."

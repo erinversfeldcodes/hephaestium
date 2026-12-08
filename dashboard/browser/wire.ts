@@ -418,6 +418,11 @@ export const failedRunDetail: RunDetail = {
     { index: 2, kind: "fetch", call: "https://docs.rs/serde/latest/serde/", verdict: "unknown", evidence: null, reason: null },
   ],
   contextUse: { requests: 212, peakInputTokens: 148_000, inputTokens: 1_200, cacheCreationTokens: 40_000, cacheReadTokens: 366_000, cacheReadShare: 0.899, compactions: 2 },
+  subagentsStarted: 2,
+  reached: [
+    { kind: "search", target: "tokio spawn_blocking docs" },
+    { kind: "fetch", target: "https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html" },
+  ],
 };
 
 export function wireTickets(tickets: readonly TicketSummary[]) {

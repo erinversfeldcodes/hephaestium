@@ -94,6 +94,16 @@
         }
       },
       "pushed": null,
+      "reached": [
+        {
+          "kind": "search",
+          "target": "tokio spawn_blocking docs"
+        },
+        {
+          "kind": "fetch",
+          "target": "https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html"
+        }
+      ],
       "reason": "",
       "refused": [],
       "repository": "erinversfeldcodes/gazebolang",
@@ -111,6 +121,7 @@
       },
       "started_at": "2026-01-01T00:00:00Z",
       "state": "completed",
+      "subagents_started": 2,
       "tests": {
         "flagged": [],
         "proven": 0,
@@ -153,6 +164,7 @@
         }
       },
       "pushed": null,
+      "reached": null,
       "reason": null,
       "refused": [],
       "repository": "erinversfeldcodes/gazebolang",
@@ -170,6 +182,7 @@
       },
       "started_at": null,
       "state": "running",
+      "subagents_started": null,
       "tests": {
         "flagged": [],
         "proven": 0,
@@ -212,6 +225,7 @@
         }
       },
       "pushed": null,
+      "reached": null,
       "reason": null,
       "refused": [],
       "repository": "erinversfeldcodes/gazebolang",
@@ -229,6 +243,7 @@
       },
       "started_at": null,
       "state": "completed",
+      "subagents_started": null,
       "tests": {
         "flagged": [],
         "proven": 0,
@@ -271,6 +286,7 @@
         }
       },
       "pushed": null,
+      "reached": null,
       "reason": null,
       "refused": [],
       "repository": "erinversfeldcodes/gazebolang",
@@ -288,6 +304,7 @@
       },
       "started_at": null,
       "state": "completed",
+      "subagents_started": null,
       "tests": {
         "flagged": [],
         "proven": 0,

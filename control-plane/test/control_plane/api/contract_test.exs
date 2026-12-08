@@ -47,7 +47,7 @@ defmodule ControlPlane.Api.ContractTest do
     {"ticket", "/api/tickets/#{@repository}/12", ["workloads", 0, "id"]},
     {"queue", "/api/queue", ["waiting", 0, "id"]},
     {"findings", "/api/tickets/#{@repository}/12/findings", nil},
-    {"label_queue", "/api/labels/queue", nil},
+    {"label_queue", "/api/labels/queue", ["item", "id"]},
     {"calibration", "/api/calibration", nil},
     {"schedule", "/api/schedule", nil},
     {"slo", "/api/slo", ["indicators", 0, "key"]},
@@ -72,7 +72,8 @@ defmodule ControlPlane.Api.ContractTest do
 
   # What each write answers, and the status it answers with: a write that was made and one that was
   # refused, so that the dashboard reads the words of a refusal as well as the fact of a success.
-  # (A cancel of a run an executor holds, which is answered 202, needs a lease no seed here makes.)
+  # A cancel of a run an executor holds is answered 202: the executor is asked to stop, and the
+  # run ends when it says so.
   @writes [
     {"write_label", 200},
     {"write_label_not_on_offer", 404},
@@ -83,6 +84,7 @@ defmodule ControlPlane.Api.ContractTest do
     {"write_move", 200},
     {"write_move_bad", 400},
     {"write_cancel_queued", 200},
+    {"write_cancel_held", 202},
     {"write_cancel_ended", 409},
     {"write_reply", 200},
     {"write_reply_not_waiting", 409},
@@ -148,12 +150,26 @@ defmodule ControlPlane.Api.ContractTest do
     end
   end
 
+  # What the queue offers once a label has been written: one more labelled, one fewer remaining, and
+  # the next thing a judge said, not the one that was labelled.
+  test "the answer the dashboard reads as the queue after a label is as it was kept" do
+    %{"item" => offered, "remaining" => before} = answer("/api/labels/queue")
+    assert %{status: 200, body: %{"labelled" => true}} = write("write_label")
+
+    body = answer("/api/labels/queue")
+    assert body["labelled"] == 1
+    assert body["remaining"] == before - 1
+    assert body["item"]["id"] != offered["id"]
+    keep_or_compare("label_queue_after_label", body)
+  end
+
   test "every file kept is one the dashboard reads, so that none is left behind" do
     kept = @directory |> File.ls!() |> Enum.filter(&String.ends_with?(&1, ".json")) |> Enum.sort()
 
     expected =
       (Enum.map(@answers, fn {name, _, _} -> name <> ".json" end) ++
-         Enum.map(@writes, fn {name, _} -> name <> ".json" end))
+         Enum.map(@writes, fn {name, _} -> name <> ".json" end) ++
+         ["label_queue_after_label.json"])
       |> Enum.sort()
 
     assert kept -- expected == [],
@@ -206,7 +222,15 @@ defmodule ControlPlane.Api.ContractTest do
         "costs" => [
           %{"unit" => "COST_UNIT_USD", "source" => "SOURCE_REPORTED_BY_RUNTIME", "amount" => 0.5}
         ],
-        "pullRequest" => %{"number" => "52", "url" => "https://github.com/#{@repository}/pull/52"}
+        "pullRequest" => %{"number" => "52", "url" => "https://github.com/#{@repository}/pull/52"},
+        "subagentsStarted" => 2,
+        "reached" => [
+          %{"kind" => "search", "target" => "tokio spawn_blocking docs"},
+          %{
+            "kind" => "fetch",
+            "target" => "https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html"
+          }
+        ]
       })
 
     # The pull request merged, so that what its ticket spent is in what the merged tickets cost.
@@ -333,6 +357,13 @@ defmodule ControlPlane.Api.ContractTest do
   defp write("write_move"), do: post("/api/workloads/#{@queued}/move", %{to: "top"})
   defp write("write_move_bad"), do: post("/api/workloads/#{@queued}/move", %{sideways: 1})
   defp write("write_cancel_queued"), do: post("/api/workloads/#{@queued}/cancel", %{})
+
+  defp write("write_cancel_held") do
+    token_id = Repo.one!(from(t in ControlPlane.DeviceToken, limit: 1, select: t.id))
+    Fixtures.hold(@review, token_id)
+    post("/api/workloads/#{@review}/cancel", %{})
+  end
+
   defp write("write_cancel_ended"), do: post("/api/workloads/#{@implementation}/cancel", %{})
 
   # A tracker that can act as the person, and a code host that says they may write, so that the reply is made.

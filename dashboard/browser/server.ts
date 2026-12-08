@@ -251,7 +251,7 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
     if (head === "workloads" && (a === "w-2" || a === endedRun || a === failedRun || a === queuedRun)) {
       if (b === undefined) {
         const shown =
-          a === endedRun ? { ...runDetail, id: endedRun }
+          a === endedRun ? { ...runDetail, id: endedRun, subagentsStarted: null, reached: null }
           : a === failedRun ? failedRunDetail
           : a === queuedRun ? { ...runDetail, id: queuedRun, state: cancelled.has(queuedRun) ? "cancelled" : "queued", startedAt: null }
           : runDetail;

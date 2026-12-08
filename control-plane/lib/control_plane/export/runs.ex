@@ -23,7 +23,8 @@ defmodule ControlPlane.Export.Runs do
                :executor_commit,
                :completeness_verdict,
                :pull_request_number,
-               :pull_request_commit
+               :pull_request_commit,
+               :subagents_started
              ]
 
   @doc "The columns of the table, in order."
@@ -32,7 +33,7 @@ defmodule ControlPlane.Export.Runs do
 
   @doc "The columns added when the agent's own text is asked for."
   @spec agent_columns() :: [atom()]
-  def agent_columns, do: [:reason, :question, :diagnosis, :account]
+  def agent_columns, do: [:reason, :question, :diagnosis, :account, :reached]
 
   @parts [
     workload: ["ticket", "runtime"],
@@ -43,7 +44,9 @@ defmodule ControlPlane.Export.Runs do
       "pullRequest",
       "provenance",
       "question",
-      "diagnosis"
+      "diagnosis",
+      "subagentsStarted",
+      "reached"
     ]
   ]
 
@@ -78,7 +81,8 @@ defmodule ControlPlane.Export.Runs do
         executor_commit: Text.blank(provenance["executorCommit"]),
         completeness_verdict: WorkloadView.completeness_verdict(w),
         pull_request_number: pull["number"],
-        pull_request_commit: Text.blank(pull["commit"])
+        pull_request_commit: Text.blank(pull["commit"]),
+        subagents_started: ControlPlane.Reached.subagents_started(w)
       })
 
     if agent_text do
@@ -86,7 +90,8 @@ defmodule ControlPlane.Export.Runs do
         reason: Row.text(w.reason),
         question: Row.text(record["question"]),
         diagnosis: Row.text(Diagnoses.said(w)),
-        account: Row.text(Account.last_message(w.id))
+        account: Row.text(Account.last_message(w.id)),
+        reached: ControlPlane.Reached.lines(w)
       })
     else
       row

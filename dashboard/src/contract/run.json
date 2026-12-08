@@ -29,12 +29,23 @@
     }
   },
   "pushed": null,
+  "reached": [
+    {
+      "kind": "search",
+      "target": "tokio spawn_blocking docs"
+    },
+    {
+      "kind": "fetch",
+      "target": "https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html"
+    }
+  ],
   "reason": "",
   "refused": [],
   "repository": "erinversfeldcodes/gazebolang",
   "settled_at": null,
   "started_at": "2026-01-01T00:00:00Z",
   "state": "completed",
+  "subagents_started": 2,
   "tests": {
     "flagged": [],
     "proven": 0,

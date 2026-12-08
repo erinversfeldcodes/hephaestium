@@ -128,6 +128,35 @@ const keptAnswer = (name: string) =>
 const queuedId = "q-1";
 const [offered] = labelItems;
 
+test.describe("the stand-in answers the labelling queue as the control plane did", () => {
+  const keptQueue = (name: string) =>
+    JSON.parse(readFileSync(fileURLToPath(new URL(`../src/contract/${name}.json`, import.meta.url)), "utf8")) as Record<string, unknown> & { readonly item: Record<string, unknown> };
+  const queue = (page: Page) => page.evaluate(async () => (await fetch("/api/labels/queue")).json() as Promise<Record<string, unknown> & { item: Record<string, unknown> | null }>);
+
+  test("offers an item with the fields it kept, and after a label counts it and offers the next", async ({ page }) => {
+    const shown = await prepare(page, origin, themes[0]);
+    await shown.open("/labelling", "Is this finding right?");
+
+    const before = await queue(page);
+    const keptBefore = keptQueue("label_queue");
+    expect(Object.keys(before).sort()).toEqual(Object.keys(keptBefore).sort());
+    // The dashboard reads some of the fields of an item, not all; each it reads is one the control plane sent.
+    expect(Object.keys(keptBefore.item)).toEqual(expect.arrayContaining(Object.keys(before.item ?? {})));
+    expect([before["labelled"], before["remaining"]]).toEqual([keptBefore["labelled"], keptBefore["remaining"]]);
+
+    const written = await send(page, "/api/labels", { headers: { "x-csrf-token": await token(page) }, body: { kind: offered!.kind, id: offered!.id, call: "pass" } });
+    expect(written.status).toBe(200);
+
+    const after = await queue(page);
+    const keptAfter = keptQueue("label_queue_after_label");
+    expect(Object.keys(after).sort()).toEqual(Object.keys(keptAfter).sort());
+    expect(Object.keys(keptAfter.item)).toEqual(expect.arrayContaining(Object.keys(after.item ?? {})));
+    expect([after["labelled"], after["remaining"]]).toEqual([keptAfter["labelled"], keptAfter["remaining"]]);
+    expect(after.item?.["id"]).not.toBe(before.item?.["id"]);
+    expect(shown.answers.unanswered).toEqual([]);
+  });
+});
+
 test.describe("the stand-in answers each write as the control plane did", () => {
   const writes: readonly (readonly [string, string, () => unknown])[] = [
     ["write_label", "/api/labels", () => ({ kind: offered!.kind, id: offered!.id, call: "pass" })],
@@ -139,6 +168,7 @@ test.describe("the stand-in answers each write as the control plane did", () => 
     ["write_move", `/api/workloads/${queuedId}/move`, () => ({ to: "top" })],
     ["write_move_bad", `/api/workloads/${queuedId}/move`, () => ({ sideways: 1 })],
     ["write_cancel_queued", `/api/workloads/${queuedRun}/cancel`, () => ({})],
+    ["write_cancel_held", "/api/workloads/w-2/cancel", () => ({})],
     ["write_cancel_ended", `/api/workloads/${endedRun}/cancel`, () => ({})],
     ["write_reply", "/api/tickets/erinversfeldcodes/gazebolang/20/reply", () => ({ body: "Postgres." })],
     ["write_device_token", "/api/device-tokens", () => ({ name: "desktop" })],

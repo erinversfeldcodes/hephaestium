@@ -904,6 +904,79 @@ defmodule ControlPlane.ApiTest do
       assert json(get_as("/api/workloads/#{without}"))["refused"] == []
     end
 
+    test "a run says how many subagents it started and what it reached, as the record wrote it" do
+      record =
+        "../../../cases/runtime/RunRecord/valid/completed-with-subagents-and-things-reached.json"
+        |> Path.expand(__DIR__)
+        |> File.read!()
+        |> Jason.decode!()
+
+      id = seed_kind(63_320, %{}, "completed")
+
+      :ok =
+        Workloads.keep_record(id, %{
+          "subagentsStarted" => record["subagentsStarted"],
+          "reached" => record["reached"]
+        })
+
+      body = json(get_as("/api/workloads/#{id}"))
+
+      assert body["subagents_started"] == 2
+
+      assert body["reached"] == [
+               %{"kind" => "search", "target" => "tokio spawn_blocking docs"},
+               %{
+                 "kind" => "fetch",
+                 "target" => "https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html"
+               }
+             ]
+    end
+
+    test "a run made after the executor wrote the fields, with neither in its record, reached nothing" do
+      id = seed_kind(63_321, %{}, "completed")
+      :ok = Workloads.keep_record(id, %{"outcome" => "OUTCOME_COMPLETED"})
+
+      body = json(get_as("/api/workloads/#{id}"))
+
+      assert body["subagents_started"] == 0
+      assert body["reached"] == []
+    end
+
+    test "a run made before the executor wrote the fields says it was not recorded, which is not none" do
+      id = seed_kind(63_322, %{}, "completed")
+      :ok = Workloads.keep_record(id, %{"outcome" => "OUTCOME_COMPLETED"})
+
+      ControlPlane.Repo.update_all(from(w in ControlPlane.Workload, where: w.id == ^id),
+        set: [inserted_at: ~U[2026-11-01 08:00:00Z]]
+      )
+
+      body = json(get_as("/api/workloads/#{id}"))
+
+      assert Map.fetch!(body, "subagents_started") == nil
+      assert Map.fetch!(body, "reached") == nil
+
+      # A run before them that does carry them is read as it says.
+      :ok = Workloads.keep_record(id, %{"subagentsStarted" => 1})
+      assert json(get_as("/api/workloads/#{id}"))["subagents_started"] == 1
+
+      # A run that has no record yet says nothing of either.
+      waiting = seed_kind(63_323, %{}, "queued")
+      body = json(get_as("/api/workloads/#{waiting}"))
+      assert Map.fetch!(body, "subagents_started") == nil
+      assert Map.fetch!(body, "reached") == nil
+    end
+
+    test "what a run reached is cleaned of terminal escapes, as the other text of the agent is" do
+      id = seed_kind(63_324, %{}, "completed")
+
+      :ok =
+        Workloads.keep_record(id, %{
+          "reached" => [%{"kind" => "search", "target" => "\e[31mred\e[0m query\x07"}]
+        })
+
+      assert [%{"target" => "red query"}] = json(get_as("/api/workloads/#{id}"))["reached"]
+    end
+
     test "a run lists each call the action judge judged, as the record wrote it, and none where it was not asked" do
       record =
         "../../../cases/runtime/RunRecord/valid/failed-with-action-judgements.json"

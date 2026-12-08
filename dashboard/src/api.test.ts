@@ -5,6 +5,29 @@ import { respond } from "./test-helpers";
 describe("the API client, reading a run", () => {
   const body = { id: "w-9", repository: "o/r", ticket_number: 3, kind: "implementation", state: "failed", started_at: null, finished_at: null, did: null };
 
+  it("reads what a run reached and how many subagents it started, and null where that was not recorded", async () => {
+    const reached = [
+      { kind: "search", target: "tokio spawn_blocking docs" },
+      { kind: "fetch", target: "https://docs.rs/tokio/" },
+    ];
+    const run = await createClient(respond(200, { ...body, subagents_started: 2, reached })).workload("w-9");
+    expect(run?.subagentsStarted).toBe(2);
+    expect(run?.reached).toEqual(reached);
+
+    const none = await createClient(respond(200, { ...body, subagents_started: 0, reached: [] })).workload("w-9");
+    expect(none?.subagentsStarted).toBe(0);
+    expect(none?.reached).toEqual([]);
+
+    for (const unknown of [{ subagents_started: null, reached: null }, {}]) {
+      const old = await createClient(respond(200, { ...body, ...unknown })).workload("w-9");
+      expect(old?.subagentsStarted).toBeNull();
+      expect(old?.reached).toBeNull();
+    }
+
+    await expect(createClient(respond(200, { ...body, subagents_started: "2" })).workload("w-9")).rejects.toBeInstanceOf(ApiError);
+    await expect(createClient(respond(200, { ...body, reached: [{ kind: "fetch" }] })).workload("w-9")).rejects.toBeInstanceOf(ApiError);
+  });
+
   it("reads the context use of a run that has it, and null for one that has none", async () => {
     const used = { requests: 3, peak_input_tokens: 2505, input_tokens: 12, cache_creation_tokens: 3400, cache_read_tokens: 3000, cache_read_share: 0.47, compactions: 1 };
     const run = await createClient(respond(200, { ...body, context_use: used })).workload("w-9");
@@ -545,6 +568,8 @@ describe("the API client", () => {
         contextUse: null,
         refused: [],
         actionJudgements: [],
+        subagentsStarted: null,
+        reached: null,
       });
       expect(JSON.stringify(run)).not.toContain("own words");
       expect((await createClient(respond(200, { ...body, did: "Cancelled." })).workload("w-2"))?.did).toBe("Cancelled.");

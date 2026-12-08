@@ -24,6 +24,7 @@ import {
   wireTrace,
 } from "../browser/wire";
 import { createClient, type Client } from "./api";
+import * as shapes from "./shapes";
 
 // What the control plane really sends, kept by its own test in `contract/` (the Elixir test
 // `ControlPlane.Api.ContractTest`), read here with the client's own parsers. The rest of this suite
@@ -79,6 +80,9 @@ const files: Readonly<Record<string, string>> = {
 
 const client: Client = createClient(control(files));
 
+/** A queue the client read, written back under the control plane's names. */
+const wireLabelQueueOf = (queue: Awaited<ReturnType<Client["labelQueue"]>>) => shapes.labelQueue.write(queue);
+
 /** Each file, the read of the client that parses it, and what must have come through that read from the seeded data. */
 const reads: readonly (readonly [string, () => Promise<unknown>, (value: any) => void])[] = [
   ["session", () => client.session(), (v) => expect(v.login).toBe("octocat")],
@@ -86,7 +90,17 @@ const reads: readonly (readonly [string, () => Promise<unknown>, (value: any) =>
   ["ticket", () => client.ticket(repository, 12), (v) => expect(v.workloads.length).toBeGreaterThan(0)],
   ["queue", () => client.queue(), (v) => expect(v[0].id).toBe("00000000-0000-4000-8000-000000000004")],
   ["findings", () => client.findings(repository, 12), (v) => expect(Array.isArray(v)).toBe(true)],
-  ["label_queue", () => client.labelQueue(null), (v) => expect(v.item).not.toBeUndefined()],
+  [
+    "label_queue",
+    () => client.labelQueue(null),
+    (v) => {
+      // The seed offers things to label, so the queue holds one and the labelling page has something to show.
+      expect(v.item).not.toBeNull();
+      expect(v.item.kind).toBe("requirement_verdict");
+      expect(v.labelled).toBe(0);
+      expect(v.remaining).toBe(2);
+    },
+  ],
   ["calibration", () => client.calibration(null), (v) => expect(v).toBeDefined()],
   ["schedule", () => client.schedule(), (v) => expect(typeof v.limit).toBe("number")],
   ["slo", () => client.slo(null), (v) => expect(v.indicators.length).toBeGreaterThan(0)],
@@ -137,6 +151,8 @@ const writes: readonly (readonly [string, (client: Client) => Promise<unknown>, 
   ["write_move", (c) => c.move(implementation, { kind: "top" }), done],
   ["write_move_bad", (c) => c.move(implementation, { kind: "up", by: 1 }), refused("that is not a move")],
   ["write_cancel_queued", (c) => c.cancel(implementation), { ok: true, value: { state: "cancelled" } }],
+  // A run an executor holds is asked to stop, and the control plane says so with 202.
+  ["write_cancel_held", (c) => c.cancel(review), { ok: true, value: { state: "cancelling" } }],
   ["write_cancel_ended", (c) => c.cancel(implementation), refused("the workload has ended already")],
   ["write_reply", (c) => c.reply(repository, 20, "Postgres."), { commented: true, approved: true, error: null }],
   ["write_reply_not_waiting", (c) => c.reply(repository, 99, "Postgres."), { commented: false, approved: false, error: "no question is waiting on this ticket" }],
@@ -196,12 +212,24 @@ describe("what the control plane really sends, read by the dashboard's own parse
     ["outcomes", async () => wireOutcomes(await client.outcomes("skill", 28, { changeSize: null, ticketSize: null }))],
     ["questions", async () => wireQuestions(await client.questions())],
     ["gates", async () => wireGates(await client.gates(implementation))],
+    ["label_queue", async () => wireLabelQueueOf(await client.labelQueue(null))],
     ["review_effort", async () => wireReviewEffort(await client.reviewEffort(repository, 12))],
     ["device_tokens", async () => wireTokens(await client.deviceTokens())],
   ];
 
   it.each(written)("writes what the control plane sent as %s under the names the control plane used", async (name, write) => {
     expect(kept(name)).toMatchObject(JSON.parse(JSON.stringify(await write())));
+  });
+
+  // What the queue offers once a label was written: one more labelled, one fewer remaining, and the next thing.
+  it("reads the queue the control plane kept after a label was written, and shows the label in its counts", async () => {
+    const after = await createClient(async () => new Response(JSON.stringify(kept("label_queue_after_label")), { status: 200 })).labelQueue(null);
+    const before = await client.labelQueue(null);
+    expect(after.labelled).toBe(before.labelled + 1);
+    expect(after.remaining).toBe(before.remaining - 1);
+    expect(after.item).not.toBeNull();
+    expect(after.item?.id).not.toBe(before.item?.id);
+    expect(kept("label_queue_after_label")).toMatchObject(JSON.parse(JSON.stringify(wireLabelQueueOf(after))));
   });
 
   it("reads the token the control plane gave for a write, and sends the write with it", async () => {
@@ -224,7 +252,7 @@ describe("what the control plane really sends, read by the dashboard's own parse
       .filter((file) => file.endsWith(".json"))
       .map((file) => file.slice(0, -".json".length))
       .sort();
-    const read = [...reads.map(([name]) => name), ...writes.map(([name]) => name), "csrf"].sort();
+    const read = [...reads.map(([name]) => name), ...writes.map(([name]) => name), "csrf", "label_queue_after_label"].sort();
     expect(onDisk).toEqual(read);
   });
 

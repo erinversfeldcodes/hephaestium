@@ -321,6 +321,10 @@ export type ContextUse = Type<typeof contextUse>;
 export const refusal = object({ layer: str("layer"), what: str("what"), why: str("why") });
 export type Refusal = Type<typeof refusal>;
 
+/** One search or page a run's agent looked up outside its workspace. */
+export const reachedItem = object({ kind: maybeStr("kind"), target: str("target") });
+export type ReachedItem = Type<typeof reachedItem>;
+
 /** One call of a run, as the action judge read it before the push. A model's reading, never a fact. */
 export const actionJudgement = object({
   index: num("index"),
@@ -341,6 +345,14 @@ const manyOrNone = <T>(wire: string, schema: Schema<T>) =>
     wire,
     (value) => (value === undefined ? [] : list(value)).map(schema.read),
     (items) => items.map(schema.write),
+  );
+
+/** A list that is null where the control plane says it was not recorded, and read where it sent one, empty or not. */
+const maybeMany = <T>(wire: string, schema: Schema<T>) =>
+  field<readonly T[] | null>(
+    wire,
+    (value) => (value === undefined || value === null ? null : list(value).map(schema.read)),
+    (items) => (items === null ? null : items.map(schema.write)),
   );
 
 /** One run, as the run's page shows it. Its `reason` is not here: see the note at the top of `api.ts`. */
@@ -364,6 +376,10 @@ export const runDetail = object({
   refused: manyOrNone("refused", refusal),
   /** What the action judge said of each call that could change or reach something, in order. Empty for a run that was not asked. */
   actionJudgements: manyOrNone("action_judgements", actionJudgement),
+  /** How many subagents the run started, or null where the run was made before that was recorded: unknown, never none. */
+  subagentsStarted: maybeNum("subagents_started"),
+  /** The searches and pages the run looked up, in order (empty for a run that looked up none), or null where that was not recorded. */
+  reached: maybeMany("reached", reachedItem),
 });
 export type RunDetail = Type<typeof runDetail>;
 

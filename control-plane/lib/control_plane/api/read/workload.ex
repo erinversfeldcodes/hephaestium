@@ -33,6 +33,8 @@ defmodule ControlPlane.Api.Read.Workload do
       tests: tests(w),
       context_use: context_use(w),
       refused: refused(w),
+      subagents_started: ControlPlane.Reached.subagents_started(w),
+      reached: ControlPlane.Reached.reached(w),
       action_judgements: ControlPlane.ActionJudgements.of_record(w.record),
       trigger: trigger(w),
       pushed: pushed(w),

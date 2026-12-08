@@ -226,6 +226,53 @@ defmodule ControlPlane.ExportTest do
       assert reason =~ @sentinel
     end
 
+    test "count the subagents a run started, and list what it reached only when the agent's text is asked for" do
+      run(12,
+        record: %{
+          "subagentsStarted" => 2,
+          "reached" => [
+            %{"kind" => "search", "target" => "ecto upsert #{@sentinel}"},
+            %{"kind" => "fetch", "target" => "https://hexdocs.pm/ecto/Ecto.Repo.html"}
+          ]
+        }
+      )
+
+      plain = get_export("?table=runs")
+      refute plain.resp_body =~ @sentinel
+      refute "reached" in header(plain)
+      assert [%{"subagents_started" => "2"}] = table(plain)
+
+      assert [%{"reached" => reached}] = table(get_export("?table=runs&include=agent_text"))
+
+      assert reached ==
+               "search: ecto upsert #{@sentinel};fetch: https://hexdocs.pm/ecto/Ecto.Repo.html"
+
+      assert [%{"subagents_started" => 2, "reached" => [first, _]}] =
+               get_export("?table=runs&format=json&include=agent_text")
+               |> json()
+               |> Map.get("rows")
+
+      assert first == "search: ecto upsert #{@sentinel}"
+    end
+
+    test "leave a run made before the fields were written blank, and one that reached nothing at none" do
+      old = run(12, record: %{"outcome" => "OUTCOME_COMPLETED"})
+
+      Repo.update_all(from(w in Workload, where: w.id == ^old),
+        set: [inserted_at: ~U[2026-11-01 08:00:00Z]]
+      )
+
+      run(13, record: %{"outcome" => "OUTCOME_COMPLETED"})
+
+      rows = table(get_export("?table=runs&include=agent_text"))
+      by_ticket = Map.new(rows, &{&1["ticket_number"], &1})
+
+      assert by_ticket["12"]["subagents_started"] in [nil, ""]
+      assert by_ticket["12"]["reached"] in [nil, ""]
+      assert by_ticket["13"]["subagents_started"] == "0"
+      assert by_ticket["13"]["reached"] in [nil, ""]
+    end
+
     test "guard a cell that starts like a formula, so a spreadsheet does not run it" do
       run(12, state: "failed", reason: "=HYPERLINK(\"http://x\")")
 
