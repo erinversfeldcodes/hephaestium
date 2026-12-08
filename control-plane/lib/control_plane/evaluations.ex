@@ -25,7 +25,8 @@ defmodule ControlPlane.Evaluations do
     Workload,
     Workloads,
     Clock,
-    Config
+    Config,
+    WorkloadView
   }
 
   @athenaeum "erinversfeldcodes/athenaeum"
@@ -155,7 +156,7 @@ defmodule ControlPlane.Evaluations do
         failed,
         approval(failed),
         failed.reason || "",
-        failed.workload["completeness"]["trigger"]
+        WorkloadView.completeness_trigger(failed)
       )
 
   defp start(%Workload{} = merged, approval, refused, trigger) do

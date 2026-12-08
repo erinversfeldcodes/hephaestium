@@ -54,7 +54,7 @@ defmodule ControlPlane.Export.Findings do
       end
 
     in_review =
-      for %{} = finding <- List.wrap(get_in(record, ["review", "findings"])) do
+      for %{} = finding <- WorkloadView.review_findings(w) do
         finding_row(w, "review", review_lens, nil, finding, agent_text)
       end
 

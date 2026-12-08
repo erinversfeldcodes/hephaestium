@@ -153,7 +153,7 @@ defmodule ControlPlane.Trace do
         |> Attrs.put_present("heph.outcome", record["outcome"])
         |> Attrs.put_present(
           "heph.verdict",
-          get_in(record, ["review", "verdict"]) || get_in(record, ["completeness", "verdict"])
+          WorkloadView.review_verdict(workload) || WorkloadView.completeness_verdict(workload)
         )
         |> Attrs.put_present("heph.review.lens", WorkloadView.lens(workload))
         |> Attrs.put_present("heph.workload.reason", workload.reason)

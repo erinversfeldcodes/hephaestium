@@ -3,7 +3,7 @@ defmodule ControlPlane.Export.Runs do
   The table of runs: one row for each workload, with the state it reached and what it was.
   """
 
-  alias ControlPlane.{Account, Diagnoses, Text, Workload}
+  alias ControlPlane.{Account, Diagnoses, Text, Workload, WorkloadView}
   alias ControlPlane.Export.Row
 
   @columns Row.key_columns() ++
@@ -65,10 +65,10 @@ defmodule ControlPlane.Export.Runs do
       Map.merge(Row.keys(w), %{
         parent_id: w.parent_id,
         kind: ControlPlane.WorkloadKind.of(document),
-        lens: get_in(document, ["review", "lens"]),
+        lens: WorkloadView.lens(w),
         state: w.state,
         runtime: ControlPlane.Ledger.runtime(document),
-        model_given: Text.blank(get_in(document, ["runtime", "model"])),
+        model_given: Text.blank(WorkloadView.model_asked(w)),
         models_answered: record["modelsAnswered"],
         created_at: w.inserted_at,
         started_at: w.started_at,
@@ -76,7 +76,7 @@ defmodule ControlPlane.Export.Runs do
         settled_at: w.settled_at,
         athenaeum_tag: Text.blank(provenance["athenaeumTag"]),
         executor_commit: Text.blank(provenance["executorCommit"]),
-        completeness_verdict: get_in(record, ["completeness", "verdict"]),
+        completeness_verdict: WorkloadView.completeness_verdict(w),
         pull_request_number: pull["number"],
         pull_request_commit: Text.blank(pull["commit"])
       })

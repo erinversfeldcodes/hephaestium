@@ -151,7 +151,7 @@ defmodule ControlPlane.TicketTrace do
   defp maker_of(siblings, workload, number) do
     siblings
     |> Enum.filter(fn s ->
-      s.id != workload.id and pull_number(s.record && s.record["pullRequest"]) == number and
+      s.id != workload.id and pull_number(WorkloadView.pull_request(s)) == number and
         DateTime.compare(s.inserted_at, workload.inserted_at) == :lt
     end)
     |> Enum.max_by(&DateTime.to_unix(&1.finished_at || &1.inserted_at, :microsecond), fn ->
@@ -247,7 +247,7 @@ defmodule ControlPlane.TicketTrace do
   defp events(workloads, repository, number, root) do
     pull_requests =
       workloads
-      |> Enum.map(&pull_number(&1.record && &1.record["pullRequest"]))
+      |> Enum.map(&pull_number(WorkloadView.pull_request(&1)))
       |> Enum.reject(&is_nil/1)
       |> Enum.uniq()
 
@@ -299,7 +299,7 @@ defmodule ControlPlane.TicketTrace do
   defp pull_requests(workloads, repository, root) do
     numbers =
       workloads
-      |> Enum.map(&pull_number(&1.record && &1.record["pullRequest"]))
+      |> Enum.map(&pull_number(WorkloadView.pull_request(&1)))
       |> Enum.reject(&is_nil/1)
       |> Enum.uniq()
 
@@ -313,7 +313,7 @@ defmodule ControlPlane.TicketTrace do
         for row <- rows do
           opener =
             Enum.find(workloads, fn w ->
-              pull_number(w.record && w.record["pullRequest"]) == row.number
+              pull_number(WorkloadView.pull_request(w)) == row.number
             end)
 
           %{

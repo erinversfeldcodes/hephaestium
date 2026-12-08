@@ -27,6 +27,9 @@ defmodule ControlPlane.WorkloadViewTest do
     assert WorkloadView.approval(bare) == %{}
     assert WorkloadView.review_findings(bare) == []
     assert WorkloadView.athenaeum_ref(bare) == nil
+    assert WorkloadView.pull_request(bare) == nil
+    assert WorkloadView.completeness_trigger(bare) == nil
+    assert WorkloadView.completeness_refused(bare) == nil
   end
 
   test "what the record kept of the pull request is read from the record" do
@@ -43,6 +46,7 @@ defmodule ControlPlane.WorkloadViewTest do
         "review" => %{"verdict" => "approved", "findings" => [%{"title" => "t"}]}
       })
 
+    assert WorkloadView.pull_request(w)["commit"] == "abc"
     assert WorkloadView.pull_request_url(w) == "https://github.com/a/b/pull/7"
     assert WorkloadView.pull_request_commit(w) == "abc"
     assert WorkloadView.pull_request_branch(w) == "heph/x"
@@ -63,6 +67,7 @@ defmodule ControlPlane.WorkloadViewTest do
           "approval" => %{"approvedBy" => "octocat", "approvedAt" => "2026-11-18T07:00:00Z"},
           "repository" => %{"baseBranch" => "main"},
           "revision" => %{"attempt" => 2},
+          "completeness" => %{"trigger" => %{"kind" => "reopened"}, "refused" => "no evidence"},
           "restart" => 3
         },
         nil,
@@ -78,6 +83,8 @@ defmodule ControlPlane.WorkloadViewTest do
     assert WorkloadView.approval(w)["approvedBy"] == "octocat"
     assert WorkloadView.base_branch(w) == "main"
     assert WorkloadView.attempt(w) == 2
+    assert WorkloadView.completeness_trigger(w) == %{"kind" => "reopened"}
+    assert WorkloadView.completeness_refused(w) == "no evidence"
     assert WorkloadView.restart(w) == 3
     assert WorkloadView.athenaeum_ref(w) == "v0.34.0"
   end

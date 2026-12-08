@@ -21,6 +21,10 @@ defmodule ControlPlane.WorkloadView do
   @spec provenance(%Workload{}) :: map()
   def provenance(%Workload{provenance: provenance}), do: provenance || %{}
 
+  @doc "What the record kept of the pull request the run opened, or nothing where it kept none."
+  @spec pull_request(%Workload{}) :: map() | nil
+  def pull_request(%Workload{} = w), do: record(w)["pullRequest"]
+
   @doc "The address of the pull request the run opened, from its record."
   @spec pull_request_url(%Workload{}) :: String.t() | nil
   def pull_request_url(%Workload{} = w), do: get_in(record(w), ["pullRequest", "url"])
@@ -80,6 +84,14 @@ defmodule ControlPlane.WorkloadView do
   @doc "The digest of the ticket's text that the run read."
   @spec ticket_sha256(%Workload{}) :: String.t() | nil
   def ticket_sha256(%Workload{} = w), do: record(w)["ticketSha256"]
+
+  @doc "What set a completeness judgement going, as its request says."
+  @spec completeness_trigger(%Workload{}) :: map() | nil
+  def completeness_trigger(%Workload{} = w), do: get_in(request(w), ["completeness", "trigger"])
+
+  @doc "What an earlier attempt at the judgement was refused for, as its request says."
+  @spec completeness_refused(%Workload{}) :: String.t() | nil
+  def completeness_refused(%Workload{} = w), do: get_in(request(w), ["completeness", "refused"])
 
   @doc "The verdict of the completeness judgement the record holds."
   @spec completeness_verdict(%Workload{}) :: String.t() | nil

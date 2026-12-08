@@ -18,7 +18,7 @@ defmodule ControlPlane.Reviews do
 
   import Ecto.Query
 
-  alias ControlPlane.{Calibration, CodeHost, Finding, Programs, Repo, Workload, Workloads, Config}
+  alias ControlPlane.{Calibration, CodeHost, Finding, Programs, Repo, Workload, Workloads, Config, WorkloadView}
 
   @athenaeum "erinversfeldcodes/athenaeum"
 
@@ -146,7 +146,7 @@ defmodule ControlPlane.Reviews do
         )
       )
 
-    lenses = Enum.group_by(rows, &head/1, & &1.workload["review"]["lens"])
+    lenses = Enum.group_by(rows, &head/1, &WorkloadView.lens/1)
 
     for head <- rows |> Enum.map(&head/1) |> Enum.uniq(),
         asked = %{
@@ -262,7 +262,7 @@ defmodule ControlPlane.Reviews do
         order_by: [asc: w.inserted_at, asc: w.id]
       )
     )
-    |> Map.new(&{&1.workload["review"]["lens"], &1})
+    |> Map.new(&{WorkloadView.lens(&1), &1})
   end
 
   defp athenaeum_ref do

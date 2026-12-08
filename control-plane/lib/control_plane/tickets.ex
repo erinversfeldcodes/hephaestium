@@ -260,7 +260,7 @@ defmodule ControlPlane.Tickets do
 
   defp announce_failed(%Workload{} = workload) do
     why = Dashboard.said_reason(workload)
-    second_attempt = workload.workload["completeness"]["refused"] not in [nil, ""]
+    second_attempt = WorkloadView.completeness_refused(workload) not in [nil, ""]
 
     post(workload, CompletenessComment.failure(why, second_attempt))
   end
