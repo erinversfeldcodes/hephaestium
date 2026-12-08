@@ -1,0 +1,32 @@
+corpus lenses-with-manifest, frozen 2026-12-08 (sha256 fce8f7d9aea10dbd9a77e6d30f4b0a7977a70c3a7f6a93b44830e11c2958f12e)
+suite: 22 runs; spent $1.677 of a budget of $3.00 (the suite was bounded by it)
+
+replicate against shipped: n = 11 entries, 1 repeats
+  difference by entry, 95% interval by bootstrap over entries (10000 resamples, fixed seed); a difference is given only for 5 or more entries
+  delivery rate          replicate 1.000   shipped 1.000   change +0.000  95% interval [+0.000, +0.000]  (no difference shown; n = 11 entries)
+  lens precision         replicate 0.455   shipped 0.500   change -0.045  95% interval [-0.117, +0.000]  (no difference shown; n = 6 entries)
+  lens recall            replicate 0.833   shipped 0.833   change +0.000  95% interval [+0.000, +0.000]  (no difference shown; n = 6 entries)
+  cost per run (USD)     replicate 0.078   shipped 0.075   change +4.2%  95% interval [-2.2%, +14.8%]  (no difference shown; n = 11 entries)
+  duration per run (s)   replicate 16.228   shipped 15.803   change +2.7%  95% interval [-2.5%, +9.8%]  (no difference shown; n = 11 entries)
+
+corpus lenses-with-manifest, frozen 2026-12-08 (sha256 fce8f7d9aea10dbd9a77e6d30f4b0a7977a70c3a7f6a93b44830e11c2958f12e)
+suite: 22 runs; spent $1.677 of a budget of $3.00 (the suite was bounded by it)
+
+shipped: n = 11 entries, 1 repeats; no comparison with another arm
+  95% interval by bootstrap over entries (10000 resamples, fixed seed); given only for 5 or more entries
+  cost per run (USD)     0.075   95% interval [0.070, 0.079]  (n = 11 entries)
+  delivery rate          1.000   95% interval [1.000, 1.000]  (n = 11 entries)
+  duration per run (s)   15.803   95% interval [14.279, 17.161]  (n = 11 entries)
+  lens precision         0.500   95% interval [0.286, 0.800]  (n = 6 entries)
+  lens recall            0.833   95% interval [0.500, 1.000]  (n = 6 entries)
+
+corpus lenses-with-manifest, frozen 2026-12-08 (sha256 fce8f7d9aea10dbd9a77e6d30f4b0a7977a70c3a7f6a93b44830e11c2958f12e)
+suite: 22 runs; spent $1.677 of a budget of $3.00 (the suite was bounded by it)
+
+replicate: n = 11 entries, 1 repeats; no comparison with another arm
+  95% interval by bootstrap over entries (10000 resamples, fixed seed); given only for 5 or more entries
+  cost per run (USD)     0.078   95% interval [0.071, 0.088]  (n = 11 entries)
+  delivery rate          1.000   95% interval [1.000, 1.000]  (n = 11 entries)
+  duration per run (s)   16.228   95% interval [14.550, 18.009]  (n = 11 entries)
+  lens precision         0.455   95% interval [0.267, 0.778]  (n = 6 entries)
+  lens recall            0.833   95% interval [0.500, 1.000]  (n = 6 entries)
