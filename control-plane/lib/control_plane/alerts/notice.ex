@@ -2,7 +2,7 @@ defmodule ControlPlane.Alerts.Notice do
   @moduledoc """
   Telling a person that an alert is true: a ticket, in the repository the budget notice uses,
   naming each alert and its runbook. It goes by the same route and the same record as a burnt
-  budget (`ControlPlane.Slo.Notice.tell/5`); an alert's claim is `alert:<key>`.
+  budget (`ControlPlane.Notices.tell/5`); an alert's claim is `alert:<key>`.
 
   An alert is told once for each condition and **day**, counted from the start of 1970, so a
   condition that stays true is told again the next day and one that flaps within a day is not
@@ -10,25 +10,20 @@ defmodule ControlPlane.Alerts.Notice do
   raised.
   """
 
-  alias ControlPlane.{Alerts, Slo}
-  alias ControlPlane.Slo.Notice
+  alias ControlPlane.{Alerts, Notices}
 
   @day 86_400
 
   @doc "Raise a ticket for the alerts true at `now` that nobody has been told of today."
-  @spec raise_true(DateTime.t()) :: Notice.result()
-  def raise_true(now \\ DateTime.utc_now()) do
-    case Slo.notice_repository() do
-      nil -> :off
-      repository -> raise_in(repository, now)
-    end
-  end
+  @spec raise_true(DateTime.t()) :: Notices.result()
+  def raise_true(now \\ DateTime.utc_now()),
+    do: Notices.in_notice_repository(&raise_in(&1, now))
 
   defp raise_in(repository, now) do
     period = div(DateTime.to_unix(now, :second), @day)
     true_now = Enum.filter(Alerts.evaluate(now), &Alerts.told_here?(&1.key))
 
-    Notice.tell(repository, period, true_now, "alert:", fn claimed ->
+    Notices.tell(repository, period, true_now, "alert:", fn claimed ->
       {title(claimed), body(claimed)}
     end)
   end

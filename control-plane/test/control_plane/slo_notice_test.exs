@@ -20,6 +20,7 @@ defmodule ControlPlane.SloNoticeTest do
     Workloads
   }
 
+  alias ControlPlane.Notices
   alias ControlPlane.Slo.Notice
 
   @repo "erinversfeldcodes/gazebolang"
@@ -216,7 +217,7 @@ defmodule ControlPlane.SloNoticeTest do
 
   test "a claim that cannot be taken gives back the ones taken before it, so none is left to silence the notice" do
     assert {:error, message} =
-             Notice.tell(@repo, 1, [%{key: "delivery"}, %{key: "waste\0"}], "", fn _ ->
+             Notices.tell(@repo, 1, [%{key: "delivery"}, %{key: "waste\0"}], "", fn _ ->
                flunk("no ticket is made when a claim could not be taken")
              end)
 
@@ -229,7 +230,7 @@ defmodule ControlPlane.SloNoticeTest do
     StandInSystems.answer(:tracker, :create_ticket, {:ok, %Ticket{key: 91}})
 
     assert {:error, message} =
-             Notice.tell(@repo, 1, [%{key: "delivery"}], "", fn _ ->
+             Notices.tell(@repo, 1, [%{key: "delivery"}], "", fn _ ->
                raise "the body could not be made"
              end)
 
@@ -237,6 +238,6 @@ defmodule ControlPlane.SloNoticeTest do
     assert Repo.all(NoticeClaim) == []
 
     assert {:raised, "91", ["delivery"]} =
-             Notice.tell(@repo, 1, [%{key: "delivery"}], "", fn _ -> {"title", "body"} end)
+             Notices.tell(@repo, 1, [%{key: "delivery"}], "", fn _ -> {"title", "body"} end)
   end
 end
