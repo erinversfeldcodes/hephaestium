@@ -9,6 +9,7 @@ use std::process::ExitCode;
 
 use heph::apply;
 use heph::apply_settings;
+use heph::args::Parsed;
 use heph::baseline;
 use heph::gate;
 use heph::github;
@@ -1218,51 +1219,42 @@ impl Worker {
     /// Read the arguments after `worker`, or `None` if they are not the options with their
     /// values or there is no address.
     fn parse(arguments: &[&str]) -> Option<Self> {
-        let mut control_plane = None;
-        let mut runs_dir = None;
-        let mut executor = None;
-        let mut workloads = None;
-        let mut keep_runs_for = None;
-        let mut former_keep_flag = false;
-        let mut min_free_gb = None;
-        let mut containment = worker::ContainmentFlags::default();
-        let mut remaining = arguments.iter();
-        while let Some(argument) = remaining.next() {
-            match *argument {
-                "--uncontained" => {
-                    containment.uncontained = true;
-                    continue;
-                }
-                "--container-open-network" => {
-                    containment.open_network = true;
-                    continue;
-                }
-                _ => {}
-            }
-            let value = (*remaining.next()?).to_owned();
-            match *argument {
-                "--min-free-gb" => min_free_gb = Some(value),
-                "--control-plane" => control_plane = Some(value),
-                "--runs-dir" => runs_dir = Some(value),
-                "--executor" => executor = Some(value),
-                "--workloads" => workloads = Some(value),
-                "--keep-runs-hours" => keep_runs_for = Some(value),
-                "--keep-runs-for" => former_keep_flag = true,
-                "--container" => containment.image = Some(value),
-                "--container-network" => containment.network = Some(value),
-                "--container-proxy" => containment.proxy = Some(value),
-                _ => return None,
-            }
+        let parsed = Parsed::read(
+            arguments,
+            &[
+                "control-plane",
+                "runs-dir",
+                "executor",
+                "workloads",
+                "keep-runs-hours",
+                "keep-runs-for",
+                "min-free-gb",
+                "container",
+                "container-network",
+                "container-proxy",
+            ],
+            &["uncontained", "container-open-network"],
+        )
+        .ok()?;
+        if !parsed.positional.is_empty() {
+            return None;
         }
+        let given = |name: &str| parsed.one(name).map(str::to_owned);
         Some(Self {
-            control_plane: control_plane?,
-            runs_dir,
-            executor,
-            workloads,
-            keep_runs_for,
-            former_keep_flag,
-            min_free_gb,
-            containment,
+            control_plane: given("control-plane")?,
+            runs_dir: given("runs-dir"),
+            executor: given("executor"),
+            workloads: given("workloads"),
+            keep_runs_for: given("keep-runs-hours"),
+            former_keep_flag: parsed.one("keep-runs-for").is_some(),
+            min_free_gb: given("min-free-gb"),
+            containment: worker::ContainmentFlags {
+                image: given("container"),
+                network: given("container-network"),
+                proxy: given("container-proxy"),
+                open_network: parsed.has("container-open-network"),
+                uncontained: parsed.has("uncontained"),
+            },
         })
     }
 }
