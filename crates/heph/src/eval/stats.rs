@@ -175,6 +175,59 @@ mod tests {
         assert!((interval.estimate + 0.5).abs() < 1e-12 && (interval.lo + 0.5).abs() < 1e-12);
     }
 
+    fn agg(pairs: &[(f64, f64)]) -> Vec<Agg> {
+        pairs
+            .iter()
+            .map(|(num, den)| Agg {
+                num: *num,
+                den: *den,
+            })
+            .collect()
+    }
+
+    /// The expected figures were made by a second, independent implementation of the generator,
+    /// the draw and the percentile rule, written in another language from this description, so
+    /// that a change to the seed, the number of draws, the coverage or the way the ends round
+    /// shows as a different figure and is not simply what the code now says.
+    #[test]
+    fn the_interval_of_a_known_sample_is_the_one_an_independent_implementation_gives() {
+        let one = |values: &[f64]| agg(&values.iter().map(|v| (*v, 1.0)).collect::<Vec<_>>());
+        let a = one(&[
+            0.1, 0.9, 0.4, 0.7, 0.2, 0.8, 0.5, 0.3, 0.6, 0.95, 0.15, 0.55, 0.35, 0.75, 0.25, 0.65,
+            0.05, 0.85, 0.45, 1.0,
+        ]);
+        let b = one(&[
+            0.2, 0.4, 0.3, 0.1, 0.5, 0.35, 0.6, 0.15, 0.25, 0.7, 0.05, 0.45, 0.55, 0.3, 0.1, 0.4,
+            0.2, 0.6, 0.8, 0.5,
+        ]);
+        let difference = paired(&a, &b, Change::Difference).expect("an interval");
+        let want = |got: f64, wanted: f64| assert!((got - wanted).abs() < 1e-9, "{got} {wanted}");
+        want(difference.estimate, 0.149_999_999_999_999_97);
+        want(difference.lo, 0.027_500_000_000_000_246);
+        want(difference.hi, 0.265);
+
+        let two = |values: &[f64]| agg(&values.iter().map(|v| (*v, 2.0)).collect::<Vec<_>>());
+        let costs = two(&[
+            4.0, 3.0, 5.0, 2.0, 6.0, 4.5, 3.5, 5.5, 2.5, 6.5, 3.2, 4.1, 5.3, 2.2, 6.1, 4.7,
+        ]);
+        let before = two(&[
+            2.0, 3.0, 2.0, 1.0, 3.0, 2.5, 1.5, 3.5, 1.2, 3.1, 2.2, 2.1, 3.3, 1.7, 3.6, 2.4,
+        ]);
+        let relative = paired(&costs, &before, Change::Relative).expect("an interval");
+        want(relative.estimate, 0.787_401_574_803_149_8);
+        want(relative.lo, 0.604_113_110_545_643_6);
+        want(relative.hi, 0.971_698_113_207_547_5);
+    }
+
+    #[test]
+    fn a_figure_that_cannot_be_worked_out_in_many_resamples_has_no_interval() {
+        // The baseline counted something for one entry of five, so a resample that leaves that
+        // one out, about a third of them, has nothing to divide by.
+        let arm = agg(&[(1.0, 1.0); 5]);
+        let baseline = agg(&[(0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (1.0, 1.0)]);
+        assert!(paired(&arm, &baseline, Change::Relative).is_none());
+    }
+
     #[test]
     fn nothing_counted_is_no_figure() {
         let none = vec![Agg { num: 0.0, den: 0.0 }; 5];
