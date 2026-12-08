@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { Provenance, Run } from "./api";
+import { wireTicket } from "../browser/wire";
+import { createClient, type Provenance, type Run } from "./api";
 import { detail, fakeClient, noSpend, unknownProvenance } from "./fixtures";
 import { ranWith } from "./ranwith";
 import { TicketDetailPage } from "./views/TicketDetailPage";
@@ -235,5 +236,24 @@ describe("the panel What ran it", () => {
     page([run("a", "implementation", ranUnder("v1", "aaaaaaa", []))]);
     const panel = await screen.findByRole("region", { name: "What ran it" });
     expect(within(panel).getAllByRole("row")[1]).toHaveTextContent("none recorded");
+  });
+
+  // What the client reads is checked as it is read, so a run whose provenance is not what the API promises
+  // makes the whole ticket unreadable: the page says so, and no panel of it shows a half-built value.
+  it.each([
+    ["is missing", (body: Record<string, unknown>) => delete body["provenance"]],
+    ["names a control plane that is not an object", (body: Record<string, unknown>) => void (body["provenance"] = { control_plane: "gone", executor: { known: false } })],
+    ["has an executor whose skills are not a list", (body: Record<string, unknown>) => void (body["provenance"] = { control_plane: { known: false }, executor: { known: true, skills: "baseline", lenses: [] } })],
+  ])("says the page could not be read, and shows no 'What ran it', when a run's provenance %s", async (_name, spoil) => {
+    const body = wireTicket({ ...detail, workloads: [run("a", "implementation", ranUnder("v1", "aaaaaaa"))] });
+    spoil(body.workloads[0] as unknown as Record<string, unknown>);
+    const client = createClient(async (input) =>
+      String(input).endsWith("/12") ? new Response(JSON.stringify(body), { status: 200 }) : new Response(JSON.stringify({ error: "no" }), { status: 404 }),
+    );
+    render(<TicketDetailPage client={client} repository="erinversfeldcodes/gazebolang" number={12} now={now} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("could not be read");
+    expect(screen.queryByRole("region", { name: "What ran it" })).toBeNull();
+    expect(screen.queryByText(/The same release and build ran every step/)).toBeNull();
   });
 });
