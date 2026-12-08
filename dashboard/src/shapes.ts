@@ -517,7 +517,7 @@ export const judgeCalibration = object({
   ...agreementShape,
   judge: str("judge"),
   byVersion: many("by_version", object({ ...agreementShape, model: maybeStr("model"), version: maybeStr("version") })),
-  flip: nested("flip", object({ inputs: num("inputs"), flipped: num("flipped"), rate: maybeNum("rate") })),
+  flip: nested("flip", object({ inputs: num("inputs"), flipped: num("flipped"), rate: maybeNum("rate"), deliberate: num("deliberate") })),
 });
 export type JudgeCalibration = Type<typeof judgeCalibration>;
 

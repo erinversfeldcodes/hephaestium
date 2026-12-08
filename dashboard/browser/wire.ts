@@ -655,7 +655,7 @@ export const calibrationFixture: Calibration = {
         { model: "claude-opus-4", version: "v0.29.0", n: 20, agreement: 0.6, falsePass: 0.05, falseFail: 0.35, enough: true, belowThreshold: true },
         { model: "claude-opus-4", version: "v0.30.0", n: 5, agreement: 0.8, falsePass: 0, falseFail: 0.2, enough: false, belowThreshold: false },
       ],
-      flip: { inputs: 6, flipped: 2, rate: 2 / 6 },
+      flip: { inputs: 6, flipped: 2, rate: 2 / 6, deliberate: 4 },
     },
     {
       judge: "completeness",
@@ -666,7 +666,7 @@ export const calibrationFixture: Calibration = {
       enough: false,
       belowThreshold: false,
       byVersion: [{ model: "claude-opus-4", version: "v0.30.0", n: 3, agreement: 1, falsePass: 0, falseFail: 0, enough: false, belowThreshold: false }],
-      flip: { inputs: 0, flipped: 0, rate: null },
+      flip: { inputs: 0, flipped: 0, rate: null, deliberate: 0 },
     },
   ],
 };

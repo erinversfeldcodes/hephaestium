@@ -11,6 +11,8 @@ defmodule ControlPlane.Schedule do
   # What reads no code host does not change with webhooks.
   @unchanged [
     {"7 * * * *", Jobs.RecheckOwed},
+    # Does nothing unless a person named a repository (HEPH_CALIBRATION_REPEATS).
+    {"3 * * * *", Jobs.RepeatJudgements},
     {"17 * * * *", Jobs.SweepWorkspaces},
     {"37 * * * *", Jobs.RefreshPullRequests},
     # The marks that availability is read from are written whether or not anything is waiting.

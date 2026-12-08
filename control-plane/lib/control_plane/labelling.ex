@@ -194,7 +194,8 @@ defmodule ControlPlane.Labelling do
     Repo.all(
       from w in Workload,
         where:
-          w.repository == ^repository and review?(w.workload) and w.state == "completed" and
+          w.repository == ^repository and review?(w.workload) and not repeat?(w.provenance) and
+            w.state == "completed" and
             fragment("?->'review'->>'verdict' = 'approved'", w.record),
         order_by: [desc: w.inserted_at],
         limit: ^@looked_through,

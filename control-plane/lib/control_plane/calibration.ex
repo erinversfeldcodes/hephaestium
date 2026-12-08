@@ -18,7 +18,9 @@ defmodule ControlPlane.Calibration do
   The same input judged more than once is a measure of its own that needs no person: the share of
   such inputs that the judge did not call the same each time (its flip rate). An input is a lens
   reading one pull request at one commit, or an evaluation of one ticket at one commit of the
-  default branch.
+  default branch. Where a person names a repository (`HEPH_CALIBRATION_REPEATS`), a bounded
+  sample of its inputs is judged again on purpose (`ControlPlane.CalibrationRepeats`), and the
+  figure says how many of the inputs it is measured on were judged again on purpose.
 
   A judge is below its threshold when its sample is at least the minimum and its agreement is
   under the minimum agreement: an agreement exactly at the minimum is not below it. A repository may name (`HEPH_CALIBRATION_GATE`) that a judge below
@@ -149,7 +151,10 @@ defmodule ControlPlane.Calibration do
 
         judge_figures(judge, rows)
         |> Map.put(:by_version, versions(rows))
-        |> Map.put(:flip, Map.get(flips, judge, %{inputs: 0, flipped: 0, rate: nil}))
+        |> Map.put(
+          :flip,
+          Map.get(flips, judge, %{inputs: 0, flipped: 0, rate: nil, deliberate: 0})
+        )
       end)
 
     %{judges: judges, thresholds: thresholds()}
@@ -189,31 +194,37 @@ defmodule ControlPlane.Calibration do
     }
   end
 
-  # Each judge's inputs that were judged more than once, and how many were not called the same
-  # each time. Only the verdicts that were reached count: a judgement that failed said nothing.
+  # Each judge's inputs that were judged more than once, how many were not called the same each
+  # time, and how many of the repeated inputs were judged again on purpose (an input is one of
+  # them when any of its judgements is a deliberate repeat). Only the verdicts that were reached
+  # count: a judgement that failed said nothing.
   defp flips(repository) do
     (reviews(repository) ++ evaluations(repository))
     |> Enum.group_by(&elem(&1, 0))
     |> Map.new(fn {judge, rows} ->
       repeated =
         rows
-        |> Enum.group_by(&elem(&1, 1), &elem(&1, 2))
-        |> Enum.filter(fn {_input, verdicts} -> length(verdicts) > 1 end)
+        |> Enum.group_by(&elem(&1, 1), &{elem(&1, 2), elem(&1, 3)})
+        |> Enum.filter(fn {_input, judgements} -> length(judgements) > 1 end)
+        |> Enum.map(fn {_input, judgements} ->
+          {Enum.map(judgements, &elem(&1, 0)), Enum.any?(judgements, &elem(&1, 1))}
+        end)
 
-      flipped = Enum.count(repeated, fn {_input, verdicts} -> length(Enum.uniq(verdicts)) > 1 end)
+      flipped = Enum.count(repeated, fn {verdicts, _} -> length(Enum.uniq(verdicts)) > 1 end)
 
       {judge,
        %{
          inputs: length(repeated),
          flipped: flipped,
-         rate: Stats.ratio(flipped, length(repeated))
+         rate: Stats.ratio(flipped, length(repeated)),
+         deliberate: Enum.count(repeated, &elem(&1, 1))
        }}
     end)
   end
 
   @flip_rows 2000
 
-  # `{judge, input, verdict}` for each lens reading that reached a verdict.
+  # `{judge, input, verdict, deliberate?}` for each lens reading that reached a verdict.
   defp reviews(repository) do
     Repo.all(
       from w in Workload,
@@ -228,7 +239,8 @@ defmodule ControlPlane.Calibration do
           {w.repository, fragment("?->'review'->>'pullRequestNumber'", w.workload),
            fragment("?->'review'->>'lens'", w.workload),
            fragment("?->'repository'->>'baseCommit'", w.workload)},
-          fragment("?->'review'->>'verdict'", w.record)
+          fragment("?->'review'->>'verdict'", w.record),
+          repeat?(w.provenance)
         }
     )
   end
@@ -245,8 +257,10 @@ defmodule ControlPlane.Calibration do
         limit: @flip_rows,
         select: {
           "completeness",
-          {w.repository, w.ticket_number, fragment("?->'repository'->>'baseCommit'", w.workload)},
-          fragment("?->'completeness'->>'verdict'", w.record)
+          {w.repository, fragment("?->'ticket'->>'number'", w.workload),
+           fragment("?->'repository'->>'baseCommit'", w.workload)},
+          fragment("?->'completeness'->>'verdict'", w.record),
+          repeat?(w.provenance)
         }
     )
   end

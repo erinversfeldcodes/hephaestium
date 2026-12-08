@@ -11,7 +11,10 @@ defmodule ControlPlane.CalibrationConfigTest do
   @names [
     "HEPH_CALIBRATION_GATE",
     "HEPH_CALIBRATION_MIN_AGREEMENT",
-    "HEPH_CALIBRATION_MIN_SAMPLE"
+    "HEPH_CALIBRATION_MIN_SAMPLE",
+    "HEPH_CALIBRATION_REPEATS",
+    "HEPH_CALIBRATION_REPEAT_EXTRA",
+    "HEPH_CALIBRATION_REPEAT_SUBJECTS"
   ]
 
   defp settle(environment) do
@@ -33,7 +36,14 @@ defmodule ControlPlane.CalibrationConfigTest do
   test "with nothing set there is no gate and no threshold of its own" do
     settings = settle([])
 
-    for key <- [:calibration_gate, :calibration_min_agreement, :calibration_min_sample],
+    for key <- [
+          :calibration_gate,
+          :calibration_min_agreement,
+          :calibration_min_sample,
+          :calibration_repeats,
+          :calibration_repeat_extra,
+          :calibration_repeat_subjects
+        ],
         do: refute(Keyword.has_key?(settings, key))
   end
 
@@ -57,6 +67,31 @@ defmodule ControlPlane.CalibrationConfigTest do
           {"HEPH_CALIBRATION_MIN_AGREEMENT", "1.5"},
           {"HEPH_CALIBRATION_MIN_SAMPLE", "0"},
           {"HEPH_CALIBRATION_MIN_SAMPLE", "many"}
+        ] do
+      assert_raise RuntimeError, ~r/#{name}/, fn -> settle([{name, value}]) end
+    end
+  end
+
+  test "the repositories that are measured again on purpose, and how far, are read" do
+    settings =
+      settle([
+        {"HEPH_CALIBRATION_REPEATS", "o/a, o/b"},
+        {"HEPH_CALIBRATION_REPEAT_EXTRA", "3"},
+        {"HEPH_CALIBRATION_REPEAT_SUBJECTS", "8"}
+      ])
+
+    assert settings[:calibration_repeats] == ["o/a", "o/b"]
+    assert settings[:calibration_repeat_extra] == 3
+    assert settings[:calibration_repeat_subjects] == 8
+  end
+
+  test "a number of repeats or subjects outside its bounds is refused" do
+    for {name, value} <- [
+          {"HEPH_CALIBRATION_REPEAT_EXTRA", "0"},
+          {"HEPH_CALIBRATION_REPEAT_EXTRA", "6"},
+          {"HEPH_CALIBRATION_REPEAT_EXTRA", "some"},
+          {"HEPH_CALIBRATION_REPEAT_SUBJECTS", "0"},
+          {"HEPH_CALIBRATION_REPEAT_SUBJECTS", "51"}
         ] do
       assert_raise RuntimeError, ~r/#{name}/, fn -> settle([{name, value}]) end
     end

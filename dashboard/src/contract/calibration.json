@@ -8,6 +8,7 @@
       "false_fail": null,
       "false_pass": null,
       "flip": {
+        "deliberate": 0,
         "flipped": 1,
         "inputs": 1,
         "rate": 1.0

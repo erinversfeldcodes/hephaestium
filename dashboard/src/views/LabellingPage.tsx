@@ -180,7 +180,8 @@ function CalibrationTable({ figures }: { readonly figures: Calibration }) {
 }
 
 function JudgeRows({ judge, figures }: { readonly judge: JudgeCalibration; readonly figures: Calibration }) {
-  const flip = judge.flip.rate === null ? "no input judged twice" : `${shareWords(judge.flip.rate)} of ${judge.flip.inputs}`;
+  const deliberate = judge.flip.deliberate === 0 ? "none on purpose" : `${judge.flip.deliberate} on purpose`;
+  const flip = judge.flip.rate === null ? "no input judged twice" : `${shareWords(judge.flip.rate)} of ${judge.flip.inputs} (${deliberate})`;
   return (
     <>
       <tr>

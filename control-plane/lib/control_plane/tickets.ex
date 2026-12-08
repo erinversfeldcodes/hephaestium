@@ -93,6 +93,10 @@ defmodule ControlPlane.Tickets do
   request settled at once when webhooks are on, because no webhook says that it ended.
   """
   @spec ended(%Workload{}) :: :ok | {:error, String.t()}
+  # A judgement made again on purpose belongs to no ticket and no pull request: nothing is said
+  # of it on either.
+  def ended(%Workload{provenance: %{"calibrationRepeatOf" => _}}), do: :ok
+
   # The limit refused the run, which says nothing of the work: it is queued again, the labels
   # stay, and a ticket whose own run it was is told once.
   def ended(%Workload{state: "limited"} = workload) do

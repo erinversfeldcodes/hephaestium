@@ -35,7 +35,7 @@ const measured: Calibration = {
       ...agreement,
       judge: "rust",
       byVersion: [{ ...agreement, model: "claude-opus-4", version: "v1" }],
-      flip: { inputs: 6, flipped: 2, rate: 1 / 3 },
+      flip: { inputs: 6, flipped: 2, rate: 1 / 3, deliberate: 4 },
     },
     {
       judge: "spec",
@@ -46,7 +46,7 @@ const measured: Calibration = {
       enough: false,
       belowThreshold: false,
       byVersion: [],
-      flip: { inputs: 0, flipped: 0, rate: null },
+      flip: { inputs: 0, flipped: 0, rate: null, deliberate: 0 },
     },
   ],
 };
@@ -199,7 +199,7 @@ describe("the labelling page", () => {
 
     const table = await screen.findByRole("table");
     const rust = within(table).getByRole("row", { name: /^rust 25 64% 4% 32%/ });
-    expect(rust).toHaveTextContent("33% of 6");
+    expect(rust).toHaveTextContent("33% of 6 (4 on purpose)");
     expect(rust).toHaveTextContent("Below 80%");
     expect(within(table).getByRole("row", { name: /rust: claude-opus-4, release v1/ })).toHaveTextContent("25");
     const spec = within(table).getByRole("row", { name: /^spec 3 100%/ });
@@ -266,7 +266,7 @@ describe("the API client, reading and writing labels", () => {
           enough: true,
           below_threshold: true,
           by_version: [{ model: "m", version: "v1", n: 25, agreement: 0.64, false_pass: 0.04, false_fail: 0.32, enough: true, below_threshold: true }],
-          flip: { inputs: 0, flipped: 0, rate: null },
+          flip: { inputs: 0, flipped: 0, rate: null, deliberate: 0 },
         },
       ],
     };

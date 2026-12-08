@@ -17,6 +17,7 @@ defmodule ControlPlane.Reviews do
   """
 
   import Ecto.Query
+  import ControlPlane.WorkloadKind.Query, only: [repeat?: 1]
 
   alias ControlPlane.{
     Calibration,
@@ -149,7 +150,7 @@ defmodule ControlPlane.Reviews do
       Repo.all(
         from(w in Workload,
           where:
-            w.repository == ^workload.repository and
+            w.repository == ^workload.repository and not repeat?(w.provenance) and
               fragment("?->'review'->>'pullRequestNumber' = ?", w.workload, ^number) and
               fragment("?->'repository'->>'baseCommit' <> ?", w.workload, ^sha),
           order_by: [desc: w.inserted_at, desc: w.id]
@@ -266,7 +267,7 @@ defmodule ControlPlane.Reviews do
     Repo.all(
       from(w in Workload,
         where:
-          w.repository == ^repository and
+          w.repository == ^repository and not repeat?(w.provenance) and
             fragment("?->'review'->>'pullRequestNumber' = ?", w.workload, ^number) and
             fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^sha),
         order_by: [asc: w.inserted_at, asc: w.id]
@@ -657,7 +658,7 @@ defmodule ControlPlane.Reviews do
     Repo.all(
       from(w in Workload,
         where:
-          w.repository == ^workload.repository and
+          w.repository == ^workload.repository and not repeat?(w.provenance) and
             fragment("?->'review'->>'lens' = ?", w.workload, ^pack) and
             fragment("?->'review'->>'pullRequestNumber' = ?", w.workload, ^number) and
             fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^sha),

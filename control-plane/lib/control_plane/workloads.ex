@@ -298,7 +298,7 @@ defmodule ControlPlane.Workloads do
   def with_findings(repository, parts) do
     from(w in Workload,
       where:
-        w.repository == ^repository and
+        w.repository == ^repository and not repeat?(w.provenance) and
           (fragment("?->'prepushFindings' IS NOT NULL", w.record) or
              review?(w.workload)),
       order_by: [asc: w.inserted_at, asc: w.id]
@@ -313,7 +313,7 @@ defmodule ControlPlane.Workloads do
     query =
       from w in Workload,
         where:
-          w.repository in ^repositories and
+          w.repository in ^repositories and not repeat?(w.provenance) and
             completeness?(w.workload),
         order_by: [w.inserted_at, w.started_at, w.id]
 

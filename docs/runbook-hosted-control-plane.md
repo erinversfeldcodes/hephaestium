@@ -134,6 +134,9 @@ approves.
    | `HEPH_CALIBRATION_GATE` | variable | `repos` | none | Repositories where a judge below its threshold cannot block or approve alone |
    | `HEPH_CALIBRATION_MIN_AGREEMENT` | variable | `share` | `0.8` | The share of a person's labels a judge must agree with |
    | `HEPH_CALIBRATION_MIN_SAMPLE` | variable | `int:1-` | `20` | The labels a judge needs before it can be below its threshold |
+   | `HEPH_CALIBRATION_REPEATS` | variable | `repos` | none | Repositories whose labelled lens readings and completeness verdicts are judged again on purpose, to measure the flip rate; each repeat is a paid judgement |
+   | `HEPH_CALIBRATION_REPEAT_EXTRA` | variable | `int:1-5` | `1` | The most extra judgements of one input that are ever asked for |
+   | `HEPH_CALIBRATION_REPEAT_SUBJECTS` | variable | `int:1-50` | `5` | The most inputs asked again in one hourly run |
    <!-- settings:end -->
 
    What more there is to know of each variable:

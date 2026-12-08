@@ -342,10 +342,10 @@ defmodule ControlPlane.CalibrationTest do
 
       judges = Map.new(Calibration.report(@repo).judges, &{&1.judge, &1.flip})
 
-      assert judges["rust"] == %{inputs: 1, flipped: 1, rate: 1.0}
-      assert judges["spec"] == %{inputs: 1, flipped: 0, rate: +0.0}
-      assert judges["elixir"] == %{inputs: 0, flipped: 0, rate: nil}
-      assert judges["completeness"] == %{inputs: 1, flipped: 1, rate: 1.0}
+      assert judges["rust"] == %{inputs: 1, flipped: 1, rate: 1.0, deliberate: 0}
+      assert judges["spec"] == %{inputs: 1, flipped: 0, rate: +0.0, deliberate: 0}
+      assert judges["elixir"] == %{inputs: 0, flipped: 0, rate: nil, deliberate: 0}
+      assert judges["completeness"] == %{inputs: 1, flipped: 1, rate: 1.0, deliberate: 0}
     end
   end
 

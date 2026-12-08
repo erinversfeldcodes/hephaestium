@@ -537,6 +537,38 @@ settle =
             raise "HEPH_CALIBRATION_MIN_SAMPLE must be a whole number of labels, at least 1, not #{inspect(text)}"
         end
     end ++
+    case System.get_env("HEPH_CALIBRATION_REPEATS", "")
+         |> String.split(",", trim: true)
+         |> Enum.map(&String.trim/1) do
+      [] -> []
+      repositories -> [calibration_repeats: repositories]
+    end ++
+    case System.get_env("HEPH_CALIBRATION_REPEAT_EXTRA", "") |> String.trim() do
+      "" ->
+        []
+
+      text ->
+        case Integer.parse(text) do
+          {count, ""} when count in 1..5 ->
+            [calibration_repeat_extra: count]
+
+          _ ->
+            raise "HEPH_CALIBRATION_REPEAT_EXTRA must be a whole number from 1 to 5, not #{inspect(text)}"
+        end
+    end ++
+    case System.get_env("HEPH_CALIBRATION_REPEAT_SUBJECTS", "") |> String.trim() do
+      "" ->
+        []
+
+      text ->
+        case Integer.parse(text) do
+          {count, ""} when count in 1..50 ->
+            [calibration_repeat_subjects: count]
+
+          _ ->
+            raise "HEPH_CALIBRATION_REPEAT_SUBJECTS must be a whole number from 1 to 50, not #{inspect(text)}"
+        end
+    end ++
     case System.get_env("HEPH_CLOSURES", "")
          |> String.split(",", trim: true)
          |> Enum.map(&String.trim/1) do

@@ -7,7 +7,7 @@ defmodule ControlPlane.SettingsDefaultsTest do
 
   use ExUnit.Case, async: true
 
-  alias ControlPlane.{Calibration, ExecutorLink, Prepush, Slo}
+  alias ControlPlane.{Calibration, CalibrationRepeats, ExecutorLink, Prepush, Slo}
 
   @settings Path.expand("../../../deploy/settings.txt", __DIR__)
   @lib Path.expand("../../lib/control_plane", __DIR__)
@@ -42,6 +42,13 @@ defmodule ControlPlane.SettingsDefaultsTest do
 
     assert number(defaults()["HEPH_CALIBRATION_MIN_AGREEMENT"]) == thresholds.min_agreement
     assert number(defaults()["HEPH_CALIBRATION_MIN_SAMPLE"]) == thresholds.min_sample
+  end
+
+  test "the repeats of a judgement made on purpose, and the subjects of one run" do
+    limits = CalibrationRepeats.limits()
+
+    assert number(defaults()["HEPH_CALIBRATION_REPEAT_EXTRA"]) == limits.extra
+    assert number(defaults()["HEPH_CALIBRATION_REPEAT_SUBJECTS"]) == limits.subjects
   end
 
   test "the rounds a run reads its own change" do

@@ -9,6 +9,13 @@ defmodule ControlPlane.WorkloadKind.Query do
   defmacro review?(request),
     do: quote(do: not is_nil(fragment("?->'review'", unquote(request))))
 
+  @doc """
+  A judgement made again on purpose to measure how often the judge repeats itself, which belongs
+  to no ticket and no pull request. Takes a workload's `provenance`.
+  """
+  defmacro repeat?(provenance),
+    do: quote(do: not is_nil(fragment("?->>'calibrationRepeatOf'", unquote(provenance))))
+
   @doc "A revision of a pull request."
   defmacro revision?(request),
     do: quote(do: not is_nil(fragment("?->'revision'", unquote(request))))

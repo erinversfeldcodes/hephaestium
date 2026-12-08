@@ -401,6 +401,9 @@ The table is made from `deploy/settings.txt` by `scripts/render-settings-tables.
 | `HEPH_CALIBRATION_GATE` | variable | `repos` | none | Repositories where a judge below its threshold cannot block or approve alone |
 | `HEPH_CALIBRATION_MIN_AGREEMENT` | variable | `share` | `0.8` | The share of a person's labels a judge must agree with |
 | `HEPH_CALIBRATION_MIN_SAMPLE` | variable | `int:1-` | `20` | The labels a judge needs before it can be below its threshold |
+| `HEPH_CALIBRATION_REPEATS` | variable | `repos` | none | Repositories whose labelled lens readings and completeness verdicts are judged again on purpose, to measure the flip rate; each repeat is a paid judgement |
+| `HEPH_CALIBRATION_REPEAT_EXTRA` | variable | `int:1-5` | `1` | The most extra judgements of one input that are ever asked for |
+| `HEPH_CALIBRATION_REPEAT_SUBJECTS` | variable | `int:1-50` | `5` | The most inputs asked again in one hourly run |
 | `HEPH_API_PORT` | local | `int:1-65535` | none | Starts the HTTP API on this port |
 | `HEPH_API_BASE_URL` | local | `url` | none | The address the API is served at, which the sign-in callback is built from |
 | `HEPH_API_STATIC_DIR` | local | `path` | none | A directory holding the built dashboard, which the API serves |
