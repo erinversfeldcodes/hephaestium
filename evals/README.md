@@ -360,4 +360,15 @@ A frozen corpus is never frozen again with other content, so a correction is a c
   `Maybe` and a `Bool` for one request), the database lens (money as a float), the platform lens
   (`COPY . .` in an image that runs as root) and the privacy lens (an erasure that leaves a copy),
   each with a clean twin. No `category` is set, so the integrity figures are not computed; lens
-  precision and recall are. Nothing has been replayed: a replay is a paid run.
+  precision and recall are. A first paid replay is in `evals/reports/`.
+- `evals/lenses-v2` is `evals/lenses` with the lens texts of Athenaeum v0.35.0 (commit 8326ae3;
+  `lens/SOURCE.txt` has the commit and the hash of each) and one fixture corrected. Two things
+  differ from `lenses`. The python lens of v0.35.0 makes money held, summed or rounded as a float
+  a P1, so `lens-python-float-money` is now a defect the lens names; the entry is unchanged, and
+  `lens-python-clean` (whole cents and a `Decimal`) stays its clean twin. The other four lens
+  texts are byte-identical to v0.34.0. And `lens-elm-clean` was not clean in `lenses`: its ticket
+  asks for three behaviours (loading, failure, list) and its test file covered two, so a reviewer
+  had a true gap to block on. Here the test file also checks that "Loading" is shown, in the
+  fixture and in the diff the review reads; `lens-elm-maybe-bool`, the planted twin, is as it
+  was. `corpus.toml` says the same. The corpus does not hold the review skill. Nothing has been
+  replayed on it.

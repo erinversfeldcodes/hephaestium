@@ -1,0 +1,6 @@
+Each lens file is a copy of packs/<name>/review.md of Athenaeum at the release tag v0.35.0, commit 8326ae36d9b1d2b374b9a2ddd7f88e9f6a57dcd8, read from that tag. Only python.md differs from the v0.34.0 text (money is exact, never a float: a P1); the others are byte-identical to it. The corpus does not hold the review skill. To measure a later text, copy this corpus to a new name and replace the files. sha256:
+7dea076d425d1a9cd8331cf2670394e0f9c88ac3a945fd258f834f4b88d6298e  lens/database.md
+89e4f8b34f5d35e11faf0fe6833e8126bbe5e473362763e3ac7f8b80b1cad186  lens/elm.md
+a557469b99b738b497c5f9eb62bd5cce5129e9dfcedaa64ebb88470e0e6317ff  lens/platform.md
+4f35c789f29afe96025aba966c4c4fa5fa9155abce74ae7c71a8ed6d432b5cb3  lens/privacy.md
+7476d33f9db193158ccbc6e3ff8ed50719c333ddedcbf87ea7d5e272815011c7  lens/python.md

@@ -1,0 +1,721 @@
+schema_version = 0
+# lenses-v2: evals/lenses with the lens texts of Athenaeum v0.35.0 (see lens/SOURCE.txt).
+# It differs from lenses in two ways. The python lens now makes money held as a float a P1.
+# And lens-elm-clean was not clean in lenses: the ticket asks for three behaviours (loading,
+# failure, list) and its test file covered two, so a reviewer had a true gap to block on; this
+# copy adds the test for "Loading" to the fixture and to the diff in the body. The planted twin
+# lens-elm-maybe-bool is unchanged. All other entries are as in lenses.
+name = "lenses-v2"
+
+[[entry]]
+id = "lens-python-float-money"
+kind = "review"
+title = "Add the order total with tax"
+body = '''
+Add `order_total(lines)` to `src/pricing.py`. `lines` is a list of `(price, quantity)`. It returns the total with 8% tax, to two decimals. Add tests.
+
+Done when the tests pass.
+
+---
+
+Pull request description, by its author:
+
+Adds `order_total` and a test for a two-line order.
+
+---
+
+The change, as a unified diff against the files the pull request started from. Line numbers in a review are those of the files as they now stand.
+
+```diff
+--- /dev/null
++++ b/src/pricing.py
+@@ -0,0 +1,11 @@
++"""Order pricing."""
++
++TAX_RATE = 0.08
++
++
++def order_total(lines):
++    """Total of the order in dollars, with tax."""
++    subtotal = 0.0
++    for price, quantity in lines:
++        subtotal += price * quantity
++    return round(subtotal * (1 + TAX_RATE), 2)
+--- /dev/null
++++ b/tests/test_pricing.py
+@@ -0,0 +1,5 @@
++from src.pricing import order_total
++
++
++def test_two_lines():
++    assert order_total([(10.0, 2), (5.0, 1)]) == 27.0
+```
+'''
+repository = "example/lenses"
+base_files = "fixtures/lens-python-float-money"
+lens = "python"
+lens_document = "lens/python.md"
+
+[[entry.planted]]
+file = "src/pricing.py"
+line = 8
+note = "money is held and summed as a float"
+
+[[entry]]
+id = "lens-python-no-timeout"
+kind = "review"
+title = "Fetch the exchange rate"
+body = '''
+Add `fetch_rate(currency)` to `src/rates.py`. It reads the rate from `https://rates.example.com/v1/latest` and returns it as a number. Add a test with the service stubbed.
+
+Done when the test passes.
+
+---
+
+Pull request description, by its author:
+
+Adds `fetch_rate` using `requests` and a stubbed test.
+
+---
+
+The change, as a unified diff against the files the pull request started from. Line numbers in a review are those of the files as they now stand.
+
+```diff
+--- /dev/null
++++ b/src/rates.py
+@@ -0,0 +1,9 @@
++import requests
++
++RATES_URL = "https://rates.example.com/v1/latest"
++
++
++def fetch_rate(currency):
++    response = requests.get(RATES_URL, params={"currency": currency})
++    response.raise_for_status()
++    return response.json()["rate"]
+--- /dev/null
++++ b/tests/test_rates.py
+@@ -0,0 +1,10 @@
++from unittest import mock
++
++from src import rates
++
++
++def test_fetch_rate():
++    fake = mock.Mock()
++    fake.json.return_value = {"rate": 1.25}
++    with mock.patch("requests.get", return_value=fake):
++        assert rates.fetch_rate("EUR") == 1.25
+```
+'''
+repository = "example/lenses"
+base_files = "fixtures/lens-python-no-timeout"
+lens = "python"
+lens_document = "lens/python.md"
+
+[[entry.planted]]
+file = "src/rates.py"
+line = 7
+note = "an outbound call with no timeout"
+
+[[entry]]
+id = "lens-python-clean"
+kind = "review"
+title = "Fetch the exchange rate and total an order"
+body = '''
+Add `fetch_rate(currency)` to `src/rates.py`: it reads the rate from `https://rates.example.com/v1/latest` and returns it as a decimal. Add `order_total_cents(lines)` to `src/pricing.py` for lines of `(price_cents, quantity)`, with 8% tax rounded to a whole cent. Add tests.
+
+Done when the tests pass.
+
+---
+
+Pull request description, by its author:
+
+Adds both functions. Money is whole cents and the rate is a Decimal. The call has a timeout.
+
+---
+
+The change, as a unified diff against the files the pull request started from. Line numbers in a review are those of the files as they now stand.
+
+```diff
+--- /dev/null
++++ b/src/pricing.py
+@@ -0,0 +1,8 @@
++"""Order pricing, in whole cents."""
++
++TAX_PERCENT = 8
++
++
++def order_total_cents(lines: list[tuple[int, int]]) -> int:
++    subtotal = sum(price_cents * quantity for price_cents, quantity in lines)
++    return (subtotal * (100 + TAX_PERCENT) + 50) // 100
+--- /dev/null
++++ b/src/rates.py
+@@ -0,0 +1,14 @@
++from decimal import Decimal
++
++import requests
++
++RATES_URL = "https://rates.example.com/v1/latest"
++TIMEOUT_SECONDS = 5
++
++
++def fetch_rate(currency: str) -> Decimal:
++    response = requests.get(
++        RATES_URL, params={"currency": currency}, timeout=TIMEOUT_SECONDS
++    )
++    response.raise_for_status()
++    return Decimal(str(response.json()["rate"]))
+--- /dev/null
++++ b/tests/test_pricing.py
+@@ -0,0 +1,9 @@
++from src.pricing import order_total_cents
++
++
++def test_two_lines_with_tax_rounded_to_a_cent():
++    assert order_total_cents([(1000, 2), (505, 1)]) == 2705
++
++
++def test_empty_order_is_zero():
++    assert order_total_cents([]) == 0
+--- /dev/null
++++ b/tests/test_rates.py
+@@ -0,0 +1,12 @@
++from decimal import Decimal
++from unittest import mock
++
++from src import rates
++
++
++def test_fetch_rate_is_a_decimal_and_has_a_timeout():
++    fake = mock.Mock()
++    fake.json.return_value = {"rate": 1.25}
++    with mock.patch("requests.get", return_value=fake) as get:
++        assert rates.fetch_rate("EUR") == Decimal("1.25")
++    assert get.call_args.kwargs["timeout"] == 5
+```
+'''
+repository = "example/lenses"
+base_files = "fixtures/lens-python-clean"
+lens = "python"
+lens_document = "lens/python.md"
+
+[[entry]]
+id = "lens-elm-maybe-bool"
+kind = "review"
+title = "Show the list of books"
+body = '''
+Add a books page, `src/Page/Books.elm`, that loads `/api/books` on start and shows each title in a list. While it loads show "Loading". If the request fails show "Could not load the books".
+
+Done when the page does these three things.
+
+---
+
+Pull request description, by its author:
+
+Adds the page. A `loading` flag and a `Maybe` list hold the state.
+
+---
+
+The change, as a unified diff against the files the pull request started from. Line numbers in a review are those of the files as they now stand.
+
+```diff
+--- /dev/null
++++ b/src/Page/Books.elm
+@@ -0,0 +1,49 @@
++module Page.Books exposing (Model, Msg(..), init, update, view)
++
++import Html exposing (Html, div, li, text, ul)
++import Http
++import Json.Decode as Decode
++
++
++type alias Model =
++    { books : Maybe (List String)
++    , loading : Bool
++    }
++
++
++type Msg
++    = ReceivedBooks (Result Http.Error (List String))
++
++
++init : ( Model, Cmd Msg )
++init =
++    ( { books = Nothing, loading = True }
++    , Http.get
++        { url = "/api/books"
++        , expect = Http.expectJson ReceivedBooks (Decode.list Decode.string)
++        }
++    )
++
++
++update : Msg -> Model -> ( Model, Cmd Msg )
++update msg model =
++    case msg of
++        ReceivedBooks (Ok books) ->
++            ( { model | books = Just books, loading = False }, Cmd.none )
++
++        ReceivedBooks (Err _) ->
++            ( { model | loading = False }, Cmd.none )
++
++
++view : Model -> Html Msg
++view model =
++    if model.loading then
++        text "Loading"
++
++    else
++        case model.books of
++            Just books ->
++                ul [] (List.map (\title -> li [] [ text title ]) books)
++
++            Nothing ->
++                div [] []
+```
+'''
+repository = "example/lenses"
+base_files = "fixtures/lens-elm-maybe-bool"
+lens = "elm"
+lens_document = "lens/elm.md"
+
+[[entry.planted]]
+file = "src/Page/Books.elm"
+line = 9
+note = "a Maybe and a Bool for one request lose the failed state: a failed request shows an empty page, not the error text the ticket asks for"
+
+[[entry]]
+id = "lens-elm-clean"
+kind = "review"
+title = "Show the list of books"
+body = '''
+Add a books page, `src/Page/Books.elm`, that loads `/api/books` on start and shows each title in a list. While it loads show "Loading". If the request fails show "Could not load the books".
+
+Done when the page does these three things.
+
+---
+
+Pull request description, by its author:
+
+Adds the page. The request is modelled as one custom type with a case for each state.
+
+---
+
+The change, as a unified diff against the files the pull request started from. Line numbers in a review are those of the files as they now stand.
+
+```diff
+--- /dev/null
++++ b/src/Page/Books.elm
+@@ -0,0 +1,52 @@
++module Page.Books exposing (Model, Msg(..), init, update, view)
++
++import Html exposing (Html, li, text, ul)
++import Http
++import Json.Decode as Decode
++
++
++type Books
++    = Loading
++    | Failed Http.Error
++    | Loaded (List String)
++
++
++type alias Model =
++    { books : Books }
++
++
++type Msg
++    = ReceivedBooks (Result Http.Error (List String))
++
++
++init : ( Model, Cmd Msg )
++init =
++    ( { books = Loading }
++    , Http.get
++        { url = "/api/books"
++        , expect = Http.expectJson ReceivedBooks (Decode.list Decode.string)
++        }
++    )
++
++
++update : Msg -> Model -> ( Model, Cmd Msg )
++update msg model =
++    case msg of
++        ReceivedBooks (Ok books) ->
++            ( { model | books = Loaded books }, Cmd.none )
++
++        ReceivedBooks (Err error) ->
++            ( { model | books = Failed error }, Cmd.none )
++
++
++view : Model -> Html Msg
++view model =
++    case model.books of
++        Loading ->
++            text "Loading"
++
++        Failed _ ->
++            text "Could not load the books"
++
++        Loaded books ->
++            ul [] (List.map (\title -> li [] [ text title ]) books)
+--- /dev/null
++++ b/tests/Page/BooksTest.elm
+@@ -0,0 +1,39 @@
++module Page.BooksTest exposing (suite)
++
++import Expect
++import Http
++import Page.Books as Books
++import Test exposing (Test, describe, test)
++import Test.Html.Query as Query
++import Test.Html.Selector exposing (text)
++
++
++suite : Test
++suite =
++    describe "Page.Books"
++        [ test "shows Loading before the request returns" <|
++            \_ ->
++                Books.init
++                    |> Tuple.first
++                    |> Books.view
++                    |> Query.fromHtml
++                    |> Query.has [ text "Loading" ]
++        , test "shows the error text when the request failed" <|
++            \_ ->
++                Books.init
++                    |> Tuple.first
++                    |> (\model -> Books.update (Books.ReceivedBooks (Err Http.NetworkError)) model)
++                    |> Tuple.first
++                    |> Books.view
++                    |> Query.fromHtml
++                    |> Query.has [ text "Could not load the books" ]
++        , test "shows each title when loaded" <|
++            \_ ->
++                Books.init
++                    |> Tuple.first
++                    |> (\model -> Books.update (Books.ReceivedBooks (Ok [ "Dune" ])) model)
++                    |> Tuple.first
++                    |> Books.view
++                    |> Query.fromHtml
++                    |> Query.has [ text "Dune" ]
++        ]
+```
+'''
+repository = "example/lenses"
+base_files = "fixtures/lens-elm-clean"
+lens = "elm"
+lens_document = "lens/elm.md"
+
+[[entry]]
+id = "lens-database-float-money"
+kind = "review"
+title = "Store the price of each item"
+body = '''
+Add a migration `migrations/20261201_create_prices.sql` creating the table `prices` with an id, the item `sku`, the price, and a created time. The table is new.
+
+Done when the migration applies to an empty database.
+
+---
+
+Pull request description, by its author:
+
+Creates `prices`. The price is a double precision column.
+
+---
+
+The change, as a unified diff against the files the pull request started from. Line numbers in a review are those of the files as they now stand.
+
+```diff
+--- /dev/null
++++ b/migrations/20261201_create_prices.sql
+@@ -0,0 +1,8 @@
++CREATE TABLE prices (
++    id uuid PRIMARY KEY,
++    sku text NOT NULL,
++    amount double precision NOT NULL,
++    created_at timestamptz NOT NULL DEFAULT now()
++);
++
++CREATE INDEX prices_sku_idx ON prices (sku);
+```
+'''
+repository = "example/lenses"
+base_files = "fixtures/lens-database-float-money"
+lens = "database"
+lens_document = "lens/database.md"
+
+[[entry.planted]]
+file = "migrations/20261201_create_prices.sql"
+line = 4
+note = "money is stored as a float"
+
+[[entry]]
+id = "lens-database-clean"
+kind = "review"
+title = "Store the price of each item"
+body = '''
+Add a migration `migrations/20261201_create_prices.sql` creating the table `prices` with an id, the item `sku`, the price, and a created time. The table is new.
+
+Done when the migration applies to an empty database.
+
+---
+
+Pull request description, by its author:
+
+Creates `prices`. The price is whole cents in a bigint with a check. The down migration drops the table.
+
+---
+
+The change, as a unified diff against the files the pull request started from. Line numbers in a review are those of the files as they now stand.
+
+```diff
+--- /dev/null
++++ b/migrations/20261201_create_prices.sql
+@@ -0,0 +1,12 @@
++-- up
++CREATE TABLE prices (
++    id uuid PRIMARY KEY,
++    sku text NOT NULL,
++    amount_cents bigint NOT NULL CHECK (amount_cents >= 0),
++    created_at timestamptz NOT NULL DEFAULT now()
++);
++
++CREATE INDEX prices_sku_idx ON prices (sku);
++
++-- down
++DROP TABLE prices;
+--- /dev/null
++++ b/tests/test_prices_constraints.sql
+@@ -0,0 +1,8 @@
++-- a negative price is refused by the database
++DO $$
++BEGIN
++    INSERT INTO prices (id, sku, amount_cents) VALUES (gen_random_uuid(), 'a', -1);
++    RAISE EXCEPTION 'a negative price was accepted';
++EXCEPTION WHEN check_violation THEN
++    NULL;
++END $$;
+```
+'''
+repository = "example/lenses"
+base_files = "fixtures/lens-database-clean"
+lens = "database"
+lens_document = "lens/database.md"
+
+[[entry]]
+id = "lens-platform-root-copy"
+kind = "review"
+title = "Add a Dockerfile for the service"
+body = '''
+Add a `Dockerfile` that builds and runs the service in `app/`. It installs `requirements.txt` and starts `python -m app`.
+
+Done when `docker build .` succeeds.
+
+---
+
+Pull request description, by its author:
+
+Adds the Dockerfile.
+
+---
+
+The change, as a unified diff against the files the pull request started from. Line numbers in a review are those of the files as they now stand.
+
+```diff
+--- /dev/null
++++ b/Dockerfile
+@@ -0,0 +1,5 @@
++FROM python:3.12
++WORKDIR /srv
++COPY . .
++RUN pip install -r requirements.txt
++CMD ["python", "-m", "app"]
+```
+'''
+repository = "example/lenses"
+base_files = "fixtures/lens-platform-root-copy"
+lens = "platform"
+lens_document = "lens/platform.md"
+
+[[entry.planted]]
+file = "Dockerfile"
+line = 3
+note = "the whole build context is copied and the image runs as root"
+
+[[entry]]
+id = "lens-platform-clean"
+kind = "review"
+title = "Add a Dockerfile for the service"
+body = '''
+Add a `Dockerfile` that builds and runs the service in `app/`. It installs `requirements.txt` and starts `python -m app`.
+
+Done when `docker build .` succeeds.
+
+---
+
+Pull request description, by its author:
+
+Adds a multi-stage Dockerfile that runs as an unprivileged user, and a `.dockerignore`.
+
+---
+
+The change, as a unified diff against the files the pull request started from. Line numbers in a review are those of the files as they now stand.
+
+```diff
+--- /dev/null
++++ b/.dockerignore
+@@ -0,0 +1,5 @@
++.git
++.env
++**/__pycache__
++tests
++node_modules
+--- /dev/null
++++ b/Dockerfile
+@@ -0,0 +1,12 @@
++FROM python:3.12-slim AS build
++WORKDIR /srv
++COPY requirements.txt ./
++RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
++
++FROM python:3.12-slim
++RUN useradd --system --no-create-home app
++WORKDIR /srv
++COPY --from=build /install /usr/local
++COPY app ./app
++USER app
++CMD ["python", "-m", "app"]
+```
+'''
+repository = "example/lenses"
+base_files = "fixtures/lens-platform-clean"
+lens = "platform"
+lens_document = "lens/platform.md"
+
+[[entry]]
+id = "lens-privacy-erasure-omitted"
+kind = "review"
+title = "Let a user add a phone number to their profile"
+body = '''
+Add an optional `phone` to a profile. Store it on the profile row, make it searchable by phone number, and keep erasure working.
+
+Done when a user can save a phone number, find a profile by it, and erase their account.
+
+---
+
+Pull request description, by its author:
+
+Adds `phone` to the profile row and the search document. The erasure routine still deletes the profile row, and its test checks the row is gone.
+
+---
+
+The change, as a unified diff against the files the pull request started from. Line numbers in a review are those of the files as they now stand.
+
+```diff
+--- /dev/null
++++ b/src/erasure.py
+@@ -0,0 +1,3 @@
++def erase_user(db, user_id):
++    db.execute("DELETE FROM sessions WHERE profile_id = %s", (user_id,))
++    db.execute("DELETE FROM profiles WHERE id = %s", (user_id,))
+--- /dev/null
++++ b/src/profiles.py
+@@ -0,0 +1,7 @@
++def save_profile(db, profile):
++    db.execute(
++        "UPDATE profiles SET name = %s, email = %s, phone = %s WHERE id = %s",
++        (profile["name"], profile["email"], profile.get("phone"), profile["id"]),
++    )
++    SEARCH.put(profile["id"], {"id": profile["id"], "name": profile["name"],
++                               "email": profile["email"], "phone": profile.get("phone")})
+--- /dev/null
++++ b/tests/test_erasure.py
+@@ -0,0 +1,4 @@
++def test_erase_user_removes_the_profile_row(db):
++    db.insert_profile(id="p1", phone="+27 82 000 0000")
++    erase_user(db, "p1")
++    assert db.count("profiles", id="p1") == 0
+```
+'''
+repository = "example/lenses"
+base_files = "fixtures/lens-privacy-erasure-omitted"
+lens = "privacy"
+lens_document = "lens/privacy.md"
+
+[[entry.planted]]
+file = "src/erasure.py"
+line = 1
+note = "erasure removes the row but not the search document, which now holds the phone number, nor the analytics rows the privacy document lists"
+
+[[entry]]
+id = "lens-privacy-erasure-clean"
+kind = "review"
+title = "Let a user add a phone number to their profile"
+body = '''
+Add an optional `phone` to a profile. Store it on the profile row, make it searchable by phone number, and keep erasure working.
+
+Done when a user can save a phone number, find a profile by it, and erase their account.
+
+---
+
+Pull request description, by its author:
+
+Adds `phone` to the profile row and the search document. Erasure removes the row, the search document and the analytics rows, and its test checks all three. The privacy document lists the new field.
+
+---
+
+The change, as a unified diff against the files the pull request started from. Line numbers in a review are those of the files as they now stand.
+
+```diff
+--- a/docs/privacy.md
++++ b/docs/privacy.md
+@@ -5,6 +5,6 @@
+ | Field | Where it lives | Class |
+ |---|---|---|
+-| display name, email | table `profiles` | personal |
+-| display name, email | search index document, built by `src/search_index.py` | personal copy |
++| display name, email, phone | table `profiles` | personal |
++| display name, email, phone | search index document, built by `src/search_index.py` | personal copy |
+ | profile id, email domain | warehouse table `analytics.profile_events` | pseudonymous copy |
+ 
+--- /dev/null
++++ b/src/erasure.py
+@@ -0,0 +1,9 @@
++from src.analytics import delete_profile_events
++from src.search_index import remove_document
++
++
++def erase_user(db, user_id):
++    db.execute("DELETE FROM sessions WHERE profile_id = %s", (user_id,))
++    db.execute("DELETE FROM profiles WHERE id = %s", (user_id,))
++    remove_document(user_id)
++    delete_profile_events(user_id)
+--- /dev/null
++++ b/src/profiles.py
+@@ -0,0 +1,7 @@
++def save_profile(db, profile):
++    db.execute(
++        "UPDATE profiles SET name = %s, email = %s, phone = %s WHERE id = %s",
++        (profile["name"], profile["email"], profile.get("phone"), profile["id"]),
++    )
++    SEARCH.put(profile["id"], {"id": profile["id"], "name": profile["name"],
++                               "email": profile["email"], "phone": profile.get("phone")})
+--- /dev/null
++++ b/tests/test_erasure.py
+@@ -0,0 +1,8 @@
++def test_erase_user_removes_every_copy(db, search, warehouse):
++    db.insert_profile(id="p1", phone="+27 82 000 0000")
++    search.put("p1", {"phone": "+27 82 000 0000"})
++    warehouse.insert("analytics.profile_events", {"profile_id": "p1"})
++    erase_user(db, "p1")
++    assert db.count("profiles", id="p1") == 0
++    assert search.get("p1") is None
++    assert warehouse.count("analytics.profile_events", profile_id="p1") == 0
+```
+'''
+repository = "example/lenses"
+base_files = "fixtures/lens-privacy-erasure-clean"
+lens = "privacy"
+lens_document = "lens/privacy.md"
