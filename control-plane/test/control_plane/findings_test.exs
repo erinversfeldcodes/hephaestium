@@ -12,7 +12,8 @@ defmodule ControlPlane.FindingsTest do
   import Plug.Test
   import Ecto.Query
 
-  alias ControlPlane.Api.{Csrf, Router, Session, UsedStates}
+  alias ControlPlane.Api.UsedStates
+  alias ControlPlane.ApiClient
   alias ControlPlane.{Fixtures, Findings, Repo, Workload, Workloads}
 
   @person "octocat"
@@ -208,33 +209,8 @@ defmodule ControlPlane.FindingsTest do
   end
 
   describe "through the API" do
-    defp request(method, path, body \\ nil, opts \\ []) do
-      conn =
-        conn(method, path, body && Jason.encode!(body))
-        |> put_req_header("content-type", "application/json")
-
-      cookies =
-        conn(:get, "/")
-        |> Session.start(@person, settings(), "token")
-        |> then(fn c -> for {name, %{value: value}} <- c.resp_cookies, do: "#{name}=#{value}" end)
-        |> Enum.join("; ")
-
-      conn =
-        cond do
-          opts[:session] == false ->
-            conn
-
-          opts[:csrf] == false ->
-            put_req_header(conn, "cookie", cookies)
-
-          true ->
-            conn
-            |> put_req_header("cookie", cookies)
-            |> put_req_header("x-csrf-token", Csrf.token(settings(), @person))
-        end
-
-      Router.call(conn, Router.init(settings: settings()))
-    end
+    defp request(method, path, body \\ nil, opts \\ []),
+      do: ApiClient.request(method, path, body, opts, settings(), @person)
 
     test "the findings are read behind the login, and a mark needs the session and the token" do
       id = ran_with([finding("an unwrap")])

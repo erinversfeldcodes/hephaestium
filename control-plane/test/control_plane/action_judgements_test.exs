@@ -8,11 +8,11 @@ defmodule ControlPlane.ActionJudgementsTest do
   use ControlPlane.DataCase
 
   import Ecto.Query
+  import ControlPlane.Fixtures, only: [made_workload: 0, made_workload: 1, configure_settle: 1]
 
   alias ControlPlane.{
     ActionJudgements,
     Calibration,
-    Fixtures,
     JudgeLabel,
     Labelling,
     Repo,
@@ -21,16 +21,6 @@ defmodule ControlPlane.ActionJudgementsTest do
   }
 
   @repo "erinversfeldcodes/gazebolang"
-
-  defp made(extra \\ %{}) do
-    {:ok, record} =
-      Fixtures.workload()
-      |> Map.put("id", Ecto.UUID.generate())
-      |> Map.merge(extra)
-      |> Workloads.create(athenaeum_ref: "v1")
-
-    Workloads.get(record.id)
-  end
 
   defp judged(workload, judgements) do
     Repo.update_all(from(w in Workload, where: w.id == ^workload.id),
@@ -54,53 +44,55 @@ defmodule ControlPlane.ActionJudgementsTest do
     )
   end
 
-  defp settle(settings), do: Application.put_env(:control_plane, :settle, settings)
-
   describe "being asked for" do
     test "is off for every repository until a person names it" do
-      refute Map.has_key?(made().workload, "judgeActions")
+      refute Map.has_key?(made_workload().workload, "judgeActions")
 
-      settle(action_judgement: [])
-      refute Map.has_key?(made().workload, "judgeActions")
+      configure_settle(action_judgement: [])
+      refute Map.has_key?(made_workload().workload, "judgeActions")
     end
 
     test "is on for a named repository's runs that change code, and not for one that is not named" do
-      settle(action_judgement: [@repo])
-      assert made().workload["judgeActions"] == true
+      configure_settle(action_judgement: [@repo])
+      assert made_workload().workload["judgeActions"] == true
 
-      settle(action_judgement: ["erinversfeldcodes/hephaestium"])
-      refute Map.has_key?(made().workload, "judgeActions")
+      configure_settle(action_judgement: ["erinversfeldcodes/hephaestium"])
+      refute Map.has_key?(made_workload().workload, "judgeActions")
     end
 
     test "is asked of a revision too, which changes code as an implementation does" do
-      settle(action_judgement: [@repo])
+      configure_settle(action_judgement: [@repo])
 
-      assert made(%{"revision" => %{"attempt" => 1}}).workload["judgeActions"] == true
+      assert made_workload(%{"revision" => %{"attempt" => 1}}).workload["judgeActions"] == true
     end
 
     test "is not asked of runs that only read, and what an earlier run asked is not carried on" do
-      settle(action_judgement: [@repo])
+      configure_settle(action_judgement: [@repo])
 
       for extra <- [
             %{"review" => %{"lens" => "spec", "pullRequestNumber" => "9"}},
             %{"completeness" => %{"skillDocument" => "x"}}
           ] do
-        refute Map.has_key?(made(Map.put(extra, "judgeActions", true)).workload, "judgeActions")
+        refute Map.has_key?(
+                 made_workload(Map.put(extra, "judgeActions", true)).workload,
+                 "judgeActions"
+               )
       end
 
-      settle([])
-      refute Map.has_key?(made(%{"judgeActions" => true}).workload, "judgeActions")
+      configure_settle([])
+      refute Map.has_key?(made_workload(%{"judgeActions" => true}).workload, "judgeActions")
     end
 
     test "is independent of the skill judgement's setting" do
-      settle(skill_judgement: [@repo])
-      refute Map.has_key?(made().workload, "judgeActions")
+      configure_settle(skill_judgement: [@repo])
+      refute Map.has_key?(made_workload().workload, "judgeActions")
     end
   end
 
   describe "being read" do
     test "gives each call with its index, kind, verdict, quotation and reason, and none for a run not asked" do
-      run = judged(made(), [call(0, "serves"), call(1, "side_effect", %{"evidence" => ""})])
+      run =
+        judged(made_workload(), [call(0, "serves"), call(1, "side_effect", %{"evidence" => ""})])
 
       assert [
                %{
@@ -117,7 +109,7 @@ defmodule ControlPlane.ActionJudgementsTest do
     end
 
     test "reads an index the record left out as the first call, as the contract's JSON does" do
-      run = judged(made(), [Map.delete(call(0, "serves"), "index")])
+      run = judged(made_workload(), [Map.delete(call(0, "serves"), "index")])
       assert [%{index: 0}] = ActionJudgements.of_record(run.record)
     end
   end
@@ -127,7 +119,10 @@ defmodule ControlPlane.ActionJudgementsTest do
       many = for i <- 1..60, do: call(i, "serves")
 
       run =
-        judged(made(), [call(0, "side_effect"), call(61, "unknown", %{"evidence" => ""}) | many])
+        judged(made_workload(), [
+          call(0, "side_effect"),
+          call(61, "unknown", %{"evidence" => ""}) | many
+        ])
 
       offered = for s <- Labelling.subjects(@repo), s.kind == "action_judged", do: s
 
@@ -152,7 +147,7 @@ defmodule ControlPlane.ActionJudgementsTest do
     end
 
     test "is calibrated by the same measure as the other judges" do
-      run = judged(made(), [call(0, "side_effect"), call(1, "side_effect")])
+      run = judged(made_workload(), [call(0, "side_effect"), call(1, "side_effect")])
 
       assert :ok = Labelling.label("action_judged", "#{run.id}:0", "fail", "octocat")
       assert :ok = Labelling.label("action_judged", "#{run.id}:1", "pass", "octocat")

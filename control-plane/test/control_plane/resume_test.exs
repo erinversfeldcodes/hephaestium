@@ -28,10 +28,7 @@ defmodule ControlPlane.ResumeTest do
   @approved_at "2026-11-18T07:00:00Z"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-resume-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    previous = Application.get_env(:control_plane, :intake)
-    previous_settle = Application.get_env(:control_plane, :settle)
+    gh = StandInGitHub.install_for_test("resume")
 
     Application.put_env(:control_plane, :intake,
       gh: gh.gh,
@@ -40,12 +37,6 @@ defmodule ControlPlane.ResumeTest do
     )
 
     Application.put_env(:control_plane, :settle, revisions: 2)
-
-    on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
-      Application.put_env(:control_plane, :settle, previous_settle)
-      File.rm_rf(dir)
-    end)
 
     # Ticket 12 was approved on the 17th and worked: its pull request exists. A maintainer
     # labels it ready again on the 18th, and nobody has edited it since.

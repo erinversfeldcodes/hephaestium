@@ -16,19 +16,9 @@ defmodule ControlPlane.EvaluationsTest do
   @tip "f6f2dc5f9df5fb32ff2a5c36ebee4e3bc9e159d5"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-evaluations-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    intake = Application.get_env(:control_plane, :intake)
-    settle = Application.get_env(:control_plane, :settle)
+    gh = StandInGitHub.install_for_test("evaluations")
 
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [])
     Application.put_env(:control_plane, :settle, completeness: [@repo], athenaeum_ref: @ref)
-
-    on_exit(fn ->
-      Application.put_env(:control_plane, :intake, intake)
-      Application.put_env(:control_plane, :settle, settle)
-      File.rm_rf(dir)
-    end)
 
     # The ticket is still open, the skill is at the pinned release, and `heph workload`
     # would build a workload from the ticket as it is now, on the default branch's tip.

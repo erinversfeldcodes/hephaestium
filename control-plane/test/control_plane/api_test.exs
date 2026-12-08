@@ -10,6 +10,7 @@ defmodule ControlPlane.ApiTest do
   import Plug.Test
   import Plug.Conn
   import Ecto.Query, only: [from: 2]
+  import ControlPlane.ApiClient, only: [json: 1]
 
   alias ControlPlane.Api.{Router, Session, Settings, UsedStates}
 
@@ -90,7 +91,6 @@ defmodule ControlPlane.ApiTest do
   end
 
   defp get_as(path, login \\ "octocat"), do: request(:get, path, cookie: cookie_for(login))
-  defp json(conn), do: Jason.decode!(conn.resp_body)
 
   defp set_cookie(conn, name) do
     conn.resp_headers

@@ -8,12 +8,12 @@ defmodule ControlPlane.SkillJudgementsTest do
   use ControlPlane.DataCase
 
   import Ecto.Query
+  import ControlPlane.Fixtures, only: [made_workload: 0, made_workload: 1, configure_settle: 1]
 
   alias ControlPlane.Api.Read
 
   alias ControlPlane.{
     Calibration,
-    Fixtures,
     JudgeLabel,
     Labelling,
     Repo,
@@ -23,16 +23,6 @@ defmodule ControlPlane.SkillJudgementsTest do
   }
 
   @repo "erinversfeldcodes/gazebolang"
-
-  defp made(extra \\ %{}) do
-    {:ok, record} =
-      Fixtures.workload()
-      |> Map.put("id", Ecto.UUID.generate())
-      |> Map.merge(extra)
-      |> Workloads.create(athenaeum_ref: "v1")
-
-    Workloads.get(record.id)
-  end
 
   defp judged(workload, judgements) do
     Repo.update_all(from(w in Workload, where: w.id == ^workload.id),
@@ -55,49 +45,50 @@ defmodule ControlPlane.SkillJudgementsTest do
     Workloads.get(workload.id)
   end
 
-  defp settle(settings), do: Application.put_env(:control_plane, :settle, settings)
-
   describe "being asked for" do
     test "is off for every repository until a person names it" do
-      refute Map.has_key?(made().workload, "judgeSkills")
+      refute Map.has_key?(made_workload().workload, "judgeSkills")
 
-      settle(skill_judgement: [])
-      refute Map.has_key?(made().workload, "judgeSkills")
+      configure_settle(skill_judgement: [])
+      refute Map.has_key?(made_workload().workload, "judgeSkills")
     end
 
     test "is on for a named repository's runs that change code, and not for a repository that is not named" do
-      settle(skill_judgement: [@repo])
-      assert made().workload["judgeSkills"] == true
+      configure_settle(skill_judgement: [@repo])
+      assert made_workload().workload["judgeSkills"] == true
 
-      settle(skill_judgement: ["erinversfeldcodes/hephaestium"])
-      refute Map.has_key?(made().workload, "judgeSkills")
+      configure_settle(skill_judgement: ["erinversfeldcodes/hephaestium"])
+      refute Map.has_key?(made_workload().workload, "judgeSkills")
     end
 
     test "is asked of a revision too, which changes code as an implementation does" do
-      settle(skill_judgement: [@repo])
+      configure_settle(skill_judgement: [@repo])
 
-      assert made(%{"revision" => %{"attempt" => 1}}).workload["judgeSkills"] == true
+      assert made_workload(%{"revision" => %{"attempt" => 1}}).workload["judgeSkills"] == true
     end
 
     test "is not asked of runs that only read, and what an earlier run asked is not carried on" do
-      settle(skill_judgement: [@repo])
+      configure_settle(skill_judgement: [@repo])
 
       for extra <- [
             %{"review" => %{"lens" => "spec", "pullRequestNumber" => "9"}},
             %{"completeness" => %{"skillDocument" => "x"}}
           ] do
-        refute Map.has_key?(made(Map.put(extra, "judgeSkills", true)).workload, "judgeSkills")
+        refute Map.has_key?(
+                 made_workload(Map.put(extra, "judgeSkills", true)).workload,
+                 "judgeSkills"
+               )
       end
 
-      settle([])
-      refute Map.has_key?(made(%{"judgeSkills" => true}).workload, "judgeSkills")
+      configure_settle([])
+      refute Map.has_key?(made_workload(%{"judgeSkills" => true}).workload, "judgeSkills")
     end
   end
 
   describe "being read" do
     test "is served beside each skill the run had, and a skill that was not judged has none" do
       run =
-        judged(made(), [
+        judged(made_workload(), [
           %{
             "name" => "tdd",
             "use" => "loaded",
@@ -116,7 +107,7 @@ defmodule ControlPlane.SkillJudgementsTest do
 
     test "says no evidence for a verdict of unknown" do
       run =
-        judged(made(), [
+        judged(made_workload(), [
           %{"name" => "tdd", "use" => "loaded", "verdict" => "unknown", "evidence" => ""}
         ])
 
@@ -125,7 +116,7 @@ defmodule ControlPlane.SkillJudgementsTest do
     end
 
     test "is nothing for a run that was not asked" do
-      run = judged(made(), [])
+      run = judged(made_workload(), [])
       assert SkillJudgements.of_record(run.record) == %{}
       assert Enum.all?(Read.provenance(run).executor.skill_files, &(&1.judgement == nil))
     end
@@ -134,7 +125,7 @@ defmodule ControlPlane.SkillJudgementsTest do
   describe "being labelled" do
     test "is offered for each judgement that says followed or not followed, and never for unknown" do
       run =
-        judged(made(), [
+        judged(made_workload(), [
           %{
             "name" => "tdd",
             "use" => "loaded",
@@ -172,7 +163,7 @@ defmodule ControlPlane.SkillJudgementsTest do
 
     test "is calibrated by the same measure as the other judges" do
       run =
-        judged(made(), [
+        judged(made_workload(), [
           %{"name" => "tdd", "use" => "loaded", "verdict" => "followed", "evidence" => "x"},
           %{"name" => "scope", "use" => "given", "verdict" => "followed", "evidence" => "y"}
         ])

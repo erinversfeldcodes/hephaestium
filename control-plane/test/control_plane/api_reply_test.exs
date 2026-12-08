@@ -12,6 +12,7 @@ defmodule ControlPlane.ApiReplyTest do
 
   import Plug.Test
   import Plug.Conn
+  import ControlPlane.ApiClient, only: [json: 1]
 
   alias ControlPlane.Api.{Csrf, Router, Session, Settings, UsedStates}
   alias ControlPlane.{Fixtures, StandInGitHub, StandInGitHubLogin, Workloads}
@@ -25,14 +26,11 @@ defmodule ControlPlane.ApiReplyTest do
   setup do
     start_supervised!(UsedStates)
     StandInGitHubLogin.accept(%{"good" => "octocat", "stranger" => "mallory"})
-    dir = Path.join(System.tmp_dir!(), "cp-reply-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [@repo])
+    gh = StandInGitHub.install_for_test("reply", [@repo])
 
     on_exit(fn ->
       Application.delete_env(:control_plane, :stand_in_logins)
       Application.delete_env(:control_plane, :systems)
-      File.rm_rf(dir)
     end)
 
     permission(gh, "octocat", "write")
@@ -177,8 +175,6 @@ defmodule ControlPlane.ApiReplyTest do
     end)
     |> Router.call(Router.init(settings: settings()))
   end
-
-  defp json(conn), do: Jason.decode!(conn.resp_body)
 
   defp tokens(%{dir: dir}) do
     case File.read(Path.join(dir, "gh-tokens.log")) do

@@ -20,17 +20,12 @@ defmodule ControlPlane.DiagnosesTest do
   }
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-diagnoses-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    previous = Application.get_env(:control_plane, :intake)
+    gh = StandInGitHub.install_for_test("diagnoses")
     before = Application.get_env(:control_plane, :diagnose)
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [])
     Application.put_env(:control_plane, :diagnose, true)
 
     on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
       Application.put_env(:control_plane, :diagnose, before)
-      File.rm_rf(dir)
     end)
 
     StandInGitHub.respond_write(gh, "POST", @issues, %{"number" => 99, "id" => 9900})

@@ -12,16 +12,12 @@ defmodule ControlPlane.SettleTicketsJobTest do
   @repo "erinversfeldcodes/gazebolang"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-settle-job-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    previous = Application.get_env(:control_plane, :intake)
+    gh = StandInGitHub.install_for_test("settle-job")
     Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [@repo])
     Backpressure.succeeded()
 
     on_exit(fn ->
       Backpressure.succeeded()
-      Application.put_env(:control_plane, :intake, previous)
-      File.rm_rf(dir)
     end)
 
     %{gh: gh}

@@ -20,16 +20,11 @@ defmodule ControlPlane.ApiCancelTest do
 
   setup do
     start_supervised!(UsedStates)
-    dir = Path.join(System.tmp_dir!(), "cp-cancel-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    previous = Application.get_env(:control_plane, :intake)
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [])
+    gh = StandInGitHub.install_for_test("cancel")
     Application.put_env(:control_plane, :executor_link, enabled: true, lease_seconds: 120)
 
     on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
       Application.delete_env(:control_plane, :executor_link)
-      File.rm_rf(dir)
     end)
 
     {:ok, %{record: token_record, token: bearer}} = DeviceTokens.issue(@person, "laptop")

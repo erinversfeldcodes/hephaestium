@@ -16,12 +16,8 @@ defmodule ControlPlane.BoundariesTest do
   @sha "f6f2dc5f9df5fb32ff2a5c36ebee4e3bc9e159d5"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-boundaries-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    previous_intake = Application.get_env(:control_plane, :intake)
+    gh = StandInGitHub.install_for_test("boundaries")
     previous_systems = Application.get_env(:control_plane, :systems)
-
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [])
 
     Application.put_env(:control_plane, :systems, %{
       @repo => %{
@@ -33,13 +29,9 @@ defmodule ControlPlane.BoundariesTest do
     start_supervised!(StandInSystems)
 
     on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous_intake)
-
       if previous_systems,
         do: Application.put_env(:control_plane, :systems, previous_systems),
         else: Application.delete_env(:control_plane, :systems)
-
-      File.rm_rf(dir)
     end)
 
     {:ok, record} = Workloads.create(workload())

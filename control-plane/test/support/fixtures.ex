@@ -15,6 +15,22 @@ defmodule ControlPlane.Fixtures do
     @workload_case |> File.read!() |> Jason.decode!() |> Map.put("id", id)
   end
 
+  @doc """
+  Make the contract's valid workload with `extra` merged over it, under the Athenaeum release
+  `v1`, and read it back as it is kept.
+  """
+  def made_workload(extra \\ %{}) do
+    {:ok, record} =
+      workload()
+      |> Map.merge(extra)
+      |> ControlPlane.Workloads.create(athenaeum_ref: "v1")
+
+    ControlPlane.Workloads.get(record.id)
+  end
+
+  @doc "Set the settle configuration; the data case puts back what a test found."
+  def configure_settle(settings), do: Application.put_env(:control_plane, :settle, settings)
+
   @base ~U[2026-11-18 07:00:00Z]
 
   @doc "An event of the workload, the given number in its stream, of the given kind."

@@ -35,18 +35,16 @@ defmodule ControlPlane.WebhookHandlersTest do
   setup do
     start_supervised!(StandInSystems)
 
-    dir = Path.join(System.tmp_dir!(), "cp-handlers-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
+    gh = StandInGitHub.install_for_test("handlers", [@repo])
 
     saved =
-      for key <- [:systems, :intake, :settle],
+      for key <- [:systems, :settle],
           do: {key, Application.fetch_env(:control_plane, key)}
 
     Application.put_env(:control_plane, :systems, %{
       @repo => %{tracker: {StandInTracker, @repo}, code_host: {StandInCodeHost, @repo}}
     })
 
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [@repo])
     Application.put_env(:control_plane, :settle, completeness: [@repo], closures: [@repo])
 
     on_exit(fn ->
@@ -56,8 +54,6 @@ defmodule ControlPlane.WebhookHandlersTest do
           :error -> Application.delete_env(:control_plane, key)
         end
       end
-
-      File.rm_rf(dir)
     end)
 
     %{gh: gh}

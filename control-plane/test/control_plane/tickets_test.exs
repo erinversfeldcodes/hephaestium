@@ -15,21 +15,7 @@ defmodule ControlPlane.TicketsTest do
   @pr "https://github.com/erinversfeldcodes/gazebolang/pull/52"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-tickets-#{System.unique_integer([:positive])}")
-    stand_in = StandInGitHub.install(dir)
-
-    previous = Application.get_env(:control_plane, :intake)
-
-    Application.put_env(:control_plane, :intake,
-      gh: stand_in.gh,
-      heph: stand_in.heph,
-      repositories: []
-    )
-
-    on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
-      File.rm_rf(dir)
-    end)
+    stand_in = StandInGitHub.install_for_test("tickets")
 
     {:ok, record} = Workloads.create(workload())
     %{gh: stand_in, id: record.id}

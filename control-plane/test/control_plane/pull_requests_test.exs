@@ -261,11 +261,7 @@ defmodule ControlPlane.PullRequestsTest do
       )
     end
 
-    defp get_as(path) do
-      conn(:get, path)
-      |> put_req_header("cookie", "heph_session=" <> Session.token("octocat", settings(), []))
-      |> Router.call(Router.init(settings: settings()))
-    end
+    defp get_as(path), do: ControlPlane.ApiClient.get_as(path, settings())
 
     defp store(state, checks, number \\ 52) do
       Repo.insert!(%PullRequest{

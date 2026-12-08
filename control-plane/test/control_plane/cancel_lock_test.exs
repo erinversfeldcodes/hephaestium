@@ -14,16 +14,11 @@ defmodule ControlPlane.CancelLockTest do
 
   setup do
     Ecto.Adapters.SQL.Sandbox.mode(Repo, :auto)
-    dir = Path.join(System.tmp_dir!(), "cp-lock-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    previous = Application.get_env(:control_plane, :intake)
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [])
+    StandInGitHub.install_for_test("lock")
 
     {:ok, created} = Workloads.create(Fixtures.workload())
 
     on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
-      File.rm_rf(dir)
       Ecto.Adapters.SQL.Sandbox.mode(Repo, :auto)
       Repo.delete_all(from(w in Workload, where: w.id == ^created.id))
       Ecto.Adapters.SQL.Sandbox.mode(Repo, :manual)

@@ -10,6 +10,7 @@ defmodule ControlPlane.ExportTest do
   import Plug.Test
   import Plug.Conn
   import Ecto.Query, only: [from: 2]
+  import ControlPlane.ApiClient, only: [json: 1]
 
   alias ControlPlane.Api.{Router, Session, Settings, UsedStates}
   alias ControlPlane.{Fixtures, Workload, Workloads}
@@ -85,8 +86,6 @@ defmodule ControlPlane.ExportTest do
   end
 
   defp header(conn), do: conn.resp_body |> parse() |> hd()
-
-  defp json(conn), do: Jason.decode!(conn.resp_body)
 
   # A workload of a ticket, made `ago` seconds ago, in the state and with the record given.
   defp run(ticket, opts \\ []) do

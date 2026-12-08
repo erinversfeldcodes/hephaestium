@@ -30,19 +30,9 @@ defmodule ControlPlane.ReviewsTest do
   }
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-reviews-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    previous = Application.get_env(:control_plane, :intake)
-    previous_settle = Application.get_env(:control_plane, :settle)
+    gh = StandInGitHub.install_for_test("reviews")
 
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [])
     Application.put_env(:control_plane, :settle, reviews: [@repo], athenaeum_ref: @ref)
-
-    on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
-      Application.put_env(:control_plane, :settle, previous_settle)
-      File.rm_rf(dir)
-    end)
 
     {:ok, record} = Workloads.create(workload())
     id = record.id
@@ -139,13 +129,19 @@ defmodule ControlPlane.ReviewsTest do
         "pullRequest" => %{"url" => @pr_url, "commit" => commit},
         "gates" => [
           %{"name" => "format", "result" => %{"outcome" => "passed"}, "output" => ""},
-          %{"name" => "test", "result" => %{"outcome" => "failed", "exit_code" => 1}, "output" => "1 test failed", "omittedLines" => 3},
+          %{
+            "name" => "test",
+            "result" => %{"outcome" => "failed", "exit_code" => 1},
+            "output" => "1 test failed",
+            "omittedLines" => 3
+          },
           %{"name" => "stack", "result" => %{"outcome" => "skipped", "reason" => "no docker"}}
         ]
       })
     end
 
-    test "are what the run that pushed this commit ran, each with its outcome and what it printed", %{id: id} do
+    test "are what the run that pushed this commit ran, each with its outcome and what it printed",
+         %{id: id} do
       keep_gates(id, @sha)
       {:ok, _} = request(id)
 
@@ -158,17 +154,23 @@ defmodule ControlPlane.ReviewsTest do
       end
     end
 
-    test "are not given for a commit that run did not push, which its gates did not read", %{id: id} do
+    test "are not given for a commit that run did not push, which its gates did not read", %{
+      id: id
+    } do
       keep_gates(id, String.duplicate("b", 40))
       {:ok, _} = request(id)
 
-      for review <- reviews_of(id), do: refute(Map.has_key?(review.workload["review"], "gateResults"))
+      for review <- reviews_of(id),
+          do: refute(Map.has_key?(review.workload["review"], "gateResults"))
     end
 
-    test "are left out when the run kept no gates, so the reviewer is told none were supplied", %{id: id} do
+    test "are left out when the run kept no gates, so the reviewer is told none were supplied", %{
+      id: id
+    } do
       {:ok, _} = request(id)
 
-      for review <- reviews_of(id), do: refute(Map.has_key?(review.workload["review"], "gateResults"))
+      for review <- reviews_of(id),
+          do: refute(Map.has_key?(review.workload["review"], "gateResults"))
     end
   end
 

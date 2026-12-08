@@ -13,19 +13,9 @@ defmodule ControlPlane.GapsTest do
   @skill "repos/erinversfeldcodes/athenaeum/contents/skills/close-the-gap/SKILL.md?ref=#{@ref}"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-gaps-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    intake = Application.get_env(:control_plane, :intake)
-    settle = Application.get_env(:control_plane, :settle)
+    gh = StandInGitHub.install_for_test("gaps")
 
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [])
     Application.put_env(:control_plane, :settle, completeness: [@repo], athenaeum_ref: @ref)
-
-    on_exit(fn ->
-      Application.put_env(:control_plane, :intake, intake)
-      Application.put_env(:control_plane, :settle, settle)
-      File.rm_rf(dir)
-    end)
 
     StandInGitHub.respond(gh, @issue, %{"number" => 12, "state" => "open"})
     StandInGitHub.respond_text(gh, @skill, "the close-the-gap skill")
