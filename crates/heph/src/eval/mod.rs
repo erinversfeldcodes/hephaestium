@@ -31,7 +31,7 @@ heph eval corpus build --repo PATH --before YYYY-MM-DD --repository OWNER/NAME -
 heph eval corpus verify DIR --repo PATH [--scratch DIR] [--id ID]... [--timeout-seconds N]
 heph eval corpus freeze DIR [--on YYYY-MM-DD]
 heph eval corpus check DIR
-heph eval report --results FILE [--baseline ARM] [--min-entries N] [--json FILE]
+heph eval report --results FILE [--baseline ARM | --arm ARM] [--min-entries N] [--json FILE]
 heph eval gate --results FILE --candidate ARM --current ARM --thresholds FILE
                [--report-out FILE] [--candidate-commit SHA]
 heph eval judge-actions --corpus DIR --agent-command JSON [--agent-env NAME]...
@@ -39,7 +39,7 @@ heph eval judge-actions --corpus DIR --agent-command JSON [--agent-env NAME]...
 heph eval replay --corpus DIR --arm NAME=executor=PATH,release=TAG,model=NAME,skill=NAME=FILE
                  [--arm ...] --budget-usd X --out DIR [--repeat N] [--run-budget-usd X]
                  [--model NAME] [--timeout-seconds N] [--grace-seconds N] [--only ID]...
-                 [--agent-command JSON] [--agent-env NAME]...
+                 [--agent-command JSON] [--agent-env NAME]... [--resume DIR]
 ";
 
 fn usage_error(message: &str) -> ExitCode {
@@ -408,12 +408,17 @@ fn say_replay(results: &results::Results, options: &replay::Options) {
 fn report_command(arguments: &[&str]) -> ExitCode {
     let parsed = match Parsed::read(
         arguments,
-        &["results", "baseline", "min-entries", "json"],
+        &["results", "baseline", "arm", "min-entries", "json"],
         &[],
     ) {
         Ok(parsed) => parsed,
         Err(message) => return usage_error(&message),
     };
+    if parsed.one("arm").is_some() && parsed.one("baseline").is_some() {
+        return usage_error(
+            "--arm reports one arm alone and --baseline compares: give one of them",
+        );
+    }
     match report_from(&parsed) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => could_not_run(&message),
@@ -425,6 +430,41 @@ fn report_from(parsed: &Parsed) -> Result<(), String> {
     let min_entries = parsed
         .number("min-entries")?
         .unwrap_or(report::DEFAULT_MIN_ENTRIES);
+    let known = |name: &str| -> Result<(), String> {
+        if results.arms.iter().any(|a| a.name == name) {
+            Ok(())
+        } else {
+            Err(format!("there is no arm {name} in the results"))
+        }
+    };
+    // One arm alone: asked for by name, or the only one there is and no baseline asked for.
+    let alone = match (
+        parsed.one("arm"),
+        parsed.one("baseline"),
+        results.arms.as_slice(),
+    ) {
+        (Some(name), None, _) => Some(name.to_owned()),
+        (None, None, [only]) => Some(only.name.clone()),
+        _ => None,
+    };
+    if let Some(name) = alone {
+        known(&name)?;
+        let arm = report::describe(&results, &name, min_entries);
+        print!("{}", report::render_arm(&results, &arm, min_entries));
+        if let Some(file) = parsed.one("json") {
+            let value = serde_json::json!({
+                "corpus": results.corpus,
+                "suite": results.summary(),
+                "min_entries": min_entries,
+                "arm": arm,
+                "comparisons": [],
+                "model_stopped": report::model_stopped(&results),
+            });
+            let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
+            std::fs::write(file, text + "\n").map_err(|e| format!("{file}: {e}"))?;
+        }
+        return Ok(());
+    }
     let baseline = match parsed.one("baseline") {
         Some(name) => name.to_owned(),
         None => results
@@ -433,9 +473,7 @@ fn report_from(parsed: &Parsed) -> Result<(), String> {
             .map(|a| a.name.clone())
             .ok_or("the results have no arm")?,
     };
-    if !results.arms.iter().any(|a| a.name == baseline) {
-        return Err(format!("there is no arm {baseline} in the results"));
-    }
+    known(&baseline)?;
     let comparisons: Vec<report::Comparison> = results
         .arms
         .iter()
@@ -450,6 +488,7 @@ fn report_from(parsed: &Parsed) -> Result<(), String> {
             "min_entries": min_entries,
             "baseline": baseline,
             "comparisons": comparisons,
+            "model_stopped": report::model_stopped(&results),
         });
         let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
         std::fs::write(file, text + "\n").map_err(|e| format!("{file}: {e}"))?;

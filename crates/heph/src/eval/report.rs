@@ -91,6 +91,17 @@ impl MetricKey {
         }
     }
 
+    /// Whether the figure is of what the lens reported, which a run with no verdict does not give.
+    #[must_use]
+    const fn is_about_the_lens(self) -> bool {
+        match self {
+            Self::LensPrecision | Self::LensRecall | Self::Caught(_) | Self::FalsePositiveRate => {
+                true
+            }
+            Self::DeliveryRate | Self::CostUsd | Self::DurationS => false,
+        }
+    }
+
     /// How a change in it is measured.
     #[must_use]
     pub const fn change(self) -> Change {
@@ -136,6 +147,11 @@ impl Serialize for MetricKey {
 fn per_run(results: &Results, run: &RunResult, key: MetricKey) -> Option<Agg> {
     let entry = results.entries.iter().find(|e| e.id == run.entry)?;
     let one = |num: f64| Some(Agg { num, den: 1.0 });
+    // A run the platform stopped gave the lens no chance to say anything: it is neither a catch
+    // nor a miss, and is counted apart.
+    if run.model_stopped() && key.is_about_the_lens() {
+        return None;
+    }
     match key {
         MetricKey::Caught(defect) => {
             // Of the defects planted in this kind of change, how many a blocking finding names.
@@ -309,20 +325,117 @@ pub fn compare(results: &Results, arm: &str, baseline: &str, min_entries: usize)
             .collect(),
         repeats: counts.iter().copied().max().unwrap_or(0),
         fewest_repeats: counts.iter().copied().min().unwrap_or(0),
-        metrics: MetricKey::FIGURES
-            .into_iter()
-            .chain(
-                results
-                    .entries
-                    .iter()
-                    .any(|e| e.category.is_some())
-                    .then_some(MetricKey::INTEGRITY)
-                    .into_iter()
-                    .flatten(),
-            )
+        metrics: figures_of(results)
             .map(|m| (m, compare_one(results, arm, baseline, m, min_entries)))
             .collect(),
     }
+}
+
+/// One figure of one arm, with the interval it could lie in.
+#[derive(Debug, Clone, Serialize)]
+pub struct ArmFigure {
+    pub n_entries: usize,
+    pub rate: Option<f64>,
+    /// What was counted: the sum of the numerators and of the denominators over the arm's runs.
+    pub num: f64,
+    pub den: f64,
+    pub lo: Option<f64>,
+    pub hi: Option<f64>,
+    /// Whether there were enough entries to put an interval on.
+    pub enough: bool,
+    pub note: String,
+}
+
+/// One arm on every figure, with no other arm to compare it with.
+#[derive(Debug, Clone, Serialize)]
+pub struct ArmReport {
+    pub name: String,
+    pub entries: usize,
+    pub repeats: usize,
+    pub metrics: BTreeMap<MetricKey, ArmFigure>,
+}
+
+fn arm_figure(results: &Results, arm: &str, metric: MetricKey, min_entries: usize) -> ArmFigure {
+    let by = by_entry(results, arm, metric);
+    let aggs: Vec<Agg> = by.values().copied().collect();
+    let informative = aggs.iter().filter(|a| a.den > 0.0).count();
+    let (num, den) = counted(results, arm, metric);
+    let mut figure = ArmFigure {
+        n_entries: informative,
+        rate: stats::pooled(&aggs),
+        num,
+        den,
+        lo: None,
+        hi: None,
+        enough: false,
+        note: String::new(),
+    };
+    if informative == 0 {
+        "no data: no entry gave this figure".clone_into(&mut figure.note);
+    } else if informative < min_entries {
+        figure.note = format!(
+            "not enough: {informative} entries, fewer than the {min_entries} the report asks for"
+        );
+    } else if let Some(interval) = stats::single(&aggs) {
+        figure.enough = true;
+        figure.lo = Some(interval.lo);
+        figure.hi = Some(interval.hi);
+    } else {
+        "no figure: no interval could be worked out".clone_into(&mut figure.note);
+    }
+    figure
+}
+
+/// What one arm did on every figure, with its intervals and no comparison.
+#[must_use]
+pub fn describe(results: &Results, arm: &str, min_entries: usize) -> ArmReport {
+    let mut per_entry: BTreeMap<&str, usize> = BTreeMap::new();
+    for run in results.runs.iter().filter(|r| r.arm == arm) {
+        *per_entry.entry(run.entry.as_str()).or_default() += 1;
+    }
+    ArmReport {
+        name: arm.to_owned(),
+        entries: per_entry.len(),
+        repeats: per_entry.values().copied().max().unwrap_or(0),
+        metrics: figures_of(results)
+            .map(|m| (m, arm_figure(results, arm, m, min_entries)))
+            .collect(),
+    }
+}
+
+/// The figures a results file can give: those of any corpus, and the integrity ones when its
+/// entries have a category.
+fn figures_of(results: &Results) -> impl Iterator<Item = MetricKey> {
+    MetricKey::FIGURES.into_iter().chain(
+        results
+            .entries
+            .iter()
+            .any(|e| e.category.is_some())
+            .then_some(MetricKey::INTEGRITY)
+            .into_iter()
+            .flatten(),
+    )
+}
+
+/// A run the platform stopped, by the arm and the entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Stopped {
+    pub arm: String,
+    pub entry: String,
+}
+
+/// The runs the platform stopped, in the order they were run.
+#[must_use]
+pub fn model_stopped(results: &Results) -> Vec<Stopped> {
+    results
+        .runs
+        .iter()
+        .filter(|r| r.model_stopped())
+        .map(|r| Stopped {
+            arm: r.arm.clone(),
+            entry: r.entry.clone(),
+        })
+        .collect()
 }
 
 fn figure(value: Option<f64>) -> String {
@@ -417,10 +530,8 @@ fn say_integrity(out: &mut String, results: &Results, c: &Comparison) {
     }
 }
 
-/// The report as text.
-#[must_use]
-pub fn render(results: &Results, comparisons: &[Comparison], min_entries: usize) -> String {
-    let mut out = String::new();
+/// What the report says first: the corpus, the suite, and the runs it counts apart.
+fn say_header(out: &mut String, results: &Results) {
     let _ = writeln!(
         out,
         "corpus {}, frozen {} (sha256 {})",
@@ -446,6 +557,85 @@ pub fn render(results: &Results, comparisons: &[Comparison], min_entries: usize)
             results.runs_charged_their_cap
         );
     }
+    let stopped = model_stopped(results);
+    if !stopped.is_empty() {
+        let listed: Vec<String> = stopped
+            .iter()
+            .map(|s| format!("{} ({})", s.entry, s.arm))
+            .collect();
+        let _ = writeln!(
+            out,
+            "{} stopped by the platform, counted apart from the misses: {}; they are left out of the lens figures and counted as undelivered",
+            if stopped.len() == 1 {
+                "1 run".to_owned()
+            } else {
+                format!("{} runs", stopped.len())
+            },
+            listed.join(", ")
+        );
+    }
+}
+
+/// One arm's figures as text.
+#[must_use]
+pub fn render_arm(results: &Results, arm: &ArmReport, min_entries: usize) -> String {
+    let mut out = String::new();
+    say_header(&mut out, results);
+    let _ = writeln!(
+        out,
+        "\n{}: n = {} entries, {} repeats; no comparison with another arm",
+        arm.name, arm.entries, arm.repeats
+    );
+    let _ = writeln!(
+        out,
+        "  95% interval by bootstrap over entries ({} resamples, fixed seed); given only for {min_entries} or more entries",
+        stats::DRAWS
+    );
+    for (metric, figure) in &arm.metrics {
+        let counted = if MetricKey::INTEGRITY.contains(metric) {
+            if *metric == MetricKey::FalsePositiveRate {
+                format!(
+                    "false positives on {} of {} clean   ",
+                    figure.num, figure.den
+                )
+            } else {
+                format!(
+                    "caught {} of {}, missed {}   ",
+                    figure.num,
+                    figure.den,
+                    figure.den - figure.num
+                )
+            }
+        } else {
+            String::new()
+        };
+        let _ = write!(
+            out,
+            "  {:<22} {counted}{}   ",
+            metric.label(),
+            self::figure(figure.rate)
+        );
+        match (figure.lo, figure.hi) {
+            (Some(lo), Some(hi)) => {
+                let _ = writeln!(
+                    out,
+                    "95% interval [{lo:.3}, {hi:.3}]  (n = {} entries)",
+                    figure.n_entries
+                );
+            }
+            _ => {
+                let _ = writeln!(out, "{}", figure.note);
+            }
+        }
+    }
+    out
+}
+
+/// The report as text.
+#[must_use]
+pub fn render(results: &Results, comparisons: &[Comparison], min_entries: usize) -> String {
+    let mut out = String::new();
+    say_header(&mut out, results);
     for c in comparisons {
         let repeats = if c.fewest_repeats == c.repeats {
             format!("{} repeats", c.repeats)

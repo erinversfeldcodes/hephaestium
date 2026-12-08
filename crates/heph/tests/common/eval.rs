@@ -149,6 +149,8 @@ pub struct Run {
     pub duration_ms: u64,
     /// `(blocking, evidence)`.
     pub findings: Vec<(bool, String)>,
+    /// The run record's reason, as a failed run gives one.
+    pub reason: String,
 }
 
 impl Run {
@@ -168,6 +170,7 @@ impl Run {
             cost: Some(cost),
             duration_ms,
             findings: Vec::new(),
+            reason: String::new(),
         }
     }
 }
@@ -233,7 +236,7 @@ impl Suite {
                     "outcome": if r.delivered { "completed" } else { "failed" },
                     "delivered": r.delivered, "expected_outcome": "completed",
                     "cost_usd": r.cost, "cost_source": r.cost.map(|_| "reported"),
-                    "duration_ms": r.duration_ms, "reason": "",
+                    "duration_ms": r.duration_ms, "reason": r.reason,
                     "findings": r.findings.iter().map(|(blocking, evidence)| json!({
                         "blocking": blocking, "severity": "P1", "title": "t", "evidence": evidence
                     })).collect::<Vec<_>>(),
