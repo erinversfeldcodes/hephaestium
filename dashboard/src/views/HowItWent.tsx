@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AgentSaid } from "../AgentSaid";
 import type { Client } from "../api";
 import type { History, HistoryFinding, HistoryStep, StepBody } from "../history";
+import { keyed } from "../keys";
 import { runPath } from "../route";
 import { ExternalLink } from "../ExternalLink";
 import { Link } from "../Link";
@@ -124,8 +125,8 @@ function Body({ client, body }: { readonly client: Client; readonly body: StepBo
               <p className="small">Nothing was found in this round.</p>
             ) : (
               <ul className="fnd-list" aria-label="Findings of this round">
-                {body.findings.map((finding, index) => (
-                  <Finding key={index} finding={finding} />
+                {keyed(body.findings, (finding) => `${finding.lens} ${finding.title}`).map(([key, finding]) => (
+                  <Finding key={key} finding={finding} />
                 ))}
               </ul>
             ))}

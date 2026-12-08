@@ -1,6 +1,10 @@
 import type { OwedItem, Requirement, RequirementChange, Verdict } from "../api";
 import { ago, unsnake, when } from "../format";
+import { keyed } from "../keys";
 import { counts, currentTag, deltaWords, earlierTag, evidenceWords, isMet, sinceThen, statusWords, triggerWords } from "../verdict";
+
+/** What names a requirement among the others of its verdict: its words, which a verdict that lacks them says so of. */
+const requirementName = (requirement: Requirement): string => requirement.text ?? "";
 
 /**
  * The verdict of a ticket, calmly: a summary, one row for each requirement in the order they
@@ -24,9 +28,9 @@ export function VerdictPanel({ verdicts, now }: { readonly verdicts: readonly Ve
         <>
           <Summary verdict={latest} />
           <div className="rows">
-            {latest.requirements.map((requirement, index) => (
+            {keyed(latest.requirements, requirementName).map(([key, requirement], index) => (
               <Row
-                key={index}
+                key={key}
                 address={`req-${index + 1}`}
                 requirement={requirement}
                 tag={currentTag(latest.changes?.find((c) => c.text === requirement.text)?.change)}
@@ -58,8 +62,8 @@ function judged(verdict: Verdict, now: number): string {
 function Bar({ verdict }: { readonly verdict: Verdict }) {
   return (
     <span className="seg" aria-hidden="true">
-      {verdict.requirements.map((requirement, index) => (
-        <i key={index} data-met={isMet(requirement)} />
+      {keyed(verdict.requirements, requirementName).map(([key, requirement]) => (
+        <i key={key} data-met={isMet(requirement)} />
       ))}
     </span>
   );
@@ -142,8 +146,8 @@ function Owed({ items }: { readonly items: readonly OwedItem[] }) {
   if (items.length === 0) return null;
   return (
     <ul className="owed" aria-label="What is owed">
-      {items.map((item, index) => (
-        <li key={index}>
+      {keyed(items, (item) => item.what).map(([key, item]) => (
+        <li key={key}>
           <b>{item.what}</b>
           <dl>
             {item.when !== null && (
@@ -200,8 +204,8 @@ function Past({ verdict, latest }: { readonly verdict: Verdict; readonly latest:
       </summary>
       <p className="delta">{deltaWords(verdict, latest)}</p>
       <div className="rows">
-        {verdict.requirements.map((requirement, index) => (
-          <Row key={index} requirement={requirement} tag={earlierTag(requirement.text === null ? undefined : changes.get(requirement.text))} />
+        {keyed(verdict.requirements, requirementName).map(([key, requirement]) => (
+          <Row key={key} requirement={requirement} tag={earlierTag(requirement.text === null ? undefined : changes.get(requirement.text))} />
         ))}
       </div>
       <Owed items={verdict.owed} />

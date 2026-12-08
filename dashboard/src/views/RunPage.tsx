@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Client, Gate, RunDetail } from "../api";
 import { percent, when } from "../format";
+import { keyed } from "../keys";
 import { TableScroll } from "../TableScroll";
 import { Link } from "../Link";
 import { CancelRun } from "../CancelRun";
@@ -185,8 +186,8 @@ function RunBody({
           <>
             <p>{run.refused.length === 1 ? "1 action refused" : `${run.refused.length} actions refused`}</p>
             <ul aria-label="Refused actions">
-              {run.refused.map((refusal, at) => (
-                <li key={at}>
+              {keyed(run.refused, (refusal) => `${refusal.layer} ${refusal.what}`).map(([key, refusal]) => (
+                <li key={key}>
                   <code>{refusal.what}</code> <span>{refusal.layer}</span>: {refusal.why}
                 </li>
               ))}
@@ -203,8 +204,8 @@ function RunBody({
       <section aria-labelledby="steps-heading">
         <h3 id="steps-heading">Steps</h3>
         <ol aria-label="Steps">
-          {steps(events).map((step, index) => (
-            <li key={index}>
+          {keyed(steps(events), (step) => step.name).map(([key, step]) => (
+            <li key={key}>
               <span>{step.name}</span> <span>{step.verdict ?? "running"}</span>
             </li>
           ))}

@@ -238,6 +238,21 @@ describe("the verdict, calmly", () => {
     expect(tagsTheRightRow([first, wrong])).not.toBe("false,false,true,false");
   });
 
+  it("keeps each requirement's row when a requirement is put before it, so that a row's own state is not handed to another", () => {
+    const rowOf = (text: string) => screen.getByText(text).closest(".vrow");
+    const view = render(<VerdictPanel verdicts={[second]} now={now} />);
+    const kept = rowOf("Guards are checked in order");
+
+    view.rerender(<VerdictPanel verdicts={[{ ...second, requirements: [requirement("A new requirement", "met"), ...second.requirements] }]} now={now} />);
+
+    expect(rowOf("Guards are checked in order")).toBe(kept);
+  });
+
+  it("gives two requirements with the same words a row each", () => {
+    show([{ ...second, requirements: [requirement("Same words", "met"), requirement("Same words", "not_met", { gap: "No." })] }]);
+    expect(screen.getAllByText("Same words")).toHaveLength(2);
+  });
+
   it("fails the check when the row that is not met is not opened", () => {
     const opened = () => document.querySelector(".vrow[data-met='false'] dl") !== null;
     const { unmount } = show([first, second]);

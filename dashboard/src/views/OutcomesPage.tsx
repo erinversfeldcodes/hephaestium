@@ -1,6 +1,7 @@
 import { OUTCOME_GROUPS, CHANGE_SIZES, TICKET_SIZES, type ChangeSize, type Client, type OutcomeGroup, type OutcomeReport, type OutcomeRow, type Stat, type TicketSize } from "../api";
 import { Link } from "../Link";
 import { oneDecimal, usd } from "../format";
+import { keyed } from "../keys";
 import { changeWords, hours, judgedWords, mean, rateWords, sample, ticketWords } from "../outcomes";
 import { outcomesPath } from "../route";
 import { TableScroll } from "../TableScroll";
@@ -105,8 +106,8 @@ function Report({ report }: { readonly report: OutcomeReport }) {
               </tr>
             </thead>
             <tbody>
-              {rows.map((row, index) => (
-                <Line key={`${index}-${row.name}`} row={row} all={index === 0} />
+              {keyed(rows, (row) => row.name).map(([key, row], index) => (
+                <Line key={key} row={row} all={index === 0} />
               ))}
             </tbody>
           </table>
