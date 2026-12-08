@@ -31,7 +31,8 @@ defmodule ControlPlane.Export do
     SpendEntry,
     Workload,
     WorkloadView,
-    Workloads
+    Workloads,
+    Clock
   }
 
   @max_days 31
@@ -223,14 +224,14 @@ defmodule ControlPlane.Export do
 
   defp range(params, now) do
     case params["days"] do
-      nil -> {:ok, {DateTime.add(now, -86_400, :second), now}}
+      nil -> {:ok, {Clock.days_ago(now, 1), now}}
       text -> days(text, now)
     end
   end
 
   defp days(text, now) do
     case Params.integer(to_string(text), 1..@max_days) do
-      {:ok, days} -> {:ok, {DateTime.add(now, -days * 86_400, :second), now}}
+      {:ok, days} -> {:ok, {Clock.days_ago(now, days), now}}
       :error -> {:error, "days is a whole number from 1 to #{@max_days}"}
     end
   end

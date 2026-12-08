@@ -12,7 +12,7 @@ defmodule ControlPlane.Slo.Notice do
   newly burnt, so one bad day is one notice and not five.
   """
 
-  alias ControlPlane.{Notices, Slo}
+  alias ControlPlane.{Notices, Slo, Clock}
 
   @doc "Raise a notice for the budgets burnt in the window ending `now` that nobody has been told of."
   @spec raise_burnt(DateTime.t()) :: Notices.result()
@@ -22,7 +22,7 @@ defmodule ControlPlane.Slo.Notice do
   defp raise_in(repository, now) do
     days = Slo.objectives().window_days
     period = div(DateTime.to_unix(now, :second), 86_400 * days)
-    report = Slo.report(DateTime.add(now, -days * 86_400, :second), now)
+    report = Slo.report(Clock.days_ago(now, days), now)
 
     Notices.tell(repository, period, Slo.burnt(report), "", fn claimed ->
       {title(claimed), body(claimed, report, repository)}

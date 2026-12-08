@@ -24,7 +24,7 @@ defmodule ControlPlane.Alerts do
 
   import Ecto.Query
 
-  alias ControlPlane.{Backpressure, DeviceTokens, Disk, Repo, Slo, Workload, WorkloadLease}
+  alias ControlPlane.{Backpressure, DeviceTokens, Disk, Repo, Slo, Workload, WorkloadLease, Clock}
 
   # How long approved work may wait with no executor of its approver before it is an alert. A
   # claim waits 25 seconds and an executor is counted as there for a little over that, so this
@@ -159,7 +159,7 @@ defmodule ControlPlane.Alerts do
 
   defp runs_failing(now) do
     days = Slo.objectives().window_days
-    report = Slo.report(DateTime.add(now, -days * 86_400, :second), now)
+    report = Slo.report(Clock.days_ago(now, days), now)
 
     case Enum.find(Slo.burnt(report), &(&1.key == "delivery")) do
       nil -> nil

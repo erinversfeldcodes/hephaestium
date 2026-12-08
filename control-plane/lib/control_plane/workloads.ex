@@ -6,7 +6,7 @@ defmodule ControlPlane.Workloads do
 
   require Logger
 
-  alias ControlPlane.{Repo, Workload, WorkloadView}
+  alias ControlPlane.{Repo, Workload, WorkloadView, Clock}
 
   @doc """
   Keep a workload, given as the contract's JSON mapping, queued.
@@ -460,7 +460,7 @@ defmodule ControlPlane.Workloads do
   its base has moved on, that it was judged, or that a webhook names it.
   """
   @spec fortnight_before(DateTime.t()) :: DateTime.t()
-  def fortnight_before(time), do: DateTime.add(time, -14 * 86_400, :second)
+  def fortnight_before(time), do: Clock.days_ago(time, 14)
 
   @doc """
   Look at each ticket of some listed workloads once: `fun.({repository, number}, newest, all)` is

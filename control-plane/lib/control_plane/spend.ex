@@ -12,7 +12,7 @@ defmodule ControlPlane.Spend do
   import Ecto.Query
   import ControlPlane.WorkloadKind.Query, only: [pr_number: 1]
 
-  alias ControlPlane.{Amounts, PullRequest, Repo, SpendEntry, Workload, Workloads, Stats}
+  alias ControlPlane.{Amounts, PullRequest, Repo, SpendEntry, Workload, Workloads, Stats, Clock}
 
   @doc """
   What a ticket has spent: its totals, what each kind of step spent, how many workloads spent
@@ -145,7 +145,7 @@ defmodule ControlPlane.Spend do
   """
   @spec by_day(String.t(), pos_integer(), DateTime.t()) :: [%{day: Date.t(), totals: map()}]
   def by_day(repository, days, now \\ DateTime.utc_now()) do
-    since = DateTime.add(now, -days * 86_400, :second)
+    since = Clock.days_ago(now, days)
 
     rows =
       rows(from(e in SpendEntry, where: e.repository == ^repository and e.occurred_at >= ^since))
@@ -166,7 +166,7 @@ defmodule ControlPlane.Spend do
   """
   @spec overview(pos_integer(), DateTime.t()) :: map()
   def overview(days, now \\ DateTime.utc_now()) do
-    since = DateTime.add(now, -days * 86_400, :second)
+    since = Clock.days_ago(now, days)
     rows = rows(from(e in SpendEntry, where: e.occurred_at >= ^since))
 
     ended =
@@ -212,7 +212,7 @@ defmodule ControlPlane.Spend do
   """
   @spec merged_tickets(pos_integer(), DateTime.t()) :: map()
   def merged_tickets(days, now \\ DateTime.utc_now()) do
-    since = DateTime.add(now, -days * 86_400, :second)
+    since = Clock.days_ago(now, days)
 
     merged =
       Repo.all(

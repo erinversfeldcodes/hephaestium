@@ -12,7 +12,7 @@ defmodule ControlPlane.Diagnoses do
 
   require Logger
 
-  alias ControlPlane.{Account, Dashboard, Repo, Tracker, Workload}
+  alias ControlPlane.{Account, Dashboard, Repo, Tracker, Workload, Clock}
 
   # Three different tickets stopped by one cause in a week: one ticket failing again and again
   # is that ticket's trouble, and two can be chance. Not measured: production had diagnosed no
@@ -41,7 +41,7 @@ defmodule ControlPlane.Diagnoses do
     end
   end
 
-  defp since, do: DateTime.add(DateTime.utc_now(), -@days * 86_400, :second)
+  defp since, do: Clock.days_ago(DateTime.utc_now(), @days)
 
   # The causes in the system seen lately, the most recently seen first.
   defp known_causes, do: known_causes_query() |> Repo.all() |> Enum.filter(&cause?/1)

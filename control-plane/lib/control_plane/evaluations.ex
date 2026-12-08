@@ -15,7 +15,7 @@ defmodule ControlPlane.Evaluations do
   """
 
   import ControlPlane.WorkloadState, only: [is_failed: 1]
-  alias ControlPlane.{CodeHost, Integration, Intake, Runner, Tracker, Workload, Workloads}
+  alias ControlPlane.{CodeHost, Integration, Intake, Runner, Tracker, Workload, Workloads, Clock}
 
   @athenaeum "erinversfeldcodes/athenaeum"
   @skill "ticket-completeness"
@@ -505,7 +505,7 @@ defmodule ControlPlane.Evaluations do
   @daily_limit 6
 
   defp not_judged_too_often(repository, number, approved_at) do
-    since = DateTime.add(DateTime.utc_now(), -86_400, :second)
+    since = Clock.days_ago(DateTime.utc_now(), 1)
 
     count =
       repository

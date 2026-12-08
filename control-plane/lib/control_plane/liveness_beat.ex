@@ -10,6 +10,7 @@ defmodule ControlPlane.LivenessBeat do
   import Ecto.Query
 
   alias ControlPlane.Repo
+  alias ControlPlane.Clock
 
   @seconds 300
   @keep_days 120
@@ -30,7 +31,7 @@ defmodule ControlPlane.LivenessBeat do
     at = DateTime.from_unix!((unix - rem(unix, @seconds)) * 1_000_000, :microsecond)
 
     Repo.insert_all(__MODULE__, [%{at: at}], on_conflict: :nothing)
-    Repo.delete_all(from b in __MODULE__, where: b.at < ^DateTime.add(now, -@keep_days * 86_400))
+    Repo.delete_all(from b in __MODULE__, where: b.at < ^Clock.days_ago(now, @keep_days))
     :ok
   end
 end

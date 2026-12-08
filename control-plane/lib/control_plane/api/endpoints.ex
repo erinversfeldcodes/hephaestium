@@ -8,7 +8,7 @@ defmodule ControlPlane.Api.Endpoints do
   import Plug.Conn
 
   alias ControlPlane.Api.{Params, Read}
-  alias ControlPlane.{Spend, Workloads}
+  alias ControlPlane.{Spend, Workloads, Clock}
 
   @default_page 100
   @keepalive_ms 15_000
@@ -64,7 +64,7 @@ defmodule ControlPlane.Api.Endpoints do
     with {:ok, hours} <- Params.query_integer(conn, "hours", 24, 1..720),
          {:ok, slots} <- Params.query_integer(conn, "slots", 1, 1..64) do
       to = DateTime.utc_now()
-      from = DateTime.add(to, -hours * 3600, :second)
+      from = Clock.hours_ago(to, hours)
       json(conn, 200, ControlPlane.Soak.report(from, to, slots))
     else
       _ -> bad(conn, "hours is a whole number from 1 to 720 and slots one from 1 to 64")
@@ -85,7 +85,7 @@ defmodule ControlPlane.Api.Endpoints do
     with {:ok, days} <-
            Params.query_integer(conn, "days", ControlPlane.Slo.objectives().window_days, 1..90) do
       to = DateTime.utc_now()
-      json(conn, 200, ControlPlane.Slo.report(DateTime.add(to, -days * 86_400, :second), to))
+      json(conn, 200, ControlPlane.Slo.report(Clock.days_ago(to, days), to))
     else
       _ -> bad(conn, "days is a whole number from 1 to 90")
     end

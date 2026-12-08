@@ -15,7 +15,7 @@ defmodule ControlPlane.LaterFixes do
   import Ecto.Query
   import ControlPlane.WorkloadKind.Query
 
-  alias ControlPlane.{CodeHost, LaterFix, Repo, Tracker, Workload, Workloads}
+  alias ControlPlane.{CodeHost, LaterFix, Repo, Tracker, Workload, Workloads, Clock}
 
   # How far back the commits and tickets are read. A pass reads this much each time, and what it
   # has already kept is not kept again, so a pass that was missed is made up for by the next.
@@ -53,7 +53,7 @@ defmodule ControlPlane.LaterFixes do
   def enabled, do: (Application.get_env(:control_plane, :settle) || [])[:completeness] || []
 
   defp detect_one(repository, now) do
-    since = DateTime.add(now, -@lookback_days * 86_400, :second)
+    since = Clock.days_ago(now, @lookback_days)
     delivered = delivered(repository, since)
 
     with {:ok, commits} <- CodeHost.recent_commits(repository, since),
@@ -71,7 +71,7 @@ defmodule ControlPlane.LaterFixes do
   # that opened its pull request. The first run that opened a pull request stands, not a revision
   # of it. Each entry is `%{workload, pull_request}`.
   defp delivered(repository, since) do
-    from = DateTime.add(since, -@delivery_slack_days * 86_400, :second)
+    from = Clock.days_ago(since, @delivery_slack_days)
 
     Repo.all(
       from w in Workload,

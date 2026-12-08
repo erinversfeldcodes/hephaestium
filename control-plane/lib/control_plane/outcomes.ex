@@ -16,7 +16,16 @@ defmodule ControlPlane.Outcomes do
 
   import Ecto.Query
 
-  alias ControlPlane.{LaterFixes, PullRequests, Repo, SpendEntry, Workload, Workloads, Stats}
+  alias ControlPlane.{
+    LaterFixes,
+    PullRequests,
+    Repo,
+    SpendEntry,
+    Workload,
+    Workloads,
+    Stats,
+    Clock
+  }
 
   @groups ~w(skill lens release model)
 
@@ -84,7 +93,7 @@ defmodule ControlPlane.Outcomes do
   defp check(false, why), do: {:error, why}
 
   defp build(group, days, filters, now) do
-    since = DateTime.add(now, -days * 86_400, :second)
+    since = Clock.days_ago(now, days)
 
     tickets =
       since

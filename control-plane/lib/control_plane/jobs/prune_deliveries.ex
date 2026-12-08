@@ -7,7 +7,7 @@ defmodule ControlPlane.Jobs.PruneDeliveries do
   def perform(_job) do
     now = DateTime.utc_now()
     ControlPlane.Webhooks.prune(now)
-    ControlPlane.TraceEvents.prune(DateTime.add(now, -90 * 86_400, :second))
+    ControlPlane.TraceEvents.prune(ControlPlane.Clock.days_ago(now, 90))
     :ok
   end
 end

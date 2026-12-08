@@ -21,7 +21,8 @@ defmodule ControlPlane.Api.Read do
     WaitingTickets,
     Workload,
     WorkloadView,
-    Workloads
+    Workloads,
+    Clock
   }
 
   # Where the skills and the releases the executor is built with are kept.
@@ -98,7 +99,7 @@ defmodule ControlPlane.Api.Read do
   end
 
   # When the pull request merged, as a time a client can read, or nil while it has not.
-  defp merged_at(%{merged_at: %DateTime{} = at}), do: utc(at)
+  defp merged_at(%{merged_at: %DateTime{} = at}), do: Clock.utc(at)
   defp merged_at(_), do: nil
 
   # When each ticket was last approved: a person's approval starts the work and a new one starts
@@ -344,7 +345,7 @@ defmodule ControlPlane.Api.Read do
         kind: w.kind || "implementation",
         state: w.state,
         lens: w.lens,
-        at: utc(w.at),
+        at: Clock.utc(w.at),
         verdict: w.verdict,
         settled: w.settled,
         reason: w.reason,
@@ -426,7 +427,7 @@ defmodule ControlPlane.Api.Read do
           at: row.inserted_at
         },
         waiting: queued(row),
-        sort_at: utc(row.inserted_at)
+        sort_at: Clock.utc(row.inserted_at)
       }
     end)
   end
@@ -434,13 +435,9 @@ defmodule ControlPlane.Api.Read do
   # A queued workload is waiting for a worker; whether any executor of its approver is
   # connected is read once for the page, after it is cut.
   defp queued(%{state: "queued", approver: approver, inserted_at: at}),
-    do: %{since: utc(at), approved_by: approver, no_worker: :unknown}
+    do: %{since: Clock.utc(at), approved_by: approver, no_worker: :unknown}
 
   defp queued(_row), do: nil
-
-  # Workloads keep their insert time without a zone; it is UTC.
-  defp utc(%NaiveDateTime{} = at), do: DateTime.from_naive!(at, "Etc/UTC")
-  defp utc(%DateTime{} = at), do: at
 
   @doc "A ticket's workloads, oldest first, or nil when it has none."
   @spec ticket(String.t(), integer()) :: map() | nil

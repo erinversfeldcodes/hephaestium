@@ -13,7 +13,7 @@ defmodule ControlPlane.Gaps do
   """
 
   import ControlPlane.WorkloadState, only: [is_failed: 1]
-  alias ControlPlane.{Evaluations, Intake, Runner, Tracker, Workload, Workloads}
+  alias ControlPlane.{Evaluations, Intake, Runner, Tracker, Workload, Workloads, Clock}
 
   @skill "close-the-gap"
   @active ControlPlane.WorkloadState.active()
@@ -338,7 +338,7 @@ defmodule ControlPlane.Gaps do
   end
 
   defp not_asked_too_often(repository, number) do
-    since = DateTime.add(DateTime.utc_now(), -86_400, :second)
+    since = Clock.days_ago(DateTime.utc_now(), 1)
 
     count =
       repository
