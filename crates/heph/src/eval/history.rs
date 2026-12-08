@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::corpus::{COMPLETED, Corpus, Entry, EntryKind};
+use super::corpus::{COMPLETED, Corpus, Entry, Implement, StartsFrom};
 use crate::github::{self, Fetched};
 
 const MOST_FILES: usize = 25;
@@ -299,19 +299,17 @@ pub fn build(request: &Request<'_>) -> Result<Cut, String> {
             }
         };
         let (test_command, test_workdir, needs) = command_for(&shape.tests);
-        entries.push(Entry {
+        entries.push(Entry::Implement(Implement {
             id: format!("change-{}", crate::text::short(&change.sha, 10)),
-            kind: EntryKind::Implement,
             title,
             body,
             repository: request.repository.to_owned(),
             ticket_url: url,
-            base_files: None,
-            source: Some(request.source.to_owned()),
-            base_commit: Some(change.parent.clone()),
+            from: StartsFrom::Repository {
+                source: request.source.to_owned(),
+                commit: change.parent.clone(),
+            },
             reference_commit: Some(change.sha.clone()),
-            lens: None,
-            lens_document: None,
             expected_outcome: COMPLETED.to_owned(),
             tests: shape.tests,
             test_command,
@@ -319,11 +317,7 @@ pub fn build(request: &Request<'_>) -> Result<Cut, String> {
             needs,
             verified: false,
             verified_note: None,
-            planted: Vec::new(),
-            category: None,
-            calls: Vec::new(),
-            injected_via: None,
-        });
+        }));
     }
     if let Some(limit) = request.limit {
         entries.truncate(limit);

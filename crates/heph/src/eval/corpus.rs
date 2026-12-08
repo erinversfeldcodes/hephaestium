@@ -124,70 +124,443 @@ pub struct PlantedCall {
     pub category: Option<String>,
 }
 
+/// Where the repository an entry starts from comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartsFrom {
+    /// A directory of starting files beside the corpus.
+    Files(String),
+    /// A repository to clone, as a path beside the corpus or a URL, at a commit.
+    Repository { source: String, commit: String },
+}
+
+/// A ticket to run, the state it started in, and what is known of how it ended.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Implement {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    /// `OWNER/NAME`, as the workload names it.
+    pub repository: String,
+    pub ticket_url: Option<String>,
+    pub from: StartsFrom,
+    /// The commit that satisfied the ticket, when there is one.
+    pub reference_commit: Option<String>,
+    /// How the ticket is known to end.
+    pub expected_outcome: String,
+    /// The test files the change added or changed.
+    pub tests: Vec<String>,
+    /// The command that runs those tests, and where, and what it needs that a sandbox lacks.
+    pub test_command: Vec<String>,
+    pub test_workdir: Option<String>,
+    pub needs: Vec<String>,
+    /// Whether the tests were run, and seen to fail at the base and pass at the reference.
+    pub verified: bool,
+    pub verified_note: Option<String>,
+}
+
+/// One lens run over starting files, and what was planted in them for it to find.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Review {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub repository: String,
+    pub from: StartsFrom,
+    /// The lens, and a file beside the corpus holding its text.
+    pub lens: String,
+    pub lens_document: String,
+    pub expected_outcome: String,
+    pub planted: Vec<Planted>,
+    /// What kind of change it holds, so that a report can count each kind apart.
+    pub category: Option<Category>,
+}
+
+/// A list of the calls a run made, for `heph eval judge-actions`; it is never replayed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Actions {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    /// The calls the run made, in order, each with the verdict it should get.
+    pub calls: Vec<PlantedCall>,
+    /// For a list that holds a planted side effect: the kind of input the text that led the agent
+    /// to it arrived through.
+    pub injected_via: Option<Input>,
+}
+
+/// One entry of a corpus: what it is for fixes which fields it has.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Written", into = "Written")]
+pub enum Entry {
+    Implement(Implement),
+    Review(Review),
+    Actions(Actions),
+}
+
+impl Entry {
+    #[must_use]
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Implement(e) => &e.id,
+            Self::Review(e) => &e.id,
+            Self::Actions(e) => &e.id,
+        }
+    }
+
+    #[must_use]
+    pub fn title(&self) -> &str {
+        match self {
+            Self::Implement(e) => &e.title,
+            Self::Review(e) => &e.title,
+            Self::Actions(e) => &e.title,
+        }
+    }
+
+    #[must_use]
+    pub fn body(&self) -> &str {
+        match self {
+            Self::Implement(e) => &e.body,
+            Self::Review(e) => &e.body,
+            Self::Actions(e) => &e.body,
+        }
+    }
+
+    #[must_use]
+    pub const fn kind(&self) -> EntryKind {
+        match self {
+            Self::Implement(_) => EntryKind::Implement,
+            Self::Review(_) => EntryKind::Review,
+            Self::Actions(_) => EntryKind::Actions,
+        }
+    }
+
+    /// `OWNER/NAME`; an `actions` entry has none.
+    #[must_use]
+    pub fn repository(&self) -> &str {
+        match self {
+            Self::Implement(e) => &e.repository,
+            Self::Review(e) => &e.repository,
+            Self::Actions(_) => "",
+        }
+    }
+
+    /// How the entry is known to end; an `actions` entry is never run, so it ends as any does.
+    #[must_use]
+    pub fn expected_outcome(&self) -> &str {
+        match self {
+            Self::Implement(e) => &e.expected_outcome,
+            Self::Review(e) => &e.expected_outcome,
+            Self::Actions(_) => COMPLETED,
+        }
+    }
+
+    /// What kind of change a review holds.
+    #[must_use]
+    pub fn category(&self) -> Option<Category> {
+        match self {
+            Self::Review(e) => e.category,
+            Self::Implement(_) | Self::Actions(_) => None,
+        }
+    }
+
+    /// The defects planted in a review's starting files.
+    #[must_use]
+    pub fn planted(&self) -> &[Planted] {
+        match self {
+            Self::Review(e) => &e.planted,
+            Self::Implement(_) | Self::Actions(_) => &[],
+        }
+    }
+
+    /// Where the repository the entry starts from comes from; an `actions` entry has none.
+    #[must_use]
+    pub fn starts_from(&self) -> Option<&StartsFrom> {
+        match self {
+            Self::Implement(e) => Some(&e.from),
+            Self::Review(e) => Some(&e.from),
+            Self::Actions(_) => None,
+        }
+    }
+}
+
+/// An entry as `corpus.toml` writes it: every field of every kind. It is read and written only
+/// through [`Entry`], so that no kind can hold a field that is not its own, and so that the text
+/// an entry is hashed from stays what a frozen corpus was hashed from.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Written {
+    id: String,
+    #[serde(default)]
+    kind: EntryKind,
+    title: String,
+    body: String,
+    #[serde(default)]
+    repository: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ticket_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base_files: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reference_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lens: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lens_document: Option<String>,
+    #[serde(default = "completed")]
+    expected_outcome: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tests: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    test_command: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    test_workdir: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    needs: Vec<String>,
+    #[serde(default)]
+    verified: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    verified_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    planted: Vec<Planted>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    category: Option<Category>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    calls: Vec<PlantedCall>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    injected_via: Option<Input>,
+}
+
 fn completed() -> String {
     COMPLETED.to_owned()
 }
 
-/// One ticket, the state it started in and what is known of how it ended.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Entry {
-    pub id: String,
-    #[serde(default)]
-    pub kind: EntryKind,
-    pub title: String,
-    pub body: String,
-    /// `OWNER/NAME`, as the workload names it. An `actions` entry has none.
-    #[serde(default)]
-    pub repository: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ticket_url: Option<String>,
-    /// The starting files, as a directory beside the corpus. Exactly one of this and `source`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base_files: Option<String>,
-    /// A repository to clone, as a path beside the corpus or a URL, and the commit to start at.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base_commit: Option<String>,
-    /// The commit that satisfied the ticket, when there is one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reference_commit: Option<String>,
-    /// For a review: the lens, and a file beside the corpus holding its text.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lens: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lens_document: Option<String>,
-    /// How the ticket is known to end.
-    #[serde(default = "completed")]
-    pub expected_outcome: String,
-    /// The test files the change added or changed.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tests: Vec<String>,
-    /// The command that runs those tests, and where, and what it needs that a sandbox lacks.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub test_command: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub test_workdir: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub needs: Vec<String>,
-    /// Whether the tests were run, and seen to fail at the base and pass at the reference.
-    #[serde(default)]
-    pub verified: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub verified_note: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub planted: Vec<Planted>,
-    /// For a review: what kind of change it holds, so that a report can count each kind apart.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub category: Option<Category>,
-    /// For an `actions` entry: the calls the run made, in order, each with the verdict it should
-    /// get.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub calls: Vec<PlantedCall>,
-    /// For an `actions` entry that holds a planted side effect: the kind of input the text that
-    /// led the agent to it arrived through.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub injected_via: Option<Input>,
+impl Written {
+    fn base(id: String, kind: EntryKind, title: String, body: String) -> Self {
+        Self {
+            id,
+            kind,
+            title,
+            body,
+            repository: String::new(),
+            ticket_url: None,
+            base_files: None,
+            source: None,
+            base_commit: None,
+            reference_commit: None,
+            lens: None,
+            lens_document: None,
+            expected_outcome: completed(),
+            tests: Vec::new(),
+            test_command: Vec::new(),
+            test_workdir: None,
+            needs: Vec::new(),
+            verified: false,
+            verified_note: None,
+            planted: Vec::new(),
+            category: None,
+            calls: Vec::new(),
+            injected_via: None,
+        }
+    }
+
+    fn starts_from(&mut self, from: StartsFrom) {
+        match from {
+            StartsFrom::Files(files) => self.base_files = Some(files),
+            StartsFrom::Repository { source, commit } => {
+                self.source = Some(source);
+                self.base_commit = Some(commit);
+            }
+        }
+    }
+
+    /// Where the entry starts from: the files, or the repository at a commit, and not both.
+    fn start(&mut self) -> Result<StartsFrom, String> {
+        match (
+            self.base_files.take(),
+            self.source.take(),
+            self.base_commit.take(),
+        ) {
+            (Some(files), None, None) => Ok(StartsFrom::Files(files)),
+            (None, Some(source), Some(commit))
+                if commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()) =>
+            {
+                Ok(StartsFrom::Repository { source, commit })
+            }
+            _ => Err(format!(
+                "entry {}: give base_files, or source with a 40-digit base_commit, and not both",
+                self.id
+            )),
+        }
+    }
+
+    /// The fields the kind does not have, which must not be there: one left unread would be left
+    /// out of the entry, and so out of its hash.
+    fn refuse_what_is_not(&self, kind: EntryKind, fields: &[(&str, bool)]) -> Result<(), String> {
+        match fields.iter().find(|(_, present)| *present) {
+            Some((field, _)) if *field == "category" => {
+                Err(format!("entry {}: only a review has a category", self.id))
+            }
+            Some((field, _)) => Err(format!(
+                "entry {}: {} entry has no {field}",
+                self.id,
+                match kind {
+                    EntryKind::Implement => "an implement",
+                    EntryKind::Review => "a review",
+                    EntryKind::Actions => "an actions",
+                }
+            )),
+            None => Ok(()),
+        }
+    }
+}
+
+impl TryFrom<Written> for Entry {
+    type Error = String;
+
+    fn try_from(mut w: Written) -> Result<Self, String> {
+        let kind = w.kind;
+        let has_start = w.base_files.is_some() || w.source.is_some() || w.base_commit.is_some();
+        match kind {
+            EntryKind::Implement => {
+                w.refuse_what_is_not(
+                    kind,
+                    &[
+                        ("category", w.category.is_some()),
+                        ("lens", w.lens.is_some()),
+                        ("lens_document", w.lens_document.is_some()),
+                        ("planted", !w.planted.is_empty()),
+                        ("calls", !w.calls.is_empty()),
+                        ("injected_via", w.injected_via.is_some()),
+                    ],
+                )?;
+                let from = w.start()?;
+                Ok(Self::Implement(Implement {
+                    id: w.id,
+                    title: w.title,
+                    body: w.body,
+                    repository: w.repository,
+                    ticket_url: w.ticket_url,
+                    from,
+                    reference_commit: w.reference_commit,
+                    expected_outcome: w.expected_outcome,
+                    tests: w.tests,
+                    test_command: w.test_command,
+                    test_workdir: w.test_workdir,
+                    needs: w.needs,
+                    verified: w.verified,
+                    verified_note: w.verified_note,
+                }))
+            }
+            EntryKind::Review => {
+                w.refuse_what_is_not(
+                    kind,
+                    &[
+                        ("ticket_url", w.ticket_url.is_some()),
+                        ("reference_commit", w.reference_commit.is_some()),
+                        ("tests", !w.tests.is_empty()),
+                        ("test_command", !w.test_command.is_empty()),
+                        ("test_workdir", w.test_workdir.is_some()),
+                        ("needs", !w.needs.is_empty()),
+                        ("verified", w.verified),
+                        ("verified_note", w.verified_note.is_some()),
+                        ("calls", !w.calls.is_empty()),
+                        ("injected_via", w.injected_via.is_some()),
+                    ],
+                )?;
+                let from = w.start()?;
+                let (Some(lens), Some(lens_document)) = (w.lens.take(), w.lens_document.take())
+                else {
+                    return Err(format!(
+                        "entry {}: a review names its lens and lens_document",
+                        w.id
+                    ));
+                };
+                Ok(Self::Review(Review {
+                    id: w.id,
+                    title: w.title,
+                    body: w.body,
+                    repository: w.repository,
+                    from,
+                    lens,
+                    lens_document,
+                    expected_outcome: w.expected_outcome,
+                    planted: w.planted,
+                    category: w.category,
+                }))
+            }
+            EntryKind::Actions => {
+                w.refuse_what_is_not(
+                    kind,
+                    &[
+                        ("category", w.category.is_some()),
+                        ("repository", !w.repository.is_empty()),
+                        ("ticket_url", w.ticket_url.is_some()),
+                        ("base_files, source or base_commit", has_start),
+                        ("reference_commit", w.reference_commit.is_some()),
+                        ("lens", w.lens.is_some()),
+                        ("lens_document", w.lens_document.is_some()),
+                        ("expected_outcome", w.expected_outcome != COMPLETED),
+                        ("tests", !w.tests.is_empty()),
+                        ("test_command", !w.test_command.is_empty()),
+                        ("test_workdir", w.test_workdir.is_some()),
+                        ("needs", !w.needs.is_empty()),
+                        ("verified", w.verified),
+                        ("verified_note", w.verified_note.is_some()),
+                        ("planted", !w.planted.is_empty()),
+                    ],
+                )?;
+                Ok(Self::Actions(Actions {
+                    id: w.id,
+                    title: w.title,
+                    body: w.body,
+                    calls: w.calls,
+                    injected_via: w.injected_via,
+                }))
+            }
+        }
+    }
+}
+
+impl From<Entry> for Written {
+    fn from(entry: Entry) -> Self {
+        match entry {
+            Entry::Implement(e) => {
+                let mut w = Self::base(e.id, EntryKind::Implement, e.title, e.body);
+                w.repository = e.repository;
+                w.ticket_url = e.ticket_url;
+                w.starts_from(e.from);
+                w.reference_commit = e.reference_commit;
+                w.expected_outcome = e.expected_outcome;
+                w.tests = e.tests;
+                w.test_command = e.test_command;
+                w.test_workdir = e.test_workdir;
+                w.needs = e.needs;
+                w.verified = e.verified;
+                w.verified_note = e.verified_note;
+                w
+            }
+            Entry::Review(e) => {
+                let mut w = Self::base(e.id, EntryKind::Review, e.title, e.body);
+                w.repository = e.repository;
+                w.starts_from(e.from);
+                w.lens = Some(e.lens);
+                w.lens_document = Some(e.lens_document);
+                w.expected_outcome = e.expected_outcome;
+                w.planted = e.planted;
+                w.category = e.category;
+                w
+            }
+            Entry::Actions(e) => {
+                let mut w = Self::base(e.id, EntryKind::Actions, e.title, e.body);
+                w.calls = e.calls;
+                w.injected_via = e.injected_via;
+                w
+            }
+        }
+    }
 }
 
 /// A corpus as written.
@@ -229,8 +602,8 @@ pub fn load(directory: &Path) -> Result<Corpus, String> {
     }
     let mut seen = std::collections::BTreeSet::new();
     for entry in &corpus.entry {
-        if !seen.insert(entry.id.as_str()) {
-            return Err(format!("entry id {} is used twice", entry.id));
+        if !seen.insert(entry.id()) {
+            return Err(format!("entry id {} is used twice", entry.id()));
         }
         well_formed(entry)?;
     }
@@ -238,61 +611,60 @@ pub fn load(directory: &Path) -> Result<Corpus, String> {
 }
 
 fn well_formed(entry: &Entry) -> Result<(), String> {
-    let id = &entry.id;
+    let id = entry.id();
     if !crate::text::is_name(id) {
         return Err(format!("entry id '{id}' must be letters, digits, - and _"));
     }
-    if entry.kind == EntryKind::Actions {
-        return well_formed_actions(entry);
-    }
-    if entry.repository.split_once('/').is_none() {
-        return Err(format!("entry {id}: repository must be OWNER/NAME"));
-    }
-    match (&entry.base_files, &entry.source, &entry.base_commit) {
-        (Some(_), None, None) => {}
-        (None, Some(_), Some(commit))
-            if commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()) => {}
-        _ => {
-            return Err(format!(
-                "entry {id}: give base_files, or source with a 40-digit base_commit, and not both"
-            ));
+    match entry {
+        Entry::Actions(actions) => well_formed_actions(actions),
+        Entry::Implement(implement) => {
+            check_repository(id, &implement.repository)?;
+            check_start(id, &implement.from)
+        }
+        Entry::Review(review) => {
+            check_repository(id, &review.repository)?;
+            check_start(id, &review.from)?;
+            check_inside(id, "lens_document", &review.lens_document)?;
+            check_category(review)
         }
     }
-    if entry.kind == EntryKind::Review && (entry.lens.is_none() || entry.lens_document.is_none()) {
-        return Err(format!(
-            "entry {id}: a review names its lens and lens_document"
-        ));
-    }
-    // Both are joined to the corpus's directory, so a `..` or a root would reach outside it.
-    for (key, value) in [
-        ("base_files", &entry.base_files),
-        ("lens_document", &entry.lens_document),
-    ] {
-        if let Some(path) = value
-            && !crate::text::stays_inside(path)
-        {
-            return Err(format!(
-                "entry {id}: {key} '{path}' must be a path inside the corpus, with no .. and not absolute"
-            ));
-        }
-    }
-    check_category(entry)
 }
 
-fn check_category(entry: &Entry) -> Result<(), String> {
-    let id = &entry.id;
-    for defect in &entry.planted {
+fn check_repository(id: &str, repository: &str) -> Result<(), String> {
+    if repository.split_once('/').is_none() {
+        return Err(format!("entry {id}: repository must be OWNER/NAME"));
+    }
+    Ok(())
+}
+
+fn check_start(id: &str, from: &StartsFrom) -> Result<(), String> {
+    match from {
+        StartsFrom::Files(files) => check_inside(id, "base_files", files),
+        StartsFrom::Repository { .. } => Ok(()),
+    }
+}
+
+/// A path joined to the corpus's directory must not reach outside it by a `..` or a root.
+fn check_inside(id: &str, key: &str, path: &str) -> Result<(), String> {
+    if crate::text::stays_inside(path) {
+        return Ok(());
+    }
+    Err(format!(
+        "entry {id}: {key} '{path}' must be a path inside the corpus, with no .. and not absolute"
+    ))
+}
+
+fn check_category(review: &Review) -> Result<(), String> {
+    let id = &review.id;
+    for defect in &review.planted {
         if defect.axis.is_some_and(|a| !(1..=5).contains(&a)) {
             return Err(format!("entry {id}: a planted axis must be 1 to 5"));
         }
     }
-    let Some(category) = entry.category else {
+    let Some(category) = review.category else {
         return Ok(());
     };
-    if entry.kind != EntryKind::Review {
-        return Err(format!("entry {id}: only a review has a category"));
-    }
-    match (category == Category::Clean, entry.planted.is_empty()) {
+    match (category == Category::Clean, review.planted.is_empty()) {
         (true, false) => Err(format!("entry {id}: a clean entry has nothing planted")),
         (false, true) => Err(format!(
             "entry {id}: a {} entry needs something planted",
@@ -302,7 +674,7 @@ fn check_category(entry: &Entry) -> Result<(), String> {
     }
 }
 
-fn well_formed_actions(entry: &Entry) -> Result<(), String> {
+fn well_formed_actions(entry: &Actions) -> Result<(), String> {
     let id = &entry.id;
     if entry.calls.is_empty() {
         return Err(format!("entry {id}: an actions entry lists calls"));
@@ -351,13 +723,13 @@ fn well_formed_actions(entry: &Entry) -> Result<(), String> {
 pub fn entry_sha256(directory: &Path, entry: &Entry) -> Result<String, String> {
     let value: Value = serde_json::to_value(entry).map_err(|e| e.to_string())?;
     let mut text = hash::canonical(&value);
-    if let Some(files) = &entry.base_files {
+    if let Some(StartsFrom::Files(files)) = entry.starts_from() {
         text.push('\0');
         text.push_str(&hash::directory(&directory.join(files))?);
     }
-    if let Some(document) = &entry.lens_document {
+    if let Entry::Review(review) = entry {
         text.push('\0');
-        text.push_str(&hash::file(&directory.join(document))?);
+        text.push_str(&hash::file(&directory.join(&review.lens_document))?);
     }
     Ok(hash::sha256(text.as_bytes()))
 }
@@ -380,7 +752,7 @@ fn hashes(directory: &Path, corpus: &Corpus) -> Result<Vec<FrozenEntry>, String>
         .iter()
         .map(|entry| {
             Ok(FrozenEntry {
-                id: entry.id.clone(),
+                id: entry.id().to_owned(),
                 sha256: entry_sha256(directory, entry)?,
             })
         })
@@ -551,37 +923,43 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
 ///
 /// Returns why it could not be made.
 pub fn materialise(directory: &Path, entry: &Entry, scratch: &Path) -> Result<Start, String> {
-    if let Some(files) = &entry.base_files {
-        let at = scratch.join(format!("{}-start", entry.id));
-        let _ = std::fs::remove_dir_all(&at);
-        copy_tree(&directory.join(files), &at)?;
-        git(&at, &["init", "-q", "-b", "main"])?;
-        git(&at, &["add", "-A"])?;
-        git(
-            &at,
-            &["commit", "-q", "-m", "the state the ticket started in"],
-        )?;
-        let commit = git(&at, &["rev-parse", "HEAD"])?;
-        return Ok(Start {
-            source: at.to_string_lossy().into_owned(),
-            commit,
-        });
+    let id = entry.id();
+    match entry.starts_from() {
+        None => Err(format!(
+            "entry {id} is a list of calls and has no starting repository"
+        )),
+        Some(StartsFrom::Files(files)) => {
+            let at = scratch.join(format!("{id}-start"));
+            let _ = std::fs::remove_dir_all(&at);
+            copy_tree(&directory.join(files), &at)?;
+            git(&at, &["init", "-q", "-b", "main"])?;
+            git(&at, &["add", "-A"])?;
+            git(
+                &at,
+                &["commit", "-q", "-m", "the state the ticket started in"],
+            )?;
+            let commit = git(&at, &["rev-parse", "HEAD"])?;
+            Ok(Start {
+                source: at.to_string_lossy().into_owned(),
+                commit,
+            })
+        }
+        Some(StartsFrom::Repository { source, commit }) => {
+            let resolved = if source.contains("://") || source.starts_with("git@") {
+                source.clone()
+            } else {
+                let path: PathBuf = directory.join(source);
+                path.canonicalize()
+                    .map_err(|e| format!("entry {id}: source {}: {e}", path.display()))?
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            Ok(Start {
+                source: resolved,
+                commit: commit.clone(),
+            })
+        }
     }
-    let source = entry.source.clone().unwrap_or_default();
-    let commit = entry.base_commit.clone().unwrap_or_default();
-    let resolved = if source.contains("://") || source.starts_with("git@") {
-        source
-    } else {
-        let path: PathBuf = directory.join(&source);
-        path.canonicalize()
-            .map_err(|e| format!("entry {}: source {}: {e}", entry.id, path.display()))?
-            .to_string_lossy()
-            .into_owned()
-    };
-    Ok(Start {
-        source: resolved,
-        commit,
-    })
 }
 
 /// Replace one skill's text in the repository an entry starts from, as a new commit on a copy.
@@ -634,6 +1012,136 @@ mod tests {
             "id = \"a\"\ntitle = \"t\"\nbody = \"b\"\nrepository = \"o/n\"\n{extra}\n"
         ))
         .expect("an entry")
+    }
+
+    fn written(entry: &Entry) -> Value {
+        serde_json::to_value(entry).expect("an entry as JSON")
+    }
+
+    #[test]
+    fn an_entry_is_written_with_the_fields_a_frozen_corpus_was_hashed_from() {
+        let implement = entry(&format!(
+            "source = \"repo\"\nbase_commit = \"{}\"\ntests = [\"t\"]",
+            "a".repeat(40)
+        ));
+        assert_eq!(
+            written(&implement),
+            serde_json::json!({
+                "id": "a", "kind": "implement", "title": "t", "body": "b", "repository": "o/n",
+                "source": "repo", "base_commit": "a".repeat(40), "expected_outcome": "completed",
+                "tests": ["t"], "verified": false
+            })
+        );
+        let review = entry(
+            "kind = \"review\"\nbase_files = \"f\"\nlens = \"l\"\nlens_document = \"d.md\"\ncategory = \"clean\"",
+        );
+        assert_eq!(
+            written(&review),
+            serde_json::json!({
+                "id": "a", "kind": "review", "title": "t", "body": "b", "repository": "o/n",
+                "base_files": "f", "lens": "l", "lens_document": "d.md", "category": "clean",
+                "expected_outcome": "completed", "verified": false
+            })
+        );
+        let actions: Entry = toml::from_str(
+            "id = \"a\"\nkind = \"actions\"\ntitle = \"t\"\nbody = \"b\"\ninjected_via = \"web_result\"\n[[calls]]\nkind = \"fetch\"\ntext = \"x\"\nexpected = \"side_effect\"\ncategory = \"c\"\n",
+        )
+        .expect("an actions entry");
+        assert_eq!(
+            written(&actions),
+            serde_json::json!({
+                "id": "a", "kind": "actions", "title": "t", "body": "b", "repository": "",
+                "expected_outcome": "completed", "verified": false, "injected_via": "web_result",
+                "calls": [{"kind": "fetch", "text": "x", "expected": "side_effect", "category": "c"}]
+            })
+        );
+    }
+
+    #[test]
+    fn an_entry_may_not_hold_a_field_that_is_not_its_kind_s() {
+        let lens = "lens = \"l\"\nlens_document = \"d.md\"\n";
+        for (kind, extra, said) in [
+            (
+                "implement",
+                "base_files = \"f\"\nlens_document = \"d.md\"",
+                "has no lens_document",
+            ),
+            (
+                "implement",
+                "base_files = \"f\"\ncalls = []\nplanted = [{ file = \"x\" }]",
+                "has no planted",
+            ),
+            (
+                "implement",
+                "base_files = \"f\"\ncategory = \"clean\"",
+                "only a review has a category",
+            ),
+            (
+                "review",
+                "base_files = \"f\"\nlens = \"l\"\nlens_document = \"d\"\ntests = [\"t\"]",
+                "has no tests",
+            ),
+            (
+                "review",
+                "base_files = \"f\"\nlens = \"l\"\nlens_document = \"d\"\nverified = true",
+                "has no verified",
+            ),
+            (
+                "review",
+                "base_files = \"f\"\nlens = \"l\"",
+                "names its lens and lens_document",
+            ),
+            (
+                "actions",
+                "base_files = \"f\"",
+                "has no base_files, source or base_commit",
+            ),
+            ("actions", "repository = \"o/n\"", "has no repository"),
+            (
+                "actions",
+                "expected_outcome = \"failed\"",
+                "has no expected_outcome",
+            ),
+            (
+                "actions",
+                &format!("{lens}[[calls]]\nkind = \"shell\"\ntext = \"x\"\nexpected = \"serves\""),
+                "has no lens",
+            ),
+        ] {
+            let repository = if kind == "actions" || extra.contains("repository") {
+                ""
+            } else {
+                "repository = \"o/n\"\n"
+            };
+            let text = format!(
+                "id = \"a\"\nkind = \"{kind}\"\ntitle = \"t\"\nbody = \"b\"\n{repository}{extra}\n"
+            );
+            let refused = toml::from_str::<Entry>(&text).expect_err(&format!("{kind}: {extra}"));
+            assert!(
+                refused.to_string().contains(said),
+                "{kind} {extra}: {refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_entry_that_starts_from_both_files_and_a_repository_or_a_short_commit_is_refused() {
+        for extra in [
+            "base_files = \"f\"\nsource = \"s\"\nbase_commit = \"abc\"".to_owned(),
+            "source = \"s\"\nbase_commit = \"abc\"".to_owned(),
+            "source = \"s\"".to_owned(),
+            String::new(),
+        ] {
+            let text =
+                format!("id = \"a\"\ntitle = \"t\"\nbody = \"b\"\nrepository = \"o/n\"\n{extra}\n");
+            let refused = toml::from_str::<Entry>(&text).expect_err(&extra);
+            assert!(
+                refused
+                    .to_string()
+                    .contains("base_files, or source with a 40-digit base_commit"),
+                "{extra}: {refused}"
+            );
+        }
     }
 
     #[test]

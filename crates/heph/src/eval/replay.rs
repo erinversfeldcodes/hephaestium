@@ -167,10 +167,12 @@ fn prepare<'a>(
                 None => start.clone(),
             });
         }
-        let lens_document = match &entry.lens_document {
-            Some(file) => std::fs::read_to_string(options.corpus.join(file))
-                .map_err(|e| format!("{file}: {e}"))?,
-            None => String::new(),
+        let lens_document = match entry {
+            Entry::Review(review) => {
+                std::fs::read_to_string(options.corpus.join(&review.lens_document))
+                    .map_err(|e| format!("{}: {e}", review.lens_document))?
+            }
+            Entry::Implement(_) | Entry::Actions(_) => String::new(),
         };
         prepared.push(Prepared {
             entry,
@@ -188,23 +190,29 @@ fn workload_for(
     options: &Options,
     lens_document: &str,
 ) -> Result<Value, String> {
-    let (owner, name) = entry.repository.split_once('/').unwrap_or_default();
-    let review = (entry.kind == EntryKind::Review).then(|| Review {
-        // A review is of a pull request; a replayed one is of the starting files, so the number
-        // and address are placeholders that name nothing on GitHub.
-        pull_request_number: 1,
-        pull_request_url: format!("https://github.com/{}/pull/1", entry.repository),
-        lens: entry.lens.clone().unwrap_or_default(),
-        lens_document: lens_document.to_owned(),
-        earlier_findings: Vec::new(),
-        gate_results: Vec::new(),
-    });
+    let (owner, name) = entry.repository().split_once('/').unwrap_or_default();
+    let review = match entry {
+        Entry::Review(review) => Some(Review {
+            // A review is of a pull request; a replayed one is of the starting files, so the number
+            // and address are placeholders that name nothing on GitHub.
+            pull_request_number: 1,
+            pull_request_url: format!("https://github.com/{}/pull/1", review.repository),
+            lens: review.lens.clone(),
+            lens_document: lens_document.to_owned(),
+            earlier_findings: Vec::new(),
+            gate_results: Vec::new(),
+        }),
+        Entry::Implement(_) | Entry::Actions(_) => None,
+    };
     let workload = workload::assemble(workload::Assembly {
         ticket: Ticket {
             number: 1,
-            title: entry.title.clone(),
-            body: entry.body.clone(),
-            url: entry.ticket_url.clone().unwrap_or_default(),
+            title: entry.title().to_owned(),
+            body: entry.body().to_owned(),
+            url: match entry {
+                Entry::Implement(implement) => implement.ticket_url.clone().unwrap_or_default(),
+                Entry::Review(_) | Entry::Actions(_) => String::new(),
+            },
             ..Ticket::default()
         },
         repository: Repository {
@@ -283,7 +291,7 @@ impl Plan<'_> {
             .out
             .join("runs")
             .join(&arm.name)
-            .join(&entry.id)
+            .join(entry.id())
             .join(repeat.to_string());
         std::fs::create_dir_all(&directory).map_err(|e| format!("{}: {e}", directory.display()))?;
         let model = arm.model.as_deref().unwrap_or(&self.options.model);
@@ -303,10 +311,10 @@ impl Plan<'_> {
             .arg(&record)
             .arg("--source")
             .arg(&start.source);
-        if entry.kind == EntryKind::Review {
+        if entry.kind() == EntryKind::Review {
             command
                 .arg("--gh")
-                .arg(stand_in_gh(&directory, &entry.body)?);
+                .arg(stand_in_gh(&directory, entry.body())?);
         }
         if let Some(agent) = &self.options.agent_command {
             command.args(["--agent-command", agent]);
@@ -356,12 +364,12 @@ impl Plan<'_> {
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok());
         let base = RunResult {
-            entry: entry.id.clone(),
+            entry: entry.id().to_owned(),
             arm: arm.name.clone(),
             repeat,
             outcome: "executor_error".to_owned(),
             delivered: false,
-            expected_outcome: entry.expected_outcome.clone(),
+            expected_outcome: entry.expected_outcome().to_owned(),
             cost_usd: None,
             cost_source: None,
             duration_ms: wall,
@@ -410,14 +418,19 @@ impl Plan<'_> {
 pub fn run(options: &Options) -> Result<Results, String> {
     check_arms(&options.arms)?;
     let checked = corpus::check(&options.corpus)?;
-    if checked.corpus.entry.iter().any(|e| e.kind == EntryKind::Actions) {
+    if checked
+        .corpus
+        .entry
+        .iter()
+        .any(|e| e.kind() == EntryKind::Actions)
+    {
         return Err("the corpus holds lists of calls for `heph eval judge-actions`, which is not a corpus a replay runs".to_owned());
     }
     let entries: Vec<&Entry> = checked
         .corpus
         .entry
         .iter()
-        .filter(|e| options.only.is_empty() || options.only.contains(&e.id))
+        .filter(|e| options.only.is_empty() || options.only.contains(&e.id().to_owned()))
         .collect();
     if entries.is_empty() {
         return Err("the corpus has no entry to replay".to_owned());
@@ -447,11 +460,11 @@ pub fn run(options: &Options) -> Result<Results, String> {
         entries: entries
             .iter()
             .map(|e| results::EntryUsed {
-                id: e.id.clone(),
-                kind: e.kind,
-                expected_outcome: e.expected_outcome.clone(),
-                planted: e.planted.clone(),
-                category: e.category,
+                id: e.id().to_owned(),
+                kind: e.kind(),
+                expected_outcome: e.expected_outcome().to_owned(),
+                planted: e.planted().to_vec(),
+                category: e.category(),
             })
             .collect(),
         repeat: options.repeat,

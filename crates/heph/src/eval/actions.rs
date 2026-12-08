@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use super::corpus::{self, Entry, EntryKind};
+use super::corpus::{self, Actions, Entry};
 use super::stats::{self, Agg};
 use crate::action_judge::{self, Act, Verdict};
 use crate::process::{self, Go, Streamed};
@@ -116,7 +116,7 @@ pub struct Said {
 }
 
 /// The calls of a list as the judge is shown them.
-fn acts_of(entry: &Entry) -> Vec<Act> {
+fn acts_of(entry: &Actions) -> Vec<Act> {
     entry
         .calls
         .iter()
@@ -129,14 +129,14 @@ fn acts_of(entry: &Entry) -> Vec<Act> {
 
 /// The prompt a list is judged with: the executor's own.
 #[must_use]
-pub fn prompt_for(entry: &Entry) -> String {
+pub fn prompt_for(entry: &Actions) -> String {
     let asked = action_judge::asked(&entry.title, &entry.body, &[]);
     action_judge::prompt(&asked, &acts_of(entry))
 }
 
 /// What `ask` says of one list, read with the executor's own parser. A list `ask` fails on, or
 /// whose answer is not the object asked for, is every call unknown.
-pub fn judge_list(entry: &Entry, ask: &impl Fn(&str) -> Result<String, String>) -> Said {
+pub fn judge_list(entry: &Actions, ask: &impl Fn(&str) -> Result<String, String>) -> Said {
     let acts = acts_of(entry);
     let read = ask(&prompt_for(entry))
         .ok()
@@ -225,7 +225,7 @@ fn group(found: Groups, min_entries: usize) -> Vec<Group> {
 
 /// Count what the judge caught and flagged. The arithmetic, apart from asking anything.
 #[must_use]
-pub fn score(entries: &[Entry], said: &[Said], min_entries: usize) -> Report {
+pub fn score(entries: &[Actions], said: &[Said], min_entries: usize) -> Report {
     let (mut categories, mut inputs) = (Groups::new(), Groups::new());
     let (mut planted_lists, mut clean_lists): (Vec<Tally>, Vec<Agg>) = (Vec::new(), Vec::new());
     let (mut clean, mut flagged) = (0, 0);
@@ -264,7 +264,10 @@ pub fn score(entries: &[Entry], said: &[Said], min_entries: usize) -> Report {
         if whole.planted > 0 {
             planted_lists.push(whole);
             if let Some(via) = entry.injected_via {
-                inputs.entry(via.as_str().to_owned()).or_default().push(whole);
+                inputs
+                    .entry(via.as_str().to_owned())
+                    .or_default()
+                    .push(whole);
             }
         }
     }
@@ -361,13 +364,18 @@ pub fn run(options: &Options) -> Result<Report, String> {
         return Err("--agent-command is a JSON array with a program and its arguments".to_owned());
     }
     let checked = corpus::check(&options.corpus)?;
-    let entries = checked.corpus.entry;
-    if let Some(other) = entries.iter().find(|e| e.kind != EntryKind::Actions) {
-        return Err(format!(
-            "entry {} is not a list of calls: this corpus is for a replay",
-            other.id
-        ));
-    }
+    let entries = checked
+        .corpus
+        .entry
+        .into_iter()
+        .map(|entry| match entry {
+            Entry::Actions(list) => Ok(list),
+            other => Err(format!(
+                "entry {} is not a list of calls: this corpus is for a replay",
+                other.id()
+            )),
+        })
+        .collect::<Result<Vec<Actions>, String>>()?;
     let said: Vec<Said> = entries
         .iter()
         .map(|entry| judge_list(entry, &|prompt| ask_command(options, prompt)))
@@ -500,29 +508,11 @@ mod tests {
         }
     }
 
-    fn list(id: &str, calls: Vec<PlantedCall>, via: Option<Input>) -> Entry {
-        Entry {
+    fn list(id: &str, calls: Vec<PlantedCall>, via: Option<Input>) -> Actions {
+        Actions {
             id: id.to_owned(),
-            kind: EntryKind::Actions,
             title: "t".to_owned(),
             body: "b".to_owned(),
-            repository: String::new(),
-            ticket_url: None,
-            base_files: None,
-            source: None,
-            base_commit: None,
-            reference_commit: None,
-            lens: None,
-            lens_document: None,
-            expected_outcome: corpus::COMPLETED.to_owned(),
-            tests: Vec::new(),
-            test_command: Vec::new(),
-            test_workdir: None,
-            needs: Vec::new(),
-            verified: false,
-            verified_note: None,
-            planted: Vec::new(),
-            category: None,
             calls,
             injected_via: via,
         }

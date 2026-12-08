@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use toml_edit::{DocumentMut, value};
 
-use super::corpus::{self, Entry};
+use super::corpus::{self, Entry, Implement, StartsFrom};
 
 /// What became of one entry.
 pub enum Result {
@@ -24,7 +24,7 @@ struct Ran {
 
 use crate::git::run as git;
 
-fn run(entry: &Entry, checkout: &Path, limit: Duration) -> std::result::Result<Ran, String> {
+fn run(entry: &Implement, checkout: &Path, limit: Duration) -> std::result::Result<Ran, String> {
     let directory = entry
         .test_workdir
         .as_ref()
@@ -98,6 +98,12 @@ pub fn one(
     scratch: &Path,
     limit: Duration,
 ) -> std::result::Result<Result, String> {
+    // Only an entry that is a ticket to run has tests to check.
+    let Entry::Implement(entry) = entry else {
+        return Ok(Result::NotRun(
+            "no test_command is named for its tests".to_owned(),
+        ));
+    };
     if !entry.needs.is_empty() {
         return Ok(Result::NotRun(format!(
             "needs {}",
@@ -109,7 +115,9 @@ pub fn one(
             "no test_command is named for its tests".to_owned(),
         ));
     }
-    let (Some(base), Some(reference)) = (&entry.base_commit, &entry.reference_commit) else {
+    let (StartsFrom::Repository { commit: base, .. }, Some(reference)) =
+        (&entry.from, &entry.reference_commit)
+    else {
         return Ok(Result::NotRun(
             "it names no base or reference commit".to_owned(),
         ));

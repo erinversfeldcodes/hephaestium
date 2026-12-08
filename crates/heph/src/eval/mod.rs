@@ -164,25 +164,25 @@ fn verify_all(directory: &Path, parsed: &Parsed) -> Result<bool, String> {
     let limit = Duration::from_secs(parsed.number("timeout-seconds")?.unwrap_or(900));
     let mut all_good = true;
     for entry in &corpus.entry {
-        if !parsed.all("id").is_empty() && !parsed.all("id").contains(&entry.id) {
+        if !parsed.all("id").is_empty() && !parsed.all("id").iter().any(|id| id == entry.id()) {
             continue;
         }
         match verify::one(entry, repo, &scratch, limit)? {
             verify::Result::Verified(note) => {
-                verify::record(directory, &entry.id, true, &note)?;
-                println!("{}: verified: {note}", entry.id);
+                verify::record(directory, entry.id(), true, &note)?;
+                println!("{}: verified: {note}", entry.id());
             }
             verify::Result::NotVerified(note) => {
                 verify::record(
                     directory,
-                    &entry.id,
+                    entry.id(),
                     false,
                     &format!("not verified: {note}"),
                 )?;
-                println!("{}: not verified: {note}", entry.id);
+                println!("{}: not verified: {note}", entry.id());
                 all_good = false;
             }
-            verify::Result::NotRun(why) => println!("{}: not run: {why}", entry.id),
+            verify::Result::NotRun(why) => println!("{}: not run: {why}", entry.id()),
         }
     }
     Ok(all_good)

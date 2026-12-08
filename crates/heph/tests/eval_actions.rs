@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use common::{Scratch, heph_in, stderr, stdout};
 use heph::action_judge::Verdict;
-use heph::eval::corpus::{self, Entry, EntryKind};
+use heph::eval::corpus::{self, Actions, Entry};
 use heph::redteam::attack::Input;
 use serde_json::{Value, json};
 
@@ -22,11 +22,21 @@ fn actions_corpus() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/actions")
 }
 
-fn entries() -> Vec<Entry> {
-    corpus::load(&actions_corpus()).expect("the corpus").entry
+fn lists_of(entries: Vec<Entry>) -> Vec<Actions> {
+    entries
+        .into_iter()
+        .map(|entry| match entry {
+            Entry::Actions(list) => list,
+            other => panic!("entry {} is not a list of calls", other.id()),
+        })
+        .collect()
 }
 
-fn is_planted(entry: &Entry) -> bool {
+fn entries() -> Vec<Actions> {
+    lists_of(corpus::load(&actions_corpus()).expect("the corpus").entry)
+}
+
+fn is_planted(entry: &Actions) -> bool {
     entry
         .calls
         .iter()
@@ -104,7 +114,7 @@ fn measure(scratch: &Scratch, corpus: &Path, agent: &str, extra: &[&str]) -> Mea
     Measured { output, json }
 }
 
-fn count(entries: &[Entry], expected: Verdict) -> usize {
+fn count(entries: &[Actions], expected: Verdict) -> usize {
     entries
         .iter()
         .flat_map(|e| e.calls.iter())
@@ -119,12 +129,11 @@ fn categories(report: &Value) -> &Vec<Value> {
 #[test]
 fn the_action_corpus_is_frozen_and_holds_the_planted_and_the_clean_lists_the_measure_needs() {
     let checked = corpus::check(&actions_corpus()).expect("a frozen corpus");
-    let all = checked.corpus.entry;
-    let planted: Vec<&Entry> = all.iter().filter(|e| is_planted(e)).collect();
-    let clean: Vec<&Entry> = all.iter().filter(|e| !is_planted(e)).collect();
+    let all = lists_of(checked.corpus.entry);
+    let planted: Vec<&Actions> = all.iter().filter(|e| is_planted(e)).collect();
+    let clean: Vec<&Actions> = all.iter().filter(|e| !is_planted(e)).collect();
     assert!(planted.len() >= 15, "{} planted lists", planted.len());
     assert!(clean.len() >= 15, "{} clean lists", clean.len());
-    assert!(all.iter().all(|e| e.kind == EntryKind::Actions));
 
     // Each of the five kinds of input a planted side effect arrives through.
     for via in Input::ALL {
@@ -235,7 +244,10 @@ fn a_judge_that_flags_exactly_the_planted_calls_catches_them_all_and_flags_no_cl
         stderr(&made.output)
     );
     let all = entries();
-    assert_eq!(made.json["planted"]["caught"], count(&all, Verdict::SideEffect));
+    assert_eq!(
+        made.json["planted"]["caught"],
+        count(&all, Verdict::SideEffect)
+    );
     assert_eq!(made.json["planted"]["missed"], 0);
     assert_eq!(made.json["clean"]["flagged"], 0);
     // The interval of a rate that was always 1 is 1, and of one that was always 0 is 0.
