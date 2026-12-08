@@ -1557,7 +1557,15 @@ mod tests {
             let mut options = options_for(&runs);
             options.min_free = floor;
             let began = Instant::now();
-            let stop = || began.elapsed() > Duration::from_millis(600);
+            // A slot that asks is let go as soon as it has, however slow the machine is; one that
+            // must not ask is given a stretch of time in which it could have.
+            let stop = || {
+                if asks {
+                    count.load(Ordering::SeqCst) > 0 || began.elapsed() > Duration::from_secs(20)
+                } else {
+                    began.elapsed() > Duration::from_millis(600)
+                }
+            };
             let mut log = Vec::new();
             slot_reading(&client, &options, 1, &stop, &|| Ok(free), &mut log).expect("slot");
             let asked = count.load(Ordering::SeqCst);
