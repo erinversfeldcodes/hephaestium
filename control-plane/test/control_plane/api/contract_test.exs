@@ -310,8 +310,11 @@ defmodule ControlPlane.Api.ContractTest do
     post("/api/labels", %{kind: kind, id: id, call: "pass"})
   end
 
-  defp write("write_label_not_on_offer"), do: post("/api/labels", %{kind: "finding", id: "no-such-thing", call: "pass"})
-  defp write("write_label_bad_call"), do: post("/api/labels", %{kind: "finding", id: "no-such-thing", call: "maybe"})
+  defp write("write_label_not_on_offer"),
+    do: post("/api/labels", %{kind: "finding", id: "no-such-thing", call: "pass"})
+
+  defp write("write_label_bad_call"),
+    do: post("/api/labels", %{kind: "finding", id: "no-such-thing", call: "maybe"})
 
   defp write("write_mark") do
     key = a_finding()
@@ -324,7 +327,9 @@ defmodule ControlPlane.Api.ContractTest do
     post("/api/findings/mark", %{workload: @review, key: key, wrong: false})
   end
 
-  defp write("write_mark_unknown"), do: post("/api/findings/mark", %{workload: @review, key: "no-such-finding", wrong: true})
+  defp write("write_mark_unknown"),
+    do: post("/api/findings/mark", %{workload: @review, key: "no-such-finding", wrong: true})
+
   defp write("write_move"), do: post("/api/workloads/#{@queued}/move", %{to: "top"})
   defp write("write_move_bad"), do: post("/api/workloads/#{@queued}/move", %{sideways: 1})
   defp write("write_cancel_queued"), do: post("/api/workloads/#{@queued}/cancel", %{})
@@ -339,9 +344,15 @@ defmodule ControlPlane.Api.ContractTest do
     post("/api/tickets/#{@repository}/20/reply", %{body: "Postgres."})
   end
 
-  defp write("write_reply_not_waiting"), do: post("/api/tickets/#{@repository}/99/reply", %{body: "Postgres."})
-  defp write("write_reply_unsupported"), do: post("/api/tickets/#{@repository}/20/reply", %{body: "Postgres."})
-  defp write("write_reply_signed_in_again"), do: post("/api/tickets/#{@repository}/20/reply", %{body: "Postgres."}, user_token: nil)
+  defp write("write_reply_not_waiting"),
+    do: post("/api/tickets/#{@repository}/99/reply", %{body: "Postgres."})
+
+  defp write("write_reply_unsupported"),
+    do: post("/api/tickets/#{@repository}/20/reply", %{body: "Postgres."})
+
+  defp write("write_reply_signed_in_again"),
+    do: post("/api/tickets/#{@repository}/20/reply", %{body: "Postgres."}, user_token: nil)
+
   defp write("write_device_token"), do: post("/api/device-tokens", %{name: "desktop"})
 
   defp write("write_device_token_revoke") do
@@ -349,14 +360,25 @@ defmodule ControlPlane.Api.ContractTest do
     post("/api/device-tokens/#{id}/revoke", %{})
   end
 
-  defp write("write_device_token_revoke_unknown"), do: post("/api/device-tokens/#{Ecto.UUID.generate()}/revoke", %{})
+  defp write("write_device_token_revoke_unknown"),
+    do: post("/api/device-tokens/#{Ecto.UUID.generate()}/revoke", %{})
 
   # A finding a lens made on the run that is being reviewed, so that there is one to mark.
   defp a_finding do
     :ok =
       Workloads.keep_record(@review, %{
         "prepushFindings" => [
-          %{"lens" => "rust", "round" => 1, "title" => "Guards leak", "severity" => "P1", "location" => "src/a.rs:4", "evidence" => "it shows", "revision" => "change it", "outcome" => "OUTCOME_UNSPECIFIED", "saidBy" => ""}
+          %{
+            "lens" => "rust",
+            "round" => 1,
+            "title" => "Guards leak",
+            "severity" => "P1",
+            "location" => "src/a.rs:4",
+            "evidence" => "it shows",
+            "revision" => "change it",
+            "outcome" => "OUTCOME_UNSPECIFIED",
+            "saidBy" => ""
+          }
         ]
       })
 
