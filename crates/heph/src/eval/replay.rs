@@ -4,6 +4,7 @@
 //! Hephaestium), the model, or one skill. Every run is made in a directory of its own under the
 //! suite's output directory, with no delivery, so nothing is pushed and nothing is opened.
 
+use std::collections::HashSet;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -135,6 +136,9 @@ pub struct Options {
     pub only: Vec<String>,
     pub agent_command: Option<AgentCommand>,
     pub agent_env: Vec<String>,
+    /// Continue the suite whose results are in `out`: what it already ran is kept and not run
+    /// again.
+    pub resume: bool,
 }
 
 struct Prepared<'a> {
@@ -460,18 +464,9 @@ pub fn run(options: &Options) -> Result<Results, String> {
     if entries.is_empty() {
         return Err("the corpus has no entry to replay".to_owned());
     }
-    std::fs::create_dir_all(&options.out).map_err(|e| format!("{}: {e}", options.out.display()))?;
-    let prepared = prepare(options, &entries, &options.out.join("starts"))?;
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf));
-    let plan = Plan {
-        options,
-        executor_beside: beside,
-    };
     let arms = options.arms.len();
-    let planned = prepared.len() * arms * options.repeat as usize;
-    let mut results = Results {
+    let planned = entries.len() * arms * options.repeat as usize;
+    let fresh = Results {
         schema_version: 0,
         corpus: checked.corpus.name.clone(),
         corpus_sha256: checked.frozen.corpus_sha256.clone(),
@@ -502,11 +497,38 @@ pub fn run(options: &Options) -> Result<Results, String> {
         runs_charged_their_cap: 0,
         runs: Vec::new(),
     };
+    let mut results = if options.resume {
+        continued(options, fresh)?
+    } else {
+        fresh
+    };
+    std::fs::create_dir_all(&options.out).map_err(|e| format!("{}: {e}", options.out.display()))?;
+    let prepared = prepare(options, &entries, &options.out.join("starts"))?;
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let plan = Plan {
+        options,
+        executor_beside: beside,
+    };
+    let done: HashSet<(String, String, u32)> = results
+        .runs
+        .iter()
+        .map(|r| (r.entry.clone(), r.arm.clone(), r.repeat))
+        .collect();
     'suite: for repeat in 1..=options.repeat {
         for (n, entry) in prepared.iter().enumerate() {
             // The arm that goes first is rotated, so that none is always first.
             for k in 0..arms {
                 let arm_index = (k + n + repeat as usize) % arms;
+                let key = (
+                    entry.entry.id().to_owned(),
+                    options.arms[arm_index].name.clone(),
+                    repeat,
+                );
+                if done.contains(&key) {
+                    continue;
+                }
                 if results.spent_usd + options.run_budget_usd > options.budget_usd + 1e-9 {
                     results.stopped_by_budget = true;
                     break 'suite;
@@ -518,13 +540,77 @@ pub fn run(options: &Options) -> Result<Results, String> {
                 });
                 results.runs.push(result);
                 results.completed_runs += 1;
+                // Kept as it goes, so that a suite that is killed can be resumed.
+                write_results(options, &results)?;
             }
         }
     }
-    let text = serde_json::to_string_pretty(&results).map_err(|e| e.to_string())?;
-    let file = options.out.join("results.json");
-    std::fs::write(&file, text + "\n").map_err(|e| format!("{}: {e}", file.display()))?;
+    write_results(options, &results)?;
     Ok(results)
+}
+
+fn write_results(options: &Options, results: &Results) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(results).map_err(|e| e.to_string())?;
+    let file = options.out.join("results.json");
+    std::fs::write(&file, text + "\n").map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// The results of the suite in `out`, taken up again as the suite `fresh` describes, if it is the
+/// same suite: the same corpus, the same arms, the same entries, repeats and cap for a run.
+fn continued(options: &Options, fresh: Results) -> Result<Results, String> {
+    let file = options.out.join("results.json");
+    let earlier = results::read(&file).map_err(|e| format!("--resume: {e}"))?;
+    let refuse = |what: String| Err(format!("--resume: {} {what}", file.display()));
+    if earlier.corpus_sha256 != fresh.corpus_sha256 {
+        return refuse(format!(
+            "holds results of corpus {} (sha256 {}), which is not the corpus given, {} (sha256 {})",
+            earlier.corpus, earlier.corpus_sha256, fresh.corpus, fresh.corpus_sha256
+        ));
+    }
+    if earlier.arms != fresh.arms {
+        return refuse(format!(
+            "holds results of the arms {}, and the arms given are {}; a resumed suite has the same arms",
+            describe_arms(&earlier.arms),
+            describe_arms(&fresh.arms)
+        ));
+    }
+    let ids = |results: &Results| -> Vec<String> {
+        results.entries.iter().map(|e| e.id.clone()).collect()
+    };
+    if ids(&earlier) != ids(&fresh) {
+        return refuse("holds results of other entries than the ones chosen".to_owned());
+    }
+    if earlier.repeat != fresh.repeat {
+        return refuse(format!(
+            "holds a suite of {} repeats, not {}",
+            earlier.repeat, fresh.repeat
+        ));
+    }
+    if (earlier.run_budget_usd - fresh.run_budget_usd).abs() > 1e-9 {
+        return refuse(format!(
+            "held each run to ${:.2}, not ${:.2}",
+            earlier.run_budget_usd, fresh.run_budget_usd
+        ));
+    }
+    Ok(Results {
+        budget_usd: fresh.budget_usd,
+        stopped_by_budget: false,
+        ..earlier
+    })
+}
+
+fn describe_arms(arms: &[ArmUsed]) -> String {
+    arms.iter()
+        .map(|a| {
+            format!(
+                "{} ({}, {})",
+                a.name,
+                a.executor.as_deref().unwrap_or("the executor beside heph"),
+                a.model
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn used(arm: &Arm, default_model: &str) -> ArmUsed {

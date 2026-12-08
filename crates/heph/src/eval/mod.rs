@@ -39,7 +39,9 @@ heph eval judge-actions --corpus DIR --agent-command JSON [--agent-env NAME]...
 heph eval replay --corpus DIR --arm NAME=executor=PATH,release=TAG,model=NAME,skill=NAME=FILE
                  [--arm ...] --budget-usd X --out DIR [--repeat N] [--run-budget-usd X]
                  [--model NAME] [--timeout-seconds N] [--grace-seconds N] [--only ID]...
-                 [--agent-command JSON] [--agent-env NAME]... [--resume DIR]
+                 [--agent-command JSON] [--agent-env NAME]...
+heph eval replay --resume DIR --corpus DIR2 --arm ... --budget-usd X
+                 (the same corpus and arms as the suite in DIR; runs only what it has no result for)
 ";
 
 fn usage_error(message: &str) -> ExitCode {
@@ -314,6 +316,7 @@ fn replay_command(arguments: &[&str]) -> ExitCode {
         "only",
         "agent-command",
         "agent-env",
+        "resume",
     ];
     let parsed = match Parsed::read(arguments, &valued, &[]) {
         Ok(parsed) => parsed,
@@ -349,13 +352,22 @@ fn replay_options(parsed: &Parsed) -> Result<replay::Options, String> {
             .filter(|amount| amount.is_finite() && *amount > 0.0)
             .ok_or_else(|| format!("--{name} is a positive number of dollars"))
     };
+    // A suite that is resumed is continued where it is, so its directory is the output.
+    let out: std::path::PathBuf = match (parsed.one("resume"), parsed.one("out")) {
+        (Some(resume), Some(out)) if resume != out => {
+            return Err("--resume names the directory of the suite to continue: leave out --out, or give the same directory".to_owned());
+        }
+        (Some(directory), _) | (None, Some(directory)) => directory.into(),
+        (None, None) => return Err("--out is required".to_owned()),
+    };
     Ok(replay::Options {
         corpus: parsed.required("corpus")?.into(),
         arms,
         repeat: parsed.number("repeat")?.filter(|n| *n > 0).unwrap_or(1),
         budget_usd: money("budget-usd", None)?,
         run_budget_usd: money("run-budget-usd", Some(1.0))?,
-        out: parsed.required("out")?.into(),
+        out,
+        resume: parsed.one("resume").is_some(),
         model: parsed
             .one("model")
             .unwrap_or(crate::workload::DEFAULT_MODEL)

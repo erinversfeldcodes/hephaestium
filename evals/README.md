@@ -21,7 +21,8 @@ heph eval corpus check DIR
 heph eval replay --corpus DIR --arm NAME=KEY=VALUE,KEY=VALUE ... --budget-usd X --out DIR
                  [--repeat N] [--run-budget-usd X] [--model NAME] [--only ID]...
                  [--agent-command JSON] [--agent-env NAME]...
-heph eval report --results FILE [--baseline ARM] [--min-entries N] [--json FILE]
+heph eval replay --resume DIR --corpus DIR2 --arm ... --budget-usd X [the same options]
+heph eval report --results FILE [--baseline ARM | --arm ARM] [--min-entries N] [--json FILE]
 heph eval gate --results FILE --candidate ARM --current ARM --thresholds FILE
                [--report-out FILE] [--candidate-commit SHA]
 heph eval judge-actions --corpus DIR --agent-command JSON [--agent-env NAME]...
@@ -132,6 +133,17 @@ stops before a run if what it has spent plus that cap would pass the budget; the
 output say it stopped. A real replay passes `--agent-command` only for development: leave it out
 and the executor runs the agent it is configured with.
 
+`--resume DIR` continues the suite whose `results.json` is in `DIR` (which is then the output
+directory): the runs it already holds are kept as they are and not run again, and the rest are
+run. It is refused, and nothing runs, if the corpus hash, the arms, the entries chosen, the
+repeats or the cap for a run differ from the suite's. `--budget-usd` is the budget of the whole
+suite, so what the earlier runs spent counts against it. The results are written after every run,
+so a suite that is killed can be resumed.
+
+A run that ends because the platform stopped the model while it was answering (the agent's last
+tool result says a safety classifier stopped it) is recorded as failed with a reason that begins
+`model-stopped`, and the executor's own reason after it.
+
 ## Reading a report
 
 The report pairs the two arms by entry and gives, for each figure, the figure of each arm, the
@@ -150,6 +162,11 @@ change, and its 95% interval (a bootstrap over entries, 10,000 resamples, a fixe
   finding caught and the ones it missed, and for `clean` the share of entries a blocking finding
   stopped (the false positive rate). Each is given with its entries and its interval, and as "not
   enough" below the minimum. See "The integrity corpus".
+- A run recorded as `model-stopped` gave the lens nothing to read. A report names such runs apart
+  from the misses, leaves them out of the lens figures (precision, recall, caught, false
+  positive) and counts them as undelivered in the delivery rate.
+- With one arm in the results, or `--arm NAME`, the report gives that arm's own figures with their
+  bootstrap intervals and makes no comparison.
 - cost: the USD total of the run record, per run. A run with none is left out and charged its cap
   against the budget.
 - duration: from the run record's start and end, per run.
