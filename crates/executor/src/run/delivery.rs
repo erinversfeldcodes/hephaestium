@@ -449,11 +449,7 @@ pub(super) fn draft_for_resolved<W: Write>(
         let _ = write!(
             question,
             "\n\nA draft pull request was not opened: {}",
-            scan::refusal(&found, None).replacen(
-                "nothing was pushed: the change holds",
-                "its description would hold",
-                1
-            )
+            scan::refusal_of_description(&found)
         );
         return Ok(());
     }

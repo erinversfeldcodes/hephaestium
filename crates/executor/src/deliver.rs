@@ -412,26 +412,37 @@ fn run_ticking(
     .map_err(|error| Failure::refused(format!("{what}: {error}")))?;
     match ended {
         Streamed::Exited(0) => Ok(lines.into_inner()),
+        failed => Err(failure_of(what, failed, &tail.text(), token)),
+    }
+}
+
+/// How a command that did not exit cleanly failed, for what is done next: whether the failure
+/// passes by itself, and whether it is a push the host refused because the branch has moved on.
+/// Both are read from what the command itself printed, once, here: what this function adds to it,
+/// such as the branch's name, is never read for them.
+fn failure_of(what: &str, ended: Streamed, output: &str, token: &str) -> Failure {
+    match ended {
         Streamed::Exited(code) => {
-            let said = host_said(&tail.text(), token);
-            // Whether it passes is read from what the command itself printed, once, here: what
-            // this function adds to it, such as the branch's name, is never read for it.
-            let passing = output_passes(&tail.text());
+            let said = host_said(output, token);
             let reason = if said.is_empty() {
                 format!("{what}: exited with code {code}")
             } else {
                 format!("{what}: exited with code {code}: {said}")
             };
-            Err(Failure { reason, passing })
+            Failure {
+                passing: output_passes(output),
+                branch_moved: is_non_fast_forward(&reason),
+                reason,
+            }
         }
         // A command that did not end in its time is a connection that went quiet: it passes.
-        Streamed::TimedOut => Err(Failure::passing(format!("{what}: timed out"))),
-        Streamed::Stopped => Err(Failure::refused(format!("{what}: was stopped"))),
-        Streamed::Cancelled => Err(Failure::refused(format!("{what}: cancelled"))),
-        Streamed::NotRun(_) => Err(Failure::refused(format!("{what}: could not be started"))),
-        Streamed::InputFailed(reason) => Err(Failure::refused(format!(
-            "{what}: its input could not be written: {reason}"
-        ))),
+        Streamed::TimedOut => Failure::passing(format!("{what}: timed out")),
+        Streamed::Stopped => Failure::refused(format!("{what}: was stopped")),
+        Streamed::Cancelled => Failure::refused(format!("{what}: cancelled")),
+        Streamed::NotRun(_) => Failure::refused(format!("{what}: could not be started")),
+        Streamed::InputFailed(reason) => {
+            Failure::refused(format!("{what}: its input could not be written: {reason}"))
+        }
     }
 }
 
@@ -443,6 +454,8 @@ fn run_ticking(
 pub struct Failure {
     pub reason: String,
     pub passing: bool,
+    /// A push the host refused because the branch has commits this one lacks.
+    pub branch_moved: bool,
 }
 
 impl Failure {
@@ -450,6 +463,7 @@ impl Failure {
         Self {
             reason,
             passing: false,
+            branch_moved: false,
         }
     }
 
@@ -457,6 +471,7 @@ impl Failure {
         Self {
             reason,
             passing: true,
+            branch_moved: false,
         }
     }
 }
@@ -1391,9 +1406,7 @@ fn push_branch(
         )
     }) {
         Ok(_) => return Ok(()),
-        Err(failure) if merge_what_it_gained && is_non_fast_forward(&failure.reason) => {
-            failure.reason
-        }
+        Err(failure) if merge_what_it_gained && failure.branch_moved => failure.reason,
         Err(failure) => return Err(failure.reason),
     };
     let remote = format!("refs/remotes/origin/{branch}");
@@ -1523,6 +1536,7 @@ fn retrying<T>(what: &str, mut step: impl FnMut(u32) -> Result<T, Failure>) -> R
             Err(Failure {
                 reason,
                 passing: true,
+                ..
             }) if before + 1 < HOST_TRIES => {
                 let wait = host_retry_unit() * if before == 0 { 1 } else { 4 };
                 say(&format!(
@@ -2017,7 +2031,38 @@ fn rfc3339(seconds: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Go, Size, Tick, current_description, host_said, read_numstat};
+    use heph::process::Streamed;
+
+    use super::{Go, Size, Tick, current_description, failure_of, host_said, read_numstat};
+
+    #[test]
+    fn a_command_that_did_not_end_in_its_time_passes_and_one_that_was_stopped_does_not() {
+        assert!(failure_of("the push", Streamed::TimedOut, "", "token").passing);
+        for ended in [Streamed::Stopped, Streamed::Cancelled] {
+            let failure = failure_of("the push", ended, "", "token");
+            assert!(!failure.passing && !failure.branch_moved, "{failure:?}");
+        }
+    }
+
+    #[test]
+    fn a_push_refused_because_the_branch_moved_says_so_and_no_other_failure_does() {
+        let moved = failure_of(
+            "the push",
+            Streamed::Exited(1),
+            " ! [rejected]        b -> b (fetch first)\nerror: failed to push some refs",
+            "token",
+        );
+        assert!(moved.branch_moved && !moved.passing, "{moved:?}");
+        let denied = failure_of(
+            "the push",
+            Streamed::Exited(1),
+            "remote: Permission to a/b.git denied to c.",
+            "token",
+        );
+        assert!(!denied.branch_moved && !denied.passing, "{denied:?}");
+        let down = failure_of("the push", Streamed::Exited(1), "error: HTTP 502", "token");
+        assert!(down.passing && !down.branch_moved, "{down:?}");
+    }
 
     #[test]
     fn numstat_is_counted_as_files_and_lines_and_a_binary_file_is_a_file_with_no_lines() {

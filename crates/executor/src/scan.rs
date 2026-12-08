@@ -225,13 +225,25 @@ fn hunk(line: &str) -> Option<(usize, usize, usize)> {
 /// Why a push is refused, from what was found: each kind and place, and never the secret.
 #[must_use]
 pub fn refusal(found: &[Finding], read_up_to: Option<usize>) -> String {
+    refusal_that(found, read_up_to, "nothing was pushed: the change holds")
+}
+
+/// Why a draft pull request is not opened, from what was found in the description it would have:
+/// each kind and place, and never the secret.
+#[must_use]
+pub fn refusal_of_description(found: &[Finding]) -> String {
+    refusal_that(found, None, "its description would hold")
+}
+
+/// A refusal that says `holds` what was found.
+fn refusal_that(found: &[Finding], read_up_to: Option<usize>, holds: &str) -> String {
     let listed: Vec<String> = found
         .iter()
         .take(MOST_LISTED)
         .map(|finding| format!("{} in {}", finding.kind, finding.place))
         .collect();
     let more = found.len().saturating_sub(MOST_LISTED);
-    let mut said = format!("nothing was pushed: the change holds {}", listed.join("; "));
+    let mut said = format!("{holds} {}", listed.join("; "));
     if more > 0 {
         let _ = write!(said, "; and {more} more");
     }
