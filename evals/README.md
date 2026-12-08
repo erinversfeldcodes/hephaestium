@@ -87,6 +87,27 @@ bytes of the files it names) and of the whole, and the date. `replay` refuses a 
 changed since, and names the entries; `check` does the same alone. A frozen corpus is never
 frozen again with other content: copy it to a new name.
 
+### The manifest a replay supplies
+
+The executor reads `.athenaeum/manifest.toml` from the workspace and will not start without it.
+A fixture that has none is replayed with a default one, added to the copy of the starting files
+(or, for an entry that starts from a repository, to a commit made on top of the base commit) when
+the replay makes it, so the corpus on disk and its hashes do not change. A manifest the fixture
+or the commit has is never replaced. The default is `DEFAULT_MANIFEST` in
+`crates/heph/src/eval/corpus.rs`:
+
+```toml
+schema_version = 0
+
+[components.app]
+root = "."
+paths = ["**"]
+```
+
+One component over the whole tree, no gates, no bootstrap, no toolchain and no stack: a run in it
+has no check to run and nothing to prepare, so a lens or an agent is measured on the files and the
+ticket alone.
+
 ### Verifying
 
 An entry is `verified = true` only after `heph eval corpus verify` put the entry's `tests` onto

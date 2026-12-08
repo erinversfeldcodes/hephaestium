@@ -937,6 +937,17 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Where a repository keeps its manifest, which the executor reads from the workspace.
+const MANIFEST_FILE: &str = ".athenaeum/manifest.toml";
+
+/// The manifest a replay gives a starting repository that has none, since the executor will not
+/// start without one. It declares one component that covers the whole tree and nothing else: no
+/// gates, no bootstrap, no toolchain, no stack, so a run in it has no check to run and nothing to
+/// prepare. A fixture's own manifest is never replaced, and the corpus on disk is never changed:
+/// the default exists only in the copy a replay makes.
+pub const DEFAULT_MANIFEST: &str =
+    "schema_version = 0\n\n[components.app]\nroot = \".\"\npaths = [\"**\"]\n";
+
 /// Make the repository an entry starts from, in `scratch`, as a one-commit repository with fixed
 /// names and dates so that the same files are always the same commit; or name the repository
 /// and commit the entry points at.
@@ -954,6 +965,12 @@ pub fn materialise(directory: &Path, entry: &Entry, scratch: &Path) -> Result<St
             let at = scratch.join(format!("{id}-start"));
             let _ = std::fs::remove_dir_all(&at);
             copy_tree(&directory.join(files), &at)?;
+            let manifest = at.join(MANIFEST_FILE);
+            if !manifest.exists() {
+                std::fs::create_dir_all(manifest.parent().unwrap_or(&at))
+                    .and_then(|()| std::fs::write(&manifest, DEFAULT_MANIFEST))
+                    .map_err(|e| format!("{}: {e}", manifest.display()))?;
+            }
             git(&at, &["init", "-q", "-b", "main"])?;
             git(&at, &["add", "-A"])?;
             git(
@@ -976,12 +993,37 @@ pub fn materialise(directory: &Path, entry: &Entry, scratch: &Path) -> Result<St
                     .to_string_lossy()
                     .into_owned()
             };
-            Ok(Start {
-                source: resolved,
-                commit: commit.clone(),
-            })
+            with_default_manifest(
+                &Start {
+                    source: resolved,
+                    commit: commit.clone(),
+                },
+                &scratch.join(format!("{id}-manifest")),
+            )
         }
     }
+}
+
+/// The same start with a default manifest committed on top when the commit has none; the start
+/// itself when it has one.
+fn with_default_manifest(start: &Start, at: &Path) -> Result<Start, String> {
+    let _ = std::fs::remove_dir_all(at);
+    crate::git::clone(&start.source, at, &["--no-checkout"])?;
+    let wanted = format!("{}:{MANIFEST_FILE}", start.commit);
+    if git(at, &["cat-file", "-e", &wanted]).is_ok() {
+        let _ = std::fs::remove_dir_all(at);
+        return Ok(start.clone());
+    }
+    git(at, &["checkout", "-q", "--detach", &start.commit])?;
+    let file = at.join(MANIFEST_FILE);
+    std::fs::create_dir_all(file.parent().unwrap_or(at)).map_err(|e| e.to_string())?;
+    std::fs::write(&file, DEFAULT_MANIFEST).map_err(|e| format!("{}: {e}", file.display()))?;
+    git(at, &["add", "-A"])?;
+    git(at, &["commit", "-q", "-m", "the default manifest of a replay"])?;
+    Ok(Start {
+        source: at.to_string_lossy().into_owned(),
+        commit: git(at, &["rev-parse", "HEAD"])?,
+    })
 }
 
 /// Replace one skill's text in the repository an entry starts from, as a new commit on a copy.
@@ -1021,6 +1063,11 @@ pub fn with_skill(start: &Start, name: &str, text: &str, scratch: &Path) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_default_manifest_a_replay_supplies_passes_the_schema() {
+        crate::manifest::check(DEFAULT_MANIFEST).expect("a valid manifest");
+    }
 
     fn directory(name: &str) -> PathBuf {
         let at = std::env::temp_dir().join(format!("heph-corpus-{name}-{}", std::process::id()));
