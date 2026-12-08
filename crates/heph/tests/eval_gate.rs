@@ -230,6 +230,31 @@ fn a_candidate_that_costs_far_more_or_takes_far_longer_fails_and_a_figure_with_n
 }
 
 #[test]
+fn a_duration_is_held_to_its_limit_as_a_share_of_the_current_releases_and_not_as_seconds() {
+    let scratch = Scratch::new("eval-gate-duration-share");
+    // Ten per cent longer: 0.6 seconds more, which a limit read in seconds would refuse.
+    let results = suite(|n, arm, repeat| {
+        let ms = if arm == "candidate" { 6600 } else { 6000 };
+        Run::new(&format!("e{n}"), arm, repeat, true, 0.30, ms)
+    })
+    .write(&scratch, "results.json");
+    let thresholds = |share: &str| {
+        without_lens_figures().replace(
+            "[duration_s]\nmax_increase = 0.50\n",
+            &format!("[duration_s]\nmax_increase = {share}\n"),
+        )
+    };
+
+    let (allowed, report) = gate(&scratch, &results, &thresholds("0.15"));
+    assert_eq!(status(&report, "duration_s"), "within_threshold");
+    assert_eq!(allowed.status.code(), Some(0), "{}", stdout(&allowed));
+
+    let (refused, report) = gate(&scratch, &results, &thresholds("0.05"));
+    assert_eq!(status(&report, "duration_s"), "shown_worse");
+    assert_eq!(refused.status.code(), Some(1), "{}", stdout(&refused));
+}
+
+#[test]
 fn a_suite_that_stopped_on_its_budget_or_overspent_does_not_pass() {
     let scratch = Scratch::new("eval-gate-incomplete");
     let mut incomplete = suite(same);
