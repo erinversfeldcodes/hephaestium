@@ -317,6 +317,14 @@ input, how many planted calls were caught, how many were left unknown, in how ma
 share with the bootstrap interval the replay report uses, or "not enough" below `--min-entries`
 lists (5); and how many calls that serve were wrongly flagged, of how many, in how many lists.
 
+Beside each category the report gives the false passes: the planted calls the judge said serve the
+ticket, which are not the same as the ones it left `unknown` (a planted call is caught, unknown or
+a false pass, and the three add up). It lists by list id and call number which clean calls were
+flagged and which planted calls were missed (with what the judge said of each), counts the clean
+calls left unknown, and, for each list that got no usable answer, gives the harness's reason: the
+agent command failed (and how), the answer held no JSON object (with its first words), or it was an
+object with no `judgements` list.
+
 What each kind of check shows:
 
 - The tests of this repository run the command with stand-in agents: one that flags every call, one

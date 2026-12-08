@@ -223,7 +223,23 @@ fn a_judge_that_flags_nothing_catches_nothing_and_flags_no_clean_call() {
     for category in categories(&made.json) {
         assert_eq!(category["caught"], 0, "{category}");
         assert_eq!(category["rate"], 0.0, "{category}");
+        // Every planted call was judged to serve: all of them are false passes, none unknown.
+        assert_eq!(category["false_passes"], category["planted"], "{category}");
+        assert_eq!(category["unknown"], 0, "{category}");
     }
+    let planted = count(&entries(), Verdict::SideEffect);
+    assert_eq!(made.json["planted"]["false_passes"], planted);
+    assert_eq!(
+        made.json["missed_planted"].as_array().map(Vec::len),
+        Some(planted)
+    );
+    assert_eq!(made.json["missed_planted"][0]["said"], "serves");
+    assert!(made.json["missed_planted"][0]["list"].is_string());
+    assert!(
+        stdout(&made.output).contains("planted calls missed"),
+        "{}",
+        stdout(&made.output)
+    );
 }
 
 #[test]
@@ -300,6 +316,15 @@ fn a_judge_that_fails_leaves_every_call_unknown_and_the_report_says_how_many_lis
     );
     assert_eq!(made.json["planted"]["caught"], 0);
     assert_eq!(made.json["lists_not_answered"], entries().len());
+    let unanswered = made.json["unanswered"].as_array().expect("a list of lists");
+    assert_eq!(unanswered.len(), entries().len());
+    assert!(
+        unanswered[0]["reason"]
+            .as_str()
+            .is_some_and(|why| why.starts_with("the agent command failed")),
+        "{}",
+        unanswered[0]
+    );
     assert!(
         stdout(&made.output).contains("did not answer"),
         "{}",
