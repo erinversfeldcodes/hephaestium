@@ -102,13 +102,15 @@ fn drive_unlocked(
     let printed = Tail::new(50);
     let mut beat = || Go::On;
     stack::run(
-        manifest,
-        manifest.stack.as_ref().expect("a stack"),
-        &place.0,
-        lookup,
-        &services,
-        deadline,
-        &printed,
+        stack::Launch {
+            manifest,
+            stack: manifest.stack.as_ref().expect("a stack"),
+            workspace: &place.0,
+            lookup,
+            services: &services,
+            deadline,
+            printed: &printed,
+        },
         Tick {
             every: Duration::from_secs(1),
             call: &mut beat,

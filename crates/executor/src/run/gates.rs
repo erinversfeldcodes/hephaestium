@@ -280,20 +280,24 @@ fn run_stack<W: Write>(
         name: name.to_owned(),
     }))?;
     let printed = heph::process::Tail::new(GATE_TAIL_LINES);
+    // Typed, so that it is read for any lifetime of the name it is asked about.
+    let lookup = |variable: &str| -> Option<String> {
+        secrets
+            .gate(variable)
+            .map(str::to_owned)
+            .or_else(|| environment(variable))
+    };
     let ran = beating(heartbeat, stream, |tick| {
         crate::stack::run(
-            manifest,
-            declared,
-            workspace,
-            |variable| {
-                secrets
-                    .gate(variable)
-                    .map(str::to_owned)
-                    .or_else(|| environment(variable))
+            crate::stack::Launch {
+                manifest,
+                stack: declared,
+                workspace,
+                lookup,
+                services: &crate::stack::provided(),
+                deadline,
+                printed: &printed,
             },
-            &crate::stack::provided(),
-            deadline,
-            &printed,
             tick.reborrow(),
         )
     })?;

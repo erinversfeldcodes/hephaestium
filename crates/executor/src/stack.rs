@@ -55,23 +55,33 @@ pub fn provided() -> Vec<String> {
         .collect()
 }
 
-/// Start the stack, reach it, run the journey, keep its evidence and stop the stack.
-///
-/// `deadline` is when the run's own time is up: no command is given longer than is left.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each says one separate thing: what to run, where, what it may be given, what the machine provides, how long is left, and where its output and its heartbeat go"
-)]
-pub fn run(
-    manifest: &Manifest,
-    stack: &Stack,
-    workspace: &Path,
-    lookup: impl Fn(&str) -> Option<String>,
-    services: &[String],
-    deadline: Option<Instant>,
-    printed: &Tail,
-    mut tick: Tick<'_>,
-) -> Ran {
+/// What a stack is started with: what to run, where, what it may be given, what the machine
+/// provides, how long is left, and where its output goes.
+pub struct Launch<'a, L> {
+    pub manifest: &'a Manifest,
+    pub stack: &'a Stack,
+    pub workspace: &'a Path,
+    /// The value of a variable, for what the stack declares it needs and for wrapping a command.
+    pub lookup: L,
+    /// The services this machine provides.
+    pub services: &'a [String],
+    /// When the run's own time is up: no command is given longer than is left.
+    pub deadline: Option<Instant>,
+    pub printed: &'a Tail,
+}
+
+/// Start the stack, reach it, run the journey, keep its evidence and stop the stack. `tick` is
+/// the run's heartbeat while it waits.
+pub fn run(launch: Launch<'_, impl Fn(&str) -> Option<String>>, mut tick: Tick<'_>) -> Ran {
+    let Launch {
+        manifest,
+        stack,
+        workspace,
+        lookup,
+        services,
+        deadline,
+        printed,
+    } = launch;
     let began = Instant::now();
     let wrap = |command: &[String]| gate::wrap(manifest, command, &lookup);
     let start = wrap(&stack.start);
@@ -137,24 +147,12 @@ pub fn run(
         ));
     }
 
-    // Whatever happened, and even when the run was told to stop, the stack is stopped. A command is
-    // not started while the run is cancelled, so the flag is put down for the stop and put back
-    // after it, and the stop's own heartbeat does not end it.
-    let stopped = {
-        let _flag = CancellationPutDown::new();
-        let mut carry_on = || Go::On;
-        phase(
-            &wrap(&stack.stop),
-            workspace,
-            within(stack.timeout_seconds, None),
-            &environment,
-            printed,
-            &mut Tick {
-                every: tick.every,
-                call: &mut carry_on,
-            },
-        )
-    };
+    let stopped = stop(
+        &wrap(&stack.stop),
+        (stack, workspace, &environment),
+        printed,
+        tick.every,
+    );
     report.stopped = matches!(stopped, Ended::Exited(0));
     if !report.stopped {
         let said = format!("the stack could not be stopped: it {}", how(stopped));
@@ -173,6 +171,30 @@ pub fn run(
         result.exit_code = None;
     }
     Ran { result, failure }
+}
+
+/// Whatever happened, and even when the run was told to stop, the stack is stopped. A command is
+/// not started while the run is cancelled, so the flag is put down for the stop and put back
+/// after it, and the stop's own heartbeat does not end it.
+fn stop(
+    command: &[String],
+    (stack, workspace, environment): (&Stack, &Path, &[(String, String)]),
+    printed: &Tail,
+    every: Duration,
+) -> Ended {
+    let _flag = CancellationPutDown::new();
+    let mut carry_on = || Go::On;
+    phase(
+        command,
+        workspace,
+        within(stack.timeout_seconds, None),
+        environment,
+        printed,
+        &mut Tick {
+            every,
+            call: &mut carry_on,
+        },
+    )
 }
 
 /// The run's cancellation flag, put down while it is held and put back as it was when it is
