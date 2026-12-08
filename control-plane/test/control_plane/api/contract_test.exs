@@ -20,7 +20,8 @@ defmodule ControlPlane.Api.ContractTest do
   import Plug.Conn
   import Ecto.Query, only: [from: 2]
 
-  alias ControlPlane.Api.{Router, Session, Settings, UsedStates}
+  alias ControlPlane.Api.{Csrf, Router, Session, Settings, UsedStates}
+  alias ControlPlane.StandInSystems
   alias ControlPlane.{Events, Fixtures, StandInGitHubLogin, Workload, Workloads}
 
   @repository "erinversfeldcodes/gazebolang"
@@ -67,6 +68,29 @@ defmodule ControlPlane.Api.ContractTest do
     {"review_effort", "/api/tickets/#{@repository}/12/review-effort", nil},
     {"device_tokens", "/api/device-tokens", ["tokens", 0, "name"]},
     {"csrf", "/api/csrf", ["csrfToken"]}
+  ]
+
+  # What each write answers, and the status it answers with: a write that was made and one that was
+  # refused, so that the dashboard reads the words of a refusal as well as the fact of a success.
+  # (A cancel of a run an executor holds, which is answered 202, needs a lease no seed here makes.)
+  @writes [
+    {"write_label", 200},
+    {"write_label_not_on_offer", 404},
+    {"write_label_bad_call", 400},
+    {"write_mark", 200},
+    {"write_mark_unmarked", 200},
+    {"write_mark_unknown", 404},
+    {"write_move", 200},
+    {"write_move_bad", 400},
+    {"write_cancel_queued", 200},
+    {"write_cancel_ended", 409},
+    {"write_reply", 200},
+    {"write_reply_not_waiting", 409},
+    {"write_reply_unsupported", 501},
+    {"write_reply_signed_in_again", 401},
+    {"write_device_token", 201},
+    {"write_device_token_revoke", 200},
+    {"write_device_token_revoke_unknown", 404}
   ]
 
   setup do
@@ -116,9 +140,21 @@ defmodule ControlPlane.Api.ContractTest do
     end
   end
 
+  for {name, status} <- @writes do
+    test "the answer to the write the dashboard makes as #{name} is as it was kept" do
+      %{status: got, body: body} = write(unquote(name))
+      assert got == unquote(status), "#{unquote(name)} answered #{got}: #{inspect(body)}"
+      keep_or_compare(unquote(name), %{"status" => got, "body" => body})
+    end
+  end
+
   test "every file kept is one the dashboard reads, so that none is left behind" do
     kept = @directory |> File.ls!() |> Enum.filter(&String.ends_with?(&1, ".json")) |> Enum.sort()
-    expected = @answers |> Enum.map(fn {name, _, _} -> name <> ".json" end) |> Enum.sort()
+
+    expected =
+      (Enum.map(@answers, fn {name, _, _} -> name <> ".json" end) ++
+         Enum.map(@writes, fn {name, _} -> name <> ".json" end))
+      |> Enum.sort()
 
     assert kept -- expected == [],
            "files with no answer to compare them with: #{inspect(kept -- expected)}"
@@ -248,6 +284,86 @@ defmodule ControlPlane.Api.ContractTest do
     Jason.decode!(conn.resp_body)
   end
 
+  # --- making the writes the dashboard makes ---
+
+  # A write is made as the person signed in, with the token the control plane gave for the session
+  # and the user token their login gave, as the dashboard makes it.
+  defp post(path, body, opts \\ []) do
+    cookies =
+      conn(:get, "/")
+      |> Session.start("octocat", settings(), Keyword.get(opts, :user_token, "user-token"))
+      |> then(fn c -> for {name, %{value: value}} <- c.resp_cookies, do: "#{name}=#{value}" end)
+      |> Enum.join("; ")
+
+    conn =
+      conn(:post, path, Jason.encode!(body))
+      |> put_req_header("content-type", "application/json")
+      |> put_req_header("cookie", cookies)
+      |> put_req_header("x-csrf-token", Csrf.token(settings(), "octocat"))
+      |> Router.call(Router.init(settings: settings()))
+
+    %{status: conn.status, body: Jason.decode!(conn.resp_body)}
+  end
+
+  defp write("write_label") do
+    %{"item" => %{"kind" => kind, "id" => id}} = answer("/api/labels/queue")
+    post("/api/labels", %{kind: kind, id: id, call: "pass"})
+  end
+
+  defp write("write_label_not_on_offer"), do: post("/api/labels", %{kind: "finding", id: "no-such-thing", call: "pass"})
+  defp write("write_label_bad_call"), do: post("/api/labels", %{kind: "finding", id: "no-such-thing", call: "maybe"})
+
+  defp write("write_mark") do
+    key = a_finding()
+    post("/api/findings/mark", %{workload: @review, key: key, wrong: true})
+  end
+
+  defp write("write_mark_unmarked") do
+    key = a_finding()
+    post("/api/findings/mark", %{workload: @review, key: key, wrong: true})
+    post("/api/findings/mark", %{workload: @review, key: key, wrong: false})
+  end
+
+  defp write("write_mark_unknown"), do: post("/api/findings/mark", %{workload: @review, key: "no-such-finding", wrong: true})
+  defp write("write_move"), do: post("/api/workloads/#{@queued}/move", %{to: "top"})
+  defp write("write_move_bad"), do: post("/api/workloads/#{@queued}/move", %{sideways: 1})
+  defp write("write_cancel_queued"), do: post("/api/workloads/#{@queued}/cancel", %{})
+  defp write("write_cancel_ended"), do: post("/api/workloads/#{@implementation}/cancel", %{})
+
+  # A tracker that can act as the person, and a code host that says they may write, so that the reply is made.
+  defp write("write_reply") do
+    StandInSystems.answer(:tracker, :capabilities, MapSet.new([:act_as_person]))
+    StandInSystems.answer(:tracker, :comment_as, :ok)
+    StandInSystems.answer(:tracker, :add_label_as, :ok)
+    StandInSystems.answer(:code_host, :permission, {:ok, :write})
+    post("/api/tickets/#{@repository}/20/reply", %{body: "Postgres."})
+  end
+
+  defp write("write_reply_not_waiting"), do: post("/api/tickets/#{@repository}/99/reply", %{body: "Postgres."})
+  defp write("write_reply_unsupported"), do: post("/api/tickets/#{@repository}/20/reply", %{body: "Postgres."})
+  defp write("write_reply_signed_in_again"), do: post("/api/tickets/#{@repository}/20/reply", %{body: "Postgres."}, user_token: nil)
+  defp write("write_device_token"), do: post("/api/device-tokens", %{name: "desktop"})
+
+  defp write("write_device_token_revoke") do
+    [%{"id" => id} | _] = answer("/api/device-tokens")["tokens"]
+    post("/api/device-tokens/#{id}/revoke", %{})
+  end
+
+  defp write("write_device_token_revoke_unknown"), do: post("/api/device-tokens/#{Ecto.UUID.generate()}/revoke", %{})
+
+  # A finding a lens made on the run that is being reviewed, so that there is one to mark.
+  defp a_finding do
+    :ok =
+      Workloads.keep_record(@review, %{
+        "prepushFindings" => [
+          %{"lens" => "rust", "round" => 1, "title" => "Guards leak", "severity" => "P1", "location" => "src/a.rs:4", "evidence" => "it shows", "revision" => "change it", "outcome" => "OUTCOME_UNSPECIFIED", "saidBy" => ""}
+        ]
+      })
+
+    %{"findings" => [%{"key" => key} | _]} = answer("/api/tickets/#{@repository}/12/findings")
+    key
+  end
+
   defp assert_reached(_name, _body, nil), do: :ok
 
   defp assert_reached(name, body, path) do
@@ -322,6 +438,7 @@ defmodule ControlPlane.Api.ContractTest do
   defp clock_free(value), do: value
 
   defp stabilise_field("csrfToken", _), do: "a-signed-token"
+  defp stabilise_field("token", value) when is_binary(value), do: "a-device-token-given-once"
   defp stabilise_field(_key, value), do: stabilise(value)
 
   # The ids the test fixed are kept; the ones the database made are all the same one.

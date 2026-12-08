@@ -19,6 +19,10 @@ defmodule ControlPlane.StandInSystems do
   @doc "Every call made, oldest first, as `{side, operation, arguments}`."
   def calls, do: Agent.get(__MODULE__, &Enum.reverse(&1.calls))
 
+  @doc "What an operation was set to answer, or `default` where it was not; the call is not recorded."
+  def answered(side, operation, default),
+    do: Agent.get(__MODULE__, &Map.get(&1.answers, {side, operation}, default))
+
   @doc false
   def ask(side, operation, arguments) do
     Agent.get_and_update(__MODULE__, fn state ->
@@ -35,7 +39,7 @@ defmodule ControlPlane.StandInTracker do
   alias ControlPlane.StandInSystems, as: S
 
   @impl true
-  def capabilities, do: MapSet.new()
+  def capabilities, do: S.answered(:tracker, :capabilities, MapSet.new())
   @impl true
   def approved_tickets(p, label), do: S.ask(:tracker, :approved_tickets, [p, label])
 

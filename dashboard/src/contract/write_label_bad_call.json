@@ -1,0 +1,6 @@
+{
+  "body": {
+    "error": "a call is pass or fail"
+  },
+  "status": 400
+}

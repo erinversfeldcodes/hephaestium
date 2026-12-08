@@ -93,9 +93,63 @@ const reads: readonly (readonly [string, () => Promise<unknown>, (value: any) =>
   ["device_tokens", () => client.deviceTokens(), (v) => expect(v[0].name).toBe("laptop")],
 ];
 
+/** A client whose every write is answered as the control plane answered it, with the status it gave, after the token it gave for the session. */
+function answeredAs(name: string): Client {
+  const { status, body } = kept(name) as { status: number; body: unknown };
+  return createClient(async (_input, init) =>
+    init?.method === "POST" ? new Response(JSON.stringify(body), { status }) : new Response(JSON.stringify(kept("csrf")), { status: 200 }),
+  );
+}
+
+const done = { ok: true, value: null } as const;
+const refused = (error: string) => ({ ok: false, error }) as const;
+
+/** Each write the dashboard makes, the file kept of what the control plane answered it, and what the dashboard makes of that answer. */
+const writes: readonly (readonly [string, (client: Client) => Promise<unknown>, unknown])[] = [
+  ["write_label", (c) => c.label("finding", "w-1:abc", "pass"), done],
+  ["write_label_not_on_offer", (c) => c.label("finding", "nothing", "pass"), refused("not found")],
+  ["write_label_bad_call", (c) => c.label("finding", "nothing", "pass"), refused("a call is pass or fail")],
+  ["write_mark", (c) => c.markFinding(implementation, "key", true), done],
+  ["write_mark_unmarked", (c) => c.markFinding(implementation, "key", false), done],
+  ["write_mark_unknown", (c) => c.markFinding(implementation, "nothing", true), refused("not found")],
+  ["write_move", (c) => c.move(implementation, { kind: "top" }), done],
+  ["write_move_bad", (c) => c.move(implementation, { kind: "up", by: 1 }), refused("that is not a move")],
+  ["write_cancel_queued", (c) => c.cancel(implementation), { ok: true, value: { state: "cancelled" } }],
+  ["write_cancel_ended", (c) => c.cancel(implementation), refused("the workload has ended already")],
+  ["write_reply", (c) => c.reply(repository, 20, "Postgres."), { commented: true, approved: true, error: null }],
+  ["write_reply_not_waiting", (c) => c.reply(repository, 99, "Postgres."), { commented: false, approved: false, error: "no question is waiting on this ticket" }],
+  [
+    "write_reply_unsupported",
+    (c) => c.reply(repository, 20, "Postgres."),
+    { commented: false, approved: false, error: "this repository's tracker cannot take a reply as you; nothing was sent" },
+  ],
+  [
+    "write_reply_signed_in_again",
+    (c) => c.reply(repository, 20, "Postgres."),
+    { commented: false, approved: false, error: "sign in again to reply: this session cannot act as you" },
+  ],
+  [
+    "write_device_token",
+    (c) => c.makeDeviceToken("desktop"),
+    {
+      ok: true,
+      value: {
+        secret: "a-device-token-given-once",
+        token: { id: "00000000-0000-4000-8000-0000000000ff", name: "desktop", createdAt: "2026-01-01T00:00:00Z", lastSeenAt: null, revokedAt: null, connected: false, running: 0, slots: 1 },
+      },
+    },
+  ],
+  ["write_device_token_revoke", (c) => c.revokeDeviceToken("t-1"), done],
+  ["write_device_token_revoke_unknown", (c) => c.revokeDeviceToken("t-1"), refused("not found")],
+];
+
 describe("what the control plane really sends, read by the dashboard's own parsers", () => {
   it.each(reads)("reads the kept %s", async (_name, read, check) => {
     check(await read());
+  });
+
+  it.each(writes)("makes of the answer the control plane kept for the write %s what the page needs", async (name, write, expected) => {
+    expect(await write(answeredAs(name))).toEqual(expected);
   });
 
   it("reads the token the control plane gave for a write, and sends the write with it", async () => {
@@ -113,12 +167,12 @@ describe("what the control plane really sends, read by the dashboard's own parse
     expect(sent).toEqual([{ path: "/api/labels", token: "a-signed-token" }]);
   });
 
-  it("keeps a file for every read, and reads every file that is kept", () => {
+  it("keeps a file for every read and every write, and reads every file that is kept", () => {
     const onDisk = readdirSync(directory)
       .filter((file) => file.endsWith(".json"))
       .map((file) => file.slice(0, -".json".length))
       .sort();
-    const read = [...reads.map(([name]) => name), "csrf"].sort();
+    const read = [...reads.map(([name]) => name), ...writes.map(([name]) => name), "csrf"].sort();
     expect(onDisk).toEqual(read);
   });
 

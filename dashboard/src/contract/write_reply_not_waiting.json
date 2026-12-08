@@ -1,0 +1,6 @@
+{
+  "body": {
+    "error": "no question is waiting on this ticket"
+  },
+  "status": 409
+}
