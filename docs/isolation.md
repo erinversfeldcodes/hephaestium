@@ -51,3 +51,35 @@ The rule for passing, and that `HEPH_PROVEN_SLOTS` is set to N only then, is
 
 What a soak has not yet shown is not shown here: no day has been run. The report and the cap are
 built and tested against made-up days, and no day of real runs has passed.
+
+## Open: an observation from inside a container
+
+A design question, not a decision. It is written down because ADR 0048 said that an observation
+whose identity is dangerous if read is for a machine that runs work in a container, with the helper
+outside it, and
+[ADR 0067](adr/0067-an-observation-runs-where-the-agent-runs-and-a-subagents-spend-is-the-runtimes-to-report.md)
+found that nothing makes that true: the helper is a script written beside the workspace that runs
+the executor binary by its path on the host, and a container mounts only the work directory. In a
+container the helper has nothing to run, so today an observation is for a run that is not
+contained, and there the agent's account can read the file that holds the credential.
+
+The question is how an agent in a container can ask for an observation, which runs on the host
+with the observation's own identity, without the container being given more than the workspace.
+
+| Option | How it works | What it would let an agent do |
+| --- | --- | --- |
+| Mount the executor binary and the observations file | The container sees the host's executor and the file that names each observation and its credentials, and the helper runs in the container. | Everything an uncontained run can: read every credential in the file, including those of observations the repository was not given, and make the calls itself. This undoes the reason for the container and is refused. |
+| A socket in the work directory, served by the host | The executor on the host listens on a Unix socket made inside the workspace; the helper in the container writes an observation's name and arguments to it, and the host runs it with the identity and returns the output, with secret values taken out. | Name any observation the repository was given, with arguments, as often as it likes, and read the output. It cannot read a credential or name an observation it was not given, but a socket in the workspace is as reachable as the workspace is: anything that can write the work directory can use it, and the arguments are the agent's input to a host process, so the host must treat them as untrusted. |
+| A request file the host answers | The helper writes a request to a folder in the workspace and waits; the executor, on the host, reads each request, runs it as above and writes the answer beside it. | The same as the socket, but through files and so slower, with nothing listening that a stray process could connect to. The host reads only a fixed shape, and a request that is not in it is dropped. |
+| A network service on the container's internal network | The host's observation service sits on the internal network of [the guardrails](guardrails.md#4-network), behind the proxy, which permits that one address. | The same calls again, and it widens the network rule: the proxy must now allow an address that is not the outside's, and anything else on the network can reach it. The most to build and the most to hold. |
+| No observation from a container | Observation stays for uncontained runs, as ADR 0067 says. | Nothing is widened. A run that needs an observation is run uncontained, with its identity made harmless if read, and the guardrails say so. |
+
+**A recommendation**: keep the last as the rule until a use needs the second or third, and then
+build the request file, not the socket. Both give an agent the same reach (the named observations of
+its repository, never a credential), and the file has no listener to attack, takes only a fixed
+shape, and can be limited by the number of requests a run may make and recorded in the run's
+record. Neither should be built without three things first: a test that an agent in a container
+cannot read the observations file or name an observation its repository was not given, a limit on
+requests for each run, and an output that is data to read and never an instruction. The mount of the
+executor binary and the network service are not recommended: the first gives up what a container is
+for, and the second spends the network rule for no more than a file would give.
