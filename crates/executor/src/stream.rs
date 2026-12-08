@@ -330,6 +330,12 @@ impl<'a, W: Write> Stream<'a, W> {
         self.action_judgements = judged;
     }
 
+    /// Keep what the action judge said where it may not end the run: the verdicts are the
+    /// record's, and no call is recorded as refused because none was.
+    pub fn keep_advisory_action_judgements(&mut self, judged: Vec<ActionJudgement>) {
+        self.action_judgements = judged;
+    }
+
     /// The calls that could change or reach something, in the order the agent made them.
     #[must_use]
     pub fn acts(&self) -> &[crate::action_judgement::Act] {

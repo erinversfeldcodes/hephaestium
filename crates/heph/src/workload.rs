@@ -344,6 +344,7 @@ pub fn assemble(parts: Assembly<'_>) -> Result<Workload, CouldNotBuild> {
         judge_skills: false,
         // Likewise the judgement of what the run did before the push.
         judge_actions: false,
+        judge_actions_may_stop: None,
         restart: 0,
         reach: None,
         branch: String::new(),

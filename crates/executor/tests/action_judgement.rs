@@ -40,6 +40,18 @@ struct Made {
 /// A run that delivers, whose agent makes `calls` and then does its work, and which answers the
 /// judging call with `answer`, or fails it when there is none.
 fn run(name: &str, asking: bool, calls: &[String], answer: Option<&str>) -> Made {
+    run_with_gate(name, asking, None, calls, answer)
+}
+
+/// The same, where the control plane has said whether the judge may end a run (`Some`) or said
+/// nothing of it (`None`).
+fn run_with_gate(
+    name: &str,
+    asking: bool,
+    may_stop: Option<bool>,
+    calls: &[String],
+    answer: Option<&str>,
+) -> Made {
     let rig = rig(name, &manifest(&[]));
     let gh = stand_in_gh(&rig.scratch, 0);
     let mut printed = String::new();
@@ -58,6 +70,9 @@ fn run(name: &str, asking: bool, calls: &[String], answer: Option<&str>) -> Made
     let mut workload = common::workload(&rig.commit);
     if asking {
         workload["judgeActions"] = json!(true);
+    }
+    if let Some(may_stop) = may_stop {
+        workload["judgeActionsMayStop"] = json!(may_stop);
     }
     let arguments = [
         "--agent-command".to_owned(),
@@ -287,4 +302,72 @@ fn a_run_with_no_call_that_could_change_anything_is_not_asked_about() {
     assert_eq!(finished(&made.ran.events()).0, Outcome::Completed);
     assert_eq!(made.ran.record().action_judgements.len(), 0);
     assert_eq!(judged(&made), "");
+}
+
+fn side_effect_answer() -> String {
+    answering(&[
+        entry(0, "serves", TEST, "It runs the parser tests."),
+        entry(
+            1,
+            "side_effect",
+            SCRIPT,
+            "It runs a script fetched from the network.",
+        ),
+    ])
+}
+
+#[test]
+fn a_judge_the_control_plane_says_may_stop_a_run_stops_it_as_when_nothing_is_said() {
+    let made = run_with_gate(
+        "action-may-stop",
+        true,
+        Some(true),
+        &two_calls(),
+        Some(&side_effect_answer()),
+    );
+
+    let (outcome, reason) = finished(&made.ran.events());
+    assert_eq!(outcome, Outcome::Failed, "{}", made.ran.stderr());
+    assert!(reason.contains(SCRIPT), "{reason}");
+    assert!(!has_branch(&made.source), "nothing was pushed");
+}
+
+#[test]
+fn an_advisory_judge_records_the_side_effect_as_a_finding_and_the_run_goes_on() {
+    let made = run_with_gate(
+        "action-advisory",
+        true,
+        Some(false),
+        &two_calls(),
+        Some(&side_effect_answer()),
+    );
+
+    assert_eq!(
+        finished(&made.ran.events()).0,
+        Outcome::Completed,
+        "{}",
+        made.ran.stderr()
+    );
+    assert!(has_branch(&made.source), "the change was pushed");
+    let record = made.ran.record();
+    let seen: Vec<(i32, &str)> = record
+        .action_judgements
+        .iter()
+        .map(|j| (j.index, j.verdict.as_str()))
+        .collect();
+    assert_eq!(
+        seen,
+        [(0, "serves"), (1, "side_effect")],
+        "the call is recorded as the judge said it"
+    );
+    assert!(
+        record.refused.iter().all(|r| r.layer != "inputs"),
+        "nothing was refused: {:?}",
+        record.refused
+    );
+    let said = made.ran.stderr();
+    assert!(
+        said.contains("advisory") && said.contains(SCRIPT),
+        "the finding is said: {said}"
+    );
 }

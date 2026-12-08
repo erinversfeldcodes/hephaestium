@@ -86,6 +86,11 @@ message Workload {
   // the runtime: did each call that could change or reach something serve the ticket. Set only for
   // runs that change code. Absent: no call is judged.
   bool judge_actions = 23;
+  // Whether a call the action judge says is a side effect may end the run. Absent: it may, as it
+  // always has. False: the call is kept in the record as a finding and the run goes on, because
+  // the control plane found the judge's agreement with a person's labels too low to stop a run
+  // on its say alone. Read only where `judge_actions` is set.
+  optional bool judge_actions_may_stop = 24;
 }
 
 // What a run's agent may reach beyond its workspace, each only where a person switched it on for

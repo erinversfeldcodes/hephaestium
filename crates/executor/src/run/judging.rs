@@ -391,6 +391,15 @@ pub(super) fn judge_actions_if_asked<W: Write>(
     for (slot, said) in judged.iter_mut().zip(answered) {
         *slot = said;
     }
+    if !action_judgement::may_stop(workload.judge_actions_may_stop) {
+        // The control plane found this judge's agreement with a person too low to end a run on
+        // its say alone: the call is kept as a finding, refused by nothing.
+        if let Some(finding) = action_judgement::advisory_finding(&judged) {
+            say(&finding);
+        }
+        stream.keep_advisory_action_judgements(judged);
+        return Ok(Ok(()));
+    }
     let stopped = action_judgement::why_stopped(&judged);
     stream.keep_action_judgements(judged);
     Ok(stopped.map_or(Ok(()), Err))
