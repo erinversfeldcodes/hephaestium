@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use contracts::v1alpha1::event::Kind;
+use contracts::v1alpha1::finished::Outcome;
 use contracts::v1alpha1::skill_loaded;
 use contracts::v1alpha1::{Cost, Heartbeat, LaunchPlan, Load, SkillLoaded, Workload};
 use heph::process::{Go, Streamed, Tick, stream_with_input};
@@ -27,6 +28,29 @@ pub enum End {
     /// The executor was told to stop, and the agent was stopped with everything it
     /// started.
     Cancelled,
+}
+
+impl End {
+    /// How the run ends on this: a clean end is a completed one, and being told to stop is a
+    /// failure with nothing to say.
+    #[must_use]
+    pub fn into_outcome(self) -> (Outcome, String) {
+        match self {
+            Self::Done => (Outcome::Completed, String::new()),
+            Self::Failed(reason) => (Outcome::Failed, reason),
+            Self::TimedOut(reason) => (Outcome::TimedOut, reason),
+            Self::Cancelled => (Outcome::Failed, String::new()),
+        }
+    }
+
+    /// How the run ends on this, or nothing when the agent finished cleanly and the run goes on.
+    #[must_use]
+    pub fn stops_the_run(self) -> Option<(Outcome, String)> {
+        match self {
+            Self::Done => None,
+            stopped => Some(stopped.into_outcome()),
+        }
+    }
 }
 
 /// Where the agent asks how long is left: a script beside the workspace, so that it is not part
