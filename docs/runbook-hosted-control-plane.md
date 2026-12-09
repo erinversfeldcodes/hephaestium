@@ -356,6 +356,12 @@ Against production, in this order. Each step names what a pass looks like.
      every workload fails at once with "this worker runs agents only in a container". The start-up
      line is the first line of the worker's log; `--uncontained` is named in it.
 
+   - The image must hold the command check at `/usr/local/bin/heph-hook`, of the same release as
+     the executor and for the image's CPU architecture (`linux-arm64` or `linux-x86_64` in the
+     release). Without it, each workload fails before the agent starts and the message names the
+     image, the path, both versions and the architecture. How to build the image, with a
+     Dockerfile and each message, is [The worker image](isolation.md#the-worker-image).
+
    - If the worker will work on a private repository, run `gh auth setup-git` once first, so
      that `git` uses `gh`'s credentials for clones and pushes; without it the worker's `git`
      is refused on the private repository.
