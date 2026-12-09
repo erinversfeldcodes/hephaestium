@@ -7,6 +7,7 @@ script=$(cd "$(dirname "$0")" && pwd)/install-release.sh
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) platform=macos-arm64 ;;
   Linux-x86_64) platform=linux-x86_64 ;;
+  Linux-aarch64 | Linux-arm64) platform=linux-arm64 ;;
   *) echo "no release platform for this machine; skipping"; exit 0 ;;
 esac
 if command -v sha256sum >/dev/null 2>&1; then sum() { sha256sum "$1" | cut -d' ' -f1; }; else sum() { shasum -a 256 "$1" | cut -d' ' -f1; }; fi
