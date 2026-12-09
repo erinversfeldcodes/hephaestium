@@ -65,6 +65,109 @@ fn same(n: usize, arm: &str, repeat: u32) -> Run {
     Run::new(&format!("e{n}"), arm, repeat, true, 0.30, 6000)
 }
 
+/// Make a repository in the scratch directory with one commit holding shipped code, documents
+/// and an evaluation file, and return its head.
+fn repository(scratch: &Scratch) -> String {
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&scratch.0)
+            .args([
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    run(&["init", "-q", "-b", "main"]);
+    std::fs::create_dir_all(scratch.0.join("crates")).unwrap();
+    std::fs::create_dir_all(scratch.0.join("docs")).unwrap();
+    std::fs::create_dir_all(scratch.0.join("evals")).unwrap();
+    std::fs::write(scratch.0.join("crates/code.rs"), "one\n").unwrap();
+    std::fs::write(scratch.0.join("docs/page.md"), "words\n").unwrap();
+    std::fs::write(scratch.0.join("evals/note.txt"), "note\n").unwrap();
+    std::fs::write(scratch.0.join("README.md"), "readme\n").unwrap();
+    run(&["add", "-A", "--", "crates", "docs", "evals", "README.md"]);
+    run(&["commit", "-q", "-m", "feat: the code"]);
+    run(&["rev-parse", "HEAD"])
+}
+
+#[test]
+fn a_report_carries_the_digest_of_the_content_it_measured_and_the_release_check_computes_the_same()
+{
+    let scratch = Scratch::new("eval-gate-digest");
+    let commit = repository(&scratch);
+    let results = suite(same).write(&scratch, "results.json");
+    let without_lens = THRESHOLDS.replace("[lens_precision]\nmax_drop = 0.05\n\n", "");
+    let file = scratch.write("thresholds.toml", &without_lens);
+    let report = scratch.0.join("gate-report.json");
+    let output = heph_in(
+        &scratch.0,
+        &[
+            "eval",
+            "gate",
+            "--results",
+            results.to_str().unwrap(),
+            "--candidate",
+            "candidate",
+            "--current",
+            "current",
+            "--thresholds",
+            file.to_str().unwrap(),
+            "--candidate-commit",
+            &commit,
+            "--report-out",
+            report.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let value: Value = serde_json::from_str(&std::fs::read_to_string(&report).unwrap()).unwrap();
+    let digest = value["shipped_digest"]
+        .as_str()
+        .expect("the report has a digest");
+    assert_eq!(digest.len(), 64);
+
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/release.sh");
+    let said = std::process::Command::new("bash")
+        .arg(script)
+        .args(["shipped-digest", &commit])
+        .current_dir(&scratch.0)
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&said.stdout).trim(),
+        digest,
+        "{}",
+        String::from_utf8_lossy(&said.stderr)
+    );
+}
+
+#[test]
+fn a_candidate_commit_that_is_not_in_the_repository_leaves_the_digest_out_rather_than_inventing_one()
+ {
+    let scratch = Scratch::new("eval-gate-no-digest");
+    let results = suite(same).write(&scratch, "results.json");
+    let without_lens = THRESHOLDS.replace("[lens_precision]\nmax_drop = 0.05\n\n", "");
+    let (_, report) = gate(&scratch, &results, &without_lens);
+    assert_eq!(report["candidate_commit"], COMMIT);
+    assert!(report["shipped_digest"].is_null(), "{report}");
+}
+
 #[test]
 fn a_candidate_no_worse_than_the_current_release_passes_and_the_report_says_what_it_rests_on() {
     let scratch = Scratch::new("eval-gate-pass");
