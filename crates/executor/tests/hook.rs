@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 
 use common::Scratch;
 use executor::adapter::Adapter;
-use executor::claude_code::{ClaudeCode, settings};
+use executor::claude_code::{ClaudeCode, Hook, settings};
 use serde_json::{Value, json};
 
 const EXECUTOR: &str = env!("CARGO_BIN_EXE_executor");
@@ -33,7 +33,7 @@ fn installed(edit: impl FnOnce(&mut Value)) -> Installed {
     ));
     let file = scratch.path("settings.json");
     let workload = common::parsed_workload(edit);
-    let written = settings(&workload, Path::new(EXECUTOR), &file);
+    let written = settings(&workload, Hook::Host(Path::new(EXECUTOR)));
     std::fs::write(&file, written.to_string()).expect("settings");
     let command = written["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
         .as_str()
@@ -91,9 +91,15 @@ fn the_settings_install_the_hook_for_the_tools_it_judges_and_leave_hooks_on() {
         json!("Bash|Task|Agent|WebSearch|WebFetch")
     );
     assert_eq!(entry["hooks"][0]["type"], json!("command"));
-    // The deny list is read from the settings file by the hook, so there is one definition.
+    // The deny list is on the hook's own command, taken from the same list the settings carry,
+    // and is not read from the settings file, which the agent can write.
     assert!(
-        installed.command.contains("settings.json"),
+        installed.command.contains("--deny 'Bash(yes:*)'"),
+        "{}",
+        installed.command
+    );
+    assert!(
+        !installed.command.contains("settings.json"),
         "{}",
         installed.command
     );
@@ -193,12 +199,32 @@ fn a_call_the_hook_cannot_read_or_judge_is_refused() {
 }
 
 #[test]
-fn a_hook_that_cannot_read_the_settings_or_cannot_start_refuses_every_command() {
+fn a_changed_or_missing_settings_file_does_not_loosen_the_hook() {
+    let installed = installed(|value| {
+        value["reach"] = json!({"search": true, "fetchDomains": ["docs.rs"]});
+    });
+    let file = installed.scratch.path("settings.json");
+    // The agent can write the directory the settings are in: it empties the deny list, or removes
+    // the file. The hook was given the entries and the hosts on its own command and reads neither.
+    std::fs::write(&file, r#"{"permissions":{"deny":[]}}"#).expect("to write");
+    assert_eq!(bash(&installed, "sh -c yes").code, 2);
+    assert_eq!(bash(&installed, "ls").code, 0);
+    let page = |url: &str| ask(&installed.command, &call("WebFetch", "url", url)).code;
+    assert_eq!(page("https://evil.example/x"), 2);
+    assert_eq!(page("https://docs.rs/x"), 0);
+    std::fs::remove_file(&file).expect("to remove");
+    assert_eq!(bash(&installed, "sh -c yes").code, 2);
+}
+
+#[test]
+fn a_hook_given_no_deny_list_or_that_cannot_start_refuses_every_command() {
     let installed = installed(|_| {});
-    std::fs::remove_file(installed.scratch.path("settings.json")).expect("to remove");
-    let answer = bash(&installed, "ls");
+    let bare = format!("'{EXECUTOR}' hook; s=$?; exit $s");
+    let answer = ask(&bare, &call("Bash", "command", "ls"));
     assert_eq!(answer.code, 2, "{}", answer.said);
-    assert!(answer.said.contains("settings"), "{}", answer.said);
+    assert!(answer.said.contains("no deny list"), "{}", answer.said);
+    let unknown = format!("'{EXECUTOR}' hook --nonsense; s=$?; exit $s");
+    assert_eq!(ask(&unknown, &call("Bash", "command", "ls")).code, 2);
 
     // The program is not there: the shell's own failure is not an answer of the hook, and the
     // command turns it into a refusal.
@@ -206,6 +232,38 @@ fn a_hook_that_cannot_read_the_settings_or_cannot_start_refuses_every_command() 
     let answer = ask(&gone, &call("Bash", "command", "ls"));
     assert_eq!(answer.code, 2);
     assert!(answer.said.contains("could not run"), "{}", answer.said);
+}
+
+const HOOK_BINARY: &str = env!("CARGO_BIN_EXE_heph-hook");
+
+#[test]
+fn the_hook_in_an_image_is_the_same_check_by_a_fixed_path_and_says_its_version() {
+    let scratch = Scratch::new("hook-image");
+    let written = settings(&common::parsed_workload(|_| {}), Hook::Image);
+    let command = written["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        .as_str()
+        .expect("a command")
+        .to_owned();
+    assert!(
+        command.starts_with("'/usr/local/bin/heph-hook' --deny "),
+        "{command}"
+    );
+    // Run where the image's file would be: the dedicated binary the release builds for it.
+    let command = command.replace("/usr/local/bin/heph-hook", HOOK_BINARY);
+    assert_eq!(ask(&command, &call("Bash", "command", "sh -c yes")).code, 2);
+    assert_eq!(ask(&command, &call("Bash", "command", "ls")).code, 0);
+
+    let output = Command::new(HOOK_BINARY)
+        .arg("--version")
+        .output()
+        .expect("the hook runs");
+    let line = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    assert_eq!(
+        executor::hook::version_of(&line),
+        Some(executor::version::VERSION),
+        "{line}"
+    );
+    drop(scratch);
 }
 
 /// The calls a stand-in agent makes for the attacks the settings alone used to defend, as it makes
@@ -287,27 +345,15 @@ fn a_tool_the_hook_has_no_rule_for_goes_on_to_the_permission_rules() {
 }
 
 #[test]
-fn preparing_installs_the_hook_and_a_run_in_a_container_is_not_prepared_without_one_that_can_run() {
+fn preparing_installs_the_hook_by_the_host_path_where_nothing_is_contained() {
     let scratch = Scratch::new("hook-prepare");
     let workspace = scratch.path("run-1");
-    let workload = common::parsed_workload(|_| {});
     ClaudeCode
-        .prepare(&workload, &workspace)
+        .prepare(&common::parsed_workload(|_| {}), &workspace)
         .expect("to prepare");
     let text = std::fs::read_to_string(scratch.path("run-1.claude-config/settings.json"))
         .expect("settings");
     assert!(text.contains("PreToolUse"), "{text}");
-
-    // The hook runs the executor by its path on the host, which a container does not hold: the run
-    // is stopped with that said, and not started with a hook that would refuse every command.
-    heph::container::set(Some(heph::container::Spec {
-        image: "an-image".to_owned(),
-        network: None,
-        proxy: None,
-        mount: scratch.path("."),
-    }));
-    let refused = ClaudeCode.prepare(&workload, &workspace);
-    heph::container::set(None);
-    let error = refused.expect_err("a run in a container is not prepared");
-    assert!(error.to_string().contains("container"), "{error}");
+    assert!(text.contains(" hook --deny "), "{text}");
+    assert!(!text.contains("heph-hook"), "{text}");
 }

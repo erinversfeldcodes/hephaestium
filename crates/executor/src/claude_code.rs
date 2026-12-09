@@ -196,16 +196,30 @@ fn quoted(word: &str) -> String {
     format!("'{}'", word.replace('\'', "'\\''"))
 }
 
+/// Where the command check is, for a run on the host or in a container.
+#[derive(Debug, Clone, Copy)]
+pub enum Hook<'a> {
+    /// The executor, by its path on the host, run as `hook`.
+    Host(&'a Path),
+    /// The check in the worker image, at its fixed path.
+    Image,
+}
+
 /// The command the runtime runs before each call of a hooked tool. The hook's own answer is an
 /// exit of 0 (go on to the permission rules) or 2 (refuse, with the reason on standard error). Any
 /// other end, including a program that is not there, is not an answer, and the runtime would let
-/// the call go on, so it is turned into a refusal here.
-fn hook_command(program: &Path, settings: &Path, reach: Option<&Reach>) -> String {
-    let mut command = format!(
-        "{} hook --settings {}",
-        quoted(&program.display().to_string()),
-        quoted(&settings.display().to_string())
-    );
+/// the call go on, so it is turned into a refusal here. The deny entries and hosts are on the
+/// command and not read from a file, because the settings file is in the one directory the agent
+/// can write.
+fn hook_command(hook: Hook<'_>, deny: &[String], reach: Option<&Reach>) -> String {
+    let mut command = match hook {
+        Hook::Host(program) => format!("{} hook", quoted(&program.display().to_string())),
+        Hook::Image => quoted(crate::hook::IMAGE_PATH),
+    };
+    for entry in deny {
+        command.push_str(" --deny ");
+        command.push_str(&quoted(entry));
+    }
     for host in reach.map(fetch_hosts).unwrap_or_default() {
         command.push_str(" --fetch-domain ");
         command.push_str(&quoted(host));
@@ -216,23 +230,23 @@ fn hook_command(program: &Path, settings: &Path, reach: Option<&Reach>) -> Strin
 }
 
 /// The settings of a run: attribution and the key helper off, the deny list, and the hook that
-/// reads each call against that same list. `program` is the executor, which the hook runs as
-/// `hook`, and `file` is where these settings are written, which the hook reads the list from.
+/// reads each call against that same list.
 #[must_use]
-pub fn settings(workload: &Workload, program: &Path, file: &Path) -> Value {
+pub fn settings(workload: &Workload, hook: Hook<'_>) -> Value {
+    let deny = refused_tools(workload.reach.as_ref());
     json!({
         "attribution": {"commit": "", "pr": ""},
         "apiKeyHelper": "",
-        // In the settings and not on the command line, where the refused names would be a
-        // pattern that finds this run's agent.
-        "permissions": {"deny": refused_tools(workload.reach.as_ref())},
         "hooks": {"PreToolUse": [{
             "matcher": hooked_tools(),
             "hooks": [{
                 "type": "command",
-                "command": hook_command(program, file, workload.reach.as_ref()),
+                "command": hook_command(hook, &deny, workload.reach.as_ref()),
             }],
         }]},
+        // In the settings and not on the command line, where the refused names would be a
+        // pattern that finds this run's agent.
+        "permissions": {"deny": deny},
     })
 }
 
@@ -700,19 +714,21 @@ impl Adapter for ClaudeCode {
         crate::attempts::write(workload, workspace)?;
         let directory = config_directory(workspace);
         std::fs::create_dir_all(&directory)?;
-        // The hook runs the executor by its path on the host. A container holds only the work
-        // directory, so there it would refuse every command: the run is not started instead.
-        if heph::container::active() {
-            return Err(std::io::Error::other(
-                "the command check cannot run in a container yet: it runs the executor by its path on the host, which the container does not hold, so every command would be refused",
-            ));
-        }
-        let program = std::env::current_exe().map_err(|error| {
-            std::io::Error::other(format!(
-                "the command check could not be installed, because the executor's own path is not known: {error}"
-            ))
-        })?;
-        let settings = settings(workload, &program, &directory.join("settings.json"));
+        // In a container the check is the image's own, asked once so that an image without a
+        // working one stops the run here and says what to do; on the host it is this executor.
+        let program;
+        let hook = if heph::container::active() {
+            crate::worker_image::check().map_err(std::io::Error::other)?;
+            Hook::Image
+        } else {
+            program = std::env::current_exe().map_err(|error| {
+                std::io::Error::other(format!(
+                    "the command check could not be installed, because the executor's own path is not known: {error}"
+                ))
+            })?;
+            Hook::Host(&program)
+        };
+        let settings = settings(workload, hook);
         std::fs::write(directory.join("settings.json"), settings.to_string())?;
         install_skills(workspace, &directory)
     }

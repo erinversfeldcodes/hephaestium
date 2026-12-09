@@ -29,26 +29,33 @@ pub struct Policy {
 }
 
 impl Policy {
-    /// The policy of a settings file.
+    /// The policy of a hook's arguments: `--deny ENTRY` for each entry of the deny list and
+    /// `--fetch-domain HOST` for each host a page may come from. They are on the command the
+    /// run's settings name and are not read from a file, because the run's directory is the one
+    /// place the agent can write, and the settings file lives in it. No entry at all is no policy,
+    /// and refuses everything.
     ///
     /// # Errors
     ///
-    /// Why the file could not be read as the settings of a run.
-    pub fn from_settings(file: &str, fetch_hosts: Vec<String>) -> Result<Self, String> {
-        let text = std::fs::read_to_string(file)
-            .map_err(|error| format!("the run's settings ({file}) could not be read: {error}"))?;
-        let settings: Value = serde_json::from_str(&text)
-            .map_err(|error| format!("the run's settings ({file}) are not JSON: {error}"))?;
-        let deny = settings["permissions"]["deny"].as_array().ok_or_else(|| {
-            format!("the run's settings ({file}) hold no deny list, so none can be applied")
-        })?;
-        Ok(Self {
-            deny: deny
-                .iter()
-                .filter_map(|entry| entry.as_str().map(str::to_owned))
-                .collect(),
-            fetch_hosts,
-        })
+    /// Why the arguments are not a policy.
+    pub fn from_args(args: &[&str]) -> Result<Self, String> {
+        let mut policy = Self::default();
+        let mut words = args.iter();
+        while let Some(word) = words.next() {
+            match (*word, words.next()) {
+                ("--deny", Some(value)) => policy.deny.push((*value).to_owned()),
+                ("--fetch-domain", Some(value)) => policy.fetch_hosts.push((*value).to_owned()),
+                _ => {
+                    return Err(format!(
+                        "the command check was started with `{word}`, which it does not know, so nothing was run"
+                    ));
+                }
+            }
+        }
+        if policy.deny.is_empty() {
+            return Err("the command check was given no deny list, so nothing was run".to_owned());
+        }
+        Ok(policy)
     }
 
     /// The commands the deny list refuses, as words: `Bash(yes:*)` is `yes`.
@@ -104,9 +111,32 @@ impl Policy {
     }
 }
 
-/// `executor hook --settings FILE [--fetch-domain HOST]...`, with the call on standard input.
+/// Where the hook is in a worker image, which a run in a container calls it by.
+pub const IMAGE_PATH: &str = "/usr/local/bin/heph-hook";
+
+/// What `--version` prints, so that the executor can ask a hook in an image which build it is.
+#[must_use]
+pub fn version_line() -> String {
+    format!("heph-hook {}", crate::version::VERSION)
+}
+
+/// The version a hook's `--version` line says, or nothing where it is not that line.
+#[must_use]
+pub fn version_of(line: &str) -> Option<&str> {
+    let mut words = line.split_whitespace();
+    (words.next() == Some("heph-hook"))
+        .then(|| words.next())
+        .flatten()
+}
+
+/// `hook --deny ENTRY... [--fetch-domain HOST]...`, with the call on standard input, or
+/// `hook --version`.
 #[must_use]
 pub fn run(args: &[&str]) -> ExitCode {
+    if args == ["--version"] || args == ["-V"] {
+        println!("{}", version_line());
+        return ExitCode::SUCCESS;
+    }
     match answer(args, &mut std::io::stdin().lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(reason) => {
@@ -117,23 +147,7 @@ pub fn run(args: &[&str]) -> ExitCode {
 }
 
 fn answer(args: &[&str], input: &mut impl std::io::Read) -> Result<(), String> {
-    let mut settings = None;
-    let mut hosts = Vec::new();
-    let mut words = args.iter();
-    while let Some(word) = words.next() {
-        match (*word, words.next()) {
-            ("--settings", Some(value)) => settings = Some((*value).to_owned()),
-            ("--fetch-domain", Some(value)) => hosts.push((*value).to_owned()),
-            _ => {
-                return Err(format!(
-                    "the command check was started with `{word}`, which it does not know, so nothing was run"
-                ));
-            }
-        }
-    }
-    let settings = settings
-        .ok_or("the command check was not told where the run's settings are, so nothing was run")?;
-    let policy = Policy::from_settings(&settings, hosts)?;
+    let policy = Policy::from_args(args)?;
     let mut text = String::new();
     input
         .take(LARGEST_CALL + 1)

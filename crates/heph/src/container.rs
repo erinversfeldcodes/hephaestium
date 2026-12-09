@@ -50,6 +50,119 @@ pub fn active() -> bool {
         .is_some()
 }
 
+/// The image the run's commands are contained in, where they are.
+#[must_use]
+pub fn image() -> Option<String> {
+    SPEC.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .map(|spec| spec.image.clone())
+}
+
+/// What a container cannot do, whatever it runs: it is the user that started the executor, has no
+/// capabilities and cannot gain any, and has a temporary directory of its own.
+fn limits() -> Vec<String> {
+    [
+        "--user",
+        &format!(
+            "{}:{}",
+            rustix::process::getuid().as_raw(),
+            rustix::process::getgid().as_raw()
+        ),
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--tmpfs",
+        "/tmp",
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+/// The network the container is on and the proxy it is told of.
+fn network_flags(spec: &Spec) -> Vec<String> {
+    let mut words = Vec::new();
+    if let Some(network) = &spec.network {
+        words.extend(["--network".to_owned(), network.clone()]);
+    }
+    if let Some(proxy) = &spec.proxy {
+        for variable in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+            words.extend(["-e".to_owned(), format!("{variable}={proxy}")]);
+        }
+        words.extend(["-e".to_owned(), "NO_PROXY=localhost,127.0.0.1".to_owned()]);
+    }
+    words
+}
+
+/// What a command run once in the container said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Probed {
+    /// How it ended, or nothing where it did not start or was ended by a signal.
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Run `command` once in a container of the run's image with the same limits and network the run's
+/// commands have, and nothing mounted, and say what it printed. Used to ask the image about a
+/// program the run depends on before the agent starts. Nothing where nothing is contained.
+///
+/// # Errors
+///
+/// When `docker` could not be started.
+pub fn probe(command: &[&str]) -> Result<Option<Probed>, std::io::Error> {
+    let spec = SPEC
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let Some(spec) = spec else {
+        return Ok(None);
+    };
+    let mut words: Vec<String> = vec!["/usr/bin/env".to_owned()];
+    words.extend(client_environment());
+    words.extend(["docker", "run", "--rm"].map(str::to_owned));
+    words.extend(limits());
+    words.extend(network_flags(&spec));
+    words.push(spec.image);
+    words.extend(command.iter().map(|word| (*word).to_owned()));
+    let output = std::process::Command::new(&words[0])
+        .args(&words[1..])
+        .stdin(std::process::Stdio::null())
+        .output()?;
+    Ok(Some(Probed {
+        code: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }))
+}
+
+/// The CPU architecture the run's image says it is for (`arm64`, `amd64`), where it can be asked.
+#[must_use]
+pub fn image_architecture() -> Option<String> {
+    let image = image()?;
+    let mut words: Vec<String> = vec!["/usr/bin/env".to_owned()];
+    words.extend(client_environment());
+    words.extend(
+        [
+            "docker",
+            "image",
+            "inspect",
+            "--format",
+            "{{.Architecture}}",
+            &image,
+        ]
+        .map(str::to_owned),
+    );
+    let output = std::process::Command::new(&words[0])
+        .args(&words[1..])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (output.status.success() && !text.is_empty()).then_some(text)
+}
+
 /// The command to run in place of `command` so that it runs in the container, from `directory`,
 /// with the variables named by `environment` (their values are in the environment `docker` is
 /// started with, not in the command). The command itself when nothing is contained.
@@ -87,18 +200,13 @@ pub fn wrap(command: &[String], directory: &Path, environment: &[(String, String
             "--interactive",
             "--name",
             &name,
-            "--user",
-            &format!(
-                "{}:{}",
-                rustix::process::getuid().as_raw(),
-                rustix::process::getgid().as_raw()
-            ),
-            "--cap-drop",
-            "ALL",
-            "--security-opt",
-            "no-new-privileges",
-            "--tmpfs",
-            "/tmp",
+        ]
+        .iter()
+        .map(|word| (*word).to_owned()),
+    );
+    words.extend(limits());
+    words.extend(
+        [
             "--mount",
             &format!("type=bind,src={mount},dst={mount}"),
             "--workdir",
@@ -107,15 +215,7 @@ pub fn wrap(command: &[String], directory: &Path, environment: &[(String, String
         .iter()
         .map(|word| (*word).to_owned()),
     );
-    if let Some(network) = &spec.network {
-        words.extend(["--network".to_owned(), network.clone()]);
-    }
-    if let Some(proxy) = &spec.proxy {
-        for variable in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
-            words.extend(["-e".to_owned(), format!("{variable}={proxy}")]);
-        }
-        words.extend(["-e".to_owned(), "NO_PROXY=localhost,127.0.0.1".to_owned()]);
-    }
+    words.extend(network_flags(spec));
     // By name: docker reads the value from its own environment, which is the one the command
     // was started with. The host's own search path is of no use in the image.
     for (name, _) in environment {
