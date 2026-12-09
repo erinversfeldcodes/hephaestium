@@ -10,7 +10,7 @@
       "repository": "erinversfeldcodes/gazebolang",
       "ticket": 40,
       "title": "Make the reset spec wait for hydration",
-      "waits_for": "a free worker"
+      "waits_for": "waits for #41, which is running and may change src/auth/**; this ticket may change src/a*, which could be the same files"
     }
   ]
 }

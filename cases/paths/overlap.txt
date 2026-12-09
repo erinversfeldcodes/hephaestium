@@ -1,0 +1,50 @@
+# Pairs of the patterns of two tickets' lists of the paths they may change, and whether the control
+# plane may run the two tickets at once. Each line is two patterns, "overlap" or "disjoint", and why,
+# separated by tabs. The rule errs toward refusing: two patterns are "disjoint" only where a part
+# that both have in the same place, before anything either could do to cross a "/", proves they
+# share no file. Anything not proved apart is "overlap", and so a pair that no file could match
+# both of may still be there as "overlap". The comparison is without regard to case, as the
+# repository may be worked on a file system that has none.
+# Lines starting with "#" are comments and empty lines are skipped.
+src/auth/**	src/auth/**	overlap	the same pattern
+src/auth/**	src/authz/**	disjoint	a directory and one whose name only begins the same
+src/auth/**	src/billing/**	disjoint	different directories
+src/auth/login.rs	src/auth/logout.rs	disjoint	different files
+src/auth/login.rs	src/auth/login.rs	overlap	the same file
+README.md	LICENSE	disjoint	different files at the root
+docs/**	src/**	disjoint	different top directories
+lib/**	libs/**	disjoint	a directory and one whose name only begins the same
+a/b/c	a/d/c	disjoint	parts that differ before the end
+src/a*	src/auth/**	overlap	a partial name can be the directory
+src/b*	src/auth/**	disjoint	a partial name that cannot begin the same as the directory
+src/a?	src/ab/**	overlap	one character wild can be the directory
+src/lib?.rs	src/main.rs	disjoint	a file whose start the other cannot have
+src/lib?.rs	src/lib1.rs	overlap	one character wild can be the file
+src/*	src/auth/login.rs	overlap	a star may be taken to cross a slash
+src/*	src/auth/**	overlap	a star may be taken to cross a slash
+src/*/x.rs	src/a/b/x.rs	overlap	a star may be taken to cross a slash
+src/*.rs	src/main.rs	overlap	the star may be the file
+src/*.rs	docs/a.rs	disjoint	different top directories before the star
+SRC/Auth/**	src/auth/x.rs	overlap	case does not tell paths apart
+SRC/AUTH/**	src/authz/**	disjoint	case does not make a directory another
+README.md	readme.md	overlap	case does not tell files apart
+src/auth	src/auth/**	overlap	a file named as the directory may be the directory
+src/auth/**	src/auth	overlap	a directory's pattern against a file named as it
+src/auth	src/auth/x.rs	overlap	a file named as the directory may be the directory
+src	src/auth/x.rs	overlap	a name that is the start of the other
+**	docs/index.md	overlap	everything against anything
+docs/index.md	**	overlap	anything against everything
+**/*.md	docs/a.rs	overlap	a part that is ** is not proved apart from anything
+**/*.md	src/main.rs	overlap	a part that is ** is not proved apart from anything
+docs/**/index.md	docs/a/b/other.md	overlap	a part that is ** is not proved apart from anything
+docs/**	src/**/x.rs	disjoint	apart before the first **
+src/**	src/auth/x.rs	overlap	a directory against a file in it
+src/a/**	src/b/**	disjoint	apart at the second part
+src/a/**	src/a/b/**	overlap	one directory in the other
+src/a/b	src/a/b/c/d	overlap	a name that is the start of the other
+.github/workflows/ci.yml	.github/workflows/release.yml	disjoint	different files in one directory
+.github/**	src/**	disjoint	different top directories
+../etc/passwd	src/**	overlap	a pattern that leaves the repository is never proved apart
+/src/auth/**	src/authz/**	overlap	an absolute pattern is never proved apart
+src//auth	src/billing	overlap	an empty part is never proved apart
+src\auth\**	src/billing/**	overlap	a backslash is never proved apart

@@ -130,14 +130,26 @@ pub fn run(
         asked: Cell::new(false),
     };
     let mut verdict: Option<Said> = None;
-    let (outcome, reason) = match begin(
-        options,
-        &workload,
-        &workspace,
-        secrets,
-        asking.deadline,
-        &mut stream,
-    )? {
+    // A ticket whose list of paths could not be read is put to a person before a workspace is
+    // made or an agent is paid: whatever it changed could not be held to a list nobody can read.
+    let begun = match unusable_list(&workload) {
+        Some(question) => {
+            stream.ask(&question);
+            Begun::Ended(
+                Outcome::Blocked,
+                "the ticket's list of the paths it may change cannot be used, and a person is asked to put it right".to_owned(),
+            )
+        }
+        None => begin(
+            options,
+            &workload,
+            &workspace,
+            secrets,
+            asking.deadline,
+            &mut stream,
+        )?,
+    };
+    let (outcome, reason) = match begun {
         Begun::Ready {
             manifest,
             since,
@@ -189,6 +201,16 @@ pub fn run(
     note_what_the_run_left(&mut record, &workspace);
     keep(&mut record, verdict)?;
     write_record(&options.record, &record, &redactor)
+}
+
+/// What a person is asked when the workload's ticket names a list of paths that could not be used.
+fn unusable_list(workload: &Workload) -> Option<String> {
+    // What only reads changes nothing, so no list holds it.
+    if workload.reads_only() {
+        return None;
+    }
+    let problem = &workload.ticket.as_ref()?.change_paths_problem;
+    (!problem.is_empty()).then(|| crate::change_paths::problem_question(problem))
 }
 
 /// How the work of a run that began ended.

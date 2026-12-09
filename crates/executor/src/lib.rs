@@ -5,6 +5,7 @@ pub mod action_judgement;
 pub mod adapter;
 pub mod agent;
 pub mod attempts;
+pub mod change_paths;
 pub mod claude_code;
 pub mod cli;
 pub mod completeness;

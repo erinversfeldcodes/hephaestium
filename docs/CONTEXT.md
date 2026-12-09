@@ -174,6 +174,13 @@ An action the executor knows was refused, with its layer, kept on the run's
 record. The count is a floor: it is what the executor knew, not everything the
 agent's runtime denied.
 
+**Paths it may change**:
+The list a ticket names, as bullets under that heading in its text, of the files its
+change may touch. It is read once when the workload is made. A push that touches a
+file outside it is refused, and a ticket whose list could share a file with a
+running ticket's waits for it. A ticket with no list is not limited.
+_Avoid_: "allowlist", "scope" for the list
+
 **Delivery**:
 Getting a ticket's change to its repository's default branch: the push and the
 pull request (the executor's step of that name), and, for an epic, per child or

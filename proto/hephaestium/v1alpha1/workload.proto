@@ -176,6 +176,17 @@ message Ticket {
   // What names the ticket in its tracker, where that is not the number: a Jira key, say. Empty
   // means the number. It becomes part of a branch name, so it is checked before it does.
   string key = 9;
+  // The paths the ticket may change, read from its text under the heading "Paths it may
+  // change" when the workload was made: patterns relative to the repository root, where `*` and
+  // `?` stay inside one part of a path and a part that is `**` is any number of them. Empty means
+  // the ticket names none and is not limited. The executor refuses to push a change to a file
+  // that none of them matches, so a list read once here cannot be widened by anything the agent
+  // writes later.
+  repeated string change_paths = 10;
+  // Why the ticket's list could not be used, when it names one that is malformed. A workload
+  // that has this asks the person to put the list right and runs no agent. Never set together
+  // with `change_paths`.
+  string change_paths_problem = 11;
 }
 
 // The managed repository, and the exact state of it the workload starts from.

@@ -365,6 +365,47 @@ export const judgedVerdicts: Verdict[] = [
   },
 ];
 
+/** The number of the ticket that names the paths it may change, and runs. */
+export const limitedTicket = 31;
+
+/** The number of the ticket that names its paths and waits on the paths of a running ticket. */
+export const heldTicket = 32;
+
+/** A ticket that names the paths it may change, one of them long enough to have to wrap on a narrow screen. */
+export const limitedDetail: TicketDetail = {
+  ...world.detail,
+  number: limitedTicket,
+  title: "A ticket limited to the paths it names",
+  pullRequest: null,
+  needs: null,
+  paths: ["src/auth/**", "docs/*.md", "README.md", "crates/executor/src/run/a-very-long-directory-name-that-has-to-wrap/another-long-directory-name-below-it/**"],
+  held: null,
+};
+
+/** A ticket that waits on the paths of a running ticket: its own paths could be the same files. */
+export const heldDetail: TicketDetail = {
+  ...world.detail,
+  number: heldTicket,
+  title: "A ticket that waits for the paths of another",
+  pullRequest: null,
+  needs: null,
+  paths: ["src/a*"],
+  held: "waits for #41, which is running and may change src/auth/**; this ticket may change src/a*, which could be the same files",
+  workloads: [
+    {
+      ...world.detail.workloads[0]!,
+      id: "h-1",
+      state: "queued",
+      startedAt: null,
+      finishedAt: null,
+      pushed: null,
+      branch: null,
+      worker: null,
+      did: null,
+    },
+  ],
+};
+
 /** The detail of the failed ticket: one implementation run, failed at a gate. */
 export const failedDetail: TicketDetail = {
   ...world.detail,

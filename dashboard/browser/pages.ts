@@ -10,6 +10,8 @@ export const pages = [
   { name: "board", path: "/", ready: "Board" },
   { name: "queue", path: "/queue", ready: "Queue" },
   { name: "ticket", path: "/tickets/erinversfeldcodes/gazebolang/12", ready: "Teach the parser about guards" },
+  { name: "ticket with paths", path: "/tickets/erinversfeldcodes/gazebolang/31", ready: "A ticket limited to the paths it names" },
+  { name: "ticket held on a path", path: "/tickets/erinversfeldcodes/gazebolang/32", ready: "A ticket that waits for the paths of another" },
   { name: "run", path: "/runs/w-2", ready: "Finished" },
   { name: "spend", path: "/spend", ready: "All repositories, last 14 days." },
   { name: "outcomes", path: "/outcomes", ready: "Tickets first run in the last 28 days" },

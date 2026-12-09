@@ -20,7 +20,7 @@ for (const size of sizes) {
       await page.keyboard.press("Enter");
 
       await expect(page.getByRole("status")).toHaveText(`Moved ${long}.`);
-      expect(await order(page)).toEqual(["Another", long, "A run a worker takes first"]);
+      await expect.poll(() => order(page)).toEqual(["Another", long, "A run a worker takes first"]);
       await expect(row(page, long).getByRole("button", { name: "Move down" })).toBeFocused();
       expect(shown.answers.unanswered).toEqual([]);
     });
@@ -33,7 +33,7 @@ for (const size of sizes) {
       await page.keyboard.press("Enter");
 
       await expect(page.getByRole("status")).toHaveText("Moved Another.");
-      expect(await order(page)).toEqual(["Another", long, "A run a worker takes first"]);
+      await expect.poll(() => order(page)).toEqual(["Another", long, "A run a worker takes first"]);
       const inRow = await page.evaluate(() => document.activeElement?.closest("li.row.queued")?.querySelector(".title > a")?.textContent ?? null);
       expect(inRow).toBe("Another");
       expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("BUTTON");

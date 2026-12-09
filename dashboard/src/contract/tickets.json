@@ -72,6 +72,36 @@
       "held": null,
       "latest": {
         "at": "2026-01-01T00:00:00Z",
+        "id": "00000000-0000-4000-8000-000000000007",
+        "kind": "implementation",
+        "state": "running"
+      },
+      "merged_at": null,
+      "needs": null,
+      "number": 41,
+      "pull_request": null,
+      "repository": "erinversfeldcodes/gazebolang",
+      "runs": [
+        {
+          "at": "2026-01-01T00:00:00Z",
+          "failed_gate": null,
+          "kind": "implementation",
+          "lens": null,
+          "state": "running",
+          "verdict": null
+        }
+      ],
+      "settled_at": null,
+      "spend_usd": 0.0,
+      "title": "Make the reset spec wait for hydration",
+      "waiting": null,
+      "workloads": 1
+    },
+    {
+      "approved_at": "2026-01-01T00:00:00Z",
+      "held": "waits for #41, which is running and may change src/auth/**; this ticket may change src/a*, which could be the same files",
+      "latest": {
+        "at": "2026-01-01T00:00:00Z",
         "id": "00000000-0000-4000-8000-000000000004",
         "kind": "implementation",
         "state": "queued"

@@ -1,0 +1,25 @@
+# Patterns a ticket's list of the paths it may change refuses, one per line. Each line is the
+# pattern, a tab, and why; the pattern is read exactly as it stands, spaces included.
+# Lines starting with "#" are comments and empty lines are skipped.
+/etc/passwd	absolute
+/src/**	absolute
+~/notes	home directory
+C:/work/a.txt	drive letter
+a:b	colon
+..	leaves the repository
+../a	leaves the repository
+src/../a	leaves the repository
+src/..	leaves the repository
+.	names no file
+./src/a.rs	current directory part
+src//a.rs	empty part
+src/	trailing slash
+src\a.rs	backslash
+src/[ab].rs	character class
+src/{a,b}.rs	braces
+!src/a.rs	negation
+src/a**b	double star inside a part
+src/***	double star inside a part
+src/a**	double star inside a part
+src/a.rs 	trailing space
+ src/a.rs	leading space

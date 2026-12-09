@@ -37,7 +37,7 @@
   "min_runs": 20,
   "model": null,
   "observed": {
-    "arrivals": 6,
+    "arrivals": 7,
     "days": 14.0,
     "delivered_tickets": 1,
     "runs": 0

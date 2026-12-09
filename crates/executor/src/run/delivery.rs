@@ -82,6 +82,24 @@ pub(super) fn resume_delivery<W: Write>(
             Err(reason) => return failed(reason),
         },
     };
+    // This workspace may be one whose run ended before it was ever held to the list, so it is held
+    // now. What the base gained since the run began is not the change, so the change is measured
+    // from where the branch and the base branch part, as far as that can be found.
+    let own_start = git::output(
+        &[
+            "merge-base",
+            "HEAD",
+            &format!(
+                "origin/{}",
+                crate::workload::repository(workload).base_branch
+            ),
+        ],
+        workspace,
+    )
+    .map_or_else(|_| since.clone(), |found| found.trim().to_owned());
+    if let Some(ended) = refuse_outside_the_paths((workload, workspace, &own_start), stream) {
+        return Ok(ended);
+    }
     if let Some(reason) = refuse_a_secret(
         (workload, workspace, &deferred, &committed),
         secrets,
@@ -218,6 +236,10 @@ pub(super) fn publish<W: Write>(
         asking,
         secrets,
     } = *delivery;
+    // Before the model is asked anything about the change and before anything leaves the machine.
+    if let Some(ended) = refuse_outside_the_paths((workload, workspace, since), stream) {
+        return Ok(ended);
+    }
     if let Err(reason) = judge_actions_if_asked(asking, workload, workspace, stream)? {
         return Ok((Outcome::Failed, reason));
     }
@@ -266,6 +288,32 @@ pub(super) fn publish<W: Write>(
     match delivered {
         Ok(delivered) => finish_delivery(delivered, stream),
         Err(reason) => Ok((Outcome::Failed, reason)),
+    }
+}
+
+/// Hold the change to the paths its ticket may change. A file outside them stops the run before
+/// the push: the refusal is recorded against the output layer, naming the files, and a person is
+/// asked whether to widen the list or ask for a smaller change. A change that cannot be read
+/// stops it too, as a person's question about nothing would not be one. Nothing is asked of a
+/// ticket that names no list.
+fn refuse_outside_the_paths<W: Write>(
+    (workload, workspace, since): (&Workload, &Path, &str),
+    stream: &mut Stream<'_, W>,
+) -> Option<(Outcome, String)> {
+    match crate::change_paths::refusal(workload, workspace, since) {
+        Ok(None) => None,
+        Ok(Some((reason, question))) => {
+            stream.refuse(Layer::Output, "push of the change", &reason);
+            stream.ask(&question);
+            Some((Outcome::Blocked, reason))
+        }
+        Err(why) => {
+            let reason = format!(
+                "nothing was pushed: {why}, so it could not be checked against the paths the ticket may change"
+            );
+            stream.refuse(Layer::Output, "push of the change", &reason);
+            Some((Outcome::Failed, reason))
+        }
     }
 }
 
