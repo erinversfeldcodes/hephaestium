@@ -107,10 +107,8 @@ defmodule ControlPlane.SimTest do
     end
   end
 
-  # Found by the simulation and left open: see docs/simulation.md. Run with
-  # `mix test --only known_defect`. It fails until the control plane answers a pull request that
-  # a person merged before the control plane had recorded that it was opened.
-  @tag :known_defect
+  # Found by the simulation and fixed: see docs/simulation.md. A person merges a pull request whose
+  # opening was not yet recorded; the next pass must find it, record it as merged and end the run.
   test "a pull request merged before its opening was recorded is still recorded, and its run ends" do
     result =
       Sim.run(

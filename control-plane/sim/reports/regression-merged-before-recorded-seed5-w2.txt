@@ -1,0 +1,22 @@
+simulation regression-merged-before-recorded: seed 5, 2 workers, 10 tickets, 3 epics, 40 ticks, 15% of code host calls failing
+planted faults: none
+repeat the plan with: HEPH_SIM_SEED=5 HEPH_SIM_WORKERS=2 mix sim
+hypotheses held: 7 of 7
+
+held     one_delivery_per_epic: At most one delivery workload exists for each epic.
+held     no_lease_past_expiry: No lease is held, and no request is accepted, past its expiry, whether or not a sweep has noticed.
+held     no_ticket_with_two_live_runs: No ticket has two live runs at once, at any instant of the history.
+held     merges_recorded_once: Every merged change is recorded once, as merged, and every pull request opened is one on the code host.
+held     red_main_answered_once: Every merge that turns the default branch red is followed by exactly one revert or exactly one notice.
+held     spend_counted_once: What a run spent is in the ledger once, and what no run reported is not.
+held     no_lost_workload: Every workload that was made ends in a terminal state: none is left claimed, queued or pushed.
+
+workloads 17: %{"completed" => 17}
+claims granted 17 (a worker claimed twice at once 4 times)
+fates: %{clean: 9, lost_connection: 2, push_no_pr: 2, crash_mid: 2, double_record: 1, gate_lapse: 1}
+requests: %{"events 200" => 36, "events 409" => 1, "heartbeat 200" => 9, "record 200" => 14, "record 409" => 3}
+leases ended by the clock: 3, and at the end of the run: 0
+code host faults injected: %{"change bad_gateway" => 3, "change slow" => 1, "open_change lost_response" => 1, "recent_commits slow" => 1}
+pull requests 5, merged 5, merges that turned the default branch red 1, reverts 0, notice tickets 1
+settle passes killed in a call to the code host, then the control plane restarted: 0
+epic races: epic_delivery [:made, :already_assembled, :already_assembled]; epic_delivery [:already_assembled, :made, :already_assembled]; epic_open [[:not_waiting], [:not_waiting], [:ok, :ok]]; epic_open [[:not_waiting], [:not_waiting], []]; epic_delivery [:already_assembled, :made, :already_assembled]; epic_open [[:not_waiting], [:ok], [:not_waiting]]
