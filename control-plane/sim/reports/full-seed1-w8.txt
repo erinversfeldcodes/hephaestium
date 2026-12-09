@@ -1,0 +1,22 @@
+simulation full: seed 1, 8 workers, 96 tickets, 4 epics, 120 ticks, 15% of code host calls failing
+planted faults: none
+repeat the plan with: HEPH_SIM_SEED=1 HEPH_SIM_WORKERS=8 mix sim
+hypotheses held: 7 of 7
+
+held     one_delivery_per_epic: At most one delivery workload exists for each epic.
+held     no_lease_past_expiry: No lease is held, and no request is accepted, past its expiry, whether or not a sweep has noticed.
+held     no_ticket_with_two_live_runs: No ticket has two live runs at once, at any instant of the history.
+held     merges_recorded_once: Every merged change is recorded once, as merged, and every pull request opened is one on the code host.
+held     red_main_answered_once: Every merge that turns the default branch red is followed by exactly one revert or exactly one notice.
+held     spend_counted_once: What a run spent is in the ledger once, and what no run reported is not.
+held     no_lost_workload: Every workload that was made ends in a terminal state: none is left claimed, queued or pushed.
+
+workloads 133: %{"completed" => 127, "failed" => 6}
+claims granted 183 (a worker claimed twice at once 14 times)
+fates: %{clean: 81, lost_connection: 8, push_no_pr: 22, die_after_claim: 20, silent_late: 11, crash_mid: 18, double_record: 12, gate_lapse: 11}
+requests: %{"events 200" => 327, "events 409" => 22, "heartbeat 200" => 81, "record 200" => 123, "record 409" => 20}
+leases ended by the clock: 60, and at the end of the run: 0
+code host faults injected: %{"change bad_gateway" => 9, "change slow" => 4, "open_change bad_gateway" => 1, "open_change killed" => 1, "open_change lost_response" => 1, "open_change slow" => 1}
+pull requests 26, merged 26, merges that turned the default branch red 9, reverts 5, notice tickets 4
+settle passes killed in a call to the code host, then the control plane restarted: 1
+epic races: epic_delivery [:made, :already_assembled, :already_assembled]; epic_open [[:not_waiting], [:not_waiting], []]; epic_delivery [:made, :already_assembled, :already_assembled]; epic_open [[:not_waiting], [:not_waiting], [:ok]]; epic_delivery [:already_assembled, :already_assembled, :made]; epic_open [[:ok], [:not_waiting], [:not_waiting, {:error, "the record keeps no pushed branch"}]]; epic_delivery [:made, :already_assembled, :already_assembled]; epic_open [[:ok], [:not_waiting], [:not_waiting, {:error, "the record keeps no pushed branch"}]]
