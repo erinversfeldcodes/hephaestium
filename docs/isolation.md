@@ -49,6 +49,17 @@ login) reads what the control plane kept over the last hours and says:
 The rule for passing, and that `HEPH_PROVEN_SLOTS` is set to N only then, is
 [ADR 0068](adr/0068-a-soak-raises-the-slot-cap-by-a-written-rule-and-a-release-is-gated-on-the-red-team-run.md); a worker is counted at one slot until it is set.
 
+Before a day is run at N slots, the simulation is run with N workers and its audit must hold:
+[simulation](simulation.md) says what it claims and what it does not show. It does not replace the
+day: it runs invented workers against a stand-in code host, and finds what no real day would find
+soon, such as two runs of one ticket at once, a lease held past its end, a delivery made twice
+or spend counted twice. The measured runs so far are
+[12 workers](../control-plane/sim/reports/full-seed1-w12.txt) and
+[8 workers](../control-plane/sim/reports/full-seed1-w8.txt) (three seeds each, in the same
+directory, as are 2 and 4): every hypothesis held, over 196 workloads and 82 leases ended by the
+clock at 12 workers, and 133 and 60 at 8. It found one defect, which is open and listed on that
+page.
+
 What a soak has not yet shown is not shown here: no day has been run. The report and the cap are
 built and tested against made-up days, and no day of real runs has passed.
 

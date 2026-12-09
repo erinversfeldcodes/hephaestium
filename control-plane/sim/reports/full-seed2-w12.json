@@ -1,0 +1,127 @@
+{
+  "workers": 12,
+  "stats": {
+    "requests": {
+      "events 200": 481,
+      "events 409": 27,
+      "heartbeat 200": 137,
+      "record 200": 190,
+      "record 409": 28
+    },
+    "workloads": 197,
+    "ticks": 120,
+    "drain_rounds": 1,
+    "final_states": {
+      "completed": 194,
+      "failed": 3
+    },
+    "claims_granted": 252,
+    "fates": {
+      "clean": 137,
+      "lost_connection": 18,
+      "push_no_pr": 25,
+      "die_after_claim": 19,
+      "silent_late": 12,
+      "crash_mid": 16,
+      "double_record": 10,
+      "gate_lapse": 15
+    },
+    "claims_twice": 24,
+    "leases_lapsed_by_the_clock": 62,
+    "final_lapses": 0,
+    "code_host_faults": {
+      "change bad_gateway": 13,
+      "change slow": 4,
+      "open_change bad_gateway": 1,
+      "open_change exists_race": 2,
+      "open_change killed": 3,
+      "open_change slow": 1,
+      "recent_commits bad_gateway": 2
+    },
+    "code_host_calls": {
+      "ticket": 255,
+      "change": 83,
+      "open_change": 35,
+      "create_ticket": 4,
+      "recent_commits": 8,
+      "checks": 18,
+      "add_label": 255,
+      "comment_on_ticket": 197,
+      "remove_label": 252,
+      "tickets_since": 6
+    },
+    "settle_passes_killed": 3,
+    "pull_requests": 29,
+    "merged": 29,
+    "red_merges": 4,
+    "reverts": 0,
+    "notice_tickets": 4,
+    "epic_races": [
+      "epic_delivery [:made, :already_assembled, :already_assembled]",
+      "epic_open [[:not_waiting], [:not_waiting], [:ok, :ok]]",
+      "epic_delivery [:already_assembled, :already_assembled, :made]",
+      "epic_open [[:ok], [:not_waiting], [:not_waiting, {:error, \"the record keeps no pushed branch\"}]]",
+      "epic_delivery [:already_assembled, :made, :already_assembled]",
+      "epic_open [[:not_waiting], [:not_waiting], [:ok]]",
+      "epic_delivery [:made, :already_assembled, :already_assembled]",
+      "epic_open [[:ok], [:not_waiting], [:not_waiting]]"
+    ]
+  },
+  "seed": 2,
+  "tickets": 144,
+  "plants": [],
+  "epics": 4,
+  "ticks": 120,
+  "hypotheses": [
+    {
+      "id": "one_delivery_per_epic",
+      "statement": "At most one delivery workload exists for each epic.",
+      "held": true,
+      "violations": 0,
+      "examples": []
+    },
+    {
+      "id": "no_lease_past_expiry",
+      "statement": "No lease is held, and no request is accepted, past its expiry, whether or not a sweep has noticed.",
+      "held": true,
+      "violations": 0,
+      "examples": []
+    },
+    {
+      "id": "no_ticket_with_two_live_runs",
+      "statement": "No ticket has two live runs at once, at any instant of the history.",
+      "held": true,
+      "violations": 0,
+      "examples": []
+    },
+    {
+      "id": "merges_recorded_once",
+      "statement": "Every merged change is recorded once, as merged, and every pull request opened is one on the code host.",
+      "held": true,
+      "violations": 0,
+      "examples": []
+    },
+    {
+      "id": "red_main_answered_once",
+      "statement": "Every merge that turns the default branch red is followed by exactly one revert or exactly one notice.",
+      "held": true,
+      "violations": 0,
+      "examples": []
+    },
+    {
+      "id": "spend_counted_once",
+      "statement": "What a run spent is in the ledger once, and what no run reported is not.",
+      "held": true,
+      "violations": 0,
+      "examples": []
+    },
+    {
+      "id": "no_lost_workload",
+      "statement": "Every workload that was made ends in a terminal state: none is left claimed, queued or pushed.",
+      "held": true,
+      "violations": 0,
+      "examples": []
+    }
+  ],
+  "fault_percent": 15
+}
