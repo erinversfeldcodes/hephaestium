@@ -37,7 +37,6 @@ defmodule ControlPlane.Api.ContractTest do
   @scheduled_verdict "00000000-0000-4000-8000-000000000006"
   @fixed_ids [@implementation, @review, @asked, @queued, @merged_verdict, @scheduled_verdict]
 
-
   # Each file, the path the dashboard asks for it by, and what is checked of it besides its shape:
   # that the seeded data reached it, so that a file of empty lists does not pass for a contract.
   @answers [
