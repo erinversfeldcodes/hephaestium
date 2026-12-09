@@ -88,7 +88,10 @@ defmodule ControlPlane.Api.Worker do
               :ok = DeviceTokens.idled(token, ExecutorLink.config(:claim_wait_ms))
               send_resp(conn, 204, "")
             else
-              ControlPlane.ClaimWakeups.wait(min(poll_ms, left))
+              ControlPlane.ClaimWakeups.wait(
+                min(ControlPlane.ClaimWakeups.jittered(poll_ms), left)
+              )
+
               wait(conn, token, poll_ms, deadline)
             end
         end

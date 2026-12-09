@@ -139,7 +139,8 @@ defmodule ControlPlane.Settle do
       %Workload{state: "completed", settled_at: nil, record: %{"pullRequest" => %{"url" => url}}} =
           workload
       when is_binary(url) ->
-        settle_safely(workload)
+        # An executor that still holds the workload has not been let go: nothing settles yet.
+        if Workloads.lease_held?(id), do: :not_awaiting, else: settle_safely(workload)
 
       _ ->
         :not_awaiting
