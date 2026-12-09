@@ -13,7 +13,7 @@ defmodule ControlPlane.ExportTest do
   import ControlPlane.ApiClient, only: [json: 1]
 
   alias ControlPlane.Api.{Router, Session, Settings, UsedStates}
-  alias ControlPlane.{Fixtures, Workload, Workloads}
+  alias ControlPlane.{Fixtures, PullRequest, Workload, Workloads}
 
   @secret String.duplicate("k", 64)
   @sentinel "payroll_sentinel_text"
@@ -194,6 +194,39 @@ defmodule ControlPlane.ExportTest do
       assert row["kind"] == "implementation"
       assert row["state"] == "completed"
       assert row["models_answered"] == "m-one;m-two"
+    end
+
+    test "carry the state of the base's checks of the merged change, and say when the run is left out for it" do
+      for {number, state, base} <- [
+            {61, "merged", "red"},
+            {62, "merged", "green"},
+            {63, "merged", nil},
+            {64, "open", "red"}
+          ] do
+        Repo.insert!(%PullRequest{
+          repository: "erinversfeldcodes/gazebolang",
+          number: number,
+          url: "https://github.com/erinversfeldcodes/gazebolang/pull/#{number}",
+          state: state,
+          checks: "passing",
+          head_sha: "a",
+          base_checks: base,
+          changed_at: DateTime.utc_now(),
+          refreshed_at: DateTime.utc_now()
+        })
+
+        run(number, record: %{"pullRequest" => %{"number" => Integer.to_string(number)}})
+      end
+
+      run(65)
+
+      rows = table(get_export("?table=runs")) |> Map.new(&{&1["ticket_number"], &1})
+
+      assert %{"base_checks" => "red", "left_out_for_base" => "true"} = rows["61"]
+      assert %{"base_checks" => "green", "left_out_for_base" => "false"} = rows["62"]
+      assert %{"base_checks" => "unknown", "left_out_for_base" => "false"} = rows["63"]
+      assert %{"base_checks" => "", "left_out_for_base" => "false"} = rows["64"]
+      assert %{"base_checks" => "", "left_out_for_base" => "false"} = rows["65"]
     end
 
     test "a ticket kept under a tracker's own key is joined by that key" do

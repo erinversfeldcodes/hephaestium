@@ -8,11 +8,9 @@ defmodule ControlPlane.PullRequestsTest do
 
   use ControlPlane.DataCase, async: false
 
-  import Plug.Test
-  import Plug.Conn
   import Ecto.Query, only: [from: 2]
 
-  alias ControlPlane.Api.{Router, Session, Settings, UsedStates}
+  alias ControlPlane.Api.{Settings, UsedStates}
   alias ControlPlane.{Change, Check, Fixtures, PullRequest, PullRequests, Repo}
   alias ControlPlane.{StandInCodeHost, StandInSystems, Workload, Workloads}
   alias ControlPlane.Webhooks.{Event, Handle}
@@ -191,6 +189,137 @@ defmodule ControlPlane.PullRequestsTest do
       Handle.run(event(:change_merged))
 
       assert %PullRequest{state: "merged", checks: "passing"} = record()
+    end
+  end
+
+  describe "the state of the base's checks when a pull request merges" do
+    @base "base111"
+
+    # The head's checks and the base's differ, so the answer is by the commit asked about.
+    defp by_commit(base_checks) do
+      StandInSystems.answer(:code_host, :checks, fn [_repository, commit] ->
+        if commit == @base, do: base_checks, else: {:ok, [run(:completed, "success")]}
+      end)
+    end
+
+    # A squash merge: the change's own base commit is old, and the merge commit has a parent.
+    @old_base "old-base"
+    @merge "merge111"
+
+    defp merge(opts \\ []) do
+      opened()
+
+      StandInSystems.answer(
+        :code_host,
+        :change,
+        {:ok,
+         change(
+           state: :closed,
+           merged: true,
+           base_sha: Keyword.get(opts, :base_sha, @old_base),
+           merge_sha: Keyword.get(opts, :merge_sha, @merge)
+         )}
+      )
+
+      StandInSystems.answer(
+        :code_host,
+        :first_parent,
+        Keyword.get(opts, :parent, {:ok, @base})
+      )
+
+      Handle.run(event(:change_merged))
+    end
+
+    test "is green when the base's checks passed" do
+      by_commit({:ok, [run(:completed, "success")]})
+      merge()
+      assert record().base_checks == "green"
+    end
+
+    test "is red when a check of the base failed" do
+      by_commit({:ok, [run(:completed, "success"), run(:completed, "failure")]})
+      merge()
+      assert record().base_checks == "red"
+    end
+
+    for {name, answer} <- [
+          {"the base has no checks", {:ok, []}},
+          {"its checks still run", {:ok, [%Check{id: 1, name: "ci", state: :running}]}},
+          {"the code host cannot be read", {:error, "HTTP 502"}}
+        ] do
+      test "is unknown, never green, when #{name}" do
+        by_commit(unquote(Macro.escape(answer)))
+        merge()
+        assert record().base_checks == "unknown"
+      end
+    end
+
+    test "a squash merge whose old base was green but whose first parent was red is red" do
+      StandInSystems.answer(:code_host, :checks, fn [_repository, commit] ->
+        state = if commit == @old_base, do: "success", else: "failure"
+        {:ok, [run(:completed, state)]}
+      end)
+
+      merge()
+      assert record().base_checks == "red"
+    end
+
+    test "a squash merge whose old base was red but whose first parent was green is green" do
+      StandInSystems.answer(:code_host, :checks, fn [_repository, commit] ->
+        state = if commit == @old_base, do: "failure", else: "success"
+        {:ok, [run(:completed, state)]}
+      end)
+
+      merge()
+      assert record().base_checks == "green"
+    end
+
+    for {name, parent} <- [
+          {"the parent cannot be read", {:error, "HTTP 502"}},
+          {"the merge commit has no parent", {:ok, nil}}
+        ] do
+      test "a merge commit is unknown, and not read at the old base, when #{name}" do
+        by_commit({:ok, [run(:completed, "success")]})
+        merge(parent: unquote(Macro.escape(parent)))
+        assert record().base_checks == "unknown"
+      end
+    end
+
+    test "falls back to the change's own base only where no merge commit is named" do
+      StandInSystems.answer(:code_host, :checks, fn [_repository, commit] ->
+        state = if commit == @old_base, do: "failure", else: "success"
+        {:ok, [run(:completed, state)]}
+      end)
+
+      merge(merge_sha: nil)
+      assert record().base_checks == "red"
+    end
+
+    test "is unknown when the code host names no base commit" do
+      by_commit({:ok, [run(:completed, "success")]})
+      merge(base_sha: nil, merge_sha: nil)
+      assert record().base_checks == "unknown"
+    end
+
+    test "is not read for a pull request that has not merged" do
+      opened()
+      host(change(base_sha: @base), [run(:completed, "failure")])
+      Handle.run(event(:change_updated))
+      assert record().base_checks == nil
+    end
+
+    test "a green or red reading stays, and an unknown one is read again" do
+      by_commit({:error, "HTTP 502"})
+      merge()
+      assert record().base_checks == "unknown"
+
+      by_commit({:ok, [run(:completed, "failure")]})
+      Handle.run(event(:change_merged))
+      assert record().base_checks == "red"
+
+      by_commit({:ok, [run(:completed, "success")]})
+      Handle.run(event(:change_merged))
+      assert record().base_checks == "red"
     end
   end
 

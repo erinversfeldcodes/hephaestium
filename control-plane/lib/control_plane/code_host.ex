@@ -48,6 +48,8 @@ defmodule ControlPlane.CodeHost do
                  }
                ]}
               | error
+  @doc "The first parent of a commit: for a merged change's merge commit, the default branch's tip just before it landed."
+  @callback first_parent(repository, commit :: String.t()) :: {:ok, String.t() | nil} | error
   @callback comment_on_change(repository, number :: term(), body :: String.t()) ::
               :ok | {:ok, url :: String.t()} | error
   @callback merge(repository, number :: term(), commit :: String.t()) ::
@@ -91,6 +93,8 @@ defmodule ControlPlane.CodeHost do
     do: call(repository, :change_files, [number, opts])
 
   def compare(repository, from, to), do: call(repository, :compare, [from, to])
+
+  def first_parent(repository, commit), do: call(repository, :first_parent, [commit])
 
   def recent_commits(repository, since), do: call(repository, :recent_commits, [since])
 

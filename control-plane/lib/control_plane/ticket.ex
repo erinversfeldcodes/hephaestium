@@ -70,6 +70,10 @@ defmodule ControlPlane.Change do
   @moduledoc """
   A change (a pull request or merge request) as the control plane reads it.
 
+  `base_sha` is the commit of the base branch the change stood on when last updated, which after
+  a squash or rebase merge may be an old one. `merge_sha` is the commit the merge made, once the
+  change has merged.
+
   `mergeability` is `:clean`, `:behind`, `:blocked`, `:conflicted`, `:draft` or `:unknown`
   (the code host has not worked it out), or `{:other, text}` for a state the code host names
   that none of those covers.
@@ -83,6 +87,8 @@ defmodule ControlPlane.Change do
     :head_ref,
     :head_repository,
     :base_ref,
+    :base_sha,
+    :merge_sha,
     merged: false,
     mergeability: :unknown
   ]
@@ -96,6 +102,8 @@ defmodule ControlPlane.Change do
           head_ref: String.t() | nil,
           head_repository: String.t() | nil,
           base_ref: String.t() | nil,
+          base_sha: String.t() | nil,
+          merge_sha: String.t() | nil,
           mergeability:
             :clean | :behind | :blocked | :conflicted | :draft | :unknown | {:other, String.t()}
         }

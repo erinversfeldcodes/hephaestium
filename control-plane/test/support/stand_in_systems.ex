@@ -27,6 +27,9 @@ defmodule ControlPlane.StandInSystems do
   def ask(side, operation, arguments) do
     Agent.get_and_update(__MODULE__, fn state ->
       answer = Map.get(state.answers, {side, operation}, {:error, "no answer for #{operation}"})
+      # An answer that is a function is given the arguments, for an operation that answers
+      # differently by what it is asked.
+      answer = if is_function(answer, 1), do: answer.(arguments), else: answer
       {answer, %{state | calls: [{side, operation, arguments} | state.calls]}}
     end)
   end
@@ -99,6 +102,8 @@ defmodule ControlPlane.StandInCodeHost do
   def change_files(r, n, o), do: S.ask(:code_host, :change_files, [r, n, o])
   @impl true
   def compare(r, f, t), do: S.ask(:code_host, :compare, [r, f, t])
+  @impl true
+  def first_parent(r, c), do: S.ask(:code_host, :first_parent, [r, c])
   @impl true
   def recent_commits(r, s), do: S.ask(:code_host, :recent_commits, [r, s])
   @impl true

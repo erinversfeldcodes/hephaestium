@@ -48,6 +48,24 @@ eachThemeAndSize("the outcomes page", (theme) => {
     expect(shown.answers.unanswered).toEqual([]);
   });
 
+  test("says of each row the state of the base its tickets merged onto, an unknown base as unknown, and how many were left out for a red one", async ({ page }) => {
+    const shown = await prepare(page, origin, theme);
+    await shown.open("/outcomes", "Tickets first run in the last 28 days");
+
+    const table = page.getByRole("table", { name: "Outcomes by skill" });
+    await expect(table.getByRole("columnheader", { name: "Base checks" })).toBeVisible();
+    const tdd = table.getByRole("row", { name: /^tdd/ });
+    await expect(tdd).toContainText("10 green, 1 red, 3 unknown");
+    await expect(tdd).toContainText("1 left out for a red base");
+    await expect(page.getByText(/ticket is left out of the comparison of later fixes/)).toContainText("1 ticket is left out");
+    await expect(page.getByText(/could not be read is counted and shown as unknown/)).toBeVisible();
+
+    await checkNoSideScroll(page);
+    await checkTheme(page, theme.shows);
+    await checkAccessible(page);
+    expect(shown.answers.unanswered).toEqual([]);
+  });
+
   test("a grouping and a size are chosen from the keyboard and each keeps the other", async ({ page }) => {
     const shown = await prepare(page, origin, theme);
     await shown.open("/outcomes", "Tickets first run in the last 28 days");

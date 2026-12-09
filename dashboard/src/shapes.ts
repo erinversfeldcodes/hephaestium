@@ -611,6 +611,8 @@ const bandsOf = <T extends string>(wire: string, bands: readonly T[]) =>
 export const rowLaterFixes = object({
   known: num("known"),
   unknown: num("unknown"),
+  /** Merged tickets left out of the count above because their change merged onto a base whose checks were already red. */
+  leftOut: num("left_out"),
   revert: num("revert"),
   followUpTicket: num("follow_up_ticket"),
   /** Fixes a person made to the code the change touched, within the window after the merge. */
@@ -619,6 +621,15 @@ export const rowLaterFixes = object({
   withAny: num("with_any"),
 });
 export type RowLaterFixes = Type<typeof rowLaterFixes>;
+
+/** The state of the default branch's checks at the base the merged tickets of a row went onto. An unknown base is counted as unknown, never as green; the red ones are left out of the failure comparison. */
+export const rowBaseChecks = object({
+  green: num("green"),
+  red: num("red"),
+  unknown: num("unknown"),
+  leftOut: num("left_out"),
+});
+export type RowBaseChecks = Type<typeof rowBaseChecks>;
 
 /** Whether any repository is read for later fixes, which, and for how many days after a merge a person's commit counts as a fix of it. */
 export const laterFixesStatus = object({
@@ -650,6 +661,7 @@ export const outcomeRow = object({
   changeSizes: bandsOf("change_sizes", CHANGE_SIZES),
   ticketSizes: bandsOf("ticket_sizes", TICKET_SIZES),
   laterFixes: nested("later_fixes", rowLaterFixes),
+  baseChecks: nested("base_checks", rowBaseChecks),
 });
 export type OutcomeRow = Type<typeof outcomeRow>;
 
@@ -665,6 +677,8 @@ export const outcomeReport = object({
   days: num("days"),
   /** The distinct tickets in the report: a ticket is under each skill, lens or model it had, so the groups may add up to more. */
   tickets: num("tickets"),
+  /** How many tickets are left out of the failure comparison because their change merged onto a red base. */
+  leftOutForRedBase: num("left_out_for_red_base"),
   changeSize: maybeWord(["filters", "change_size"], CHANGE_SIZES),
   ticketSize: maybeWord(["filters", "ticket_size"], TICKET_SIZES),
   bands: nested("bands", bands),

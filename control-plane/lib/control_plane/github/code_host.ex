@@ -32,6 +32,8 @@ defmodule ControlPlane.GitHub.CodeHost do
       head_ref: head["ref"],
       head_repository: get_in(head, ["repo", "full_name"]),
       base_ref: get_in(pull, ["base", "ref"]),
+      base_sha: get_in(pull, ["base", "sha"]),
+      merge_sha: if(pull["merged"] == true, do: pull["merge_commit_sha"]),
       mergeability: mergeability(pull["mergeable_state"])
     }
   end
@@ -70,6 +72,16 @@ defmodule ControlPlane.GitHub.CodeHost do
             do: %{sha: sha, message: message, parents: parents(commit)}
 
       {:ok, %{commits: commits, files: for(file <- compare["files"] || [], do: file["filename"])}}
+    end
+  end
+
+  @impl true
+  def first_parent(repository, commit) do
+    with {:ok, found} <- GitHub.get("repos/#{repository}/commits/#{commit}") do
+      case parents(found) do
+        [first | _] -> {:ok, first}
+        [] -> {:ok, nil}
+      end
     end
   end
 

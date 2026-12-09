@@ -103,6 +103,7 @@ function Report({ report }: { readonly report: OutcomeReport }) {
                 <th>Change size</th>
                 <th>Ticket size</th>
                 <th>Later fixes</th>
+                <th>Base checks</th>
               </tr>
             </thead>
             <tbody>
@@ -120,6 +121,7 @@ function Report({ report }: { readonly report: OutcomeReport }) {
         <p className="sub">{`Ticket size is ${report.bands.ticket["measured_by"] ?? ""}.`}</p>
         {bandList(report.bands.ticket)}
         <p className="sub">{laterFixesWords(report.laterFixes)}</p>
+        <p className="sub">{leftOutWords(report.leftOutForRedBase)}</p>
       </section>
     </>
   );
@@ -146,6 +148,7 @@ function Line({ row, all }: { readonly row: OutcomeRow; readonly all: boolean })
       <td>{changeWords(row)}</td>
       <td>{ticketWords(row)}</td>
       <LaterFixes fixes={row.laterFixes} />
+      <BaseChecks base={row.baseChecks} />
     </tr>
   );
 }
@@ -176,6 +179,22 @@ function laterFixesWords(status: OutcomeReport["laterFixes"]): string {
   return `Later fixes are read for ${status.repositories.join(", ")}, and a person's commit counts as a fix of a change for ${status.windowDays} days after its merge. A ticket of any other repository is not read, so its later fixes are unknown.`;
 }
 
+/** How many tickets the failure comparison leaves out, and why: a change merged onto a base whose checks were already red may fail for the base's sake. A base that could not be read is counted as unknown, never as green. */
+function leftOutWords(left: number): string {
+  const tickets = `${left} ${left === 1 ? "ticket is" : "tickets are"}`;
+  return `${tickets} left out of the comparison of later fixes and of what came after the merge, because the change merged onto a base whose checks were already red. A ticket whose base could not be read is counted and shown as unknown.`;
+}
+
+/** The base state of a row's merged tickets, and how many are left out for it; an unknown base is said to be unknown. */
+function BaseChecks({ base }: { readonly base: OutcomeRow["baseChecks"] }) {
+  return (
+    <td>
+      {`${base.green} green, ${base.red} red, ${base.unknown} unknown`}
+      <Note>{`${base.leftOut} left out for a red base`}</Note>
+    </td>
+  );
+}
+
 /** How many of the tickets known had a later fix and of what kind; what is unknown is said beside it and never counted as none. */
 function LaterFixes({ fixes }: { readonly fixes: OutcomeRow["laterFixes"] }) {
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -190,6 +209,7 @@ function LaterFixes({ fixes }: { readonly fixes: OutcomeRow["laterFixes"] }) {
         </>
       )}
       <Note>{`${fixes.unknown} unknown`}</Note>
+      {fixes.leftOut > 0 ? <Note>{`${fixes.leftOut} left out for a red base`}</Note> : null}
     </td>
   );
 }

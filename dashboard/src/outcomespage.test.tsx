@@ -118,7 +118,7 @@ describe("the outcomes page", () => {
     page();
     const table = await screen.findByRole("table", { name: "Outcomes by skill" });
     expect(within(table).getByRole("columnheader", { name: "Later fixes" })).toBeInTheDocument();
-    const later = (name: RegExp) => within(within(table).getByRole("row", { name })).getAllByRole("cell").at(-1)!;
+    const later = (name: RegExp) => within(within(table).getByRole("row", { name })).getAllByRole("cell").at(-2)!;
     expect(later(/^tdd/)).toHaveTextContent("3 of 12 known had one1 revert, 2 follow-up tickets, 1 fix by a person2 unknown");
     expect(later(/^unknown/)).toHaveTextContent("3 of 12 known had one");
   });
@@ -126,10 +126,34 @@ describe("the outcomes page", () => {
   it("never reads an unknown figure as none: a row with no ticket known says so, and counts what is unknown", async () => {
     page();
     const table = await screen.findByRole("table", { name: "Outcomes by skill" });
-    const cell = within(within(table).getByRole("row", { name: /^refactor/ })).getAllByRole("cell").at(-1)!;
+    const cell = within(within(table).getByRole("row", { name: /^refactor/ })).getAllByRole("cell").at(-2)!;
     expect(cell).toHaveTextContent("none known5 unknown");
     expect(cell).not.toHaveTextContent("0 of");
     expect(cell).not.toHaveTextContent("revert");
+  });
+
+  it("says of each row the state of the base its tickets merged onto, an unknown base as unknown, and how many it left out for a red one", async () => {
+    page();
+    const table = await screen.findByRole("table", { name: "Outcomes by skill" });
+    expect(within(table).getByRole("columnheader", { name: "Base checks" })).toBeInTheDocument();
+    const base = (name: RegExp) => within(within(table).getByRole("row", { name })).getAllByRole("cell").at(-1)!;
+    expect(base(/^tdd/)).toHaveTextContent("10 green, 1 red, 3 unknown1 left out for a red base");
+    expect(base(/^refactor/)).toHaveTextContent("0 green, 0 red, 0 unknown0 left out for a red base");
+    expect(within(within(table).getByRole("row", { name: /^tdd/ })).getAllByRole("cell").at(-2)).toHaveTextContent("1 left out for a red base");
+  });
+
+  it("says how many tickets the whole report left out for a red base, and that an unreadable base is shown as unknown", async () => {
+    page();
+    expect(await screen.findByText(/left out of the comparison of later fixes/)).toHaveTextContent("1 ticket is left out");
+    expect(screen.getByText(/could not be read is counted and shown as unknown/)).toBeInTheDocument();
+  });
+
+  it("reads the base state of a row and the count left out from the control plane's words", async () => {
+    const wire = wireOutcomes({ ...outcomes, leftOutForRedBase: 4 }) as { left_out_for_red_base: number };
+    expect(wire.left_out_for_red_base).toBe(4);
+    const got = await createClient(respondWith(200, wire)).outcomes("skill", 28, { changeSize: null, ticketSize: null });
+    expect(got.leftOutForRedBase).toBe(4);
+    expect(got.all.baseChecks).toEqual(outcomes.all.baseChecks);
   });
 
   it("says which repositories are read for later fixes and for how long after a merge a person's commit counts", async () => {
@@ -145,8 +169,9 @@ describe("the outcomes page", () => {
   });
 
   it("reads the later fixes of a row, and the report's own status, from the control plane's words", async () => {
-    const wire = wireOutcomes(outcomes) as { all: { later_fixes: unknown }; later_fixes: unknown };
-    expect(wire.all.later_fixes).toEqual({ known: 12, unknown: 2, revert: 1, follow_up_ticket: 2, person_fix: 1, with_any: 3 });
+    const wire = wireOutcomes(outcomes) as { all: { later_fixes: unknown; base_checks: unknown }; later_fixes: unknown };
+    expect(wire.all.later_fixes).toEqual({ known: 12, unknown: 2, left_out: 1, revert: 1, follow_up_ticket: 2, person_fix: 1, with_any: 3 });
+    expect(wire.all.base_checks).toEqual({ green: 10, red: 1, unknown: 3, left_out: 1 });
     expect(wire.later_fixes).toEqual({ status: "measured", window_days: 14, repositories: ["erinversfeldcodes/gazebolang"] });
     const got = await createClient(respondWith(200, wire)).outcomes("skill", 28, { changeSize: null, ticketSize: null });
     expect(got.all.laterFixes).toEqual(outcomes.all.laterFixes);
