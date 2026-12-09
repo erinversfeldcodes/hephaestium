@@ -107,6 +107,25 @@ pub fn changed_files(workspace: &Path, base: &str) -> Result<Vec<String>, String
     Ok(changed)
 }
 
+/// Every file the head differs from `base` by, as committed: those added, changed and deleted,
+/// with a rename given as the old name and the new one (git is told not to detect renames, so a
+/// move is never one name).
+///
+/// # Errors
+///
+/// That git could not say.
+pub fn touched_files(workspace: &Path, base: &str) -> Result<Vec<String>, String> {
+    let args = ["diff", "--name-only", "-z", "--no-renames", base, "HEAD"];
+    match execute(&argv(&args), workspace, TIMEOUT, true, say) {
+        Ok((Ended::Exited(0), Some(bytes))) => Ok(bytes
+            .split(|b| *b == 0)
+            .filter(|name| !name.is_empty())
+            .map(|name| String::from_utf8_lossy(name).into_owned())
+            .collect()),
+        _ => Err("could not find what the change touches".to_owned()),
+    }
+}
+
 /// Run a git command that changes the workspace, and say `what` it was for when it fails.
 ///
 /// # Errors

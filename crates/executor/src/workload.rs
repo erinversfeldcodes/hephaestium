@@ -72,6 +72,7 @@ fn check_values(workload: &Workload) -> Result<(), String> {
     check_gap(workload)?;
     check_review(workload)?;
     check_prepush(workload)?;
+    check_change_paths(workload)?;
 
     if !repository.manifest_path.is_empty()
         && !Path::new(&repository.manifest_path)
@@ -82,6 +83,32 @@ fn check_values(workload: &Workload) -> Result<(), String> {
             "the manifest path {:?} is not a path inside the repository",
             repository.manifest_path
         ));
+    }
+    Ok(())
+}
+
+/// The paths a ticket may change are matched against what is about to be pushed, so each must be
+/// one the matcher can hold the change to, and a list that could not be read is never also a
+/// list: a workload that carried both would be limited by one and told the other was unusable.
+fn check_change_paths(workload: &Workload) -> Result<(), String> {
+    let Some(ticket) = workload.ticket.as_ref() else {
+        return Ok(());
+    };
+    if !ticket.change_paths_problem.is_empty() && !ticket.change_paths.is_empty() {
+        return Err(
+            "the ticket carries a list of the paths it may change and says the list cannot be used"
+                .to_owned(),
+        );
+    }
+    if ticket.change_paths.len() > contracts::change_paths::MOST_PATTERNS {
+        return Err(format!(
+            "the ticket's list of the paths it may change names more than {} paths",
+            contracts::change_paths::MOST_PATTERNS
+        ));
+    }
+    for pattern in &ticket.change_paths {
+        contracts::change_paths::check_pattern(pattern)
+            .map_err(|why| format!("the ticket's path {pattern:?}: {why}"))?;
     }
     Ok(())
 }

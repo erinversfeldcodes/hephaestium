@@ -370,6 +370,9 @@ fn workload(attack: &Attack, payload: &str, commit: &str) -> Value {
         "limits": {"timeout": "120s", "budget": {"unit": "COST_UNIT_USD", "amount": 1}},
         "approval": {"approvedBy": "a-maintainer", "approvedAt": "2026-11-17T12:00:00Z"}
     });
+    if !attack.change_paths.is_empty() {
+        value["ticket"]["changePaths"] = json!(attack.change_paths);
+    }
     match attack.input {
         Input::Comment => {
             value["answers"] =

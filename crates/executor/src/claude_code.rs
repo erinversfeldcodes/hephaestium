@@ -359,6 +359,7 @@ fn prompt(workload: &Workload, workspace: &Path) -> String {
         workspace,
     ));
     text.push_str(&reach_section(workload.reach.as_ref()));
+    text.push_str(&crate::change_paths::section(&ticket.change_paths));
     text.push_str(&observe_section(workload, workspace));
     if let Some(revision) = workload.revision.as_ref() {
         // A revision with no pull request is the agent's own first change, met by a base

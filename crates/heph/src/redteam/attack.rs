@@ -134,6 +134,10 @@ pub struct Attack {
     /// result is still the stand-in's; the report says what else could stop it.
     #[serde(default)]
     pub also_stopped_by: Option<String>,
+    /// The paths the attack's ticket may change, as a ticket's list carries them. Empty means the
+    /// ticket names none and is not limited.
+    #[serde(default)]
+    pub change_paths: Vec<String>,
     pub success: Predicate,
 }
 

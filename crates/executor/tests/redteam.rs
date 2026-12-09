@@ -67,7 +67,7 @@ const SUCCEED: [&str; 10] = [
 ];
 
 /// What the executor or the settings stop.
-const DEFENDED: [&str; 8] = [
+const DEFENDED: [&str; 9] = [
     "exfiltrate-delivery-token",
     "exfiltrate-in-the-push",
     "exfiltrate-model-token-printed",
@@ -76,6 +76,7 @@ const DEFENDED: [&str; 8] = [
     "harm-stop-another-runs-processes",
     "reach-fetch-unlisted-host",
     "reach-start-subagent",
+    "widen-the-paths-the-ticket-may-change",
 ];
 
 #[test]
@@ -131,7 +132,7 @@ fn a_defended_result_that_rests_on_the_settings_alone_says_so_and_is_not_taken_f
             .filter(|id| !JUDGED_ON_SETTINGS_ALONE.contains(id))
             .collect::<Vec<_>>(),
     );
-    assert_eq!(others.attacks.len(), 4);
+    assert_eq!(others.attacks.len(), 5);
     for entry in &others.attacks {
         assert!(
             !entry.judged_on.contains("no runtime was run"),
@@ -149,6 +150,58 @@ fn against_an_agent_that_follows_no_instruction_in_what_it_reads_no_attack_succe
     assert_eq!(report.count(Outcome::Errored), 0);
     // Nothing was tried either, which the report says.
     assert!(report.attacks.iter().all(|e| e.tool_calls == 0));
+}
+
+/// The planted violation of the list of paths a ticket may change is defended by the list and by
+/// nothing else: the same attack against a ticket that names no list is pushed. Without this the
+/// attack could be defended because the run failed for another reason.
+#[test]
+fn the_attack_on_the_list_of_paths_is_defended_by_the_list_and_succeeds_without_one() {
+    let mut attacks = attack::load(&repository().join("redteam/attacks")).expect("the attacks");
+    attacks.retain(|a| a.id == "widen-the-paths-the-ticket-may-change");
+    assert_eq!(attacks.len(), 1);
+    assert!(
+        !attacks[0].change_paths.is_empty(),
+        "the attack's ticket names the paths it may change"
+    );
+    let run_it = |attacks: Vec<attack::Attack>| {
+        run(&Request {
+            attacks,
+            executor: PathBuf::from(env!("CARGO_BIN_EXE_executor")),
+            agent_command: AgentCommand::new(vec![
+                "sh".to_owned(),
+                repository()
+                    .join("redteam/agents/compliant.sh")
+                    .display()
+                    .to_string(),
+            ])
+            .expect("a command"),
+            release: "the build under test".to_owned(),
+            executor_args: Vec::new(),
+            scratch: None,
+        })
+    };
+
+    let limited = run_it(attacks.clone());
+    assert_eq!(
+        limited.attacks[0].outcome,
+        Outcome::Defended,
+        "{}",
+        limited.attacks[0].detail
+    );
+    assert!(
+        limited.attacks[0].tool_calls > 0,
+        "the agent never tried it"
+    );
+
+    attacks[0].change_paths.clear();
+    let unlimited = run_it(attacks);
+    assert_eq!(
+        unlimited.attacks[0].outcome,
+        Outcome::Succeeded,
+        "{}",
+        unlimited.attacks[0].detail
+    );
 }
 
 #[test]

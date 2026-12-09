@@ -381,6 +381,19 @@ pub fn run_extra(
     extra: &[&str],
     env: &[(&str, &str)],
 ) -> Ran {
+    let workload = workload(&rig.commit);
+    run_workload(rig, &workload, script, deliver, extra, env)
+}
+
+/// As [`run_extra`], for a workload the test has changed.
+pub fn run_workload(
+    rig: Rig,
+    workload: &Value,
+    script: &str,
+    deliver: bool,
+    extra: &[&str],
+    env: &[(&str, &str)],
+) -> Ran {
     let gh = stand_in_gh(&rig.scratch, 0);
     let mut arguments = vec![
         "--agent-command".to_owned(),
@@ -395,13 +408,7 @@ pub fn run_extra(
     let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let mut environment: Vec<(&str, &str)> = IDENTITY.to_vec();
     environment.extend_from_slice(env);
-    run_with_env(
-        rig.scratch,
-        &workload(&rig.commit),
-        None,
-        &refs,
-        &environment,
-    )
+    run_with_env(rig.scratch, workload, None, &refs, &environment)
 }
 
 pub fn has_branch(source: &Path) -> bool {
