@@ -7,6 +7,7 @@ pub mod v1alpha1 {
     include!(concat!(env!("OUT_DIR"), "/hephaestium.v1alpha1.serde.rs"));
 }
 
+pub mod change_paths;
 pub mod repository;
 
 /// The kinds of work that only read: each is named by the field of a workload that asks for it.

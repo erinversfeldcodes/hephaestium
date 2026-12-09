@@ -9,6 +9,7 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use contracts::change_paths;
 use contracts::repository::Repository as RepositoryName;
 use contracts::v1alpha1::{
     AgentRuntime, Approval, Budget, CostUnit, Limits, Repository, Review, Ticket, Workload,
@@ -240,17 +241,26 @@ pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, C
         ));
     }
 
+    let body = text(&issue, "body");
+    // Read once, here: the workload carries the list from now on, and the ticket's text is not
+    // read for it again.
+    let (change_paths, change_paths_problem) = match change_paths::from_ticket(&body) {
+        Ok(found) => (found.unwrap_or_default(), String::new()),
+        Err(problem) => (Vec::new(), problem),
+    };
     let workload = assemble(Assembly {
         ticket: Ticket {
             number: request.ticket,
             title: text(&issue, "title"),
-            body: text(&issue, "body"),
+            body,
             url: text(&issue, "html_url"),
             parent: parent_of(&issue),
             sub_issues: count(&issue, "sub_issues_summary", "total"),
             sub_issues_completed: count(&issue, "sub_issues_summary", "completed"),
             blocked_by,
             key: String::new(),
+            change_paths,
+            change_paths_problem,
         },
         repository: Repository {
             owner: repository.owner().to_owned(),

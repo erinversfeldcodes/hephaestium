@@ -1,0 +1,22 @@
+# Patterns a ticket's list of the paths it may change accepts, one per line.
+# A pattern is relative to the repository root and uses "/" between parts. A part is a name, or
+# a name with "*" (any run of characters inside the part, never "/") or "?" (one character), or
+# exactly "**" (any number of parts; as the last part, one or more). Nothing else is a wildcard:
+# there are no classes, braces, negations or escapes. A control character, a backslash, a colon,
+# an absolute path and a part that is "." or ".." are refused; the control characters are tried
+# by the reader's own tests, because a text file cannot show them.
+# Lines starting with "#" are comments and empty lines are skipped; a line is otherwise read
+# exactly as it stands.
+README.md
+src/main.rs
+src/**
+**
+**/*.md
+docs/**/index.md
+src/a*
+src/*.rs
+src/lib?.rs
+.github/workflows/ci.yml
+a b/c d.txt
+src/auth/**
+src/authz/**

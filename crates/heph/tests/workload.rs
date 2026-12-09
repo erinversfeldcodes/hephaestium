@@ -676,3 +676,72 @@ fn blockers_that_cannot_be_read_are_a_reason_and_not_a_workload_that_does_not_kn
     assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
     assert_eq!(stdout(&output), "");
 }
+
+fn issue_with_body(gh: &Gh, body: &str) {
+    issue_with(gh, &json!({ "body": body }));
+}
+
+#[test]
+fn a_ticket_names_the_paths_it_may_change_under_its_heading() {
+    let scratch = Scratch::new("wl-paths");
+    let gh = github("wl-paths-gh");
+    issue_with_body(
+        &gh,
+        "Fix the greeting.\n\n## Paths it may change\n\n- src/greeting/**\n- `README.md`\n",
+    );
+
+    let output = run(&scratch.0, &gh, &["12", "--repo", REPO]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let ticket = workload_of(&output).ticket.expect("a ticket");
+    assert_eq!(ticket.change_paths, vec!["src/greeting/**", "README.md"]);
+    assert_eq!(ticket.change_paths_problem, "");
+}
+
+#[test]
+fn a_ticket_that_names_no_paths_has_none_and_is_not_limited() {
+    let scratch = Scratch::new("wl-no-paths");
+    let gh = github("wl-no-paths-gh");
+
+    let output = run(&scratch.0, &gh, &["12", "--repo", REPO]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let ticket = workload_of(&output).ticket.expect("a ticket");
+    assert_eq!(ticket.change_paths, Vec::<String>::new());
+    assert_eq!(ticket.change_paths_problem, "");
+    assert!(
+        !stdout(&output).contains("changePaths"),
+        "a ticket with no list is a workload as it was: {}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn a_list_that_cannot_be_used_is_carried_as_a_problem_and_never_as_no_list() {
+    for (body, why) in [
+        ("## Paths it may change\n- /etc/passwd\n", "absolute"),
+        ("## Paths it may change\n- src/../../x\n", ".."),
+        ("## Paths it may change\n", "empty"),
+        ("## Paths it may change\nsrc/**\n", "bullet"),
+    ] {
+        let scratch = Scratch::new("wl-bad-paths");
+        let gh = github("wl-bad-paths-gh");
+        issue_with_body(&gh, body);
+
+        let output = run(&scratch.0, &gh, &["12", "--repo", REPO]);
+
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{body:?}: {}",
+            stderr(&output)
+        );
+        let ticket = workload_of(&output).ticket.expect("a ticket");
+        assert!(ticket.change_paths.is_empty(), "{body:?}");
+        assert!(
+            ticket.change_paths_problem.contains(why),
+            "{body:?}: {}",
+            ticket.change_paths_problem
+        );
+    }
+}
