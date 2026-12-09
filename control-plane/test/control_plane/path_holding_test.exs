@@ -179,6 +179,57 @@ defmodule ControlPlane.PathHoldingTest do
     end
   end
 
+  describe "a push refused for a file outside the paths" do
+    # What the executor writes for it: a run that ended blocked with its question, and the refusal
+    # on its record under the output layer.
+    setup do
+      id = queue(1, ["web/**"])
+      Repo.update_all(from(w in Workload, where: w.id == ^id), set: [state: "blocked"])
+
+      :ok =
+        Workloads.keep_record(id, %{
+          "outcome" => "OUTCOME_BLOCKED",
+          "question" =>
+            "The change touches `docs/outside.txt` outside the paths this ticket may change (`web/**`), so nothing was pushed. Either widen the list under \"Paths it may change\" in the ticket to cover them and approve the ticket again, or answer that you want a smaller change that stays inside the list.",
+          "refused" => [
+            %{
+              "layer" => "output",
+              "what" => "push of the change",
+              "why" =>
+                "nothing was pushed: the change touches `docs/outside.txt` outside the paths the ticket may change"
+            }
+          ]
+        })
+
+      %{id: id}
+    end
+
+    test "reaches the ticket as a person's question that names the file", %{id: id} do
+      page = ControlPlane.Api.Read.Tickets.ticket("erinversfeldcodes/gazebolang", 1)
+
+      assert %{kind: "question", text: text} = page.needs
+      assert text =~ "docs/outside.txt"
+      assert text =~ "widen the list"
+      assert text =~ "smaller change"
+      assert [%{workload: ^id}] = ControlPlane.Api.Read.Questions.questions()
+    end
+
+    test "is on the run's page and counted against the output layer", %{id: id} do
+      run = ControlPlane.Api.Read.Workload.workload(Workloads.get(id))
+
+      assert [%{layer: "output", why: why}] = run.refused
+      assert why =~ "docs/outside.txt"
+
+      Repo.update_all(from(w in Workload, where: w.id == ^id),
+        set: [finished_at: DateTime.utc_now()]
+      )
+
+      today = ControlPlane.Refusals.per_day(DateTime.utc_now(), 1)
+      assert today.total == 1
+      assert [%{by_layer: %{"output" => 1}}] = today.days
+    end
+  end
+
   describe "what a ticket page and the board show" do
     test "the board's row says what holds a ticket that waits", %{token: token} do
       previous = Application.get_env(:control_plane, :intake)
