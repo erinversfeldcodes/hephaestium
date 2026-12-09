@@ -1,4 +1,4 @@
-import { test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { answerFromFixtures, type Answers } from "./server";
 
 /** The port the built dashboard is served on: a run that must not meet another's sets DASHBOARD_PORT. */
@@ -80,7 +80,7 @@ export async function prepare(page: Page, origin: string, theme: Theme, options:
       await page.goto(path);
       await page.getByText(ready, { exact: false }).first().waitFor();
       // Controls arrive with the data, so the page is ready once nothing on it is still loading.
-      await page.getByText("Loading", { exact: true }).waitFor({ state: "detached" });
+      await expect(page.getByText("Loading", { exact: true })).toHaveCount(0);
       await answers.quiet();
     },
   };

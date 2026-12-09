@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { checkAccessible, checkNoSideScroll, checkTheme } from "./checks";
 import { eachThemeAndSize, origin, prepare } from "./pages";
+import { world } from "./wire";
 
 // The parts of the design that no ticket of their own asks for: the board as the home page with
 // the time on a step that is going, the findings of each lens as bars with their words, and each
@@ -14,7 +15,11 @@ eachThemeAndSize("the design's own parts", (theme) => {
     await expect(page.getByRole("link", { name: "Board" })).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("link", { name: "Tickets" })).toHaveCount(0);
     const stage = page.locator(".row", { hasText: "Teach the parser about guards" }).first().locator(".stage");
-    await expect(stage).toContainText(/Implementing · 1 h (34|35|36) m elapsed/);
+    // The stand-in's world is made once, when the test process starts, so the age of the approval is read
+    // against the clock now and allowed a minute either way, whatever the machine has been doing since.
+    const minutes = Math.floor((Date.now() - Date.parse(world.tickets[0]!.approvedAt!)) / 60_000);
+    const words = [minutes - 1, minutes, minutes + 1].map((m) => `${Math.floor(m / 60)} h ${m % 60} m`).join("|");
+    await expect(stage).toContainText(new RegExp(`Implementing · (${words}) elapsed`));
     await checkTheme(page, theme.shows);
     await checkNoSideScroll(page);
     await checkAccessible(page);

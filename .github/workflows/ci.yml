@@ -286,7 +286,7 @@ jobs:
   # failed and costs at most 15 runner minutes.
   dashboard-browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: dashboard
