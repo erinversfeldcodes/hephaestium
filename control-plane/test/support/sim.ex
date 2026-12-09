@@ -35,7 +35,7 @@ defmodule ControlPlane.Sim do
 
   alias ControlPlane.Sim.{Audit, GitHub, Journal, Link, Plants, Report, Rng, Worker}
 
-  @tables ~w(later_fixes notice_claims pull_requests events workload_leases workloads device_tokens)
+  @tables ~w(trace_events slot_idle ready_removals later_fixes notice_claims pull_requests events workload_leases workloads device_tokens)
 
   @defaults %{
     name: "run",
