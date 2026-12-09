@@ -57,8 +57,8 @@ or spend counted twice. The measured runs so far are
 [12 workers](../control-plane/sim/reports/full-seed1-w12.txt) and
 [8 workers](../control-plane/sim/reports/full-seed1-w8.txt) (three seeds each, in the same
 directory, as are 2 and 4): every hypothesis held, over 196 workloads and 82 leases ended by the
-clock at 12 workers, and 133 and 60 at 8. It found one defect, which is open and listed on that
-page.
+clock at 12 workers, and 133 and 60 at 8. It found one defect, which is fixed and
+described on that page.
 
 What a soak has not yet shown is not shown here: no day has been run. The report and the cap are
 built and tested against made-up days, and no day of real runs has passed.

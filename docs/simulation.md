@@ -117,7 +117,6 @@ cd control-plane
 mix test test/sim          # the small size: 2, 4, 8 and 12 workers, a fixed seed, about 10 seconds
 mix sim                    # the full size: three seeds at each of 2, 4, 8 and 12 workers, about 40 seconds
 HEPH_SIM_SEED=2 HEPH_SIM_WORKERS=8 mix sim     # one run again, at full size
-mix test test/sim --only known_defect          # the defects found and not fixed; they fail
 ```
 
 The small size runs in the default suite (`mix test`). The full size is selected by
@@ -159,7 +158,10 @@ A report that says "held" and whose counts show no worker died proves nothing ab
 
 - The stand-in code host proves the control plane's logic against the shapes GitHub answers in. It
   does not prove that GitHub answers that way. Its open-a-change call mirrors what the real adapter
-  does (it looks for an open pull request for the branch before it makes one) and does not run it.
+  does (it looks for the branch's pull request in every state before it makes one) and does not run
+  it; the adapter's own lookup is tested against the `gh` stand-in. The simulation has no person who
+  closes a pull request without merging it, so that half of the lookup is shown only by the
+  adapter and settle tests.
 - Nothing watches the default branch for red. Hypothesis 4's second half is therefore about the
   routes that exist: a revert is recorded once (`LaterFixes`) and a notice is told once
   (`Notices`, `NoticeClaim`). The person who answers a red default branch is the simulation's, so
@@ -183,22 +185,24 @@ further small runs at 25 in 100 calls failing, with seeds 100 to 130 at each wor
 
 It found one defect and one thing that is not.
 
-**Found, not fixed: a pull request merged before the control plane recorded that it was opened.**
+**Found and fixed: a pull request merged before the control plane recorded that it was opened.**
 The code host makes a pull request and the answer is lost; the run's branch stays pushed with no
-pull request recorded, and the next pass would find the open one and record it. If a person merges
-it first, the next pass finds no *open* pull request for the branch (the adapter asks only for open
-ones) and asks for a new one. In the simulation GitHub answers 422 (no commits between the
-branches), so the run stays pushed for ever and the merged pull request is never recorded: the
-checks `merges_recorded_once` and `no_lost_workload` fail. The alert `pull_request_not_opened`
-would say so after half an hour. Reproduce with seed 5 and 2 workers:
-`mix test test/sim --only known_defect`, whose report is
-`control-plane/sim/reports/known-defect-seed5-w2.txt`. It is left as a failing test tagged
-`known_defect` because the right fix is a decision about what the adapter does with a pull request
-that is merged or closed (look at every state, and settle the run by what it finds), which changes
-what a closed pull request means for a run. Whether GitHub answers 422 for a branch that was
-squash-merged is the stand-in's assumption and is not verified here; if it let a second pull
-request be opened, the run would record the second and the merged one would still be unrecorded.
-Either way the first pull request is lost to the record.
+pull request recorded, and the next pass finds the pull request and records it. If a person merged
+it first, the adapter, which then asked only for open pull requests, found none and asked for a
+new one. In the simulation GitHub answers 422 (no commits between the branches), so the run stayed
+pushed for ever and the merged pull request was never recorded: the checks `merges_recorded_once`
+and `no_lost_workload` failed. The alert `pull_request_not_opened` would have said so after half
+an hour. It repeated with seed 5 and 2 workers (3 of 3). The adapter now looks the branch's pull
+request up in every state (an open one if there is one, else the most recently made), so a merged
+one is recorded and its run settles as done, and a closed one that was not merged is recorded and
+its run settles as abandoned, with no second pull request opened. The regression test is "a pull
+request merged before its opening was recorded is still recorded, and its run ends" in
+`test/sim/sim_test.exs`, and its run is kept as
+`control-plane/sim/reports/regression-merged-before-recorded-seed5-w2.txt`. The adapter itself is
+tested against the `gh` stand-in (`test/control_plane/open_change_lookup_test.exs`). Whether GitHub
+answers 422 for a second pull request on a branch that was squash-merged is still the stand-in's
+assumption and is not verified here; the fix does not depend on it, because no second request is
+made.
 
 **Not a defect: a settle pass can meet a pushed run before its record.** The executor says it
 pushed in an event and sends the record after, so a pass between the two finds a pushed workload
@@ -209,7 +213,5 @@ the next pass. It heals, and the log line is an error that is not one.
 
 - A new hypothesis is written in the table above first, with its plant, then built.
 - A defect the simulation finds is reported with the seed that repeats it. It is fixed with a
-  regression test that was red first if the fix is small and obviously right; otherwise it is left
-  as a failing test tagged `known_defect` and listed above.
-- The `known_defect` tag is excluded from the default suite (`test/test_helper.exs`); `--only` runs
-  them.
+  regression test that was red first. A defect whose fix is a decision is kept as an open ticket
+  and listed above until it is made; no test is left failing in the default suite.
