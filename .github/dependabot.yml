@@ -20,6 +20,16 @@ updates:
     groups:
       cargo:
         update-types: [minor, patch]
+    # The athenaeum crate is pinned by a git tag that moves with `heph sync --update`, together with
+    # .athenaeum/lock.toml, so Dependabot does not propose it. Twice it proposed an older tag
+    # (v0.29.0, against the pinned v0.36.0). Best explanation, unconfirmed: the cooldown above
+    # makes it pick the newest tag at least 7 days old, and for a git-tag dependency it does not
+    # appear to check that this is higher than the pinned one (inferred, not confirmed). On
+    # 2026-12-09 the tags were v0.29.0 on 2026-11-26, v0.30.0 on 2026-12-03 and v0.31.0 to v0.36.0
+    # on 2026-12-04 to 2026-12-08, so v0.29.0 was the newest outside the cooldown. It would clear
+    # for v0.36.0 on 2026-12-15 and come back after each release, as tags come every few days.
+    ignore:
+      - dependency-name: "athenaeum"
 
   - package-ecosystem: mix
     directory: /control-plane
