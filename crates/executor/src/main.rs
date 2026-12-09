@@ -30,6 +30,13 @@ fn main() -> ExitCode {
         let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
         return heph::load::run(&rest);
     }
+    // The check the agent's runtime runs before each call of a tool, which reads the call.
+    if let [first, rest @ ..] = args.as_slice()
+        && first == "hook"
+    {
+        let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+        return executor::hook::run(&rest);
+    }
     // The helper an agent runs a named observation of a live system with.
     if let [first, rest @ ..] = args.as_slice()
         && first == "observe"

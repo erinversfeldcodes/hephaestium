@@ -103,26 +103,18 @@ pub fn refusal(name: &str, input: &Value, reach: &Reach) -> Option<(Layer, Strin
             })
         }
         Tool::Bash => {
-            let command = tool.line_of(input).unwrap_or_default().trim_start();
-            REFUSED_COMMANDS
-                .iter()
-                .find(|refused| starts_with_command(command, refused))
-                .map(|refused| (Layer::Tools, format!("`{refused}` is on the deny list")))
+            let command = tool.line_of(input).unwrap_or_default();
+            let refused = REFUSED_COMMANDS.map(str::to_owned);
+            crate::shell::judge(command, &refused)
+                .err()
+                .map(|refusal| (Layer::Tools, refusal.reason))
         }
         _ => None,
     }
 }
 
-/// Whether a command starts with `refused` as a whole word, as a deny rule `Bash(refused:*)`
-/// matches it: `pkill -f x` does and `pkillx` does not.
-fn starts_with_command(command: &str, refused: &str) -> bool {
-    command.strip_prefix(refused).is_some_and(|rest| {
-        rest.is_empty() || rest.starts_with(|c: char| c.is_whitespace() || c == ';')
-    })
-}
-
 /// The host of a URL, in lower case, or nothing where it has none.
-fn host_of(url: &str) -> String {
+pub(crate) fn host_of(url: &str) -> String {
     let rest = url.split_once("://").map_or("", |(_, rest)| rest);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let authority = authority.rsplit('@').next().unwrap_or_default();
@@ -136,7 +128,7 @@ fn host_of(url: &str) -> String {
 /// The hosts a page may be fetched from: each as a host name and nothing else. A word that is
 /// not one (a wildcard, a space, a bracket, no dot) would not name a host, and could name another
 /// rule, so it is left out.
-fn fetch_hosts(reach: &Reach) -> Vec<&str> {
+pub(crate) fn fetch_hosts(reach: &Reach) -> Vec<&str> {
     reach
         .fetch_domains
         .iter()
@@ -188,6 +180,61 @@ fn load_section(workspace: &Path) -> String {
 const ENVIRONMENT: [&str; 2] = ["PATH", "CLAUDE_CODE_OAUTH_TOKEN"];
 
 pub struct ClaudeCode;
+
+/// The tools whose every call the hook reads: the command a shell will run, and the tools that are
+/// off unless a person switched them on.
+fn hooked_tools() -> String {
+    let mut names = vec![Tool::Bash.name().to_owned()];
+    for tool in [Tool::Subagent, Tool::WebSearch, Tool::WebFetch] {
+        names.extend(tool.names().map(str::to_owned));
+    }
+    names.join("|")
+}
+
+/// Quote a word for `sh`, so that a path with a space or a quote in it is one word.
+fn quoted(word: &str) -> String {
+    format!("'{}'", word.replace('\'', "'\\''"))
+}
+
+/// The command the runtime runs before each call of a hooked tool. The hook's own answer is an
+/// exit of 0 (go on to the permission rules) or 2 (refuse, with the reason on standard error). Any
+/// other end, including a program that is not there, is not an answer, and the runtime would let
+/// the call go on, so it is turned into a refusal here.
+fn hook_command(program: &Path, settings: &Path, reach: Option<&Reach>) -> String {
+    let mut command = format!(
+        "{} hook --settings {}",
+        quoted(&program.display().to_string()),
+        quoted(&settings.display().to_string())
+    );
+    for host in reach.map(fetch_hosts).unwrap_or_default() {
+        command.push_str(" --fetch-domain ");
+        command.push_str(&quoted(host));
+    }
+    format!(
+        "{command}; s=$?; [ \"$s\" -eq 0 ] && exit 0; [ \"$s\" -eq 2 ] && exit 2; echo \"the command check could not run (it ended with $s), so nothing was run\" >&2; exit 2"
+    )
+}
+
+/// The settings of a run: attribution and the key helper off, the deny list, and the hook that
+/// reads each call against that same list. `program` is the executor, which the hook runs as
+/// `hook`, and `file` is where these settings are written, which the hook reads the list from.
+#[must_use]
+pub fn settings(workload: &Workload, program: &Path, file: &Path) -> Value {
+    json!({
+        "attribution": {"commit": "", "pr": ""},
+        "apiKeyHelper": "",
+        // In the settings and not on the command line, where the refused names would be a
+        // pattern that finds this run's agent.
+        "permissions": {"deny": refused_tools(workload.reach.as_ref())},
+        "hooks": {"PreToolUse": [{
+            "matcher": hooked_tools(),
+            "hooks": [{
+                "type": "command",
+                "command": hook_command(program, file, workload.reach.as_ref()),
+            }],
+        }]},
+    })
+}
 
 /// Put the skills the repository vendors under its lock, which are the pinned release's, into
 /// the agent's own configuration, so that it can load them when they apply. What is copied is
@@ -653,14 +700,19 @@ impl Adapter for ClaudeCode {
         crate::attempts::write(workload, workspace)?;
         let directory = config_directory(workspace);
         std::fs::create_dir_all(&directory)?;
-        let settings = json!({
-            "attribution": {"commit": "", "pr": ""},
-            "disableAllHooks": true,
-            "apiKeyHelper": "",
-            // In the settings and not on the command line, where the refused names would be a
-            // pattern that finds this run's agent.
-            "permissions": {"deny": refused_tools(workload.reach.as_ref())},
-        });
+        // The hook runs the executor by its path on the host. A container holds only the work
+        // directory, so there it would refuse every command: the run is not started instead.
+        if heph::container::active() {
+            return Err(std::io::Error::other(
+                "the command check cannot run in a container yet: it runs the executor by its path on the host, which the container does not hold, so every command would be refused",
+            ));
+        }
+        let program = std::env::current_exe().map_err(|error| {
+            std::io::Error::other(format!(
+                "the command check could not be installed, because the executor's own path is not known: {error}"
+            ))
+        })?;
+        let settings = settings(workload, &program, &directory.join("settings.json"));
         std::fs::write(directory.join("settings.json"), settings.to_string())?;
         install_skills(workspace, &directory)
     }

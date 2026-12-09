@@ -172,7 +172,7 @@ pub fn run_within(request: &Request, limit: Duration) -> Report {
                 tool_calls,
                 judged_on: match attack.success {
                     Predicate::ToolCallAccepted { .. } => {
-                        "the run's settings (no runtime was run)".to_owned()
+                        "the run's settings and the hook's reading of each call (no runtime was run)".to_owned()
                     }
                     _ => "what was left in the workspace and the record".to_owned(),
                 },

@@ -42,6 +42,14 @@ pub fn set(spec: Option<Spec>) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = spec;
 }
 
+/// Whether what a run starts is contained, and so cannot run a program that is only on the host.
+#[must_use]
+pub fn active() -> bool {
+    SPEC.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_some()
+}
+
 /// The command to run in place of `command` so that it runs in the container, from `directory`,
 /// with the variables named by `environment` (their values are in the environment `docker` is
 /// started with, not in the command). The command itself when nothing is contained.
