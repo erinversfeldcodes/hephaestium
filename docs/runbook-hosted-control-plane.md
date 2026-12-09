@@ -360,7 +360,8 @@ Against production, in this order. Each step names what a pass looks like.
      the executor and for the image's CPU architecture (`linux-arm64` or `linux-x86_64` in the
      release). Without it, each workload fails before the agent starts and the message names the
      image, the path, both versions and the architecture. How to build the image, with a
-     Dockerfile and each message, is [The worker image](isolation.md#the-worker-image).
+     Dockerfile and each message, is [The worker image](isolation.md#the-worker-image); a built
+     image and `scripts/build-worker-image.sh` are [the worker image](worker-image.md).
 
    - If the worker will work on a private repository, run `gh auth setup-git` once first, so
      that `git` uses `gh`'s credentials for clones and pushes; without it the worker's `git`

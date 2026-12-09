@@ -65,6 +65,8 @@ built and tested against made-up days, and no day of real runs has passed.
 
 ## The worker image
 
+A built image, with the toolchain of gazebolang, and how to build and test it, is [the worker image](worker-image.md); this section is what any image must hold.
+
 A run in a container (`--container IMAGE`, or `HEPH_CONTAINER` for a worker) runs the agent's
 command check from the image, because the container holds only the run's work directory and cannot
 reach the executor on the host. The image must hold the check at one fixed path:
