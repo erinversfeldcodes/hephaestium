@@ -49,6 +49,14 @@ updates:
     cooldown:
       default-days: 7
 
+  # The worker image and the gazebolang image pin their base images by digest; this keeps them current.
+  - package-ecosystem: docker
+    directory: /worker-image
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
   - package-ecosystem: npm
     directory: /dashboard
     schedule:
