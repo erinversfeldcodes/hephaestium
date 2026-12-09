@@ -20,7 +20,7 @@ defmodule ControlPlane.PushedPullRequestTest do
           |> Jason.decode!()
   @written %{"pushedBranch" => @record["pushedBranch"]}
   @branch @written["pushedBranch"]["branch"]
-  @list "repos/#{@repo}/pulls?state=open&head=erinversfeldcodes:#{@branch}&per_page=1"
+  @list "repos/#{@repo}/pulls?state=all&head=erinversfeldcodes:#{@branch}&sort=created&direction=desc&per_page=100"
   @create "repos/#{@repo}/pulls"
 
   setup do
@@ -184,6 +184,52 @@ defmodule ControlPlane.PushedPullRequestTest do
     assert [%{result: :ok}] = Settle.open_pending()
     assert %{record: %{"pullRequest" => %{"number" => 9}}} = Workloads.get(id)
     assert pulls_opened(gh) == []
+  end
+
+  describe "a pull request that ended before the pass that looked for it" do
+    @pull "repos/#{@repo}/pulls/9"
+    @found_url "https://github.com/#{@repo}/pull/9"
+
+    defp found(gh, state, merged) do
+      StandInGitHub.respond(gh, @list, [
+        %{"html_url" => @found_url, "number" => 9, "state" => state}
+      ])
+
+      StandInGitHub.respond(gh, @pull, %{
+        "state" => state,
+        "merged" => merged,
+        "head" => %{"sha" => "f6f2dc5f9df5fb32ff2a5c36ebee4e3bc9e159d5"},
+        "base" => %{"ref" => "main"}
+      })
+    end
+
+    test "one merged meanwhile is recorded, opens no second, and the run settles as done",
+         %{gh: gh, id: id} do
+      found(gh, "closed", true)
+
+      assert [%{result: :ok}] = Settle.open_pending()
+
+      assert %{state: "completed", record: %{"pullRequest" => %{"number" => 9}}} =
+               Workloads.get(id)
+
+      assert pulls_opened(gh) == []
+
+      assert %{result: :done} = Enum.find(Settle.run(), &(&1.workload_id == id))
+      assert Workloads.get(id).settled_at
+    end
+
+    test "one closed meanwhile is recorded, opens no second, and the run is abandoned",
+         %{gh: gh, id: id} do
+      found(gh, "closed", false)
+
+      assert [%{result: :ok}] = Settle.open_pending()
+      assert %{record: %{"pullRequest" => %{"number" => 9}}} = Workloads.get(id)
+      assert pulls_opened(gh) == []
+
+      assert %{result: :abandoned} = Enum.find(Settle.run(), &(&1.workload_id == id))
+      assert [] = Settle.open_pending()
+      assert pulls_opened(gh) == []
+    end
   end
 
   test "a claim a stopped control plane left is released when the next one starts", %{id: id} do

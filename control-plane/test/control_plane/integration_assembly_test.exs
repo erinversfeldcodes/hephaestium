@@ -100,7 +100,7 @@ defmodule ControlPlane.IntegrationAssemblyTest do
 
     StandInGitHub.respond(
       gh,
-      "repos/#{@repo}/pulls?state=open&head=#{owner}:epic/20&per_page=1",
+      "repos/#{@repo}/pulls?state=all&head=#{owner}:epic/20&sort=created&direction=desc&per_page=100",
       []
     )
 
