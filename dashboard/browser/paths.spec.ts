@@ -6,8 +6,8 @@ import { eachThemeAndSize, origin, prepare } from "./pages";
 // never widens the page, and a ticket that waits on another's paths says which ticket holds them and
 // which patterns collide. A ticket that names none has no panel. Every control is also walked in
 // pages.spec.ts.
-const limited = "/tickets/erinversfeldcodes/gazebolang/19";
-const held = "/tickets/erinversfeldcodes/gazebolang/20";
+const limited = "/tickets/erinversfeldcodes/gazebolang/31";
+const held = "/tickets/erinversfeldcodes/gazebolang/32";
 
 eachThemeAndSize("the paths a ticket may change", (theme) => {
   test("are listed, each as it was named, a long one wrapping in its own chip, and are readable", async ({ page }) => {

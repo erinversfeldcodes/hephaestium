@@ -366,10 +366,10 @@ export const judgedVerdicts: Verdict[] = [
 ];
 
 /** The number of the ticket that names the paths it may change, and runs. */
-export const limitedTicket = 19;
+export const limitedTicket = 31;
 
 /** The number of the ticket that names its paths and waits on the paths of a running ticket. */
-export const heldTicket = 20;
+export const heldTicket = 32;
 
 /** A ticket that names the paths it may change, one of them long enough to have to wrap on a narrow screen. */
 export const limitedDetail: TicketDetail = {
