@@ -9,8 +9,8 @@
         "predicted": null,
         "refused": {
           "needed": 20,
-          "reason": "1 run ended in the 14 days read, and at least 20 are needed to predict anything",
-          "sample": 1
+          "reason": "0 runs ended in the 14 days read, and at least 20 are needed to predict anything",
+          "sample": 0
         },
         "slots": 1
       },
@@ -37,7 +37,7 @@
   "min_runs": 20,
   "model": null,
   "observed": {
-    "arrivals": 0,
+    "arrivals": 6,
     "days": 14.0,
     "delivered_tickets": 1,
     "runs": 0

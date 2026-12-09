@@ -37,7 +37,6 @@ defmodule ControlPlane.Api.ContractTest do
   @scheduled_verdict "00000000-0000-4000-8000-000000000006"
   @fixed_ids [@implementation, @review, @asked, @queued, @merged_verdict, @scheduled_verdict]
 
-  @base ~U[2026-11-18 07:00:00Z]
 
   # Each file, the path the dashboard asks for it by, and what is checked of it besides its shape:
   # that the seeded data reached it, so that a file of empty lists does not pass for a contract.
@@ -178,6 +177,16 @@ defmodule ControlPlane.Api.ContractTest do
 
   # --- the world the answers are about ---
 
+  # Two days before the start of today, at seven: far enough back to be in every window the answers
+  # look back over (14 and 28 days) and never in the future, whatever day the test runs. The moments and
+  # days in an answer are written as one value, so the day it is run on does not reach the kept files.
+  defp base do
+    DateTime.utc_now()
+    |> DateTime.to_date()
+    |> Date.add(-2)
+    |> DateTime.new!(~T[07:00:00], "Etc/UTC")
+  end
+
   defp make(id, number, extra, state, minutes) do
     {:ok, _} =
       Fixtures.workload(id)
@@ -185,7 +194,7 @@ defmodule ControlPlane.Api.ContractTest do
       |> Map.merge(extra)
       |> Workloads.create()
 
-    at = DateTime.add(@base, minutes * 60, :second)
+    at = DateTime.add(base(), minutes * 60, :second)
 
     ControlPlane.Repo.update_all(from(w in Workload, where: w.id == ^id),
       set: [state: state, inserted_at: at, updated_at: at]
