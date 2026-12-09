@@ -453,10 +453,36 @@ defmodule ControlPlane.Api.ContractTest do
       assert File.exists?(file),
              "#{name}.json is not kept: run with UPDATE_CONTRACT=1 to write it, and commit it"
 
-      assert File.read!(file) == text,
+      kept = File.read!(file)
+
+      assert kept == text,
              "what the control plane sends as #{name} has changed from dashboard/src/contract/#{name}.json: " <>
-               "run with UPDATE_CONTRACT=1 to write it again, then run the dashboard's tests"
+               "run with UPDATE_CONTRACT=1 to write it again, then run the dashboard's tests." <>
+               differences(kept, text)
     end
+  end
+
+  # The first lines that differ, kept and sent, so that a failure on a machine nobody can reach says what changed.
+  defp differences(kept, sent) do
+    kept = String.split(kept, "\n")
+    sent = String.split(sent, "\n")
+
+    lines =
+      kept
+      |> Enum.zip(sent)
+      |> Enum.with_index(1)
+      |> Enum.reject(fn {{a, b}, _} -> a == b end)
+      |> Enum.take(12)
+      |> Enum.map(fn {{a, b}, n} ->
+        "\n  line #{n}: kept #{String.trim(a)} | sent #{String.trim(b)}"
+      end)
+
+    sizes =
+      if length(kept) == length(sent),
+        do: "",
+        else: "\n  the kept file has #{length(kept)} lines, the answer #{length(sent)}"
+
+    sizes <> Enum.join(lines)
   end
 
   @uuid ~r/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/
