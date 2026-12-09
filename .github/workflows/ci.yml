@@ -447,7 +447,8 @@ jobs:
             scripts/render-settings-tables.sh scripts/test-render-settings-tables.sh \
             scripts/check-control-plane.sh scripts/test-check-control-plane.sh \
             scripts/check-release-config.sh scripts/test-check-release-config.sh \
-            scripts/check-frozen-inputs.sh scripts/test-check-frozen-inputs.sh
+            scripts/check-frozen-inputs.sh scripts/test-check-frozen-inputs.sh \
+            scripts/build-worker-image.sh scripts/test-worker-image.sh
       - name: Tested
         run: scripts/test-deploy-scripts.sh
       # A release is made only on a passing evaluation gate for its commit, or a person's
