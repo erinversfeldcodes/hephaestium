@@ -960,8 +960,10 @@ defmodule ControlPlane.Workloads do
   @doc false
   def awaiting_pull_request_query do
     from w in Workload,
+      as: :gated,
       # A settled one belongs to a ticket that has since ended: nothing is opened for it.
       where: w.state == "pushed" and is_nil(w.settled_at),
+      where: not exists(held_lease()),
       order_by: [asc: w.updated_at, asc: w.id],
       limit: @opened_each_pass,
       select: %Workload{id: w.id, ticket_number: w.ticket_number}
@@ -1094,7 +1096,9 @@ defmodule ControlPlane.Workloads do
     {count, claimed} =
       Repo.update_all(
         from(w in Workload,
+          as: :gated,
           where: w.id == ^id and w.state == "pushed",
+          where: not exists(held_lease()),
           select: w
         ),
         set: [state: "opening", updated_at: DateTime.utc_now()]
@@ -1127,10 +1131,30 @@ defmodule ControlPlane.Workloads do
 
   defp awaiting_settlement_query do
     from(w in Workload,
+      as: :gated,
       where:
         w.state == "completed" and is_nil(w.settled_at) and
           fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
+      where: not exists(held_lease()),
       order_by: [asc: w.inserted_at, asc: w.id]
+    )
+  end
+
+  @doc "Whether an executor still holds the workload: its lease is not let go, lapsed or not."
+  @spec lease_held?(Ecto.UUID.t()) :: boolean()
+  def lease_held?(id),
+    do:
+      Repo.exists?(
+        from(l in ControlPlane.WorkloadLease, where: l.workload_id == ^id and l.active)
+      )
+
+  # An executor still holds the workload: its lease is not let go, whether or not it has lapsed.
+  # Nothing lands for a workload that has not said how it ended and been let go, so a lease that
+  # lapsed is dealt with by the sweep first.
+  defp held_lease do
+    from(l in ControlPlane.WorkloadLease,
+      where: l.workload_id == parent_as(:gated).id and l.active,
+      select: 1
     )
   end
 
