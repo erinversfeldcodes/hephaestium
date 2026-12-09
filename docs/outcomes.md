@@ -41,6 +41,15 @@ tickets left out for a red base), its `later_fixes` carries `left_out`, and the 
 `left_out_for_red_base`. The `runs` table of the export carries `base_checks` and
 `left_out_for_base` for each run whose pull request merged.
 
+## A pull request that ended before it was recorded
+
+A branch's pull request is looked up in every state before a new one is made. If the answer to
+opening it was lost and a person merged or closed it before the next pass, that pull request is
+still the run's: it is recorded, a merged one counts as delivered and the run settles as done, and
+a closed one that was not merged counts as not delivered and settles as abandoned, exactly as when
+it is closed after being recorded. No second pull request is opened for a branch a person closed.
+Where a branch has several, an open one is taken, else the one made most recently.
+
 ## Review rounds
 
 A round is a review of a lens that gave a verdict, counted up to and with the one that approved.

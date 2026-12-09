@@ -183,21 +183,31 @@ defmodule ControlPlane.GitHub.CodeHost do
     end
   end
 
-  # A pull request already open for the branch is the answer, so a pass that is repeated, or one
-  # that follows an executor whose call opened it after all, never opens a second.
+  # A pull request the branch already has, in any state, is the answer, so a pass that is repeated,
+  # or one that follows an executor whose call opened it after all, never opens a second. A person
+  # may have merged or closed it before this pass looked: it is still the branch's, and is handed
+  # back to be recorded, so that settling finds it merged (done) or closed (abandoned) as for any
+  # other. Opening another for a branch whose change merged would be refused, and for one a
+  # person closed would reopen what they turned down.
   @impl true
   def open_change(repository, head, base, title, body) do
     with {:ok, {owner, _name}} <- ControlPlane.Repository.fetch(repository),
          {:ok, existing} <-
-           GitHub.get("repos/#{repository}/pulls?state=open&head=#{owner}:#{head}&per_page=1") do
-      case existing do
-        [%{"html_url" => url, "number" => number} | _] ->
-          {:ok, %{url: url, number: number}}
-
-        _ ->
-          create_change(repository, head, base, title, body)
+           GitHub.get(
+             "repos/#{repository}/pulls?state=all&head=#{owner}:#{head}" <>
+               "&sort=created&direction=desc&per_page=100"
+           ) do
+      case chosen(existing) do
+        %{"html_url" => url, "number" => number} -> {:ok, %{url: url, number: number}}
+        nil -> create_change(repository, head, base, title, body)
       end
     end
+  end
+
+  # An open one if there is one, else the most recently made (the list is newest first).
+  defp chosen(pulls) do
+    pulls = for %{"html_url" => _, "number" => _} = pull <- List.wrap(pulls), do: pull
+    Enum.find(pulls, &(&1["state"] == "open")) || List.first(pulls)
   end
 
   defp create_change(repository, head, base, title, body) do

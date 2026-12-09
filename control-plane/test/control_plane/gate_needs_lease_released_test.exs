@@ -24,7 +24,7 @@ defmodule ControlPlane.GateNeedsLeaseReleasedTest do
           |> Jason.decode!()
   @written %{"pushedBranch" => @record["pushedBranch"]}
   @branch @written["pushedBranch"]["branch"]
-  @list "repos/#{@repo}/pulls?state=open&head=erinversfeldcodes:#{@branch}&per_page=1"
+  @list "repos/#{@repo}/pulls?state=all&head=erinversfeldcodes:#{@branch}&sort=created&direction=desc&per_page=100"
   @create "repos/#{@repo}/pulls"
 
   setup do

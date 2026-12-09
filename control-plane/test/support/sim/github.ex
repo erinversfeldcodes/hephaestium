@@ -17,7 +17,8 @@ defmodule ControlPlane.Sim.GitHub do
 
   What this proves is the control plane's logic against those shapes. It does not prove that
   GitHub answers that way: the shapes were read from the real one, and the real adapter's own
-  handling (it looks for an open pull request before it makes one) is mirrored here, not run.
+  handling (it looks for the branch's pull request in every state before it makes one) is
+  mirrored here, not run; the adapter itself is tested against the `gh` stand-in.
   """
 
   use Agent
@@ -41,7 +42,6 @@ defmodule ControlPlane.Sim.GitHub do
           calls: %{},
           prs: %{},
           by_head: %{},
-          merged_heads: MapSet.new(),
           next_pr: 1,
           main: [],
           next_sha: 1,
@@ -100,17 +100,10 @@ defmodule ControlPlane.Sim.GitHub do
 
   defp run(:open_change, [_repository, head, base, title, body], fault, state) do
     existing = Map.get(state.by_head, head)
-    merged? = MapSet.member?(state.merged_heads, head)
 
     case {fault, existing} do
       {:bad_gateway, _} ->
         {{:error, "gh: Bad Gateway (HTTP 502)"}, 0} |> with_state(state)
-
-      # The branch's change merged, so the branch has nothing the base lacks and no new change is
-      # made for it: GitHub answers a 422, and the open one it looks for first is no longer there.
-      {_, nil} when merged? ->
-        {{:error, "gh: Validation Failed: No commits between #{base} and #{head} (HTTP 422)"}, 0}
-        |> with_state(state)
 
       {:exists_race, nil} ->
         {_pr, state} = make_pr(state, head, base, title, body)
@@ -130,7 +123,8 @@ defmodule ControlPlane.Sim.GitHub do
         {pr, state} = make_pr(state, head, base, title, body)
         {{:ok, %{url: url(pr.number), number: pr.number}}, delay(fault)} |> with_state(state)
 
-      # An open pull request for the branch is the answer, as the real adapter finds it first.
+      # A pull request the branch has, open or merged, is the answer, as the real adapter looks in
+      # every state before it makes one.
       {_, number} ->
         {{:ok, %{url: url(number), number: number}}, delay(fault)} |> with_state(state)
     end
@@ -263,15 +257,8 @@ defmodule ControlPlane.Sim.GitHub do
         %{state: :open} = pr ->
           {commit, state} = commit(state, "#{pr.title} (##{number})", red?, number)
           prs = Map.put(state.prs, number, %{pr | state: :merged})
-          by_head = Map.delete(state.by_head, pr.head)
 
-          {{:ok, commit},
-           %{
-             state
-             | prs: prs,
-               by_head: by_head,
-               merged_heads: MapSet.put(state.merged_heads, pr.head)
-           }}
+          {{:ok, commit}, %{state | prs: prs}}
 
         _ ->
           {:not_open, state}

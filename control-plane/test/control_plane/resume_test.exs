@@ -625,7 +625,7 @@ defmodule ControlPlane.ResumeTest do
   end
 
   describe "a ticket whose branch is pushed and whose pull request was never opened" do
-    @pushed_list "repos/#{@repo}/pulls?state=open&head=erinversfeldcodes:#{@branch}&per_page=1"
+    @pushed_list "repos/#{@repo}/pulls?state=all&head=erinversfeldcodes:#{@branch}&sort=created&direction=desc&per_page=100"
     @pulls "repos/#{@repo}/pulls"
 
     # A later run than the original's pushed its branch and ended without a pull request.
