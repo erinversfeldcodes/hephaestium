@@ -22,7 +22,10 @@ allowed=$PWD/docs/container-allowlist.txt
 # The proxy's rules: a client may ask for a host on the list, over https by CONNECT or plain, and
 # nothing else is answered.
 config=$(mktemp)
-trap 'rm -f "$config"' EXIT
+# The temporary file only: `up` points $config at a kept copy, which the proxy reads for as long as
+# it runs and which this must not delete.
+temporary=$config
+trap 'rm -f "$temporary"' EXIT
 cat >"$config" <<'SQUID'
 http_port 3128
 acl allowed dstdomain "/etc/squid/allowed.txt"

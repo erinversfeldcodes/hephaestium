@@ -1,0 +1,210 @@
+# The worker image
+
+A worker started with `--container IMAGE` runs the agent, the repository's setup and its gates in
+a container of that image, which holds the run's work directory and nothing else of the machine.
+This page is the image: what is in it, how it is built, how a worker uses it, and what a contained
+gate needs from the network. The contract the image must meet (the command check at a fixed path,
+of the executor's own release, for the image's architecture) is
+[The worker image](isolation.md#the-worker-image); this is how to meet it.
+
+There are two images, built one on the other:
+
+| Image | Built from | Holds |
+| --- | --- | --- |
+| `heph-worker:<version>` | `worker-image/Dockerfile` | Debian 13 slim, git, procps, Node 24 (from the official image), the Claude Code CLI at one pinned version, `heph-hook` at `/usr/local/bin/heph-hook` (root-owned, mode 0555) |
+| `heph-worker-gazebolang:<version>` | `worker-image/gazebolang.Dockerfile`, `FROM` the one above | the toolchain that `erinversfeldcodes/gazebolang`'s gates need: Rust 1.99.1 with rustfmt, clippy and `wasm32-unknown-unknown`, `just`, `cargo-nextest`, `cargo-deny`, `cargo-audit`, a C and C++ toolchain (gcc, g++, make, cmake, mold, pkg-config, clang, libclang) |
+
+`<version>` is the version of the executor that will run them. The executor asks the image's
+`heph-hook --version` before each run and refuses the run when it is another version, so the
+version is not a default anywhere: `scripts/build-worker-image.sh` reads it from the executor
+(`executor --version` prints `executor X.Y.Z`) and gives it to the build as `HEPHAESTIUM_VERSION`
+and to Docker as the tag.
+
+## Build it
+
+```sh
+# from this repository's root, with the executor the worker will run
+scripts/build-worker-image.sh --executor "$HEPH_EXECUTOR"
+# or, for a version by name
+scripts/build-worker-image.sh --version 0.99.1 --hook-from release
+```
+
+How the version and the source of `heph-hook` are chosen:
+
+- The version is `--version`, else what `--executor PATH` (or `HEPH_EXECUTOR`, or `executor` on
+  `PATH`) prints for `--version`. With none of them the script stops and says so; it never guesses.
+- `--hook-from source` (the default) compiles `heph-hook` from this checkout in `rust:alpine`
+  (musl, so a static binary) with `HEPHAESTIUM_VERSION` set, so it works before a release holds the
+  version. Use it with an executor built from the same checkout: a hook of the same version and
+  other code would be accepted by the version check and still differ.
+- `--hook-from release` downloads `heph-v<version>-linux-arm64` or `-linux-x86_64` (the image's
+  architecture, which is the Docker daemon's) from the release, and checks it against the release's
+  `SHA256SUMS` before it unpacks it. Use it with an executor from `scripts/install-release.sh`.
+  It fails when the release does not hold `heph-hook` for that architecture.
+- Both end with `heph-hook --version` printed by the built binary and compared with the version;
+  `build-worker-image.sh` compares it once more in the finished base image before it builds the
+  second.
+
+Every base image and tool is pinned (images by digest; `just`, `cargo-nextest`, `cargo-deny` and
+`cargo-audit` by version and by sha256, for arm64 and amd64), so the same source builds the same
+image. They are raised by hand. Nothing is built in CI: see "Not built in CI".
+
+## Use it
+
+```sh
+heph worker --control-plane https://<host> --container heph-worker-gazebolang:<version> --workloads 3
+```
+
+The same as `HEPH_CONTAINER=heph-worker-gazebolang:<version>`. The executor runs each command as
+`docker run` with `--user HOSTUID:HOSTGID --cap-drop ALL --security-opt no-new-privileges --tmpfs
+/tmp`, one read-write bind mount of the run's directory at the same path, and the network below
+(`crates/heph/src/container.rs`). The image is written for exactly that:
+
+- **No user, no home.** The run's user has no entry in the image. The executor gives it
+  `HOME=<run directory>/.tool-home`, which is inside the mount, so cargo's registry cache and
+  Claude Code's state are the run's own and are removed with it. Nothing is written to the image.
+- **Tools are root-owned.** `heph-hook`, Claude Code, the Rust toolchain (`/usr/local/rustup`) and
+  the cargo tools are not writable by the run's user. `/tmp` is a tmpfs.
+- **No credential in the image.** No token, no git configuration, no credential helper, no login.
+  What a run needs is passed by name by the executor.
+- **No self-update.** `DISABLE_AUTOUPDATER=1`: the pinned version is the version.
+- `PATH` is the image's; the executor does not pass the host's.
+
+Claude Code is pinned to `2.1.339` (what `claude --version` printed for the runs this was written
+from). Raise `CLAUDE_CODE_VERSION` in `worker-image/Dockerfile` on purpose, and look at a run before
+trusting the new one.
+
+## What the gazebolang image holds, and leaves out
+
+Read from gazebolang's `.athenaeum/manifest.toml`, `justfile`, `rust-toolchain.toml`,
+`.cargo/config.toml` and `.github/workflows`. The gates are `format` (`just fmt-check`), `lint`
+(`just lint`: clippy twice, native and wasm32), `test` (`just test`: `cargo nextest run`) and `e2e`
+(`npm --prefix e2e test`: Playwright).
+
+Held: what those four and the audit workflow run. `.cargo/config.toml` links with
+`-fuse-ld=mold` on Linux, so `mold` and a C compiler are needed to build anything.
+
+Left out, because no gate or test of the manifest runs it:
+
+| Left out | Why | When to add it |
+| --- | --- | --- |
+| Playwright browsers | only `e2e` uses them, and `e2e` needs the app running against a database and a bucket (`BASE_URL`, `DATABASE_URL`), which a contained run is not given | when `e2e` can be run in a container: `npx playwright install --with-deps chromium` in `gazebolang.Dockerfile`, which also needs the Playwright CDN (below) |
+| `sqlx-cli` | only `just db-migrate` | when a run is given a database and applies migrations itself |
+| `cargo-leptos` | only `just dev` and `just build-release`; the gates do not build the site | when a gate builds the site |
+| `docker`, `psql` | the stack's services come from the runtime, not from inside a run | never, in the image |
+
+## What a contained gate needs from the network
+
+The toolchain is in the image, so a gate needs the network only to fetch dependencies:
+
+| Gate or step | Reaches | On the allowlist (`docs/container-allowlist.txt`) |
+| --- | --- | --- |
+| `lint`, `test`: cargo | `index.crates.io` (sparse index) and `static.crates.io` (crate files), over https | yes, by `.crates.io`; gazebolang's `Cargo.lock` has registry crates only and no git dependency |
+| `npm ci` in `editor/` or `e2e/` | `registry.npmjs.org` | yes |
+| Playwright browser install | the Playwright download host (`cdn.playwright.dev`) | no, and not in the image; adding the host widens the network, so do it only when `e2e` runs in a container |
+| `format` | nothing | |
+| the agent itself | `api.anthropic.com` | yes, by `.anthropic.com` |
+
+A worker passes the network to the container in one of two ways, and a worker with neither is
+refused (`contain` in `run.rs`):
+
+- **The limited network, which is the one to use**: `scripts/container-network.sh up` makes an
+  internal Docker network and a proxy that allows only the hosts on the allowlist. Then
+  `HEPH_CONTAINER_NETWORK=heph-run HEPH_CONTAINER_PROXY=http://heph-proxy:3128` (or
+  `--container-network heph-run --container-proxy http://heph-proxy:3128`). The container reaches
+  the proxy and nothing else; cargo and npm use it through `HTTPS_PROXY`, which the executor sets.
+  This is the whole of what is needed for `format`, `lint` and `test` of gazebolang, and nothing on
+  this page asks for more. Checked on this image: `cargo fetch --locked` of gazebolang's 490
+  crates through the proxy succeeds (73 seconds), a request to `index.crates.io` through it
+  returns 200, a request to `example.com` through it is refused, and a request with no proxy
+  cannot resolve any name. See [the guardrails](guardrails.md#4-network).
+- **`--container-open-network`**: the container is on Docker's default network and reaches any
+  host. It says that the network is not limited and widens what an agent can reach to everything;
+  use it only on a machine where that has been decided (a soak on a machine with nothing else on
+  it). `scripts/test-worker-image.sh` uses it because the test has no agent in it.
+
+The image's checks need no network: the executor's probe runs `heph-hook --version` with nothing
+mounted.
+
+## Test it
+
+```sh
+scripts/test-worker-image.sh --executor "$HEPH_EXECUTOR"
+```
+
+No model call, and no credential: the clone of gazebolang is made on the host (`gh repo clone`, or
+`--gazebolang DIR` for one you made) and copied into the run directory; nothing of the host's home
+or tokens is passed in. It builds both images (`--skip-build` to reuse them), then, in a container
+started with the executor's own flags (`--user`, `--cap-drop ALL`, `no-new-privileges`, the tmpfs
+and the one mount, with `HOME` inside it), checks:
+
+- `heph-hook --version` equals the executor's version, the file is `root:root 555`, and the run's
+  user cannot write it;
+- `claude --version` is the pinned version, and git and node run;
+- the run's user can write its `HOME`, `/tmp` and the run directory;
+- the container's environment holds no credential-like variable, and the image has no git
+  configuration;
+- in the gazebolang image `just`, `cargo nextest`, `cargo deny`, `cargo audit`, clippy and rustfmt
+  run, and `rustc` is the version in the repository's `rust-toolchain.toml`;
+- the manifest's gates named by `--gates` (default `format,lint`) run as the manifest says. A gate
+  whose `requires` names a variable the test does not have (`test` needs `DATABASE_URL` and
+  `PIXABAY_API_KEY`; `e2e` needs `BASE_URL` and `DATABASE_URL`) is printed as `skip` with the
+  reason, and is never run without it.
+
+It prints each gate's time, and ends with the list of gates that ran. It exits non-zero on the
+first sign of trouble in any check, with the command and what it printed.
+
+Where Docker runs in a VM (Colima, Docker Desktop) the bind mount must be a directory the VM can
+see: the test makes its run directory under `~/.cache/heph-worker-image` (or `HEPH_TEST_SCRATCH`)
+and says so when the daemon cannot mount it.
+
+## Sizes and times
+
+Measured on an Apple-silicon Mac with a Colima Docker VM of 2 CPUs and 2 GB, arm64 images, a slow
+download link (about 0.7 MB/s), at executor version `0.0.0-dev`:
+
+| | On disk (`docker image ls`) | Compressed |
+| --- | --- | --- |
+| `heph-worker:<version>` | 971 MB | 276 MB |
+| `heph-worker-gazebolang:<version>` | 3.2 GB | 800 MB |
+
+The Rust toolchain with the wasm32 target and clippy is about 650 MB of the second image; the C and
+C++ build tools and clang about 1 GB more.
+
+| Step | Time |
+| --- | --- |
+| Both images, cold (every base image pulled, `heph-hook` compiled from source) | 25 minutes, most of it the pulls |
+| The second image again after a change to its apt layer | under 4 minutes |
+| Both images, nothing changed | 10 seconds |
+| `format` gate in the container (`just fmt-check`) | 1 second |
+| `lint` gate in the container (`just lint`, both clippy passes, cold dependencies) | 956 seconds with `CARGO_BUILD_JOBS=1` and `CMAKE_BUILD_PARALLEL_LEVEL=1`; with the VM's default parallelism it was killed for memory in llama.cpp's C++ at about 5 minutes |
+
+The `lint` time includes compiling the whole dependency tree (the registry cache is the run's own,
+so a second `lint` in the same run directory is much faster). Gazebolang's `lint` is therefore not
+quick on a small VM: give the Docker VM 6 GB or more before a soak with three workloads, and then
+the default parallelism is usable. `just test` was not run; see below.
+
+## Not built in CI
+
+The images are not built by CI, on purpose: the build pulls about 1.2 GB of base images and
+downloads a Rust toolchain, compiles the command check on every change to the Rust sources, and
+takes tens of minutes on a cold cache, for an image that no check in this repository's tests
+depends on. A change that breaks the Dockerfile is found by `scripts/test-worker-image.sh` run by
+hand before a soak, and by the executor's own version check at the first run. A follow-up can build
+the base image on release (where `--hook-from release` is the natural path) and push it to a
+registry, which also makes a worker's start a pull and not a build.
+
+## What this does not settle
+
+- **Cargo's cache is the run's.** `HOME` is the run directory's `.tool-home`, so the gates of one
+  run share cargo's downloads and build output, and a new run downloads and compiles again.
+- **Memory.** A contained `lint` of gazebolang compiles llama.cpp and a large Rust tree; a Docker
+  VM of 2 GB had a compiler killed at default parallelism. Give the VM more before a soak with
+  three workloads, or set `CARGO_BUILD_JOBS` and `CMAKE_BUILD_PARALLEL_LEVEL`.
+- **The release path is only partly proven.** `--hook-from release` was run against v0.125.0: the
+  download and the SHA256SUMS check pass, and the build then stops with a message saying the
+  release holds no `heph-hook` (that release predates the command check, and has no `linux-arm64`
+  tarball at all, so an arm64 Docker daemon, such as this Mac's, cannot use it until a release that
+  ships one). The source path is the proven one.
+- **`test` and `e2e` are not proven in the container**: they need a database, a secret and a
+  running app, which the test deliberately has none of.
