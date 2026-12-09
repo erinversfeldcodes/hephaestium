@@ -659,6 +659,33 @@ section.needs-panel + section {
   margin-top: 1rem;
 }
 
+/* The paths a ticket may change: one chip each, a long pattern wrapping inside its own. */
+.paths {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0 0 0.5rem;
+  padding: 0;
+}
+
+.paths li {
+  min-width: 0;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 0.375rem;
+  padding: 0.15rem 0.5rem;
+}
+
+.paths code {
+  overflow-wrap: anywhere;
+}
+
+.held {
+  margin: 0.5rem 0 0;
+  overflow-wrap: anywhere;
+}
+
 /* The findings a panel lists: one block each, long paths and titles wrapping inside it. */
 .findings,
 .why-diff {

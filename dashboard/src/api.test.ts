@@ -332,6 +332,8 @@ describe("the API client", () => {
       ],
       approved_at: "2026-11-20T08:59:00Z",
       merged_at: null,
+      paths: [],
+      held: null,
       spend: { totals: { usd: 2 }, by_kind: { implementation: { usd: 2 } }, workloads: 1, parts: null },
     };
 
@@ -368,6 +370,8 @@ describe("the API client", () => {
           },
         ],
         needs: null,
+        paths: [],
+        held: null,
         spend: { totals: { usd: 2 }, byKind: { implementation: { usd: 2 } }, workloads: 1 },
       });
       expect(JSON.stringify(ticket)).not.toContain("something an agent said");
@@ -840,6 +844,8 @@ describe("why a revision started, and what a run pushed", () => {
     pull_request: null,
     approved_at: "2026-12-01T00:00:00Z",
     merged_at: "2026-12-02T10:30:00.000000Z",
+    paths: [],
+    held: null,
     workloads: [{ ...run, ...workload }],
     spend: { totals: {}, by_kind: {}, workloads: 0 },
   });

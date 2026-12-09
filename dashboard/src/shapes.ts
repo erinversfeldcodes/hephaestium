@@ -396,6 +396,10 @@ export const ticketDetail = object({
   mergedAt: maybeStr("merged_at"),
   /** What the ticket asks of a person, as its row on the board says it, or null when it asks nothing. */
   needs: maybeNested("needs", needs),
+  /** The paths the ticket may change, as it named them when its latest run of a change was made: empty when it names none and is not limited. */
+  paths: field<readonly string[]>("paths", (value) => (value === undefined ? [] : list(value).map(text))),
+  /** What the ticket's waiting work waits for, as the board says it, or null when nothing holds it. When a running ticket holds a path, it names that ticket and the two patterns. */
+  held: maybeStr("held"),
   workloads: many("workloads", run),
   spend: nested("spend", object({ totals: spent("totals"), byKind: spentBy("by_kind"), workloads: num("workloads") })),
 });

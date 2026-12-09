@@ -39,6 +39,8 @@ export const detail: TicketDetail = {
   approvedAt: "2026-11-19T08:59:00Z",
   mergedAt: null,
   needs: null,
+  paths: [],
+  held: null,
   workloads: [
     {
       id: "w-1",

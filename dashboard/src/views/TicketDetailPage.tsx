@@ -13,6 +13,7 @@ import { Shown, useReloadable, useRemote, type Remote } from "../useRemote";
 import { HowItWent } from "./HowItWent";
 import { LensBars } from "./LensBars";
 import { NeedsPanel } from "./NeedsPanel";
+import { PathsPanel } from "./PathsPanel";
 import { VerdictPanel } from "./VerdictPanel";
 import { FindingsPanel } from "./FindingsPanel";
 import { GatesPanel } from "./GatesPanel";
@@ -229,6 +230,7 @@ function Body({
         now={now}
       />
       <WhereItIs detail={detail} settled={settled} />
+      <PathsPanel detail={detail} />
       <Figures detail={detail} effort={effort} now={now} />
 
       <RunsPanel client={client} detail={detail} now={now} stepOf={stepOf} changed={changed} />

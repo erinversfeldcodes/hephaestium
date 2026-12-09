@@ -15,6 +15,10 @@ import {
   failedGates,
   failedRun,
   failedTicket,
+  heldDetail,
+  heldTicket,
+  limitedDetail,
+  limitedTicket,
   judgedTicket,
   judgedVerdicts,
   revisedDetail,
@@ -211,7 +215,11 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
               ? failedDetail
               : Number(c) === revisedTicket
                 ? revisedDetail
-                : world.detail;
+                : Number(c) === limitedTicket
+                  ? limitedDetail
+                  : Number(c) === heldTicket
+                    ? heldDetail
+                    : world.detail;
         return route.fulfill(json(wireTicket(shown)));
       }
       if (d === "trace") return route.fulfill(json(wireTrace(traceWorld)));
