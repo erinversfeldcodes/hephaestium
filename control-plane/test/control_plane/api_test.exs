@@ -1229,6 +1229,7 @@ defmodule ControlPlane.ApiTest do
 
     test "a run says what ran it, as its own record holds it and not as the setting is today" do
       previous = Application.get_env(:control_plane, :build_commit)
+      previous_time = Application.get_env(:control_plane, :build_commit_time)
       previous_settle = Application.get_env(:control_plane, :settle)
       Application.put_env(:control_plane, :build_commit, "c0ffee")
       Application.put_env(:control_plane, :build_commit_time, "2026-12-01T10:00:00+00:00")
@@ -1236,6 +1237,7 @@ defmodule ControlPlane.ApiTest do
 
       on_exit(fn ->
         Application.put_env(:control_plane, :build_commit, previous)
+        Application.put_env(:control_plane, :build_commit_time, previous_time)
         Application.put_env(:control_plane, :settle, previous_settle)
       end)
 

@@ -93,14 +93,41 @@ defmodule ControlPlane.Api.ContractTest do
     {"write_device_token_revoke_unknown", 404}
   ]
 
+  # What another test of the suite may have left behind: which tests run before this one differs from
+  # one machine to the next, and these two settings are written into the record of each run made here.
+  # The answers kept must not depend on them, so the module starts with them set to something else.
+  setup_all do
+    saved =
+      for key <- [:build_commit, :build_commit_time],
+          do: {key, Application.fetch_env(:control_plane, key)}
+
+    Application.put_env(:control_plane, :build_commit, "left-behind-by-another-test")
+    Application.put_env(:control_plane, :build_commit_time, "2026-12-01T10:00:00+00:00")
+
+    on_exit(fn ->
+      for {key, value} <- saved do
+        case value do
+          {:ok, value} -> Application.put_env(:control_plane, key, value)
+          :error -> Application.delete_env(:control_plane, key)
+        end
+      end
+    end)
+
+    :ok
+  end
+
   setup do
     start_supervised!(UsedStates)
     start_supervised!(ControlPlane.StandInSystems)
     StandInGitHubLogin.accept(%{"good" => "octocat"})
 
     saved =
-      for key <- [:systems, :intake, :executor_link],
+      for key <- [:systems, :intake, :executor_link, :build_commit, :build_commit_time],
           do: {key, Application.fetch_env(:control_plane, key)}
+
+    # The answers kept are of a control plane that does not know what built it.
+    Application.delete_env(:control_plane, :build_commit)
+    Application.delete_env(:control_plane, :build_commit_time)
 
     # The device tokens are served only where the control plane accepts executors.
     Application.put_env(:control_plane, :executor_link, enabled: true)
