@@ -108,7 +108,9 @@ every lens. Nothing runs a review from it yet; see issue #105.
 lock, which pins an Athenaeum release by tag and commit, and links them where an
 agent runtime looks. It refuses a tag that has moved and never overwrites what it
 did not create. `--check` reports drift and changes nothing, and `--update` moves
-the pin to a newer release. See
+the pin to a newer release; the `athenaeum` crate's tag moves with it, and Dependabot is told to
+ignore that crate (`.github/dependabot.yml`), because with its cooldown it proposed an older tag
+than the pinned one (v0.29.0 for v0.36.0, 2026-12-09; the cause is inferred and unconfirmed). See
 [ADR-0013](./docs/adr/0013-sync-vendors-the-pinned-skills-and-never-overwrites-what-it-did-not-create.md).
 
 `heph baseline check` checks a repository's working tree against the baseline, the

@@ -39,6 +39,7 @@ requested=${1:?usage: install-release.sh [--print-env] <version|latest>}
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) platform=macos-arm64 ;;
   Linux-x86_64) platform=linux-x86_64 ;;
+  Linux-aarch64 | Linux-arm64) platform=linux-arm64 ;;
   *) fail "no release is built for $(uname -s) $(uname -m)" ;;
 esac
 

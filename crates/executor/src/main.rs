@@ -7,13 +7,7 @@ use executor::cli;
 use executor::run::{keep_out_of_the_log, run};
 use executor::secrets::{self, Secrets};
 
-/// What a build reports when no version was compiled in.
-const DEVELOPMENT_VERSION: &str = "0.0.0-dev";
-
-const VERSION: &str = match option_env!("HEPHAESTIUM_VERSION") {
-    Some(version) if !version.is_empty() => version,
-    _ => DEVELOPMENT_VERSION,
-};
+use executor::version::VERSION;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -29,6 +23,13 @@ fn main() -> ExitCode {
     {
         let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
         return heph::load::run(&rest);
+    }
+    // The check the agent's runtime runs before each call of a tool, which reads the call.
+    if let [first, rest @ ..] = args.as_slice()
+        && first == "hook"
+    {
+        let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+        return executor::hook::run(&rest);
     }
     // The helper an agent runs a named observation of a live system with.
     if let [first, rest @ ..] = args.as_slice()

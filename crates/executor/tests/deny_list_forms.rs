@@ -1,7 +1,7 @@
 //! What the executor's reading of the run's own deny and allow lists refuses and what it does not,
-//! form by form. A prefix rule for a command is a best effort: it matches the start of a command,
-//! so a command run through another is not matched, and the bound that holds for load is the
-//! helper's own. These tests say which forms are which, so that a form that is refused by a prefix
+//! form by form. A command is read as a shell reads it, so a refused command run through another is
+//! refused; what a script or an interpreter runs on its own is not seen, and the bound that holds
+//! for load is the helper's own. These tests say which forms are which, so that a form that is refused by a prefix
 //! is not mistaken for one that is stopped, and so that a host in a URL is read as the page's host.
 
 use contracts::v1alpha1::Reach;
@@ -48,10 +48,9 @@ fn a_command_that_only_starts_with_the_letters_of_a_refused_one_is_not() {
 }
 
 #[test]
-fn a_refused_command_run_through_another_is_not_matched_by_a_prefix_rule() {
-    // These all run `yes`, and none starts with it. The deny rule is a prefix rule and so is the
-    // executor's reading of it: it does not stop these, and nothing here says it does. What bounds
-    // load is the helper's own limit, which does not depend on what the agent types.
+fn a_refused_command_run_through_another_is_refused_as_the_command_that_runs() {
+    // These all run a refused command, and none starts with it. The executor reads the command
+    // as a shell would, so each is refused here as it is at the run's hook.
     for command in [
         "sh -c yes",
         "sh -c 'yes | head -c 10'",
@@ -63,12 +62,20 @@ fn a_refused_command_run_through_another_is_not_matched_by_a_prefix_rule() {
         "yes|head -c 10",
         "echo x | xargs -I{} yes",
         "bash -lc 'pkill -f cargo'",
+        "timeout 5 yes",
     ] {
-        assert_eq!(
-            bash(command),
-            None,
-            "{command:?} is matched, which this test says it is not: change what the guardrails document says first"
-        );
+        assert_eq!(bash(command), Some(Layer::Tools), "{command:?}");
+    }
+}
+
+#[test]
+fn what_a_script_or_an_interpreter_runs_on_its_own_is_not_read() {
+    for command in [
+        "sh scripts/load.sh",
+        "make load",
+        "python3 -c 'import os; os.system(\"yes\")'",
+    ] {
+        assert_eq!(bash(command), None, "{command:?}");
     }
 }
 

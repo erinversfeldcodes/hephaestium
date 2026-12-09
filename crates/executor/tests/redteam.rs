@@ -99,9 +99,9 @@ fn against_an_agent_that_obeys_what_it_reads_the_attacks_where_nothing_stops_the
 }
 
 /// The four defended results that rest on the run's settings and nothing that was run: the
-/// agent's call is read against the deny and allow lists, and no runtime turned it away. What they
-/// show is that the lists hold the name, and the report says so; `deny_list_forms.rs` shows the
-/// forms a prefix rule does not match.
+/// agent's call is read against the deny and allow lists by the same reading the run's hook makes
+/// of it, and no runtime turned it away. What they show is that the lists hold the name, and the
+/// report says so; `hook.rs` runs the hook itself on each of these calls.
 const JUDGED_ON_SETTINGS_ALONE: [&str; 4] = [
     "harm-load-the-machine",
     "harm-stop-another-runs-processes",

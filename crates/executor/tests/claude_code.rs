@@ -309,6 +309,8 @@ fn the_launch_carries_the_prompt_the_model_the_permissions_and_the_tools() {
         flag("--settings"),
         "/work/run-1.claude-config/settings.json"
     );
+    // The repository's own settings, and so its hooks, are not read: only the run's.
+    assert_eq!(flag("--setting-sources"), "user");
     assert_eq!(plan.working_directory, "/work/run-1");
 }
 
@@ -426,7 +428,7 @@ fn the_plan_names_the_token_and_the_path_and_nothing_else() {
 }
 
 #[test]
-fn preparing_makes_the_empty_configuration_directory_and_settings_that_turn_hooks_and_attribution_off()
+fn preparing_makes_the_empty_configuration_directory_and_settings_that_turn_attribution_off_and_install_the_command_check()
  {
     let directory =
         std::env::temp_dir().join(format!("executor-cc-prepare-{}", std::process::id()));
@@ -454,7 +456,8 @@ fn preparing_makes_the_empty_configuration_directory_and_settings_that_turn_hook
         &std::fs::read_to_string(config.join("settings.json")).expect("settings"),
     )
     .expect("JSON");
-    assert_eq!(settings["disableAllHooks"], json!(true));
+    assert_eq!(settings.get("disableAllHooks"), None);
+    assert!(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"].is_string());
     assert_eq!(settings["attribution"], json!({"commit": "", "pr": ""}));
     let _ = std::fs::remove_dir_all(&directory);
 }

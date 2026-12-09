@@ -8,7 +8,7 @@ is isolated or bounded now, and where that is shown. What a day of running shows
 | Shared | Isolated or bounded by | Shown by |
 | --- | --- | --- |
 | **Processes** | Layer 3 of [the guardrails](guardrails.md#3-filesystem-and-processes) states how each command's processes are bounded and stopped, and what it does not stop. | the guardrails document |
-| **CPU load**: a test shown under load | `heph load` bounds it: 120 seconds each and 5 minutes in a run, at most half the cores at the lowest priority, none on a machine already loaded, and it ends with the command that asked for it. Once a run has had its 5 minutes the helper refuses further load: the command still runs, without load, and the refusal is in the record and the pull request. The commands that make load otherwise (`yes`, `stress`, endless loops) are refused to the agent by its runtime's deny list, which matches the start of a command and so is a best effort: the bound that holds is the helper's own. | `crates/heph/tests/load.rs`, `crates/executor/tests/load_run.rs` |
+| **CPU load**: a test shown under load | `heph load` bounds it: 120 seconds each and 5 minutes in a run, at most half the cores at the lowest priority, none on a machine already loaded, and it ends with the command that asked for it. Once a run has had its 5 minutes the helper refuses further load: the command still runs, without load, and the refusal is in the record and the pull request. The commands that make load otherwise (`yes`, `stress`, endless loops) are refused to the agent by its runtime's deny list and by the hook that reads each command as a shell would ([ADR 0070](adr/0070-each-shell-command-is-judged-by-parsing-it-in-a-hook-and-a-command-it-cannot-judge-is-refused.md)), so a wrapper or a path does not get past them; what a script or a `make` recipe runs is not read, so the bound that holds is the helper's own. | `crates/heph/tests/load.rs`, `crates/executor/tests/load_run.rs` |
 | **The database a test needs** | A run is given a database of its own on a server that holds nothing else, made and dropped with the run, and a role that can drop nothing it did not make. A run that only reads is given none. The cluster's lock is waited for within a bound, and every command on it has one. | ADR 0043; `crates/heph/tests/run_database.rs`, `crates/heph/tests/worker.rs` |
 | **The disk** | A workspace is the run's own directory and is removed when the run completes, and kept for an hour otherwise; the machine's free space is looked at before a claim, and a worker below its minimum takes none; the shared tool caches are filled from and published back within a size limit. | `crates/heph/tests/worker.rs`, `crates/heph/tests/caches.rs` |
 | **Branches** | A ticket has one implementation or revision queued or running at a time, and a newer request replaces the queued one; its branch is its own (`heph/<ticket>-…`, and `-restart-<n>` when it is started again), pushed plain, never forced, so a branch that has moved is refused and merged in. | `control-plane/test/control_plane/scheduling_test.exs`, `resume_test.exs`; `crates/executor/tests/deliver*.rs` |
@@ -62,6 +62,61 @@ page.
 
 What a soak has not yet shown is not shown here: no day has been run. The report and the cap are
 built and tested against made-up days, and no day of real runs has passed.
+
+## The worker image
+
+A run in a container (`--container IMAGE`, or `HEPH_CONTAINER` for a worker) runs the agent's
+command check from the image, because the container holds only the run's work directory and cannot
+reach the executor on the host. The image must hold the check at one fixed path:
+
+```
+/usr/local/bin/heph-hook
+```
+
+It is `heph-hook`, a binary of the same release as the executor, in the release's tarball
+(`heph-vX.Y.Z-linux-arm64.tar.gz` or `heph-vX.Y.Z-linux-x86_64.tar.gz`: take the one for the
+**image's** architecture, which is the architecture of the machine's Docker daemon, not of the
+machine that built the executor). The Linux builds are static (musl), so they run in any Linux
+image. A minimal image, with the release for its architecture copied in, root-owned and read-only:
+
+```dockerfile
+# TARGETARCH is arm64 or amd64; the tarball names are linux-arm64 and linux-x86_64.
+FROM alpine:3.22 AS hook
+ARG VERSION
+ARG TARGETARCH
+RUN case "$TARGETARCH" in arm64) p=linux-arm64;; amd64) p=linux-x86_64;; esac \
+ && wget -qO- "https://github.com/erinversfeldcodes/hephaestium/releases/download/v${VERSION}/heph-v${VERSION}-${p}.tar.gz" \
+  | tar -xz -C /tmp \
+ && install -m 0555 -o root -g root "/tmp/heph-v${VERSION}-${p}/heph-hook" /heph-hook
+
+FROM your-agent-image
+COPY --from=hook --chmod=0555 --chown=root:root /heph-hook /usr/local/bin/heph-hook
+```
+
+The agent runs as the host's user, with no capabilities and `no-new-privileges`, so it cannot
+change a root-owned file in the image. `VERSION` is the version of the executor the worker runs
+(`executor --version`).
+
+Before the agent starts, the executor runs `/usr/local/bin/heph-hook --version` once in the image
+with the same limits and network the run's commands have and nothing mounted, and does not start
+the run when:
+
+| What is wrong | What the workload fails with |
+| --- | --- |
+| There is no file at the path | `the worker image IMAGE cannot run its command check at /usr/local/bin/heph-hook: there is no such file` |
+| It is not executable by the run's user | `... it is not executable by the run's user` |
+| It is built for another CPU architecture | `... it is built for another CPU architecture: the image is amd64 and this executor runs on arm64` |
+| It is another release | `the command check in the worker image IMAGE at /usr/local/bin/heph-hook is version A, and this executor is version B; they must be the same release` |
+
+Each message ends with what to build the image with. A run is never started with a check that
+would refuse every command.
+
+What the check enforces is on its own command line (`--deny` and `--fetch-domain`), taken from
+the same list as the settings, and not read from the settings file, which is in the one directory
+the agent can write. The runtime reads the settings file for the hook's command, and whether it
+reads it again after it starts is not known (`docs/guardrails.md`): an agent that rewrote the
+file and a runtime that re-read it would loosen the check. The directory that holds it cannot be
+made read-only, because the runtime writes its own state there.
 
 ## Open: an observation from inside a container
 
