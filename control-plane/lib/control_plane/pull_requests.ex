@@ -162,8 +162,25 @@ defmodule ControlPlane.PullRequests do
 
   defp base_checks_of(_repository, _number, _change, _state), do: nil
 
-  defp read_base_checks(repository, %Change{base_sha: sha}) when is_binary(sha) do
-    case CodeHost.checks(repository, sha) do
+  # The commit read is the first parent of the merge commit: the default branch's tip just before
+  # the change landed, for a merge, a squash and a rebase alike. The change's own base commit is
+  # only where the code host has not named a merge commit, since it is the base as of the last
+  # update of the change and may be far behind. A merge commit whose parent cannot be read is
+  # unknown: the base commit is not a stand-in for it.
+  defp read_base_checks(repository, %Change{merge_sha: merge}) when is_binary(merge) do
+    case CodeHost.first_parent(repository, merge) do
+      {:ok, parent} when is_binary(parent) -> state_at(repository, parent)
+      _ -> "unknown"
+    end
+  end
+
+  defp read_base_checks(repository, %Change{base_sha: sha}) when is_binary(sha),
+    do: state_at(repository, sha)
+
+  defp read_base_checks(_repository, _change), do: "unknown"
+
+  defp state_at(repository, commit) do
+    case CodeHost.checks(repository, commit) do
       {:ok, checks} ->
         case checks_state(checks) do
           "passing" -> "green"
@@ -175,8 +192,6 @@ defmodule ControlPlane.PullRequests do
         "unknown"
     end
   end
-
-  defp read_base_checks(_repository, _change), do: "unknown"
 
   # One statement, so that two deliveries for the same pull request make one row, and
   # `changed_at` moves only when the state or the checks differ from what was held.

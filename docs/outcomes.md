@@ -17,11 +17,17 @@ and for how many days after a merge a person's commit still counts as a fix of i
 ## A merge onto a red base is left out of the failure comparison
 
 When a pull request is recorded as merged, the control plane reads the checks of the commit it
-merged onto (the base the code host names for the change) and keeps `green` when they all
-passed, `red` when any failed, and `unknown` when it cannot say: the code host named no base
-commit, the base has no checks or they still run, or the read failed. It is never green by
-default. A green or red reading is kept; an unknown one is read again the next time a delivery
-names the pull request. A change that has not merged has none.
+merged onto: the first parent of the merge commit, which for a merge, a squash and a rebase alike
+is the default branch's tip just before the change landed. It keeps `green` when they all passed,
+`red` when any failed, and `unknown` when it cannot say: the merge commit has no readable parent,
+the commit has no checks or they still run, or a read failed. It is never green by default.
+
+The change's own base commit (what the code host calls its base as of the change's last update)
+is not used where a merge commit is known, because after a squash or rebase it can be an old
+commit that main had already left. It is the fallback only where the code host names no merge
+commit yet; a merge commit whose parent cannot be read is unknown and does not fall back to it.
+A green or red reading is kept; an unknown one is read again the next time a delivery names the
+pull request. A change that has not merged has none.
 
 A ticket whose change merged onto a red base is left out of the comparison of what came after the
 merge: its later fixes (reverts, bug tickets, a person's fixes) are not counted against it, and

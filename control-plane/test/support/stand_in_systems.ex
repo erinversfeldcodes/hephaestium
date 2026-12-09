@@ -103,6 +103,8 @@ defmodule ControlPlane.StandInCodeHost do
   @impl true
   def compare(r, f, t), do: S.ask(:code_host, :compare, [r, f, t])
   @impl true
+  def first_parent(r, c), do: S.ask(:code_host, :first_parent, [r, c])
+  @impl true
   def recent_commits(r, s), do: S.ask(:code_host, :recent_commits, [r, s])
   @impl true
   def comment_on_change(r, n, b), do: S.ask(:code_host, :comment_on_change, [r, n, b])
