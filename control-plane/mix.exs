@@ -13,6 +13,8 @@ defmodule ControlPlane.MixProject do
     ]
   end
 
+  def cli, do: [preferred_envs: [sim: :test]]
+
   def application do
     [
       extra_applications: [:logger, :inets, :ssl, :public_key],
@@ -37,7 +39,11 @@ defmodule ControlPlane.MixProject do
 
   defp aliases do
     [
-      test: ["ecto.create --quiet", "ecto.migrate --quiet", "test"]
+      test: ["ecto.create --quiet", "ecto.migrate --quiet", "test"],
+      # The simulation at its full size, on demand: see docs/simulation.md.
+      sim: [&full_size/1, "test test/sim"]
     ]
   end
+
+  defp full_size(_args), do: System.put_env("HEPH_SIM_SIZE", "full")
 end
