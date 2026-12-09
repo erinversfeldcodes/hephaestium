@@ -104,6 +104,57 @@ commit "test: a report for another line" >/dev/null
 out=$(check v1.0.0); status=$?
 expect "a report for a commit that is not an ancestor of the release is refused" $([[ $status -ne 0 && $out == *"not an ancestor"* ]] && echo 0 || echo 1)
 
+# ---- a report that names the content, not the commit, so a squash merge does not break it ----
+digest() { (cd "$repo" && "$release" shipped-digest "${1:-HEAD}" 2>&1); }
+# report_digest <commit> <digest>: a passing report that carries the digest of what it measured.
+report_digest() {
+  report "$1" true
+  jq --arg d "$2" '. + {shipped_digest: $d}' "$repo/evals/gate-report.json" >"$repo/evals/gate-report.tmp" &&
+    mv "$repo/evals/gate-report.tmp" "$repo/evals/gate-report.json"
+}
+unknown=0123456789abcdef0123456789abcdef01234567
+d1=$(digest)
+expect "the digest of shipped content is a sha256" $([[ $d1 =~ ^[0-9a-f]{64}$ ]] && echo 0 || echo 1)
+echo words >"$repo/more.md"
+mkdir -p "$repo/docs" && echo words >"$repo/docs/page.txt" && echo more >"$repo/evals/note.txt"
+commit "docs: words, a page and an eval note" >/dev/null
+expect "the digest does not change with documents and evals, which the release does not ship" $([[ $(digest) == "$d1" ]] && echo 0 || echo 1)
+echo three >"$repo/crates/code.rs"
+commit "feat: the code changed again" >/dev/null
+expect "the digest changes with a change to shipped code" $([[ $(digest) != "$d1" ]] && echo 0 || echo 1)
+expect "the digest of a commit that is not in the repository is refused" $([[ $(digest "$unknown") == *"$unknown"* ]] && echo 0 || echo 1)
+
+# a squash merge: the measured commit lives on a branch that main never contains, and is then gone
+git -C "$repo" checkout -q -b feature
+echo squashed >"$repo/crates/code.rs"
+measured=$(commit "feat: the change as measured")
+dm=$(digest "$measured")
+git -C "$repo" checkout -q main
+git -C "$repo" checkout -q "$measured" -- crates/code.rs
+commit "feat: the change, squashed (#1)" >/dev/null
+report_digest "$measured" "$dm"
+commit "test: a report for the measured branch" >/dev/null
+out=$(check v1.0.0); status=$?
+expect "a report whose commit a squash merge left out of main is accepted when the shipped content is the same" $status
+git -C "$repo" branch -q -D feature
+report_digest "$unknown" "$dm"
+commit "test: a report whose commit no longer exists" >/dev/null
+out=$(check v1.0.0); status=$?
+expect "a report whose commit is gone is accepted on the same content" $status
+expect "the notes say which commit and corpus it rests on" $([[ $(notes v1.0.0) == *"passed"*"$unknown"*"synthetic"* ]] && echo 0 || echo 1)
+echo four >"$repo/crates/code.rs"
+commit "feat: code changed after the report" >/dev/null
+out=$(check v1.0.0); status=$?
+expect "a report is refused when shipped content changed since, and says to run the evaluation again" $([[ $status -ne 0 && $out == *"shipped content"* && $out == *"run the evaluation again"* ]] && echo 0 || echo 1)
+echo three >"$repo/crates/code.rs"
+git -C "$repo" checkout -q "$measured" -- crates/code.rs
+report_digest "$unknown" "not-a-digest"
+commit "test: a report with a malformed digest" >/dev/null
+out=$(check v1.0.0); status=$?
+expect "a report with a digest that is not a sha256 is refused" $([[ $status -ne 0 && $out == *"digest"* ]] && echo 0 || echo 1)
+report "$first" true
+commit "test: the earlier report, with no digest" >/dev/null
+
 # ---- overrides ----
 report "$first" false
 # override <tag> <file text> [author email]: commit an override as that author, by default the

@@ -3,6 +3,7 @@
 
 pub mod actions;
 pub mod corpus;
+pub mod digest;
 pub mod gate;
 pub mod hash;
 pub mod history;
@@ -572,6 +573,9 @@ fn gate_from(parsed: &Parsed) -> Result<bool, String> {
             "candidate_arm": candidate,
             "current_arm": current,
             "candidate_commit": commit,
+            "shipped_digest": commit
+                .as_deref()
+                .and_then(|c| digest::shipped_digest(Path::new("."), c).ok()),
             "corpus": results.corpus,
             "corpus_sha256": results.corpus_sha256,
             "frozen_sha256": results.frozen_sha256,

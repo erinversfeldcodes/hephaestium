@@ -13,6 +13,9 @@
 #   release.sh gate-check TAG TARGET
 #                        fail unless the evaluation gate passed for the commit TARGET, or a
 #                        person recorded an override for TAG
+#   release.sh shipped-digest COMMIT
+#                        print the digest of what a release ships at COMMIT, the content the gate
+#                        report rests on, which a squash merge does not change
 #   release.sh gate-notes TAG TARGET
 #                        print the release notes' section on the gate: how it passed, or who
 #                        overrode it and why
@@ -178,6 +181,22 @@ sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
 
+# The digest of what a release ships at COMMIT: a hash of every file's mode, blob and path that is
+# not one of the unshipped paths, so it does not depend on the commit's history. A squash merge
+# makes a new commit from the same content, and the digest of the two is the same. The gate
+# report records it, and `heph eval gate` computes it the same way (crates/heph/src/eval/digest.rs;
+# the test in this file's test and the one there prove they agree).
+shipped_digest() {
+  local commit=${1:?usage: release.sh shipped-digest COMMIT}
+  if ! git cat-file -e "$commit^{commit}" 2>/dev/null; then
+    echo "there is no commit $commit in this repository" >&2
+    return 1
+  fi
+  git ls-tree -rz --full-tree "$commit" | tr '\0' '\n' |
+    RE=$UNSHIPPED_RE awk -F'\t' '$2 !~ ENVIRON["RE"]' |
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi
+}
+
 # The value of `key = "value"` in an override file, or nothing.
 override_value() {
   sed -nE "s/^$2[[:space:]]*=[[:space:]]*\"([^\"\\\\]*)\"[[:space:]]*\$/\\1/p" "$1" | head -n1
@@ -250,7 +269,7 @@ check_override_author() {
 
 # Whether the report on the gate is good for the commit being released, and why not.
 check_report() {
-  local target=$1 tag=$2 candidate frozen path ok=1 thresholds
+  local target=$1 tag=$2 candidate digest here frozen path ok=1 thresholds
   if [[ ! -f $REPORT ]]; then
     echo "no gate report: run the evaluation and commit $REPORT, or record an override in $OVERRIDES/$tag.toml (a GitHub login, a reason of at least ten characters and a date: see evals/README.md)" >&2
     return 1
@@ -260,21 +279,39 @@ check_report() {
     return 1
   fi
   candidate=$(jq -r '.candidate_commit // ""' "$REPORT")
-  if ! [[ $candidate =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$candidate^{commit}" 2>/dev/null; then
-    echo "the gate report names no commit that is in this repository" >&2
-    return 1
-  fi
-  if ! git merge-base --is-ancestor "$candidate" "$target"; then
-    echo "the gate report is for $candidate, which is not an ancestor of $target" >&2
-    return 1
-  fi
-  while IFS= read -r path; do
-    if ! [[ $path =~ $UNSHIPPED_RE ]]; then
-      echo "the gate report is for $candidate, and $path changed after it: run the evaluation again" >&2
-      ok=0
+  digest=$(jq -r '.shipped_digest // ""' "$REPORT")
+  if [[ -n $digest ]]; then
+    # The report rests on content, not on a commit, so a squash merge or a deleted branch does
+    # not matter: it holds when the content to release is the content that was measured.
+    if ! [[ $digest =~ ^[0-9a-f]{64}$ ]]; then
+      echo "the gate report's shipped_digest is not a sha256: run the evaluation again" >&2
+      return 1
     fi
-  done < <(git diff --name-only "$candidate" "$target")
-  ((ok == 1)) || return 1
+    here=$(shipped_digest "$target") || return 1
+    if [[ $here != "$digest" ]]; then
+      echo "the gate report measured shipped content $digest, and the content to release is $here: run the evaluation again" >&2
+      if [[ $candidate =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$candidate^{commit}" 2>/dev/null; then
+        git diff --name-only "$candidate" "$target" | grep -Ev "$UNSHIPPED_RE" | sed 's/^/  changed since: /' >&2
+      fi
+      return 1
+    fi
+  else
+    if ! [[ $candidate =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$candidate^{commit}" 2>/dev/null; then
+      echo "the gate report names no commit that is in this repository" >&2
+      return 1
+    fi
+    if ! git merge-base --is-ancestor "$candidate" "$target"; then
+      echo "the gate report is for $candidate, which is not an ancestor of $target" >&2
+      return 1
+    fi
+    while IFS= read -r path; do
+      if ! [[ $path =~ $UNSHIPPED_RE ]]; then
+        echo "the gate report is for $candidate, and $path changed after it: run the evaluation again" >&2
+        ok=0
+      fi
+    done < <(git diff --name-only "$candidate" "$target")
+    ((ok == 1)) || return 1
+  fi
   thresholds=$(jq -r '.thresholds_sha256 // ""' "$REPORT")
   if [[ $thresholds != "$(sha256_of evals/thresholds.toml)" ]]; then
     echo "the gate report was made under thresholds that are not those of evals/thresholds.toml" >&2
@@ -326,9 +363,10 @@ case ${1:-} in
   attribution) attribution ;;
   check-version) check_version "${2:-}" "${3:-}" ;;
   gate-check) gate_check "${2:-}" "${3:-}" ;;
+  shipped-digest) shipped_digest "${2:-}" ;;
   gate-notes) gate_notes "${2:-}" "${3:-}" ;;
   *)
-    echo "usage: release.sh version|notes|lint|attribution|check-version BINARY VERSION|gate-check TAG TARGET|gate-notes TAG TARGET" >&2
+    echo "usage: release.sh version|notes|lint|attribution|check-version BINARY VERSION|gate-check TAG TARGET|gate-notes TAG TARGET|shipped-digest COMMIT" >&2
     exit 2
     ;;
 esac

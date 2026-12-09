@@ -185,9 +185,16 @@ incomplete suite or one that overspent all fail.
 
 A release is tagged only when `scripts/release.sh gate-check` passes, which wants one of:
 
-- `evals/gate-report.json` with `passed` true, made for a commit the release descends from with
-  nothing but `evals/`, `docs/` and root documents changed since, under the thresholds and the
-  frozen corpus in the repository now; or
+- `evals/gate-report.json` with `passed` true, made under the thresholds and the frozen corpus in
+  the repository now, for the content being released: the report's `shipped_digest` is a hash of
+  every file's mode, blob and path at the measured commit, leaving out `evals/`, `docs/` and the
+  markdown files at the top, and the release computes the same hash at the commit it releases.
+  This repository merges by squash, so the measured commit is never in the default branch; the
+  content is what is compared, and a change to anything but those paths makes the report stale,
+  which the check says, naming the files when the measured commit can still be read.
+  `scripts/release.sh shipped-digest COMMIT` prints it. A report with no `shipped_digest` (one
+  made before it was written) is judged as before: for a commit the release descends from, with
+  nothing but those paths changed since; or
 - `evals/overrides/<tag>.toml`, a person's record that they released without the gate:
 
 ```toml
