@@ -426,8 +426,25 @@ defmodule ControlPlane.Api.Read.Tickets do
           needs: ticket_needs(repository, number, workloads, pull),
           approved_at: approved_at_of([{repository, number}])[{repository, number}],
           merged_at: merged_at(pull),
+          paths: paths_of(workloads),
+          held: held_of([{repository, number}])[{repository, number}],
           spend: ControlPlane.Spend.ticket(repository, number)
         }
+    end
+  end
+
+  # The paths the ticket may change, as its latest run of a change carries them: fixed when that run
+  # was made. A ticket that names none has an empty list.
+  defp paths_of(workloads) do
+    changes =
+      Enum.filter(
+        workloads,
+        &(ControlPlane.WorkloadKind.of(&1.workload) in ["implementation", "revision"])
+      )
+
+    case get_in(List.last(changes, List.last(workloads)).workload, ["ticket", "changePaths"]) do
+      paths when is_list(paths) -> Enum.filter(paths, &is_binary/1)
+      _ -> []
     end
   end
 

@@ -759,6 +759,20 @@ defmodule ControlPlane.SettleTest do
       assert revision.workload["prepushRounds"] == 2
     end
 
+    test "a revision keeps the list of the paths its first run was given, as stored",
+         %{id: id} do
+      original = Workloads.get(id)
+      paths = ["src/auth/**", "README.md"]
+
+      Repo.update_all(from(w in ControlPlane.Workload, where: w.id == ^id),
+        set: [workload: put_in(original.workload, ["ticket", "changePaths"], paths)]
+      )
+
+      assert result(id) == {:revising, 1}
+
+      assert revision_of(id).workload["ticket"]["changePaths"] == paths
+    end
+
     test "a check cancelled by its time limit is revised as a timeout, with the end of its log",
          %{
            gh: gh,

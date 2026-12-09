@@ -35,14 +35,23 @@ defmodule ControlPlane.Api.ContractTest do
   @queued "00000000-0000-4000-8000-000000000004"
   @merged_verdict "00000000-0000-4000-8000-000000000005"
   @scheduled_verdict "00000000-0000-4000-8000-000000000006"
-  @fixed_ids [@implementation, @review, @asked, @queued, @merged_verdict, @scheduled_verdict]
+  @holder "00000000-0000-4000-8000-000000000007"
+  @fixed_ids [
+    @implementation,
+    @review,
+    @asked,
+    @queued,
+    @merged_verdict,
+    @scheduled_verdict,
+    @holder
+  ]
 
   # Each file, the path the dashboard asks for it by, and what is checked of it besides its shape:
   # that the seeded data reached it, so that a file of empty lists does not pass for a contract.
   @answers [
     {"session", "/api/session", nil},
     {"tickets", "/api/tickets?limit=200", ["tickets", 0, "number"]},
-    {"ticket", "/api/tickets/#{@repository}/12", ["workloads", 0, "id"]},
+    {"ticket", "/api/tickets/#{@repository}/12", ["paths", 0]},
     {"queue", "/api/queue", ["waiting", 0, "id"]},
     {"findings", "/api/tickets/#{@repository}/12/findings", nil},
     {"label_queue", "/api/labels/queue", ["item", "id"]},
@@ -214,9 +223,13 @@ defmodule ControlPlane.Api.ContractTest do
   end
 
   defp make(id, number, extra, state, minutes) do
+    # `changePaths` in `extra` is the ticket's list of the paths it may change.
+    {paths, extra} = Map.pop(extra, "changePaths")
+
     {:ok, _} =
       Fixtures.workload(id)
       |> put_in(["ticket", "number"], Integer.to_string(number))
+      |> then(&if(paths, do: put_in(&1, ["ticket", "changePaths"], paths), else: &1))
       |> Map.merge(extra)
       |> Workloads.create()
 
@@ -238,7 +251,7 @@ defmodule ControlPlane.Api.ContractTest do
   end
 
   defp seed do
-    make(@implementation, 12, %{}, "completed", 0)
+    make(@implementation, 12, %{"changePaths" => ["docs/*.md", "README.md"]}, "completed", 0)
 
     events(@implementation, [
       Fixtures.started(),
@@ -281,7 +294,13 @@ defmodule ControlPlane.Api.ContractTest do
       refreshed_at: DateTime.utc_now()
     })
 
-    make(@review, 12, %{"lens" => "spec"}, "running", 40)
+    make(
+      @review,
+      12,
+      %{"lens" => "spec", "changePaths" => ["docs/*.md", "README.md"]},
+      "running",
+      40
+    )
 
     make(@asked, 20, %{}, "blocked", 10)
 
@@ -292,7 +311,9 @@ defmodule ControlPlane.Api.ContractTest do
           "Which database should the guards be stored in?\nAbout: Guards survive a restart\nRecommended answer: Postgres."
       })
 
-    make(@queued, 40, %{}, "queued", 20)
+    # A ticket that waits on the paths of one that is running, as the board and the queue say.
+    make(@queued, 40, %{"changePaths" => ["src/a*"]}, "queued", 20)
+    make(@holder, 41, %{"changePaths" => ["src/auth/**"]}, "running", 25)
 
     for {id, trigger, verdict, status} <- [
           {@merged_verdict, "merged", "owed", "not_met"},

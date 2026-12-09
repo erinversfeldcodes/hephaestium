@@ -1,5 +1,6 @@
 {
   "approved_at": "2026-01-01T00:00:00Z",
+  "held": null,
   "merged_at": "2026-01-01T00:00:00Z",
   "needs": {
     "holding": [
@@ -10,6 +11,10 @@
     "verdict": "met"
   },
   "number": 12,
+  "paths": [
+    "docs/*.md",
+    "README.md"
+  ],
   "pull_request": {
     "checks": "passing",
     "merged_at": "2026-01-01T00:00:00Z",

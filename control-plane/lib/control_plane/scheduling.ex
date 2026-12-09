@@ -116,7 +116,103 @@ defmodule ControlPlane.Scheduling do
           ),
         else: dynamic(true)
 
-    dynamic(^within_limit and ^kept)
+    dynamic(^within_limit and ^kept and ^path_free())
+  end
+
+  @doc """
+  What running tickets hold, as one entry for each that names paths it may change: its repository,
+  its number and the patterns. A ticket that names none holds nothing, and neither does work that
+  changes nothing (a review, a judgement, a step of questioning). What is leased or claimed is
+  running; what only waits holds nothing.
+  """
+  @spec path_holds() :: [%{repository: String.t(), ticket: integer(), paths: [String.t()]}]
+  def path_holds do
+    from(w in Workload,
+      as: :w,
+      where: w.state in ^@running and change_run?(w.workload),
+      where: ^names_paths(),
+      select: %{
+        repository: w.repository,
+        ticket: w.ticket_number,
+        paths: fragment("?->'ticket'->'changePaths'", w.workload)
+      }
+    )
+    |> Repo.all()
+    |> Enum.uniq()
+  end
+
+  # A workload whose ticket names the paths it may change.
+  defp names_paths do
+    dynamic(
+      [w: w],
+      fragment(
+        "jsonb_typeof(?->'ticket'->'changePaths') = 'array' AND jsonb_array_length(?->'ticket'->'changePaths') > 0",
+        w.workload,
+        w.workload
+      )
+    )
+  end
+
+  # The queued runs of a change that a running ticket holds a path against, read here and not in
+  # the query because the rule that compares two lists is not SQL. Called under the claim lock.
+  defp path_free do
+    case path_blocked(path_holds()) do
+      [] -> dynamic(true)
+      blocked -> dynamic([w: w], w.id not in ^Enum.map(blocked, & &1.id))
+    end
+  end
+
+  defp path_blocked([]), do: []
+
+  defp path_blocked(holds) do
+    repositories = holds |> Enum.map(& &1.repository) |> Enum.uniq()
+
+    from(w in Workload,
+      as: :w,
+      where: w.state == "queued" and w.repository in ^repositories and change_run?(w.workload),
+      where: ^names_paths(),
+      select: %{
+        id: w.id,
+        repository: w.repository,
+        ticket: w.ticket_number,
+        paths: fragment("?->'ticket'->'changePaths'", w.workload)
+      }
+    )
+    |> Repo.all()
+    |> Enum.filter(&holder(&1, holds))
+  end
+
+  # The ticket that holds a path against this run, with the two patterns that collide: the holder's
+  # and the run's own. The lowest-numbered holder is named, so that the same state says the same.
+  defp holder(%{repository: repository, ticket: ticket, paths: paths}, holds) do
+    holds
+    |> Enum.filter(&(&1.repository == repository and &1.ticket != ticket))
+    |> Enum.sort_by(& &1.ticket)
+    |> Enum.find_value(fn hold ->
+      case ControlPlane.PathOverlap.collision(hold.paths, paths) do
+        nil -> nil
+        {held, wanted} -> %{ticket: hold.ticket, holds: held, wants: wanted}
+      end
+    end)
+  end
+
+  # Why a queued run of a change waits on another ticket's paths, or nil.
+  defp path_reason(workload, holds) do
+    paths = get_in(workload.workload, ["ticket", "changePaths"])
+
+    if WorkloadKind.of(workload.workload) in ["implementation", "revision"] and is_list(paths) and
+         paths != [] do
+      case holder(
+             %{repository: workload.repository, ticket: workload.ticket_number, paths: paths},
+             holds
+           ) do
+        nil ->
+          nil
+
+        %{ticket: ticket, holds: held, wants: wanted} ->
+          "waits for ##{ticket}, which is running and may change #{held}; this ticket may change #{wanted}, which could be the same files"
+      end
+    end
   end
 
   # Only a ticket that has never started is held at the limit, and not one a person moved
@@ -196,10 +292,15 @@ defmodule ControlPlane.Scheduling do
   What decides whether a run is held, read once: the slots, the open tickets and whether a slot is
   kept for pull requests. Many runs are asked about against one of these.
   """
-  @spec context() :: %{slots: non_neg_integer(), open: MapSet.t(), reserved?: boolean()}
+  @spec context() :: %{
+          slots: non_neg_integer(),
+          open: MapSet.t(),
+          reserved?: boolean(),
+          holds: [map()]
+        }
   def context do
     slots = slots()
-    %{slots: slots, open: open_tickets(), reserved?: reserved?(slots)}
+    %{slots: slots, open: open_tickets(), reserved?: reserved?(slots), holds: path_holds()}
   end
 
   @doc "Why a queued run is not being given although it is its turn, or nil when nothing holds it."
@@ -218,6 +319,9 @@ defmodule ControlPlane.Scheduling do
         )
       ) ->
         "another run of the ticket is under way"
+
+      reason = path_reason(workload, context.holds) ->
+        reason
 
       MapSet.size(open) >= limit(slots) and
           not Repo.exists?(

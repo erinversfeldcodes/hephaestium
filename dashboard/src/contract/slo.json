@@ -24,11 +24,11 @@
       "measures": "The share of tickets approved in the window that were merged within 24 hours of approval. Approval is when the first run of the ticket was queued; merge is when its pull request merged. A ticket still unmerged after those hours counts as missed; one closed without a merge, or not yet old enough, is left out.",
       "name": "Approval to merge",
       "objective": "At least 80% of those tickets merge within 24 hours.",
-      "sample": 3,
+      "sample": 4,
       "sample_unit": "tickets",
       "status": "unknown",
       "tickets": [],
-      "unknown": "3 tickets approved in it are merged or overdue in the window, and at least 5 are needed to say",
+      "unknown": "4 tickets approved in it are merged or overdue in the window, and at least 5 are needed to say",
       "value": null
     },
     {
