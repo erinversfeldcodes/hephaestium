@@ -26,6 +26,15 @@ defmodule ControlPlane.ClaimWakeups do
     end
   end
 
+  @doc """
+  How long a waiting claim waits before it looks again: random between half of `milliseconds`
+  and all of it, so claims that lost a race for the same workload together do not all look
+  again together.
+  """
+  @spec jittered(pos_integer()) :: pos_integer()
+  def jittered(milliseconds) when milliseconds > 0,
+    do: max(div(milliseconds, 2) + :rand.uniform(milliseconds - div(milliseconds, 2)) - 1, 1)
+
   @doc "Tell every waiting claim."
   @spec notify() :: :ok
   def notify,

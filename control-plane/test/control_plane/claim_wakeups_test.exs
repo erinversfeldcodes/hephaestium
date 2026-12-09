@@ -21,4 +21,11 @@ defmodule ControlPlane.ClaimWakeupsTest do
 
     assert ClaimWakeups.wait(10) == :timeout
   end
+
+  test "a waiting claim looks again after a time that is random between half the poll and all of it" do
+    waits = for _ <- 1..200, do: ClaimWakeups.jittered(1_000)
+
+    assert Enum.all?(waits, &(&1 >= 500 and &1 <= 1_000))
+    assert length(Enum.uniq(waits)) > 1, "the wait is the same every time"
+  end
 end
