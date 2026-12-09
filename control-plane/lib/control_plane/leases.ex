@@ -189,7 +189,7 @@ defmodule ControlPlane.Leases do
     result =
       Repo.transaction(fn ->
         lock!(workload_id)
-        hold!(workload_id, token)
+        lease = hold!(workload_id, token)
 
         case kept?(workload_id, event) do
           true ->
@@ -202,7 +202,7 @@ defmodule ControlPlane.Leases do
             end
         end
 
-        extend(workload_id)
+        extend(workload_id, lease)
       end)
 
     case result do
@@ -261,8 +261,8 @@ defmodule ControlPlane.Leases do
   def heartbeat(token, workload_id) do
     Repo.transaction(fn ->
       lock!(workload_id)
-      hold!(workload_id, token)
-      extend(workload_id)
+      lease = hold!(workload_id, token)
+      extend(workload_id, lease)
     end)
   end
 
@@ -447,23 +447,40 @@ defmodule ControlPlane.Leases do
     now = now()
 
     case Repo.get(WorkloadLease, workload_id) do
-      %WorkloadLease{active: true, token_id: token_id, expires_at: expires_at}
+      %WorkloadLease{active: true, token_id: token_id, expires_at: expires_at} = lease
       when token_id == token.id ->
-        if DateTime.compare(expires_at, now) == :gt, do: :ok, else: Repo.rollback(:not_held)
+        if DateTime.compare(expires_at, now) == :gt, do: lease, else: Repo.rollback(:not_held)
 
       _ ->
         Repo.rollback(:not_held)
     end
   end
 
-  defp extend(workload_id) do
+  # Moves the end of the lease on, unless it was moved on within the window: then nothing is
+  # written, and the end the lease already has is what the holder is told. The window is
+  # clamped below the lease's own length, so a lease that is not kept alive still lapses.
+  defp extend(workload_id, %WorkloadLease{expires_at: current}) do
     at = lease_end(now())
 
-    Repo.update_all(from(l in WorkloadLease, where: l.workload_id == ^workload_id),
-      set: [expires_at: at, updated_at: now()]
-    )
+    if DateTime.diff(at, current, :millisecond) < heartbeat_window_ms() do
+      current
+    else
+      Repo.update_all(from(l in WorkloadLease, where: l.workload_id == ^workload_id),
+        set: [expires_at: at, updated_at: now()]
+      )
 
-    at
+      at
+    end
+  end
+
+  @doc """
+  How long after the end of a lease was moved on a heartbeat or an event leaves it alone. Never
+  more than a third of the lease, so coalescing leaves most of a lease to run.
+  """
+  @spec heartbeat_window_ms() :: non_neg_integer()
+  def heartbeat_window_ms do
+    asked = ExecutorLink.config(:heartbeat_window_seconds, 15) * 1000
+    min(asked, div(ExecutorLink.config(:lease_seconds) * 1000, 3))
   end
 
   defp release(workload_id) do
