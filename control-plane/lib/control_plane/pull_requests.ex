@@ -109,7 +109,14 @@ defmodule ControlPlane.PullRequests do
     with {:ok, %Change{} = change} <- CodeHost.change(repository, number),
          {:ok, state} <- state_of(change),
          {:ok, checks} <- checks_of(repository, number, change, state) do
-      store(repository, number, change, state, checks)
+      store(
+        repository,
+        number,
+        change,
+        state,
+        checks,
+        base_checks_of(repository, number, change, state)
+      )
     else
       :skip -> :unchanged
       {:error, message} -> {:error, to_string(message)}
@@ -141,9 +148,39 @@ defmodule ControlPlane.PullRequests do
     end
   end
 
+  # Whether the default branch's checks were green at the commit a change merged onto. It is read
+  # once the change has merged, and a reading of green or red is kept: the commit does not change,
+  # so it is not read again. What cannot be read (no base commit named, no checks there, checks
+  # still running, a code host that does not answer) is `unknown`, and is read again at the next
+  # look. A change that has not merged has none.
+  defp base_checks_of(repository, number, change, "merged") do
+    case Repo.get_by(PullRequest, repository: repository, number: number) do
+      %PullRequest{base_checks: held} when held in ["green", "red"] -> held
+      _ -> read_base_checks(repository, change)
+    end
+  end
+
+  defp base_checks_of(_repository, _number, _change, _state), do: nil
+
+  defp read_base_checks(repository, %Change{base_sha: sha}) when is_binary(sha) do
+    case CodeHost.checks(repository, sha) do
+      {:ok, checks} ->
+        case checks_state(checks) do
+          "passing" -> "green"
+          "failing" -> "red"
+          _ -> "unknown"
+        end
+
+      _ ->
+        "unknown"
+    end
+  end
+
+  defp read_base_checks(_repository, _change), do: "unknown"
+
   # One statement, so that two deliveries for the same pull request make one row, and
   # `changed_at` moves only when the state or the checks differ from what was held.
-  defp store(repository, number, change, state, checks) do
+  defp store(repository, number, change, state, checks, base_checks) do
     now = DateTime.utc_now()
     url = change.url || ""
     sha = change.head_sha
@@ -155,13 +192,14 @@ defmodule ControlPlane.PullRequests do
           SELECT state, checks FROM pull_requests WHERE repository = $1 AND number = $2
         ), written AS (
           INSERT INTO pull_requests AS p
-            (repository, number, url, state, checks, head_sha, changed_at, refreshed_at)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+            (repository, number, url, state, checks, head_sha, changed_at, refreshed_at, base_checks)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8)
           ON CONFLICT (repository, number) DO UPDATE SET
             url = EXCLUDED.url,
             state = EXCLUDED.state,
             checks = EXCLUDED.checks,
             head_sha = EXCLUDED.head_sha,
+            base_checks = COALESCE(EXCLUDED.base_checks, p.base_checks),
             refreshed_at = EXCLUDED.refreshed_at,
             changed_at = CASE WHEN p.state = EXCLUDED.state AND p.checks = EXCLUDED.checks
                               THEN p.changed_at ELSE EXCLUDED.changed_at END
@@ -169,7 +207,7 @@ defmodule ControlPlane.PullRequests do
         )
         SELECT (SELECT count(*) FROM held), (SELECT count(*) FROM held WHERE state = $4 AND checks = $5)
         """,
-        [repository, number, url, state, checks, sha, now]
+        [repository, number, url, state, checks, sha, now, base_checks]
       )
 
     if existed == 1 and same == 1 do
@@ -186,13 +224,17 @@ defmodule ControlPlane.PullRequests do
 
   @doc """
   The pull requests of the tickets given as `{repository, ticket_number}`: for each ticket
-  that has one, `%{number:, url:, state:, checks:}`, taken from the newest workload that
+  that has one, `%{number:, url:, state:, checks:, merged_at:}`, taken from the newest workload that
   opened one. Reads the database only.
-  """
-  @spec for_tickets([{String.t(), integer()}]) :: %{{String.t(), integer()} => map()}
-  def for_tickets([]), do: %{}
 
-  def for_tickets(tickets) do
+  With `base_checks: true` each also says the state of its base's checks (`green`, `red` or
+  `unknown`; nil while it has not merged), which the outcomes read and the board does not carry.
+  """
+  @spec for_tickets([{String.t(), integer()}], keyword()) :: %{{String.t(), integer()} => map()}
+  def for_tickets(tickets, options \\ [])
+  def for_tickets([], _options), do: %{}
+
+  def for_tickets(tickets, options) do
     repositories = tickets |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
 
     opened =
@@ -237,16 +279,43 @@ defmodule ControlPlane.PullRequests do
     for {{repository, _} = ticket, number} <- numbered,
         %PullRequest{} = row <- [rows[{repository, number}]],
         into: %{},
-        do:
-          {ticket,
-           %{
-             number: row.number,
-             url: row.url,
-             state: row.state,
-             checks: row.checks,
-             # A merged pull request's checks are not read again, so what changed last is the merge.
-             merged_at: if(row.state == "merged", do: row.changed_at)
-           }}
+        do: {ticket, served(row, options[:base_checks])}
+  end
+
+  defp served(row, with_base_checks) do
+    pull = %{
+      number: row.number,
+      url: row.url,
+      state: row.state,
+      checks: row.checks,
+      # A merged pull request's checks are not read again, so what changed last is the merge.
+      merged_at: if(row.state == "merged", do: row.changed_at)
+    }
+
+    if with_base_checks,
+      do:
+        Map.put(pull, :base_checks, if(row.state == "merged", do: row.base_checks || "unknown")),
+      else: pull
+  end
+
+  @doc """
+  The state of the base's checks of a merged pull request (`green`, `red` or `unknown`), or nil
+  when the pull request is not kept or has not merged. Reads the database only.
+  """
+  @spec base_checks(String.t(), integer() | String.t() | nil) :: String.t() | nil
+  def base_checks(_repository, nil), do: nil
+
+  def base_checks(repository, number) do
+    case Integer.parse(to_string(number)) do
+      {number, ""} ->
+        case Repo.get_by(PullRequest, repository: repository, number: number) do
+          %PullRequest{state: "merged", base_checks: held} -> held || "unknown"
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
   end
 
   defp to_integer(number) when is_integer(number), do: number

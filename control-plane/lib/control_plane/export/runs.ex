@@ -1,6 +1,11 @@
 defmodule ControlPlane.Export.Runs do
   @moduledoc """
   The table of runs: one row for each workload, with the state it reached and what it was.
+
+  A run that opened a pull request that merged carries the state of the default branch's checks
+  at the commit it merged onto (`base_checks`: `green`, `red` or `unknown`), and
+  `left_out_for_base` is true where that is red, as the outcomes leave such a ticket out of the
+  comparison of failures.
   """
 
   alias ControlPlane.{Account, Diagnoses, Text, Workload, WorkloadView}
@@ -24,6 +29,8 @@ defmodule ControlPlane.Export.Runs do
                :completeness_verdict,
                :pull_request_number,
                :pull_request_commit,
+               :base_checks,
+               :left_out_for_base,
                :subagents_started
              ]
 
@@ -64,6 +71,8 @@ defmodule ControlPlane.Export.Runs do
     provenance = record["provenance"] || %{}
     pull = record["pullRequest"] || %{}
 
+    base_checks = ControlPlane.PullRequests.base_checks(w.repository, pull["number"])
+
     row =
       Map.merge(Row.keys(w), %{
         parent_id: w.parent_id,
@@ -82,6 +91,8 @@ defmodule ControlPlane.Export.Runs do
         completeness_verdict: WorkloadView.completeness_verdict(w),
         pull_request_number: pull["number"],
         pull_request_commit: Text.blank(pull["commit"]),
+        base_checks: base_checks,
+        left_out_for_base: base_checks == "red",
         subagents_started: ControlPlane.Reached.subagents_started(w)
       })
 

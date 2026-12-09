@@ -32,6 +32,7 @@ defmodule ControlPlane.GitHub.CodeHost do
       head_ref: head["ref"],
       head_repository: get_in(head, ["repo", "full_name"]),
       base_ref: get_in(pull, ["base", "ref"]),
+      base_sha: get_in(pull, ["base", "sha"]),
       mergeability: mergeability(pull["mergeable_state"])
     }
   end

@@ -249,6 +249,7 @@ defmodule ControlPlane.Api.ContractTest do
       state: "merged",
       checks: "passing",
       head_sha: String.duplicate("a", 40),
+      base_checks: "red",
       changed_at: DateTime.utc_now(),
       refreshed_at: DateTime.utc_now()
     })

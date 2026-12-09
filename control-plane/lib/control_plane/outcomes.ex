@@ -10,6 +10,11 @@ defmodule ControlPlane.Outcomes do
   of a grouping can add up to more than the tickets, and a ticket with none of them recorded is
   under `unknown`, never under a guess.
 
+  A ticket whose change merged onto a base whose checks were already red is left out of the
+  comparison of failures (what came after the merge, and the verdict made after it): the failure
+  may be the base's. A base that could not be read is `unknown`; it is counted, and said to be
+  unknown, never taken for green.
+
   Every measure says how many tickets it is known for and how many it is not. A number that
   would be a mean of the ones that are known is never given without that count beside it.
   """
@@ -112,6 +117,7 @@ defmodule ControlPlane.Outcomes do
       days: days,
       since: since,
       tickets: length(tickets),
+      left_out_for_red_base: Enum.count(tickets, &(&1.base_checks == "red")),
       filters: %{
         change_size: Keyword.get(filters, :change_size),
         ticket_size: Keyword.get(filters, :ticket_size)
@@ -151,7 +157,7 @@ defmodule ControlPlane.Outcomes do
     workloads = Workloads.runs_of_tickets_begun_since(since)
 
     keys = workloads |> Enum.map(&{&1.repository, &1.number}) |> Enum.uniq()
-    pulls = PullRequests.for_tickets(keys)
+    pulls = PullRequests.for_tickets(keys, base_checks: true)
     spent = dollars(keys)
     later = LaterFixes.counts_for(Enum.map(workloads, & &1.id))
     read = LaterFixes.enabled()
@@ -163,16 +169,26 @@ defmodule ControlPlane.Outcomes do
     end)
   end
 
+  # The state of the default branch's checks at the base a merged ticket's change went onto:
+  # `green`, `red`, or `unknown` where it was not read or could not be. None for a ticket whose
+  # change has not merged, since it went onto nothing.
+  defp base_checks(%{state: "merged", base_checks: base}), do: base
+  defp base_checks(_), do: nil
+
   # What came after the change of a ticket whose pull request merged, summed over the runs that
   # delivered it. Unknown (nil), never zero, for a ticket of a repository that is not read, and
-  # for one whose change has not merged, since nothing can have come after it.
-  defp later_fixes_of(runs, merged_at, {counts, true}) when not is_nil(merged_at) do
+  # for one whose change has not merged, since nothing can have come after it. `:left_out` for
+  # one that merged onto a red base.
+  defp later_fixes_of(_runs, merged_at, {_counts, true}, "red") when not is_nil(merged_at),
+    do: :left_out
+
+  defp later_fixes_of(runs, merged_at, {counts, true}, _base) when not is_nil(merged_at) do
     Enum.reduce(runs, %{revert: 0, follow_up_ticket: 0, person_fix: 0}, fn run, total ->
       Map.merge(total, counts[run.id], fn _kind, a, b -> a + b end)
     end)
   end
 
-  defp later_fixes_of(_runs, _merged_at, _read), do: nil
+  defp later_fixes_of(_runs, _merged_at, _read, _base), do: nil
 
   # What the ledger holds in dollars for each ticket; a ticket with none is not in the map.
   defp dollars([]), do: %{}
@@ -210,8 +226,9 @@ defmodule ControlPlane.Outcomes do
       cost_usd: usd,
       hours_to_merge: merged_at && DateTime.diff(merged_at, first.at, :second) / 3600,
       delivery: delivery(runs, pull),
+      base_checks: base_checks(pull),
       post_merge: merged_at && post_merge(runs, merged_at),
-      later_fixes: later_fixes_of(runs, merged_at, later),
+      later_fixes: later_fixes_of(runs, merged_at, later, base_checks(pull)),
       change_size: change_size(implementations),
       ticket_size: ticket_size(first)
     }
@@ -311,7 +328,8 @@ defmodule ControlPlane.Outcomes do
   defp row(name, tickets, group) do
     delivered = Enum.count(tickets, &(&1.delivery == :delivered))
     not_delivered = Enum.count(tickets, &(&1.delivery == :not_delivered))
-    merged = Enum.filter(tickets, &(&1.delivery == :delivered))
+    # What came of a merge is compared over the tickets whose base was not red.
+    merged = Enum.filter(tickets, &(&1.delivery == :delivered and &1.base_checks != "red"))
 
     judged = fn verdict -> Enum.count(merged, &(&1.post_merge == verdict)) end
     decided = Enum.sum(Enum.map([:met, :not_met, :owed, :other], judged))
@@ -339,7 +357,21 @@ defmodule ControlPlane.Outcomes do
       },
       change_sizes: counts(tickets, :change_size, @change_sizes),
       ticket_sizes: counts(tickets, :ticket_size, @ticket_sizes),
-      later_fixes: later_fixes_row(tickets)
+      later_fixes: later_fixes_row(tickets),
+      base_checks: base_checks_row(tickets)
+    }
+  end
+
+  # The base state of the merged tickets of a row, and how many of them it leaves out of the
+  # comparison of failures for it.
+  defp base_checks_row(tickets) do
+    found = Enum.frequencies_by(tickets, & &1.base_checks)
+
+    %{
+      green: Map.get(found, "green", 0),
+      red: Map.get(found, "red", 0),
+      unknown: Map.get(found, "unknown", 0),
+      left_out: Map.get(found, "red", 0)
     }
   end
 
@@ -347,10 +379,12 @@ defmodule ControlPlane.Outcomes do
   # count of each kind over the known, and how many had at least one.
   defp later_fixes_row(tickets) do
     known = for %{later_fixes: %{} = counts} <- tickets, do: counts
+    left_out = Enum.count(tickets, &(&1.later_fixes == :left_out))
 
     %{
       known: length(known),
-      unknown: length(tickets) - length(known),
+      unknown: length(tickets) - length(known) - left_out,
+      left_out: left_out,
       revert: known |> Enum.map(& &1.revert) |> Enum.sum(),
       follow_up_ticket: known |> Enum.map(& &1.follow_up_ticket) |> Enum.sum(),
       person_fix: known |> Enum.map(& &1.person_fix) |> Enum.sum(),

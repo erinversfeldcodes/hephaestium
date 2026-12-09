@@ -8,11 +8,9 @@ defmodule ControlPlane.PullRequestsTest do
 
   use ControlPlane.DataCase, async: false
 
-  import Plug.Test
-  import Plug.Conn
   import Ecto.Query, only: [from: 2]
 
-  alias ControlPlane.Api.{Router, Session, Settings, UsedStates}
+  alias ControlPlane.Api.{Settings, UsedStates}
   alias ControlPlane.{Change, Check, Fixtures, PullRequest, PullRequests, Repo}
   alias ControlPlane.{StandInCodeHost, StandInSystems, Workload, Workloads}
   alias ControlPlane.Webhooks.{Event, Handle}
@@ -191,6 +189,80 @@ defmodule ControlPlane.PullRequestsTest do
       Handle.run(event(:change_merged))
 
       assert %PullRequest{state: "merged", checks: "passing"} = record()
+    end
+  end
+
+  describe "the state of the base's checks when a pull request merges" do
+    @base "base111"
+
+    # The head's checks and the base's differ, so the answer is by the commit asked about.
+    defp by_commit(base_checks) do
+      StandInSystems.answer(:code_host, :checks, fn [_repository, commit] ->
+        if commit == @base, do: base_checks, else: {:ok, [run(:completed, "success")]}
+      end)
+    end
+
+    defp merge(base_sha \\ @base) do
+      opened()
+
+      StandInSystems.answer(
+        :code_host,
+        :change,
+        {:ok, change(state: :closed, merged: true, base_sha: base_sha)}
+      )
+
+      Handle.run(event(:change_merged))
+    end
+
+    test "is green when the base's checks passed" do
+      by_commit({:ok, [run(:completed, "success")]})
+      merge()
+      assert record().base_checks == "green"
+    end
+
+    test "is red when a check of the base failed" do
+      by_commit({:ok, [run(:completed, "success"), run(:completed, "failure")]})
+      merge()
+      assert record().base_checks == "red"
+    end
+
+    for {name, answer} <- [
+          {"the base has no checks", {:ok, []}},
+          {"its checks still run", {:ok, [%Check{id: 1, name: "ci", state: :running}]}},
+          {"the code host cannot be read", {:error, "HTTP 502"}}
+        ] do
+      test "is unknown, never green, when #{name}" do
+        by_commit(unquote(Macro.escape(answer)))
+        merge()
+        assert record().base_checks == "unknown"
+      end
+    end
+
+    test "is unknown when the code host names no base commit" do
+      by_commit({:ok, [run(:completed, "success")]})
+      merge(nil)
+      assert record().base_checks == "unknown"
+    end
+
+    test "is not read for a pull request that has not merged" do
+      opened()
+      host(change(base_sha: @base), [run(:completed, "failure")])
+      Handle.run(event(:change_updated))
+      assert record().base_checks == nil
+    end
+
+    test "a green or red reading stays, and an unknown one is read again" do
+      by_commit({:error, "HTTP 502"})
+      merge()
+      assert record().base_checks == "unknown"
+
+      by_commit({:ok, [run(:completed, "failure")]})
+      Handle.run(event(:change_merged))
+      assert record().base_checks == "red"
+
+      by_commit({:ok, [run(:completed, "success")]})
+      Handle.run(event(:change_merged))
+      assert record().base_checks == "red"
     end
   end
 

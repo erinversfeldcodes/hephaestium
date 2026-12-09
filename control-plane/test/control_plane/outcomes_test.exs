@@ -99,7 +99,7 @@ defmodule ControlPlane.OutcomesTest do
         record: %{"completeness" => %{"verdict" => verdict}}
       )
 
-  defp pull_request(number, state, hours_after_start) do
+  defp pull_request(number, state, hours_after_start, base_checks \\ nil) do
     Repo.insert!(
       %PullRequest{
         repository: @repository,
@@ -108,6 +108,7 @@ defmodule ControlPlane.OutcomesTest do
         state: state,
         checks: "passing",
         head_sha: String.duplicate("a", 40),
+        base_checks: base_checks,
         changed_at: DateTime.add(start(), round(hours_after_start * 3600), :second),
         refreshed_at: DateTime.utc_now()
       },
@@ -318,6 +319,62 @@ defmodule ControlPlane.OutcomesTest do
     end
   end
 
+  describe "a merge onto a base that was already red" do
+    # Three merged tickets of one skill, each reverted once, onto a red, a green and an unread
+    # base. A revert that follows a merge onto a red base is not that ticket's failure.
+    setup do
+      Application.put_env(:control_plane, :settle, completeness: [@repository])
+
+      for {ticket, number, base} <- [{11, 31, "red"}, {12, 32, "green"}, {13, 33, nil}] do
+        implementation(ticket, 0, skills: ["bases"], pull: pull(number))
+        pull_request(number, "merged", 3, base)
+
+        Repo.insert!(%LaterFix{
+          repository: @repository,
+          kind: "revert",
+          ref: "sha-#{ticket}",
+          delivered_pull_request: number,
+          workload_id: delivering_run(ticket),
+          at: DateTime.utc_now(),
+          detected_at: DateTime.utc_now()
+        })
+      end
+
+      on_exit(fn -> Application.put_env(:control_plane, :settle, completeness: []) end)
+      :ok
+    end
+
+    test "the red one is not a later fix, the green one is, and the unread one is counted and called unknown" do
+      row = group(Outcomes.report("skill", 28), "bases")
+
+      assert %{known: 2, unknown: 0, left_out: 1, revert: 2, with_any: 2} = row.later_fixes
+      assert %{green: 1, red: 1, unknown: 1, left_out: 1} = row.base_checks
+    end
+
+    test "the report says how many tickets it left out for the base" do
+      report = Outcomes.report("skill", 28)
+
+      assert report.left_out_for_red_base == 1
+      assert report.all.base_checks == %{green: 1, red: 1, unknown: 1, left_out: 1}
+    end
+
+    test "a red base is left out of the post-merge verdicts too" do
+      judged(11, 5, "not_met")
+      judged(12, 5, "met")
+
+      row = group(Outcomes.report("skill", 28), "bases")
+      assert %{met: 1, not_met: 0} = row.post_merge
+    end
+
+    test "a ticket that has not merged has no base state to leave it out for" do
+      implementation(14, 0, skills: ["bases"], pull: pull(34))
+      pull_request(34, "open", 3, "red")
+
+      assert %{green: 1, red: 1, unknown: 1, left_out: 1} =
+               group(Outcomes.report("skill", 28), "bases").base_checks
+    end
+  end
+
   describe "grouped by lens, release and model" do
     setup do
       world()
@@ -502,6 +559,9 @@ defmodule ControlPlane.OutcomesTest do
       assert tdd["change_sizes"] == %{"small" => 1, "medium" => 0, "large" => 0, "unknown" => 1}
       assert body["later_fixes"]["status"] == "not_read"
       assert Map.has_key?(tdd["later_fixes"], "known")
+
+      assert tdd["base_checks"] == %{"green" => 0, "red" => 0, "unknown" => 1, "left_out" => 0}
+      assert body["left_out_for_red_base"] == 0
 
       for measure <- ["review_rounds", "rework", "cost_usd", "hours_to_merge"],
           do: assert(Map.has_key?(tdd[measure], "median"), "#{measure} has its median")
