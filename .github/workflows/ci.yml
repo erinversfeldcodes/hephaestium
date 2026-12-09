@@ -36,6 +36,10 @@ jobs:
         run: bash scripts/check-guardrails-table.sh
       - name: The guardrails table check refuses what it should
         run: bash scripts/test-check-guardrails-table.sh
+      - name: No tooling reaches the frozen replay inputs, no Dependabot entry can change them, and every kind of file in them is listed
+        run: bash scripts/check-frozen-inputs.sh
+      - name: The frozen inputs check refuses what it should
+        run: bash scripts/test-check-frozen-inputs.sh
 
   # Releases are versioned from commit messages, so every commit a pull request could land on main
   # must be a conventional commit (each commit for a rebase merge; the title, for a squash merge,
@@ -439,7 +443,8 @@ jobs:
             scripts/check-settings.sh scripts/test-check-settings.sh \
             scripts/render-settings-tables.sh scripts/test-render-settings-tables.sh \
             scripts/check-control-plane.sh scripts/test-check-control-plane.sh \
-            scripts/check-release-config.sh scripts/test-check-release-config.sh
+            scripts/check-release-config.sh scripts/test-check-release-config.sh \
+            scripts/check-frozen-inputs.sh scripts/test-check-frozen-inputs.sh
       - name: Tested
         run: scripts/test-deploy-scripts.sh
       # A release is made only on a passing evaluation gate for its commit, or a person's

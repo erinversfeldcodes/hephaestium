@@ -10,6 +10,10 @@ Nothing here runs a paid agent unless you start a replay with one. The replay of
 this repository uses stand-in executors, and the checks of the arithmetic use numbers a test
 chose; each says so.
 
+Everything under `evals/<corpus>/fixtures/` is frozen input, held by hash: never edit, install,
+build or run it, and close a dependency tool's pull request that touches it. Why, what is in it,
+and what bounds a replay of it are in [`docs/frozen-inputs.md`](../docs/frozen-inputs.md).
+
 ## The commands
 
 ```

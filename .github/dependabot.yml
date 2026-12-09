@@ -48,3 +48,37 @@ updates:
     groups:
       npm:
         update-types: [minor, patch]
+
+  # The next three entries are a guard, not an update. evals/*/fixtures/** are frozen copies of
+  # other people's repositories, held by hash; a change to one invalidates its corpus and the paid
+  # measurements recorded against it, and they may pin vulnerable versions on purpose. Every
+  # ecosystem the fixtures hold is named here with a limit of zero pull requests and every
+  # dependency ignored, so that no version update is ever opened for them. This cannot be shown here
+  # to stop Dependabot security updates; docs/frozen-inputs.md says what does, and what is not known.
+  # scripts/check-frozen-inputs.sh fails when an ecosystem the fixtures hold has no such entry.
+  - package-ecosystem: pip
+    directories:
+      - /evals/*/fixtures/**
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"
+
+  - package-ecosystem: docker
+    directories:
+      - /evals/*/fixtures/**
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"
+
+  - package-ecosystem: github-actions
+    directories:
+      - /evals/*/fixtures/**
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"

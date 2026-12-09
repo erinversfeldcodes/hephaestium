@@ -47,6 +47,12 @@ Rules for any agent, and any person, changing this repository.
   your change did not cause them. Never dismiss a failure as unrelated without
   reproducing or explaining it.
 
+## Frozen inputs
+
+- Never change, install, build or run anything under `evals/*/fixtures`: it is
+  frozen replay input, held by hash, and may be vulnerable on purpose. Close a
+  dependency tool's pull request that touches it. See `docs/frozen-inputs.md`.
+
 ## Writing
 
 - Commits follow Conventional Commits. The subject is a lower-case sentence
