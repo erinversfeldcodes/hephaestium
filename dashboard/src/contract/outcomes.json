@@ -1,5 +1,11 @@
 {
   "all": {
+    "base_checks": {
+      "green": 0,
+      "left_out": 1,
+      "red": 1,
+      "unknown": 0
+    },
     "change_sizes": {
       "large": 0,
       "medium": 0,
@@ -27,6 +33,7 @@
     "later_fixes": {
       "follow_up_ticket": 0,
       "known": 0,
+      "left_out": 0,
       "person_fix": 0,
       "revert": 0,
       "unknown": 3,
@@ -39,7 +46,7 @@
       "other": 0,
       "owed": 0,
       "rate": null,
-      "unjudged": 1
+      "unjudged": 0
     },
     "review_rounds": {
       "known": 0,
@@ -87,6 +94,12 @@
   "group": "skill",
   "groups": [
     {
+      "base_checks": {
+        "green": 0,
+        "left_out": 1,
+        "red": 1,
+        "unknown": 0
+      },
       "change_sizes": {
         "large": 0,
         "medium": 0,
@@ -114,6 +127,7 @@
       "later_fixes": {
         "follow_up_ticket": 0,
         "known": 0,
+        "left_out": 0,
         "person_fix": 0,
         "revert": 0,
         "unknown": 3,
@@ -126,7 +140,7 @@
         "other": 0,
         "owed": 0,
         "rate": null,
-        "unjudged": 1
+        "unjudged": 0
       },
       "review_rounds": {
         "known": 0,
@@ -155,6 +169,7 @@
     "status": "not_read",
     "window_days": 14
   },
+  "left_out_for_red_base": 1,
   "since": "2026-01-01T00:00:00Z",
   "tickets": 3
 }
