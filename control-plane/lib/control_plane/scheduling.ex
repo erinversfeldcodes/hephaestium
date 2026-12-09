@@ -11,7 +11,7 @@ defmodule ControlPlane.Scheduling do
   import Ecto.Query
   import ControlPlane.WorkloadKind.Query
 
-  alias ControlPlane.{DeviceToken, ExecutorLink, Repo, Workload, WorkloadKind, Workloads}
+  alias ControlPlane.{DeviceToken, ExecutorLink, Repo, Workload, WorkloadKind, Workloads, Config}
 
   # Chosen and not measured; each wait and idle slot is recorded so that they can be.
   @patience %{
@@ -41,8 +41,9 @@ defmodule ControlPlane.Scheduling do
   @spec limit(non_neg_integer()) :: non_neg_integer()
   def limit(slots), do: ceil(multiplier() * slots)
 
-  defp multiplier,
-    do: (Application.get_env(:control_plane, :schedule) || [])[:multiplier] || @multiplier
+  @doc "The multiple of the connected slots that tickets may be open to."
+  @spec multiplier() :: number()
+  def multiplier, do: Config.get(:schedule, :multiplier, @multiplier)
 
   @doc """
   The slots of the workers connected now, with that of the one asking, which is connected

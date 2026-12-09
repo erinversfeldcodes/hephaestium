@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TicketSummary } from "./api";
-import { grouped, groupOf, lastEvent, needsText, openWords, type GroupId } from "./board";
+import { elapsedWords, grouped, groupOf, lastEvent, needsText, openWords, type GroupId } from "./board";
 import { summary } from "./fixtures";
 
 const now = new Date("2026-11-24T12:00:00Z");
@@ -10,7 +10,7 @@ function ticket(over: Partial<TicketSummary> = {}, state = "running", at = minut
   return { ...summary, ...over, latest: { id: "w", kind: "implementation", state, at } };
 }
 const pull = (state: "open" | "merged" | "closed") => ({ number: 7, url: "https://example.test/7", state, checks: "none" as const });
-const failed = ticket({ needs: { kind: "failure", step: "format-rust", runs: 3 } }, "failed");
+const failed = ticket({ needs: { kind: "failure", step: "format-rust", runs: 3, reason: null } }, "failed");
 const asking = ticket({ needs: { kind: "question", text: "Which database should the guards be stored in?" } }, "blocked");
 
 describe("a ticket whose run was cancelled", () => {
@@ -39,10 +39,19 @@ describe("which group a ticket is in", () => {
     expect(groupOf({ ...summary, latest: null, workloads: 0 }, now)).toBe("flight");
   });
 
-  it("puts a merged ticket, a closed one and one that settled this week in Shipped this week", () => {
+  it("puts a merged ticket and one that settled this week in Shipped this week", () => {
     expect(groupOf(ticket({ pullRequest: pull("merged") }, "completed"), now)).toBe("shipped");
-    expect(groupOf(ticket({ pullRequest: pull("closed") }, "completed"), now)).toBe("shipped");
     expect(groupOf(ticket({ settledAt: minutesAgo(60) }, "completed"), now)).toBe("shipped");
+  });
+
+  it("puts a ticket whose pull request was closed without merging in Abandoned this week, and not for longer than a week", () => {
+    expect(groupOf(ticket({ pullRequest: pull("closed") }, "completed"), now)).toBe("abandoned");
+    const old = minutesAgo(8 * 24 * 60);
+    expect(groupOf(ticket({ pullRequest: pull("closed") }, "completed", old), now)).toBeNull();
+  });
+
+  it("puts a shipped ticket whose last run failed in Shipped this week, not under what failed", () => {
+    expect(groupOf(ticket({ pullRequest: pull("merged") }, "failed"), now)).toBe("shipped");
   });
 
   it("leaves off the board a ticket that settled more than a week ago, but not a merged one still to be judged", () => {
@@ -78,7 +87,9 @@ describe("a ticket in words", () => {
   it("says a question and a failure as the ticket asks", () => {
     expect(needsText(asking.needs!, 1)).toBe("Asks: “Which database should the guards be stored in?”");
     expect(needsText(failed.needs!, 3)).toBe("Failed: format-rust on all 3 runs. Fix it, or run it again.");
-    expect(needsText({ kind: "failure", step: "test", runs: 2 }, 5)).toBe("Failed: test on the last 2 runs. Fix it, or run it again.");
+    expect(needsText({ kind: "failure", step: "test", runs: 2, reason: null }, 5)).toBe("Failed: test on the last 2 runs. Fix it, or run it again.");
+    expect(needsText({ kind: "failure", step: "test", runs: 1, reason: null }, 1)).toBe("Failed: test on its only run. Fix it, or run it again.");
+    expect(needsText({ kind: "failure", step: "test", runs: 1, reason: null }, 4)).toBe("Failed: test on the last run. Fix it, or run it again.");
   });
 
   it("gives a short account of the last event", () => {
@@ -110,5 +121,32 @@ describe("the count against the limit", () => {
     [{ open: 3, limit: 3, inFlight: 1, needsYou: 2 }, "Open 3/3 (1 in flight, 2 need you)"],
   ])("is said for %j", (schedule, words) => {
     expect(openWords(schedule)).toBe(words);
+  });
+});
+
+describe("how long a ticket has been going", () => {
+  const approved = (minutesAgoApproved: number | null, over: Partial<TicketSummary> = {}) =>
+    ticket({ approvedAt: minutesAgoApproved === null ? null : minutesAgo(minutesAgoApproved), ...over });
+
+  it("is said for a ticket in flight, counted from its approval", () => {
+    expect(elapsedWords(approved(90), now)).toBe("1 h 30 m elapsed");
+    expect(elapsedWords(approved(12), now)).toBe("12 min elapsed");
+  });
+
+  it("is left out when the control plane does not hold when it was approved, or the time is in the future", () => {
+    expect(elapsedWords(approved(null), now)).toBeNull();
+    expect(elapsedWords(approved(-30), now)).toBeNull();
+  });
+
+  it("is left out for a ticket that is not in flight: one that asks something of a person, one that shipped, one abandoned", () => {
+    expect(elapsedWords(approved(90, { needs: { kind: "question", text: "Which?" } }), now)).toBeNull();
+    expect(elapsedWords(approved(90, { pullRequest: pull("merged") }), now)).toBeNull();
+    expect(elapsedWords(approved(90, { pullRequest: pull("closed") }), now)).toBeNull();
+  });
+
+  it("says when a ticket merged, from the time the control plane holds, and not from its last run", () => {
+    const merged = ticket({ pullRequest: pull("merged"), mergedAt: minutesAgo(125) }, "completed", minutesAgo(10));
+    expect(lastEvent(merged, now)).toBe("merged 2 h ago");
+    expect(lastEvent({ ...merged, mergedAt: null }, now)).toBe("merged, last run 10 min ago");
   });
 });

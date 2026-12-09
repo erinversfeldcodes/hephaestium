@@ -142,10 +142,12 @@ pub fn is_conventional(subject: &str) -> bool {
     TYPES.contains(&kind)
 }
 
-/// The branch a workload's work goes on: `heph/<ticket number>-<slug of the
-/// ticket's title>`.
-#[must_use]
-pub fn branch_for(number: i64, title: &str) -> String {
+/// What a repository gets when its manifest names no template.
+pub const DEFAULT_BRANCH_TEMPLATE: &str = "heph/{key}-{slug}";
+
+/// A slug of a ticket's title: lower-case letters and digits, one hyphen between words, at most
+/// forty characters, and none at its ends.
+fn slug_of(title: &str) -> String {
     let mut slug = String::new();
     for c in title.chars().flat_map(char::to_lowercase) {
         if c.is_ascii_alphanumeric() {
@@ -155,28 +157,128 @@ pub fn branch_for(number: i64, title: &str) -> String {
         }
     }
     let slug: String = slug.trim_matches('-').chars().take(40).collect();
-    let slug = slug.trim_end_matches('-');
-    if slug.is_empty() {
-        format!("heph/{number}")
+    slug.trim_end_matches('-').to_owned()
+}
+
+/// A ticket's key as it may enter a branch name: letters, digits, dots, underscores and
+/// hyphens, starting with a letter or a digit, with no `..`, at most 64 characters. Anything else
+/// (a space, a slash, a `;`) is refused here, before it can reach a ref.
+///
+/// # Errors
+///
+/// Returns why the key is refused.
+pub fn check_key(key: &str) -> Result<(), String> {
+    let plain = !key.is_empty()
+        && key.len() <= 64
+        && key.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        && !key.contains("..");
+    if plain {
+        Ok(())
     } else {
-        format!("heph/{number}-{slug}")
+        Err(format!(
+            "the ticket's key {key:?} cannot be part of a branch name: it may hold letters, digits, dots, underscores and hyphens only, starting with a letter or a digit"
+        ))
     }
 }
 
-/// The branch this workload's work goes on: a revision's is the pull request's own, and any
-/// other is named for its ticket, with the number of the start when it has been started again.
+/// Render a branch template for a ticket's key and title. A title with no letters or digits
+/// leaves no slug, and the separators the slug stood between are dropped with it.
+#[must_use]
+pub fn render_branch(template: &str, key: &str, title: &str) -> String {
+    let slug = slug_of(title);
+    let named = template.replace("{key}", key).replace("{slug}", &slug);
+    if slug.is_empty() && template.contains("{slug}") {
+        named.trim_end_matches(['-', '_', '.', '/']).to_owned()
+    } else {
+        named
+    }
+}
+
+/// The branch this workload's work is named, by the repository's template or by the default:
+/// the key is checked, and the name is not yet known to be one git accepts ([`check_ref`]).
+///
+/// # Errors
+///
+/// Returns why the ticket's key cannot be part of a branch name.
+pub fn named_branch(template: Option<&str>, workload: &Workload) -> Result<String, String> {
+    let ticket = workload.ticket.clone().unwrap_or_default();
+    let key = if ticket.key.is_empty() {
+        ticket.number.to_string()
+    } else {
+        ticket.key.clone()
+    };
+    check_key(&key)?;
+    Ok(render_branch(
+        template.unwrap_or(DEFAULT_BRANCH_TEMPLATE),
+        &key,
+        &ticket.title,
+    ))
+}
+
+/// Whether git accepts the name as a branch.
+///
+/// # Errors
+///
+/// Returns that it does not, or why git could not be asked.
+pub fn check_ref(name: &str, workspace: &Path) -> Result<(), String> {
+    if name.split('/').any(|part| part.len() > LONGEST_PART) {
+        return Err(format!(
+            "the branch the manifest's template gives, {name}, has a part longer than {LONGEST_PART} characters, which a file system does not keep"
+        ));
+    }
+    let output = crate::git::command_in(workspace)
+        .args(["check-ref-format", "--branch", name])
+        .output()
+        .map_err(|e| format!("git could not be asked whether {name} is a branch name: {e}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "the branch the manifest's template gives, {name}, is not a name git accepts"
+        ))
+    }
+}
+
+/// The branch a workload's work goes on by the default convention:
+/// `heph/<ticket number>-<slug of the ticket's title>`.
+#[must_use]
+pub fn branch_for(number: i64, title: &str) -> String {
+    render_branch(DEFAULT_BRANCH_TEMPLATE, &number.to_string(), title)
+}
+
+/// The branch this workload's work goes on: a revision's is the pull request's own, one the
+/// executor named from the manifest before the agent started is that, and any other is named for
+/// its ticket by the default convention. The number of the start is added when the ticket has been
+/// started again.
 #[must_use]
 pub fn branch_of(workload: &Workload) -> String {
     if let Some(revision) = workload.revision.as_ref() {
         return revision.branch.clone();
     }
-    let ticket = workload.ticket.clone().unwrap_or_default();
-    let named = branch_for(ticket.number, &ticket.title);
-    match workload.restart {
-        0 => named,
+    let named = if workload.branch.is_empty() {
+        let ticket = workload.ticket.clone().unwrap_or_default();
+        branch_for(ticket.number, &ticket.title)
+    } else {
+        workload.branch.clone()
+    };
+    restarted(&named, workload.restart)
+}
+
+/// A branch name with the number of the start added, when the ticket has been started again.
+#[must_use]
+pub fn restarted(named: &str, restart: i32) -> String {
+    match restart {
+        0 => named.to_owned(),
         again => format!("{named}-restart-{again}"),
     }
 }
+
+/// The longest a part of a branch name between slashes may be: a file system keeps no longer a name
+/// for a file, and git keeps a branch as one.
+const LONGEST_PART: usize = 255;
 
 /// The environment git and gh get: what they need to find programs and the
 /// maintainer's git identity, and the token. Nothing else of this process's.
@@ -233,7 +335,9 @@ impl Credential<'_> {
         } else {
             format!("{what}: the run holds no GitHub token for the credential helper to give")
         };
-        run_ticking(&command, directory, token, &what, tick).map(|_| ())
+        run_ticking(&command, directory, token, &what, tick)
+            .map(|_| ())
+            .map_err(String::from)
     }
 }
 
@@ -274,7 +378,7 @@ fn run(command: &[&str], directory: &Path, token: &str, what: &str) -> Result<Ve
         every: TIMEOUT,
         call: &mut nothing,
     };
-    run_ticking(command, directory, token, what, &mut idle)
+    run_ticking(command, directory, token, what, &mut idle).map_err(String::from)
 }
 
 /// [`run`] for a command that reaches the network. `tick` is called at its interval while the
@@ -285,7 +389,7 @@ fn run_ticking(
     token: &str,
     what: &str,
     tick: &mut Tick<'_>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, Failure> {
     let command: Vec<String> = command.iter().map(|word| (*word).to_owned()).collect();
     let lines = RefCell::new(Vec::new());
     let tail = Tail::new(STDERR_LINES);
@@ -303,24 +407,89 @@ fn run_ticking(
         say,
         Some(&tail),
     )
-    .map_err(|error| format!("{what}: {error}"))?;
+    .map_err(|error| Failure::refused(format!("{what}: {error}")))?;
     match ended {
         Streamed::Exited(0) => Ok(lines.into_inner()),
+        failed => Err(failure_of(what, failed, &tail.text(), token)),
+    }
+}
+
+/// How a command that did not exit cleanly failed, for what is done next: whether the failure
+/// passes by itself, and whether it is a push the host refused because the branch has moved on.
+/// Both are read from what the command itself printed, once, here: what this function adds to it,
+/// such as the branch's name, is never read for them.
+fn failure_of(what: &str, ended: Streamed, output: &str, token: &str) -> Failure {
+    match ended {
         Streamed::Exited(code) => {
-            let said = host_said(&tail.text(), token);
-            if said.is_empty() {
-                Err(format!("{what}: exited with code {code}"))
+            let said = host_said(output, token);
+            let reason = if said.is_empty() {
+                format!("{what}: exited with code {code}")
             } else {
-                Err(format!("{what}: exited with code {code}: {said}"))
+                format!("{what}: exited with code {code}: {said}")
+            };
+            Failure {
+                passing: output_passes(output),
+                branch_moved: is_non_fast_forward(&reason),
+                reason,
             }
         }
-        Streamed::TimedOut => Err(format!("{what}: timed out")),
-        Streamed::Stopped => Err(format!("{what}: was stopped")),
-        Streamed::Cancelled => Err(format!("{what}: cancelled")),
-        Streamed::NotRun(_) => Err(format!("{what}: could not be started")),
+        // A command that did not end in its time is a connection that went quiet: it passes.
+        Streamed::TimedOut => Failure::passing(format!("{what}: timed out")),
+        Streamed::Stopped => Failure::refused(format!("{what}: was stopped")),
+        Streamed::Cancelled => Failure::refused(format!("{what}: cancelled")),
+        Streamed::NotRun(_) => Failure::refused(format!("{what}: could not be started")),
         Streamed::InputFailed(reason) => {
-            Err(format!("{what}: its input could not be written: {reason}"))
+            Failure::refused(format!("{what}: its input could not be written: {reason}"))
         }
+    }
+}
+
+/// A command that failed, and whether the failure passes by itself: the host answering 5xx, or a
+/// connection that timed out or was reset. A refusal (401, 403, 404, 422) says the same again, so
+/// it does not. Whether it passes is settled where the command's own output is read, and kept
+/// with the reason, so that rewording the reason never changes what is retried.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub reason: String,
+    pub passing: bool,
+    /// A push the host refused because the branch has commits this one lacks.
+    pub branch_moved: bool,
+}
+
+impl Failure {
+    fn refused(reason: String) -> Self {
+        Self {
+            reason,
+            passing: false,
+            branch_moved: false,
+        }
+    }
+
+    fn passing(reason: String) -> Self {
+        Self {
+            reason,
+            passing: true,
+            branch_moved: false,
+        }
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
+}
+
+/// A reason that was made by this crate and not read from a command is a refusal.
+impl From<String> for Failure {
+    fn from(reason: String) -> Self {
+        Self::refused(reason)
+    }
+}
+
+impl From<Failure> for String {
+    fn from(failure: Failure) -> Self {
+        failure.reason
     }
 }
 
@@ -604,20 +773,8 @@ fn base_only(workload: &Workload, workspace: &Path) -> Result<Option<Kind>, Stri
     {
         return Ok(None);
     }
-    let began_at = &workload
-        .repository
-        .as_ref()
-        .expect("checked when read")
-        .base_commit;
-    let head = run(
-        &["git", "rev-parse", "HEAD"],
-        workspace,
-        "",
-        "git rev-parse",
-    )?
-    .join("")
-    .trim()
-    .to_owned();
+    let began_at = &crate::workload::repository(workload).base_commit;
+    let head = crate::git::head(workspace)?;
     Ok(Some(if head == *began_at {
         Kind::NothingToBringIn
     } else {
@@ -752,6 +909,7 @@ fn current_description(
         )
     })
     .map(|lines| lines.join("\n"))
+    .map_err(String::from)
 }
 
 /// Refuse a revision whose only delivery is a description that is the pull request's own,
@@ -828,7 +986,7 @@ pub fn check_push(
     token: &str,
     tick: &mut Tick<'_>,
 ) -> Result<(), String> {
-    let repository = workload.repository.as_ref().expect("checked when read");
+    let repository = crate::workload::repository(workload);
     let helper = format!("credential.helper=!{gh} auth git-credential");
     let refspec = format!(
         "{}:refs/heads/{}",
@@ -861,6 +1019,196 @@ pub fn check_push(
     })
 }
 
+/// How big a change is.
+#[derive(Debug, PartialEq, Eq)]
+struct Size {
+    files: i32,
+    added: i32,
+    deleted: i32,
+}
+
+/// What `git diff --numstat` says: a line for each file, its lines added and its lines deleted,
+/// or dashes for a file git does not count lines of. Nothing is a size when no file changed or
+/// a line is not one of those, so that an error message is never mistaken for a count.
+fn read_numstat(text: &str) -> Option<Size> {
+    let mut size = Size {
+        files: 0,
+        added: 0,
+        deleted: 0,
+    };
+    for line in text.lines().filter(|line| !line.is_empty()) {
+        let mut parts = line.splitn(3, '\t');
+        let (added, deleted, _path) = (parts.next()?, parts.next()?, parts.next()?);
+        let count = |part: &str| -> Option<i32> {
+            if part == "-" {
+                Some(0)
+            } else {
+                part.parse().ok()
+            }
+        };
+        size.added = size.added.saturating_add(count(added)?);
+        size.deleted = size.deleted.saturating_add(count(deleted)?);
+        size.files += 1;
+    }
+    (size.files > 0).then_some(size)
+}
+
+/// How big the delivered commit's change is against the commit the run started from. A size
+/// that cannot be read is not one: delivering never waits on it.
+fn change_size(workspace: &Path, base_commit: &str) -> Option<Size> {
+    let lines = run(
+        &["git", "diff", "--numstat", base_commit, "HEAD"],
+        workspace,
+        "",
+        "git diff",
+    )
+    .ok()?;
+    read_numstat(&lines.join("\n"))
+}
+
+/// The change from `base` to the head, as `git diff` writes it with no lines of context, and
+/// whether it was longer than [`crate::scan::DIFF_LIMIT`] and so was read only that far.
+fn read_diff(workspace: &Path, base: &str) -> Result<(String, bool), String> {
+    use std::io::Read as _;
+    use std::process::Stdio;
+    let mut child = crate::git::command_in(workspace)
+        .args([
+            "-c",
+            "core.quotepath=false",
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--unified=0",
+            base,
+            "HEAD",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("git diff: {e}"))?;
+    let mut read = Vec::new();
+    let limit = crate::scan::DIFF_LIMIT;
+    if let Some(out) = child.stdout.take() {
+        out.take(limit as u64 + 1)
+            .read_to_end(&mut read)
+            .map_err(|e| format!("git diff: {e}"))?;
+    }
+    let cut = read.len() > limit;
+    if cut {
+        // What is left of the change is not read, and git is not waited on to write it.
+        let _ = child.kill();
+        read.truncate(limit);
+    }
+    let status = child.wait().map_err(|e| format!("git diff: {e}"))?;
+    if !cut && !status.success() {
+        let mut said = String::new();
+        if let Some(mut err) = child.stderr.take() {
+            let _ = err.read_to_string(&mut said);
+        }
+        return Err(format!("git diff: {}", said.trim()));
+    }
+    Ok((String::from_utf8_lossy(&read).into_owned(), cut))
+}
+
+/// Why a push is not made, and what was to be pushed, for the record's list of what was refused.
+#[derive(Debug)]
+pub struct Blocked {
+    pub what: String,
+    pub reason: String,
+}
+
+/// Read what is about to be pushed for a secret: the change against its base commit, the commit
+/// messages, and the title and description the pull request is to be opened with. What is found
+/// stops the push, and the reason names the kind and the place and never the secret. Where the
+/// change cannot be read the push is stopped too: a push that could not be read is not one that
+/// was read.
+///
+/// # Errors
+///
+/// Returns the refusal when anything is found or the change could not be read.
+///
+/// # Panics
+///
+/// If the workload has no repository. Reading a workload refuses one without it.
+pub fn check_outgoing(
+    workload: &Workload,
+    workspace: &Path,
+    deferred: &[Deferred],
+    committed: &Committed,
+    redactor: &Redactor,
+) -> Result<(), Blocked> {
+    let repository = crate::workload::repository(workload);
+    let what = format!("push of {}", committed.branch);
+    let blocked = |reason: String| Blocked {
+        what: what.clone(),
+        reason,
+    };
+    let scanner = crate::scan::Scanner::new(redactor);
+    let mut found = Vec::new();
+    let mut cut = None;
+    if committed.made.get() {
+        let (diff, was_cut) = read_diff(workspace, &repository.base_commit).map_err(|why| {
+            blocked(format!(
+                "nothing was pushed: the change could not be read to check it for secrets ({why})"
+            ))
+        })?;
+        if was_cut {
+            cut = Some(crate::scan::DIFF_LIMIT);
+            say(&format!(
+                "the change is larger than {} bytes: only the first {} bytes were read for secrets",
+                crate::scan::DIFF_LIMIT,
+                crate::scan::DIFF_LIMIT
+            ));
+        }
+        found.extend(scanner.diff(&diff));
+        let range = format!("{}..HEAD", repository.base_commit);
+        let messages = run(
+            &["git", "log", "--format=%B", &range],
+            workspace,
+            "",
+            "git log",
+        )
+        .map_err(|why| {
+            blocked(format!(
+                "nothing was pushed: the commit messages could not be read to check them for secrets ({why})"
+            ))
+        })?;
+        found.extend(scanner.text(&messages.join("\n"), "commit message"));
+    }
+    if committed.kind == Kind::Work
+        && let Ok(message) = read_message(workspace)
+    {
+        let resolution = read_resolution(workspace);
+        let loads = crate::agent::loads_of(workspace);
+        let proofs = crate::proof::read(workspace);
+        let written = written_description(workspace);
+        let description = Description {
+            message: &message,
+            written: written.as_deref(),
+            deferred,
+            resolution: &resolution,
+            loads: &loads,
+            proofs: &proofs,
+        };
+        let number = workload.ticket.as_ref().map_or(0, |ticket| ticket.number);
+        found.extend(scanner.text(
+            message.lines().next().unwrap_or_default(),
+            "pull request title",
+        ));
+        found.extend(scanner.text(
+            &body(workload, &description, number),
+            "pull request description",
+        ));
+    }
+    if found.is_empty() {
+        Ok(())
+    } else {
+        Err(blocked(crate::scan::refusal(&found, cut)))
+    }
+}
+
 /// Push a commit that was made locally, and open the pull request, or for a revision update
 /// the one that exists.
 ///
@@ -882,6 +1230,12 @@ pub fn push_and_open(
     tick: &mut Tick<'_>,
 ) -> Result<Delivered, String> {
     let branch = committed.branch.clone();
+    // What the push puts on the branch, which is what the run says it delivered.
+    let pushed = if committed.made.get() {
+        crate::git::head(workspace)?
+    } else {
+        String::new()
+    };
 
     if committed.made.get() {
         // Only a revision goes on a branch that is already the pull request's, and so one that
@@ -904,6 +1258,8 @@ pub fn push_and_open(
             number: revision.pull_request_number,
             head_branch: branch,
             nothing_pushed: false,
+            commit: pushed,
+            ..Default::default()
         }));
     }
     let message = read_message(workspace)?;
@@ -934,11 +1290,26 @@ pub fn push_and_open(
             number: revision.pull_request_number,
             head_branch: branch,
             nothing_pushed: !committed.made.get(),
+            commit: pushed,
+            ..Default::default()
         }));
     }
 
     match open_pull_request(workload, workspace, gh, token, &branch, &description, tick) {
-        Ok(opened) => Ok(Delivered::Open(opened)),
+        Ok(opened) => {
+            let base = workload
+                .repository
+                .as_ref()
+                .map_or("", |repository| repository.base_commit.as_str());
+            let size = change_size(workspace, base);
+            Ok(Delivered::Open(PullRequestOpened {
+                commit: pushed,
+                files_changed: size.as_ref().map_or(0, |size| size.files),
+                lines_added: size.as_ref().map_or(0, |size| size.added),
+                lines_deleted: size.as_ref().map_or(0, |size| size.deleted),
+                ..opened
+            }))
+        }
         // The work is on the host and only the pull request is missing, so what it takes to
         // open one is kept either way.
         Err(why) => {
@@ -950,8 +1321,8 @@ pub fn push_and_open(
                     title: message.lines().next().unwrap_or_default().to_owned(),
                     body,
                 },
-                passing: is_passing(&why),
-                why,
+                passing: why.passing,
+                why: why.reason,
             })
         }
     }
@@ -1015,8 +1386,8 @@ fn push_branch(
         )
     }) {
         Ok(_) => return Ok(()),
-        Err(reason) if merge_what_it_gained && is_non_fast_forward(&reason) => reason,
-        Err(reason) => return Err(reason),
+        Err(failure) if merge_what_it_gained && failure.branch_moved => failure.reason,
+        Err(failure) => return Err(failure.reason),
     };
     let remote = format!("refs/remotes/origin/{branch}");
     let refspec = format!("+refs/heads/{branch}:{remote}");
@@ -1033,21 +1404,9 @@ fn push_branch(
         )
     })?;
     let message = format!("Merge branch '{branch}' of origin into {branch}");
+    let merge = crate::git::with_identity(&["merge", "--no-edit", "-m", &message, &remote]);
     let merged = run_ticking(
-        &[
-            "git",
-            "-c",
-            "user.name=Hephaestium",
-            "-c",
-            "user.email=hephaestium@users.noreply.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "merge",
-            "--no-edit",
-            "-m",
-            &message,
-            &remote,
-        ],
+        &std::iter::once("git").chain(merge).collect::<Vec<_>>(),
         workspace,
         token,
         "git merge",
@@ -1060,7 +1419,7 @@ fn push_branch(
             token,
             "git merge --abort",
         );
-        let conflicted = cause.to_lowercase().contains("conflict");
+        let conflicted = cause.reason.to_lowercase().contains("conflict");
         let what = if conflicted {
             "the commits it gained conflict with this run's".to_owned()
         } else {
@@ -1088,6 +1447,7 @@ fn push_branch(
         )
     })
     .map(|_| ())
+    .map_err(String::from)
 }
 
 /// How many times a step that talks to the code host after the work is done is tried in all.
@@ -1102,20 +1462,16 @@ fn host_retry_unit() -> u64 {
         .unwrap_or(2_000)
 }
 
-/// Whether a failure is one that passes by itself: the host answering 5xx, or a connection that
-/// timed out or was reset. A refusal (401, 403, 404, 422) says the same again, so it is not.
-fn is_passing(reason: &str) -> bool {
-    let lower = reason.to_lowercase();
-    let server_error = lower.match_indices("http 5").any(|(at, _)| {
-        lower[at + 5..]
-            .chars()
-            .take(2)
-            .filter(char::is_ascii_digit)
-            .count()
-            == 2
-    }) || lower.contains("error: 5")
-        || lower.contains("returned error: 5");
-    server_error
+/// Whether what a failed command printed says its failure passes by itself. The host's own
+/// status settles it when there is one: a 5xx passes and anything else does not, whatever else
+/// the output quotes, such as a title that mentions a timeout. With no status the words of a
+/// dropped connection decide.
+fn output_passes(output: &str) -> bool {
+    let lower = output.to_lowercase();
+    if let Some(status) = http_status(&lower) {
+        return (500..600).contains(&status);
+    }
+    lower.contains("error: 5")
         || lower.contains("timed out")
         || lower.contains("timeout")
         || lower.contains("connection reset")
@@ -1125,28 +1481,37 @@ fn is_passing(reason: &str) -> bool {
         || lower.contains("gateway time-out")
 }
 
+/// The first `HTTP nnn` status in `lower`, which is already in lower case.
+fn http_status(lower: &str) -> Option<u16> {
+    lower.match_indices("http ").find_map(|(at, _)| {
+        let digits: String = lower[at + 5..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        (digits.len() == 3).then(|| digits.parse().ok()).flatten()
+    })
+}
+
 /// Try a step that talks to the code host up to [`HOST_TRIES`] times in all, waiting 2 seconds
 /// and then 8 between tries, when it fails in a way that passes. The work is already done by
 /// then, and a blip of the host must not fail a run that has finished it. `step` is given how
 /// many tries came before, so one that is not safe to repeat blindly can look first. A failure
 /// that is not passing, or the last try's, is returned.
-fn retrying<T>(what: &str, mut step: impl FnMut(u32) -> Result<T, String>) -> Result<T, String> {
+fn retrying<T>(what: &str, mut step: impl FnMut(u32) -> Result<T, Failure>) -> Result<T, Failure> {
     let mut before = 0;
     loop {
         match step(before) {
-            Err(reason) if is_passing(&reason) && before + 1 < HOST_TRIES => {
+            Err(Failure {
+                reason,
+                passing: true,
+                ..
+            }) if before + 1 < HOST_TRIES => {
                 let wait = host_retry_unit() * if before == 0 { 1 } else { 4 };
                 say(&format!(
                     "{what} failed in a way that passes ({reason}); trying again in {wait} ms, try {} of {HOST_TRIES}",
                     before + 2
                 ));
-                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(wait);
-                while std::time::Instant::now() < deadline && !heph::process::cancelled() {
-                    std::thread::sleep(
-                        std::time::Duration::from_millis(50)
-                            .min(deadline.saturating_duration_since(std::time::Instant::now())),
-                    );
-                }
+                crate::wait::sleep_unless_cancelled(std::time::Duration::from_millis(wait));
                 before += 1;
             }
             other => return other,
@@ -1200,7 +1565,7 @@ fn update_pull_request(
     tick: &mut Tick<'_>,
 ) -> Result<(), String> {
     let subject = description.message.lines().next().unwrap_or_default();
-    let repository = workload.repository.as_ref().expect("checked when read");
+    let repository = crate::workload::repository(workload);
     let repository_name = format!("{}/{}", repository.owner, repository.name);
     let body_path = write_body(workload, workspace, description)?;
     // Setting the title and description again to the same text is safe.
@@ -1236,9 +1601,9 @@ fn open_pull_request(
     branch: &str,
     description: &Description<'_>,
     tick: &mut Tick<'_>,
-) -> Result<PullRequestOpened, String> {
+) -> Result<PullRequestOpened, Failure> {
     let subject = description.message.lines().next().unwrap_or_default();
-    let repository = workload.repository.as_ref().expect("checked when read");
+    let repository = crate::workload::repository(workload);
     let body_path = write_body(workload, workspace, description)?;
     let repository_name = format!("{}/{}", repository.owner, repository.name);
     // A call that failed in a passing way may still have opened the pull request, so before
@@ -1274,7 +1639,7 @@ fn open_pull_request(
         )
     })?;
 
-    opened_from(&lines, branch)
+    Ok(opened_from(&lines, branch)?)
 }
 
 /// For a ticket the base already fixes: a draft pull request that changes nothing, saying what
@@ -1297,7 +1662,7 @@ pub fn open_resolved_draft(
     checked: &str,
     tick: &mut Tick<'_>,
 ) -> Result<PullRequestOpened, String> {
-    let repository = workload.repository.as_ref().expect("checked when read");
+    let repository = crate::workload::repository(workload);
     let name = format!("{}/{}", repository.owner, repository.name);
     let ticket = workload.ticket.clone().unwrap_or_default();
     let branch = format!("{}-already-fixed", branch_of(workload));
@@ -1388,6 +1753,8 @@ fn opened_from(lines: &[String], branch: &str) -> Result<PullRequestOpened, Stri
         number,
         head_branch: branch.to_owned(),
         nothing_pushed: false,
+        commit: String::new(),
+        ..Default::default()
     })
 }
 
@@ -1626,7 +1993,57 @@ fn rfc3339(seconds: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Go, Tick, current_description, host_said};
+    use heph::process::Streamed;
+
+    use super::{Go, Size, Tick, current_description, failure_of, host_said, read_numstat};
+
+    #[test]
+    fn a_command_that_did_not_end_in_its_time_passes_and_one_that_was_stopped_does_not() {
+        assert!(failure_of("the push", Streamed::TimedOut, "", "token").passing);
+        for ended in [Streamed::Stopped, Streamed::Cancelled] {
+            let failure = failure_of("the push", ended, "", "token");
+            assert!(!failure.passing && !failure.branch_moved, "{failure:?}");
+        }
+    }
+
+    #[test]
+    fn a_push_refused_because_the_branch_moved_says_so_and_no_other_failure_does() {
+        let moved = failure_of(
+            "the push",
+            Streamed::Exited(1),
+            " ! [rejected]        b -> b (fetch first)\nerror: failed to push some refs",
+            "token",
+        );
+        assert!(moved.branch_moved && !moved.passing, "{moved:?}");
+        let denied = failure_of(
+            "the push",
+            Streamed::Exited(1),
+            "remote: Permission to a/b.git denied to c.",
+            "token",
+        );
+        assert!(!denied.branch_moved && !denied.passing, "{denied:?}");
+        let down = failure_of("the push", Streamed::Exited(1), "error: HTTP 502", "token");
+        assert!(down.passing && !down.branch_moved, "{down:?}");
+    }
+
+    #[test]
+    fn numstat_is_counted_as_files_and_lines_and_a_binary_file_is_a_file_with_no_lines() {
+        let text = "3\t1\tsrc/a.rs\n10\t0\tdocs/b.md\n-\t-\tlogo.png\n";
+        assert_eq!(
+            read_numstat(text),
+            Some(Size {
+                files: 3,
+                added: 13,
+                deleted: 1
+            })
+        );
+    }
+
+    #[test]
+    fn nothing_changed_or_a_line_that_is_not_numstat_is_not_a_size() {
+        assert_eq!(read_numstat(""), None);
+        assert_eq!(read_numstat("fatal: bad revision\n"), None);
+    }
 
     #[test]
     fn what_the_host_said_has_the_token_taken_out_and_is_capped() {

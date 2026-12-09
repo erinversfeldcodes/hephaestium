@@ -8,6 +8,7 @@ defmodule ControlPlane.SpendTest do
   use ControlPlane.DataCase
 
   import ControlPlane.SpendFixtures
+  import Ecto.Query
 
   alias ControlPlane.Spend
 
@@ -161,6 +162,52 @@ defmodule ControlPlane.SpendTest do
       assert_in_delta hd(days).totals["usd"], 0.75, 1.0e-9
       assert_in_delta hd(days).totals["tokens"], 100.0, 1.0e-9
       assert_in_delta List.last(days).totals["usd"], 2.0, 1.0e-9
+    end
+  end
+
+  describe "overview, of every repository at once" do
+    test "has each day with what each repository and each kind of step spent, and the runs that ended" do
+      now = ~U[2026-11-22 12:00:00Z]
+
+      first =
+        spent(12, [usd(0.5)],
+          at: "2026-11-22T07:00:00Z",
+          steps: [
+            %{"kind" => "KIND_IMPLEMENTATION", "costs" => [usd(0.4)]},
+            %{"kind" => "KIND_REVIEW", "lens" => "rust", "round" => 1, "costs" => [usd(0.1)]}
+          ]
+        )
+
+      other = spent(13, [usd(2.0)], at: "2026-11-22T09:00:00Z", repository: "owner/name")
+      old = spent(14, [usd(50.0)], at: "2026-10-01T00:00:00Z")
+
+      for {w, at} <- [
+            {first, ~U[2026-11-22 07:00:00Z]},
+            {other, ~U[2026-11-22 09:00:00Z]},
+            {old, ~U[2026-10-01 00:00:00Z]}
+          ] do
+        Repo.update_all(from(x in ControlPlane.Workload, where: x.id == ^w.id),
+          set: [finished_at: at, state: "completed"]
+        )
+      end
+
+      overview = Spend.overview(5, now)
+
+      assert [%{day: ~D[2026-11-22]} = day] = overview.days
+      assert_in_delta day.totals["usd"], 2.5, 1.0e-9
+      assert_in_delta day.by_repository[@repo]["usd"], 0.5, 1.0e-9
+      assert_in_delta day.by_repository["someone/else"]["usd"], 2.0, 1.0e-9
+      assert_in_delta day.by_kind["review"]["usd"], 0.1, 1.0e-9
+      assert day.runs_finished == 2
+
+      assert_in_delta overview.repositories[@repo]["usd"], 0.5, 1.0e-9
+      assert_in_delta overview.by_kind["review"]["usd"], 0.1, 1.0e-9
+      assert_in_delta overview.totals["usd"], 2.5, 1.0e-9
+    end
+
+    test "has nothing to say of a window with no spend" do
+      assert Spend.overview(7, ~U[2026-11-22 12:00:00Z]) ==
+               %{days: [], repositories: %{}, by_kind: %{}, totals: %{}}
     end
   end
 

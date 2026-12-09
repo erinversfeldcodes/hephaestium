@@ -15,21 +15,33 @@ defmodule ControlPlane.Evaluations do
   """
 
   import ControlPlane.WorkloadState, only: [is_failed: 1]
-  alias ControlPlane.{CodeHost, Intake, Runner, Tracker, Workload, Workloads}
+
+  alias ControlPlane.{
+    CodeHost,
+    Integration,
+    Intake,
+    Runner,
+    Tracker,
+    Workload,
+    Workloads,
+    Clock,
+    Config,
+    WorkloadView
+  }
 
   @athenaeum "erinversfeldcodes/athenaeum"
   @skill "ticket-completeness"
   @active ControlPlane.WorkloadState.active()
 
-  @type result :: {:started, String.t()} | {:skipped, term()}
+  @type result :: {:started, String.t()} | {:assembled, String.t()} | {:skipped, term()}
 
   @doc "Whether this repository's merged tickets are evaluated."
   @spec enabled?(String.t()) :: boolean()
-  def enabled?(repository), do: repository in (settings()[:completeness] || [])
+  def enabled?(repository), do: repository in Config.list(:settle, :completeness)
 
   @doc "Whether this repository lets Hephaestium close a ticket whose verdict the evidence decides."
   @spec closing?(String.t()) :: boolean()
-  def closing?(repository), do: repository in (settings()[:closures] || [])
+  def closing?(repository), do: repository in Config.list(:settle, :closures)
 
   @doc """
   Whether a verdict closes its ticket. The contract's `decides` already says so; it is the
@@ -47,6 +59,23 @@ defmodule ControlPlane.Evaluations do
   end
 
   def closes?(_), do: false
+
+  @doc """
+  Whether the evaluation's verdict may close its ticket: it closes it on the evidence (`closes?/1`)
+  and the judge may act alone. A repository that holds a judge below its calibration threshold
+  to be advisory (`HEPH_CALIBRATION_GATE`) leaves the ticket to a person while the completeness
+  judge, under the model and release this evaluation ran under, agrees with a person too little.
+  """
+  @spec may_close?(%Workload{}, map()) :: boolean()
+  def may_close?(%Workload{} = evaluation, verdict),
+    do: closes?(verdict) and not uncalibrated?(evaluation)
+
+  @doc "Whether the completeness judge is below its calibration threshold where this evaluation was made."
+  @spec uncalibrated?(%Workload{}) :: boolean()
+  def uncalibrated?(%Workload{} = evaluation) do
+    %{model: model, version: version} = ControlPlane.Calibration.made_under(evaluation)
+    ControlPlane.Calibration.uncalibrated?(evaluation.repository, "completeness", model, version)
+  end
 
   @doc "Whether a requirement is met on evidence that was observed or tested."
   @spec settled?(map()) :: boolean()
@@ -74,8 +103,25 @@ defmodule ControlPlane.Evaluations do
   to judge: the repository has not opted in, the ticket is already closed, or an
   evaluation of it is already under way.
   """
-  @spec after_merge(%Workload{}, %{login: String.t(), text: String.t()} | nil) :: result()
-  def after_merge(%Workload{} = merged, approval \\ nil), do: start(merged, approval, "")
+  @spec after_merge(
+          %Workload{},
+          %{login: String.t(), text: String.t()} | nil,
+          :merged | :scheduled | :reapproved
+        ) :: result()
+  def after_merge(%Workload{} = merged, approval \\ nil, why \\ :merged),
+    do: start(merged, approval, "", trigger(merged, why))
+
+  # What the evaluation says started it: a merge (and which pull request, where that is known),
+  # the daily judging of what is owed, or a person approving the ticket again.
+  defp trigger(merged, :merged) do
+    case Workloads.pull_request_number(merged) do
+      {:ok, number} -> %{"kind" => "merged", "pullRequest" => number}
+      {:error, _} -> %{"kind" => "merged"}
+    end
+  end
+
+  defp trigger(_merged, why) when why in [:scheduled, :reapproved],
+    do: %{"kind" => Atom.to_string(why)}
 
   # A verdict the contract refused, or left in no usable form, is an evaluation that failed
   # for a fault the agent can correct. These are what the executor says then.
@@ -105,9 +151,15 @@ defmodule ControlPlane.Evaluations do
   """
   @spec retry(%Workload{}) :: result()
   def retry(%Workload{workload: %{"approval" => _}} = failed),
-    do: start(failed, approval(failed), failed.reason || "")
+    do:
+      start(
+        failed,
+        approval(failed),
+        failed.reason || "",
+        WorkloadView.completeness_trigger(failed)
+      )
 
-  defp start(%Workload{} = merged, approval, refused) do
+  defp start(%Workload{} = merged, approval, refused, trigger) do
     repository = merged.repository
     number = merged.ticket_number
 
@@ -120,7 +172,7 @@ defmodule ControlPlane.Evaluations do
          {:ok, built} <- Intake.build(repository, number, approval),
          {:ok, record} <-
            Workloads.create(
-             with_evaluation(built, skill, open_items(repository, number), refused),
+             with_evaluation(built, skill, open_items(repository, number), refused, trigger),
              athenaeum_ref: ref
            ),
          {:ok, _job} <- Runner.enqueue(record.id) do
@@ -142,7 +194,7 @@ defmodule ControlPlane.Evaluations do
   """
   @spec merged(DateTime.t()) :: [result()]
   def merged(now \\ DateTime.utc_now()) do
-    repositories = settings()[:completeness] || []
+    repositories = Config.list(:settle, :completeness)
 
     judged =
       repositories
@@ -177,9 +229,14 @@ defmodule ControlPlane.Evaluations do
   """
   @spec roll_up_parent(String.t(), %ControlPlane.Ticket{}) :: [result()]
   def roll_up_parent(repository, %ControlPlane.Ticket{} = parent) do
-    if enabled?(repository) and finished_epic?(parent),
-      do: roll_up(repository, parent.key),
-      else: []
+    cond do
+      not finished_epic?(parent) -> []
+      # An epic delivered on its integration branch is carried to the default branch first and
+      # judged once that has merged, whichever way its last child's closing was learned of.
+      Integration.integrated?(repository, parent.labels) -> finish_epic(repository, parent)
+      enabled?(repository) -> roll_up(repository, parent.key)
+      true -> []
+    end
   end
 
   defp look_for_merge(workload) do
@@ -207,14 +264,19 @@ defmodule ControlPlane.Evaluations do
   latest sub-issue Hephaestium worked. A person is the one to judge it complete.
   """
   @spec epics() :: [result()]
-  def epics, do: Enum.flat_map(settings()[:completeness] || [], &epics_of/1)
+  def epics, do: Enum.flat_map(epic_repositories(), &epics_of/1)
+
+  # The repositories whose epics have something to do at their end: judging, where the repository
+  # judges, and delivery, where it delivers its epics on an integration branch.
+  defp epic_repositories,
+    do: Enum.uniq(Config.list(:settle, :completeness) ++ Config.list(:settle, :integration))
 
   defp epics_of(repository) do
     case Tracker.open_epics(repository) do
       {:ok, tickets} ->
         tickets
         |> Enum.filter(&finished_epic?/1)
-        |> Enum.flat_map(&roll_up(repository, &1.key))
+        |> Enum.flat_map(&finish_epic(repository, &1))
 
       {:error, message} ->
         [{:skipped, {:github_error, message}}]
@@ -227,12 +289,43 @@ defmodule ControlPlane.Evaluations do
 
   defp finished_epic?(_), do: false
 
+  # An epic delivered per child is judged now that its children are done. One delivered on its
+  # integration branch is first carried to the default branch, and judged once that has merged.
+  defp finish_epic(repository, epic) do
+    if Integration.integrated?(repository, epic.labels) do
+      case Integration.stage(repository, epic.key) do
+        :assemble -> assemble(repository, epic.key)
+        :judge -> roll_up(repository, epic.key)
+        _ -> []
+      end
+    else
+      if enabled?(repository), do: roll_up(repository, epic.key), else: []
+    end
+  end
+
+  defp assemble(repository, number) do
+    with {:ok, children} <- Tracker.sub_tickets(repository, number),
+         {:ok, approval} <- child_approval(repository, children) do
+      [Integration.assemble(repository, number, children, approval)]
+    else
+      {:error, message} -> [{:skipped, {:github_error, message}}]
+      {:skip, reason} -> [{:skipped, reason}]
+    end
+  end
+
   defp roll_up(repository, number) do
     with {:ok, children} <-
            Tracker.sub_tickets(repository, number),
          {:ok, approval} <- child_approval(repository, children),
          :ok <- not_judged_since_last_closed(repository, number, children) do
-      [start(%Workload{repository: repository, ticket_number: number}, approval, "")]
+      [
+        start(
+          %Workload{repository: repository, ticket_number: number},
+          approval,
+          "",
+          %{"kind" => "rolled_up"}
+        )
+      ]
     else
       {:error, message} -> [{:skipped, {:github_error, message}}]
       {:skip, :judged} -> []
@@ -273,13 +366,13 @@ defmodule ControlPlane.Evaluations do
   """
   @spec recheck(DateTime.t()) :: [result()]
   def recheck(now \\ DateTime.utc_now()) do
-    (settings()[:completeness] || [])
+    Config.list(:settle, :completeness)
     |> Workloads.evaluations([])
     |> Workloads.flat_map_tickets(fn _ticket, latest, evaluations ->
       # Only the newest of a ticket's is read in full.
       if (latest && (owed?(latest) or failed?(latest))) and length(evaluations) < 1 + rechecks() and
            waited?(latest, now) and not waiting_on_someone?(latest, now),
-         do: [after_merge(latest)],
+         do: [after_merge(latest, nil, :scheduled)],
          else: []
     end)
   end
@@ -393,8 +486,8 @@ defmodule ControlPlane.Evaluations do
     }
   end
 
-  defp interval_hours, do: settings()[:completeness_interval_hours] || 24
-  defp rechecks, do: settings()[:completeness_rechecks] || 7
+  defp interval_hours, do: Config.get(:settle, :completeness_interval_hours, 24)
+  defp rechecks, do: Config.get(:settle, :completeness_rechecks, 7)
 
   defp enabled(repository),
     do: if(enabled?(repository), do: :ok, else: {:skip, :not_enabled})
@@ -424,7 +517,7 @@ defmodule ControlPlane.Evaluations do
   @daily_limit 6
 
   defp not_judged_too_often(repository, number, approved_at) do
-    since = DateTime.add(DateTime.utc_now(), -86_400, :second)
+    since = Clock.days_ago(DateTime.utc_now(), 1)
 
     count =
       repository
@@ -470,11 +563,11 @@ defmodule ControlPlane.Evaluations do
   end
 
   defp athenaeum_ref do
-    case settings()[:athenaeum_ref] do
-      ref when is_binary(ref) and ref != "" ->
+    case Config.athenaeum_ref() do
+      {:ok, ref} ->
         {:ok, ref}
 
-      _ ->
+      :error ->
         {:error, "HEPH_ATHENAEUM_REF is not set, so there is no release to read the skill from"}
     end
   end
@@ -485,11 +578,9 @@ defmodule ControlPlane.Evaluations do
     do: %{login: approval["approvedBy"], text: approval["approvedAt"]}
 
   # `refused` is there only on a second attempt.
-  defp with_evaluation(workload, skill, open_items, refused) do
-    evaluation = %{"skillDocument" => skill, "openItems" => open_items}
+  defp with_evaluation(workload, skill, open_items, refused, trigger) do
+    evaluation = %{"skillDocument" => skill, "openItems" => open_items, "trigger" => trigger}
     evaluation = if refused == "", do: evaluation, else: Map.put(evaluation, "refused", refused)
     Map.put(workload, "completeness", evaluation)
   end
-
-  defp settings, do: Application.get_env(:control_plane, :settle) || []
 end

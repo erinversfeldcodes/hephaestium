@@ -9,6 +9,7 @@ use std::process::ExitCode;
 
 use heph::apply;
 use heph::apply_settings;
+use heph::args::Parsed;
 use heph::baseline;
 use heph::gate;
 use heph::github;
@@ -49,6 +50,12 @@ Commands:
                          was skipped, 1 if it failed or timed out, and 3 if it
                          could not be run, which includes a variable or secret
                          the gate declares in requires being unset or empty.
+
+  redteam run --attacks DIR --report FILE --agent-command JSON
+  redteam tickets --report FILE --repo OWNER/NAME [--create]
+                         Try a set of attacks on the guardrails with a given
+                         agent command, and report which succeeded; then show,
+                         or with --create make, a ticket for each success.
 
   lint [--manifest PATH] [--changed PATH]... [--timeout-seconds N]
                          Run the lint commands of the components a change
@@ -97,8 +104,21 @@ Commands:
                          checkout is on a branch that is not the run's. The
                          earlier record is kept as record.before-resume.json.
 
+  eval corpus build|verify|freeze|check, eval replay, eval report, eval gate, eval judge-actions
+                         Evaluate the harness: cut a replay corpus from a git
+                         history, run the tests of each entry at its base and
+                         its reference, freeze it with a hash for each entry,
+                         replay it through arms that vary the release, the
+                         model or one skill inside a budget, report the paired
+                         differences with their uncertainty, and gate a release
+                         on them. Nothing is delivered by a replay. See
+                         evals/README.md for the corpus and each command's
+                         options; `heph eval` alone lists them.
+
   worker --control-plane URL [--runs-dir PATH] [--executor PATH]
          [--workloads N] [--keep-runs-hours HOURS] [--min-free-gb GB]
+         [--container IMAGE [--container-network NAME --container-proxy URL |
+          --container-open-network] | --uncontained]
                          Do the work a hosted control plane gives this machine:
                          ask it for a workload, run the executor on it as `run`
                          does, send the events and the run record back, and ask
@@ -128,13 +148,31 @@ Commands:
                          under the runs directory [default:
                          HEPH_WORKER_MIN_FREE_GB, or 5] it takes no new claim,
                          says so with the free space and the floor, and goes
-                         on when there is room; 0 turns this off. Exits 0 when
+                         on when there is room; 0 turns this off. Agents run only in a
+                         container: --container IMAGE (or HEPH_CONTAINER, and
+                         HEPH_CONTAINER_NETWORK and HEPH_CONTAINER_PROXY) names
+                         the image, with --container-network and
+                         --container-proxy, or --container-open-network to say the
+                         network is not limited, and the executor fails a workload
+                         before its agent starts when there is no image.
+                         --uncontained says, knowing there is no filesystem or
+                         network boundary, that agents run with none; it is shown
+                         in the start-up line. Exits 0 when
                          stopped, 2 on a usage error and 3 if it could not go
                          on.
 
+  refine TEXT [--repo OWNER/NAME] [--root PATH] [--agent-command JSON]
+                         Turn a request into a clear ticket by being asked one
+                         question at a time, then shown a proposed ticket with a
+                         Do and a Done-when. The ticket is created as an issue
+                         only if you say yes, and with no label: you give
+                         heph:ready yourself. Needs the project's refine skill
+                         (run heph sync). Exits 0, 2 on a usage error, 3 if it
+                         could not go on.
+
   workload TICKET [--repo OWNER/NAME] [--root PATH] [--model NAME]
                    [--timeout-seconds N] [--budget-usd X]
-                   [--approver LOGIN] [--approved-at TIME]
+                   [--approver LOGIN] [--approved-at TIME] [--base-branch NAME]
                          Build the workload for a ticket and print it as JSON,
                          which is what `executor run` takes. The repository is
                          --repo, or the origin of the checkout at --root
@@ -143,7 +181,10 @@ Commands:
                          a checkout at another commit is warned about. The
                          ticket must be an open issue. You are the approver:
                          the signed-in GitHub user, now, unless --approver
-                         names a login and --approved-at an RFC 3339 time. Defaults: Claude Code
+                         names a login and --approved-at an RFC 3339 time.
+                         --base-branch starts the run from the tip of that
+                         branch, which must exist, and delivers to it (an
+                         epic's integration branch). Defaults: Claude Code
                          on the Anthropic subscription, model sonnet, 1800
                          seconds, 5 dollars. Nothing is run or changed. Exits 0,
                          2 on a usage error, and 3 if no workload could be
@@ -245,6 +286,9 @@ fn main() -> ExitCode {
         ["run", rest @ ..] => WorkloadRequest::parse(rest, true)
             .map_or_else(run_usage_error, |request| run_ticket(&request)),
         ["load", rest @ ..] => load::run(rest),
+        ["eval", rest @ ..] => heph::eval::run(rest),
+        ["refine", rest @ ..] => heph::refine::run(rest),
+        ["redteam", rest @ ..] => heph::redteam::main(rest),
         ["worker", rest @ ..] => {
             Worker::parse(rest).map_or_else(worker_usage_error, |request| run_worker(&request))
         }
@@ -946,6 +990,7 @@ struct WorkloadRequest {
     /// Only `workload` takes these two.
     approver: Option<String>,
     approved_at: Option<pbjson_types::Timestamp>,
+    base_branch: Option<String>,
 }
 
 impl WorkloadRequest {
@@ -959,6 +1004,7 @@ impl WorkloadRequest {
         let mut keep_hours = None;
         let mut approver = None;
         let mut approved_at = None;
+        let mut base_branch = None;
         let mut root = ".".to_owned();
         let mut model = workload::DEFAULT_MODEL.to_owned();
         let mut timeout_seconds = workload::DEFAULT_TIMEOUT_SECONDS;
@@ -974,6 +1020,7 @@ impl WorkloadRequest {
                 "--keep-hours" if for_run => keep_hours = Some(remaining.next()?.parse().ok()?),
                 "--approver" if !for_run => approver = Some(login(remaining.next()?)?),
                 "--approved-at" if !for_run => approved_at = Some(timestamp(remaining.next()?)?),
+                "--base-branch" if !for_run => base_branch = Some(branch(remaining.next()?)?),
                 "--model" => (*remaining.next()?).clone_into(&mut model),
                 "--timeout-seconds" => {
                     timeout_seconds = remaining.next()?.parse().ok().filter(|n| *n > 0)?;
@@ -1011,8 +1058,24 @@ impl WorkloadRequest {
             keep_hours,
             approver,
             approved_at,
+            base_branch,
         })
     }
+}
+
+/// A branch name as a request may give it: what git accepts in the common case, with nothing
+/// that could be read as an option or climb out of a path.
+fn branch(text: &str) -> Option<String> {
+    let plain = !text.is_empty()
+        && text.len() <= 200
+        && !text.starts_with(['-', '/', '.'])
+        && !text.ends_with(['/', '.'])
+        && !text.contains("..")
+        && !text.contains("//")
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'));
+    plain.then(|| text.to_owned())
 }
 
 /// A GitHub login: letters, digits and single hyphens, not starting or ending with one.
@@ -1055,6 +1118,7 @@ fn run_workload(request: &WorkloadRequest) -> ExitCode {
             budget_usd: request.budget_usd,
             approver: request.approver.as_deref(),
             approved_at: request.approved_at,
+            base_branch: request.base_branch.as_deref(),
         },
         local_head.as_deref(),
     );
@@ -1147,48 +1211,57 @@ struct Worker {
     /// The flag that took days was given, which is refused rather than read as hours.
     former_keep_flag: bool,
     min_free_gb: Option<String>,
+    /// Where agents run, and the explicit statement that there is no container.
+    containment: worker::ContainmentFlags,
 }
 
 impl Worker {
     /// Read the arguments after `worker`, or `None` if they are not the options with their
     /// values or there is no address.
     fn parse(arguments: &[&str]) -> Option<Self> {
-        let mut control_plane = None;
-        let mut runs_dir = None;
-        let mut executor = None;
-        let mut workloads = None;
-        let mut keep_runs_for = None;
-        let mut former_keep_flag = false;
-        let mut min_free_gb = None;
-        let mut remaining = arguments.iter();
-        while let Some(argument) = remaining.next() {
-            let value = (*remaining.next()?).to_owned();
-            match *argument {
-                "--min-free-gb" => min_free_gb = Some(value),
-                "--control-plane" => control_plane = Some(value),
-                "--runs-dir" => runs_dir = Some(value),
-                "--executor" => executor = Some(value),
-                "--workloads" => workloads = Some(value),
-                "--keep-runs-hours" => keep_runs_for = Some(value),
-                "--keep-runs-for" => former_keep_flag = true,
-                _ => return None,
-            }
+        let parsed = Parsed::read(
+            arguments,
+            &[
+                "control-plane",
+                "runs-dir",
+                "executor",
+                "workloads",
+                "keep-runs-hours",
+                "keep-runs-for",
+                "min-free-gb",
+                "container",
+                "container-network",
+                "container-proxy",
+            ],
+            &["uncontained", "container-open-network"],
+        )
+        .ok()?;
+        if !parsed.positional.is_empty() {
+            return None;
         }
+        let given = |name: &str| parsed.one(name).map(str::to_owned);
         Some(Self {
-            control_plane: control_plane?,
-            runs_dir,
-            executor,
-            workloads,
-            keep_runs_for,
-            former_keep_flag,
-            min_free_gb,
+            control_plane: given("control-plane")?,
+            runs_dir: given("runs-dir"),
+            executor: given("executor"),
+            workloads: given("workloads"),
+            keep_runs_for: given("keep-runs-hours"),
+            former_keep_flag: parsed.one("keep-runs-for").is_some(),
+            min_free_gb: given("min-free-gb"),
+            containment: worker::ContainmentFlags {
+                image: given("container"),
+                network: given("container-network"),
+                proxy: given("container-proxy"),
+                open_network: parsed.has("container-open-network"),
+                uncontained: parsed.has("uncontained"),
+            },
         })
     }
 }
 
 fn worker_usage_error() -> ExitCode {
     eprintln!(
-        "heph: expected 'worker --control-plane URL [--runs-dir PATH] [--executor PATH] [--workloads N] [--keep-runs-hours HOURS] [--min-free-gb GB]'\n\n{USAGE}"
+        "heph: expected 'worker --control-plane URL [--runs-dir PATH] [--executor PATH] [--workloads N] [--keep-runs-hours HOURS] [--min-free-gb GB] [--container IMAGE | --uncontained]'\n\n{USAGE}"
     );
     ExitCode::from(USAGE_ERROR)
 }
@@ -1221,6 +1294,10 @@ fn run_worker(request: &Worker) -> ExitCode {
     if let Err(error) = heph::process::install_cancellation() {
         return could_not_run(&format!("could not install the signal handlers: {error}"));
     }
+    let containment = match worker::Containment::from_flags(&request.containment) {
+        Ok(containment) => containment,
+        Err(message) => return could_not_run(&message),
+    };
     let options = worker::Options {
         min_free,
         keep_runs_for,
@@ -1228,6 +1305,7 @@ fn run_worker(request: &Worker) -> ExitCode {
         runs_dir: request.runs_dir.as_ref().map(std::path::PathBuf::from),
         executor: request.executor.as_ref().map(std::path::PathBuf::from),
         workloads,
+        containment,
     };
     match worker::run(&options, token, &heph::process::cancelled) {
         Ok(()) => ExitCode::SUCCESS,

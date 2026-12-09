@@ -275,12 +275,7 @@ pub fn execute_with_tail(
     let mut command = Command::new(program);
     // The worker's own settings are not the command's: a gate that read one would pass or fail
     // by how the worker was started. Only what the caller names is passed on.
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("HEPH_") {
-            command.env_remove(name);
-        }
-    }
-    command
+    without_heph_variables(&mut command)
         .args(arguments)
         .current_dir(directory)
         .envs(environment.iter().map(|(name, value)| (name, value)))
@@ -329,7 +324,7 @@ pub fn execute_with_tail(
         })
     });
 
-    let deadline = Instant::now() + timeout;
+    let deadline = after(timeout);
     let mut next_tick = tick.as_ref().map(|tick| Instant::now() + tick.every);
     let ended = loop {
         match child.try_wait() {
@@ -373,6 +368,153 @@ pub fn execute_with_tail(
     Ok((ended, captured))
 }
 
+/// Why a command run for a time given did not give its result.
+#[derive(Debug)]
+pub enum ProcessError {
+    /// It could not be started.
+    NotRun(std::io::Error),
+    /// It did not end within the limit, and was stopped with what it started.
+    TimedOut { limit: Duration },
+    /// Waiting for it, or giving it its input or reading what it wrote, failed.
+    Failed(std::io::Error),
+}
+
+impl std::fmt::Display for ProcessError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotRun(error) | Self::Failed(error) => write!(f, "{error}"),
+            Self::TimedOut { limit } => write!(
+                f,
+                "it did not end within {} seconds and was stopped",
+                limit.as_secs().max(1)
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ProcessError {}
+
+impl From<ProcessError> for String {
+    fn from(error: ProcessError) -> Self {
+        error.to_string()
+    }
+}
+
+/// Wait for a child for no longer than `limit`, and stop it when that has passed: the child, and
+/// the group it leads when it was started as the leader of one.
+///
+/// # Errors
+///
+/// Returns that it was stopped for running past the limit, or why it could not be waited for.
+pub fn wait_within(
+    child: &mut std::process::Child,
+    limit: Duration,
+) -> Result<ExitStatus, ProcessError> {
+    let began = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) if began.elapsed() < limit => std::thread::sleep(POLL),
+            Ok(None) => {
+                // One that ended in this instant is not there to be stopped, and is still
+                // waited for below so that nothing of it is left.
+                stop_everything_started_by(child);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(ProcessError::TimedOut { limit });
+            }
+            Err(e) => {
+                stop_everything_started_by(child);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(ProcessError::Failed(e));
+            }
+        }
+    }
+}
+
+/// Run a command with `input` on its standard input and give what it wrote, or end it, and
+/// everything it started, when it has not ended by itself within `limit`. The command is made the
+/// leader of a group of its own so that what it started can be stopped with it.
+///
+/// # Errors
+///
+/// Returns why it could not be started or read from, or that it ran past the limit.
+pub fn run_capture(
+    command: &mut Command,
+    input: &str,
+    limit: Duration,
+) -> Result<std::process::Output, ProcessError> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .map_err(ProcessError::NotRun)?;
+    // Threads of their own write and read, so that a command which does neither cannot hold this
+    // one past the limit; this one keeps the child, so it is the one that stops it.
+    let input = input.to_owned();
+    let writer = child
+        .stdin
+        .take()
+        .map(|mut stdin| std::thread::spawn(move || stdin.write_all(input.as_bytes())));
+    let out = child.stdout.take().map(drain);
+    let err = child.stderr.take().map(drain);
+    let status = wait_within(&mut child, limit);
+    // What a command started and left running holds the pipes open; the group is stopped so that
+    // the readers below end.
+    stop_everything_started_by(&child);
+    let status = status?;
+    // A command that ended without reading what it was given is not an error of this one.
+    if let Some(Ok(Err(error))) = writer.map(std::thread::JoinHandle::join)
+        && error.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        return Err(ProcessError::Failed(error));
+    }
+    let collect = |pipe: Option<std::thread::JoinHandle<Vec<u8>>>| {
+        pipe.and_then(|reader| reader.join().ok())
+            .unwrap_or_default()
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: collect(out),
+        stderr: collect(err),
+    })
+}
+
+/// Keep the settings of `heph` itself, every variable named `HEPH_` and something, from a command
+/// this process starts: they are for `heph`, and a program that read one would behave by how
+/// `heph` was started.
+pub fn without_heph_variables(command: &mut Command) -> &mut Command {
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("HEPH_") {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
+/// Write a program that a command is to run, and make it executable.
+///
+/// # Errors
+///
+/// Returns why it could not be written.
+pub fn write_script(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::write(path, text)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+}
+
+/// Everything a pipe holds until it ends.
+fn drain(mut pipe: impl std::io::Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = pipe.read_to_end(&mut bytes);
+        bytes
+    })
+}
+
 /// The exit code of a command that has ended: its own, or the one a shell
 /// reports for a command killed by a signal.
 fn code_of(status: ExitStatus) -> i32 {
@@ -382,10 +524,21 @@ fn code_of(status: ExitStatus) -> i32 {
         .unwrap_or(KILLED_BY_SIGNAL)
 }
 
+/// The longest a wait is taken to be: a timeout past it is a day, which no run lives to see.
+pub const LONGEST_WAIT: Duration = Duration::from_hours(24);
+
+/// The moment `wait` from now, with a wait too long to be added to the clock (or past a day) taken
+/// to be a day, so that a huge timeout in a manifest is a long wait and not a panic.
+#[must_use]
+pub fn after(wait: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(wait.min(LONGEST_WAIT)).unwrap_or(now)
+}
+
 /// Send a kill to the command's process group, which holds the command and
 /// everything it started. Failure means the group is already gone, which is
 /// what was wanted.
-fn stop_everything_started_by(child: &std::process::Child) {
+pub fn stop_everything_started_by(child: &std::process::Child) {
     if let Some(group) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
         let _ = kill_process_group(group, Signal::KILL);
     }
@@ -613,7 +766,7 @@ fn run_streaming(
     let (lines, reader) = read_lines(standard_output);
     let tee = tail.and_then(|tail| child.stderr.take().map(|output| tee(output, tail.clone())));
 
-    let end_at = Instant::now() + deadline;
+    let end_at = after(deadline);
     let mut next_tick = Instant::now() + tick;
     let mut exit: Option<ExitStatus> = None;
     let ended = loop {
@@ -964,6 +1117,40 @@ fn parse_load_average(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_captured_command_that_runs_past_its_limit_is_stopped_with_what_it_started() {
+        let file = std::env::temp_dir().join(format!("heph-capture-{}", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let began = Instant::now();
+
+        let ended = run_capture(
+            Command::new("sh").args([
+                "-c",
+                &format!("sleep 60 & echo $! > '{}'; wait", file.display()),
+            ]),
+            "",
+            Duration::from_millis(1500),
+        )
+        .expect_err("it never ends by itself");
+
+        assert!(
+            matches!(&ended, ProcessError::TimedOut { limit } if *limit == Duration::from_millis(1500)),
+            "{ended}"
+        );
+        assert!(began.elapsed() < Duration::from_secs(30), "{ended}");
+        let pid: i32 = std::fs::read_to_string(&file)
+            .expect("the pid the command wrote")
+            .trim()
+            .parse()
+            .expect("a pid");
+        let _ = std::fs::remove_file(&file);
+        let gone = (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            Pid::from_raw(pid).is_none_or(|pid| rustix::process::test_kill_process(pid).is_err())
+        });
+        assert!(gone, "the process the command started is still running");
+    }
 
     #[test]
     fn a_linux_load_average_is_read() {

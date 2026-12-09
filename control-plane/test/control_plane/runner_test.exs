@@ -81,6 +81,19 @@ defmodule ControlPlane.RunnerTest do
     end)
   end
 
+  # What the stand-in executor was started with. It writes this as its first act, so the file is
+  # waited for and its absence says that the stand-in never started, which a read that fails with
+  # "no such file" does not.
+  defp executor_args(dir, stand_in \\ "stand-in") do
+    file = Path.join([dir, stand_in, "args.txt"])
+
+    wait_until("the stand-in executor to have written how it was started", fn ->
+      File.exists?(file)
+    end)
+
+    file |> File.read!() |> String.split("\n", trim: true)
+  end
+
   describe "a workload that runs" do
     test "has its events kept in order, its state and record from the executor, and its lines kept",
          %{dir: dir, id: id} do
@@ -102,7 +115,7 @@ defmodule ControlPlane.RunnerTest do
                Enum.map_join(events, &(Jason.encode!(&1) <> "\n")),
              "the lines are kept as they came"
 
-      args = File.read!(Path.join(dir, "stand-in/args.txt")) |> String.split("\n", trim: true)
+      args = executor_args(dir)
       assert Enum.at(args, 0) == "run"
       assert ["--workload", Path.join(directory, "workload.json")] -- args == []
       assert ["--work-dir", Path.join(directory, "work")] -- args == []
@@ -128,7 +141,7 @@ defmodule ControlPlane.RunnerTest do
 
       assert :ok = run(id)
 
-      args = File.read!(Path.join(dir, "stand-in/args.txt")) |> String.split("\n", trim: true)
+      args = executor_args(dir)
       assert "--continue-own" in args
       assert Enum.map(Events.list(id), & &1.sequence) == Enum.to_list(1..6)
       assert Workloads.get(id).state == "completed"
@@ -155,7 +168,7 @@ defmodule ControlPlane.RunnerTest do
 
       assert :ok = run(id)
 
-      args = File.read!(Path.join(dir, "stand-in/args.txt")) |> String.split("\n", trim: true)
+      args = executor_args(dir)
       assert "--continue-own" in args
       assert Workloads.get(id).state == "completed"
       assert Workloads.get(id).local_resumes == 1
@@ -166,7 +179,7 @@ defmodule ControlPlane.RunnerTest do
 
       assert :ok = run(id)
 
-      args = File.read!(Path.join(dir, "stand-in/args.txt")) |> String.split("\n", trim: true)
+      args = executor_args(dir)
       refute "--continue-own" in args
     end
 

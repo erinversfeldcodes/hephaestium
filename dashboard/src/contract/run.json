@@ -1,0 +1,58 @@
+{
+  "action_judgements": [],
+  "agent": {
+    "configuration_sha256": null,
+    "model_given": "claude-opus-4",
+    "models_answered": null,
+    "runtime": "claude_code"
+  },
+  "approved_by": "erinversfeldcodes",
+  "branch": null,
+  "context_use": null,
+  "created_at": "2026-01-01T00:00:00Z",
+  "did": "Opened pull request #52.",
+  "failed_gate": null,
+  "finished_at": "2026-01-01T00:00:00Z",
+  "id": "00000000-0000-4000-8000-000000000001",
+  "kind": "implementation",
+  "lens": null,
+  "parent_id": null,
+  "provenance": {
+    "control_plane": {
+      "athenaeum_ref": null,
+      "commit": null,
+      "commit_time": null,
+      "known": true
+    },
+    "executor": {
+      "known": false
+    }
+  },
+  "pushed": null,
+  "reached": [
+    {
+      "kind": "search",
+      "target": "tokio spawn_blocking docs"
+    },
+    {
+      "kind": "fetch",
+      "target": "https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html"
+    }
+  ],
+  "reason": "",
+  "refused": [],
+  "repository": "erinversfeldcodes/gazebolang",
+  "settled_at": null,
+  "started_at": "2026-01-01T00:00:00Z",
+  "state": "completed",
+  "subagents_started": 2,
+  "tests": {
+    "flagged": [],
+    "proven": 0,
+    "untested": false
+  },
+  "ticket_number": 12,
+  "ticket_sha256": null,
+  "trigger": null,
+  "verdict": null
+}

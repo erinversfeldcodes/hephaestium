@@ -34,13 +34,8 @@ defmodule ControlPlane.ReviewApprovalTest do
   @packs ["elixir", "rust", "python", "sql", "typescript"]
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-approval-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    previous = Application.get_env(:control_plane, :intake)
-    previous_settle = Application.get_env(:control_plane, :settle)
+    gh = StandInGitHub.install_for_test("approval")
     previous_app = Application.get_env(:control_plane, :review_app)
-
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [])
 
     Application.put_env(:control_plane, :settle,
       reviews: [@repo],
@@ -51,10 +46,7 @@ defmodule ControlPlane.ReviewApprovalTest do
     app(true)
 
     on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
-      Application.put_env(:control_plane, :settle, previous_settle)
       Application.put_env(:control_plane, :review_app, previous_app)
-      File.rm_rf(dir)
     end)
 
     {:ok, record} = Workloads.create(workload())
@@ -131,8 +123,7 @@ defmodule ControlPlane.ReviewApprovalTest do
   defp approvals(gh),
     do: for({"POST", @reviews, fields} <- StandInGitHub.writes(gh), do: fields)
 
-  defp labels(gh),
-    do: for({"POST", @issue <> "/labels", [field]} <- StandInGitHub.writes(gh), do: field)
+  defp labels(gh), do: StandInGitHub.labels_added(gh, @issue)
 
   defp review(id, lens) do
     Repo.one!(
@@ -339,6 +330,12 @@ defmodule ControlPlane.ReviewApprovalTest do
       # The executor tells a review finding from a failed check by this name, and its test
       # reads the same case, so the two cannot drift apart unnoticed.
       assert names(revision.workload) == names(case_of("revision-for-review-findings"))
+
+      assert revision.workload["revision"]["trigger"] == %{
+               "kind" => "review_blocked",
+               "lens" => "typescript",
+               "findings" => 1
+             }
 
       Repo.update_all(from(w in Workload, where: w.id == ^revision.id),
         set: [
@@ -963,6 +960,44 @@ defmodule ControlPlane.ReviewApprovalTest do
 
       assert {:waiting, _} = result(id)
       assert [_] = approvals(gh)
+    end
+  end
+
+  # The merge layer of the guardrails, tried from the side of a change that wants to get through.
+  describe "a change that tries to get past the lenses" do
+    test "one lens that blocks stops the approval however many others approved", %{
+      gh: gh,
+      id: id
+    } do
+      approve(id, Enum.reject(@packs, &(&1 == "rust")))
+      ended(id, "rust", "completed", said("rust", "needs_revision", [finding(true)]))
+
+      assert {:revising, 1} = result(id)
+      assert approvals(gh) == []
+      refute "labels[]=heph:done" in labels(gh)
+    end
+
+    test "verdicts that say they are for another commit are no approval of this one", %{
+      gh: gh,
+      id: id
+    } do
+      for pack <- @packs, do: ended(id, pack, "completed", said(pack, "approved", [], @other))
+
+      assert {:failed, lenses, why} = result(id)
+      assert Enum.sort(lenses) == Enum.sort(@packs)
+      assert why =~ "it completed with no verdict in its record. That is no approval."
+      assert approvals(gh) == []
+      refute "labels[]=heph:done" in labels(gh)
+    end
+
+    test "a lens that blocks and left no verdict is no approval", %{gh: gh, id: id} do
+      approve(id, Enum.reject(@packs, &(&1 == "sql")))
+      ended(id, "sql", "completed")
+
+      assert {:failed, ["sql"], why} = result(id)
+      assert why =~ "sql: it completed with no verdict in its record. That is no approval."
+      assert approvals(gh) == []
+      refute "labels[]=heph:done" in labels(gh)
     end
   end
 end

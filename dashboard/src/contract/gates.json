@@ -1,0 +1,14 @@
+{
+  "gates": [
+    {
+      "ci_check": null,
+      "duration_ms": null,
+      "exit_code": null,
+      "name": "format",
+      "omitted_lines": 0,
+      "outcome": "passed",
+      "output": "",
+      "reason": null
+    }
+  ]
+}

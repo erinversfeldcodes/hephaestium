@@ -7,6 +7,7 @@ pub const USAGE: &str = "\
 Usage: executor run --workload FILE --work-dir DIR --record FILE
                     (--transcript FILE | --agent-command JSON [--agent-env NAME]...)
                     [--source PATH_OR_URL] [--heartbeat-seconds N] [--deliver] [--gh PROGRAM]
+                    [--require-container]
 
 Runs one workload. Events are written to standard output, one JSON object to a
 line; diagnostics go to standard error. Exits 0 if the workload ran to an
@@ -38,6 +39,9 @@ outcome, whatever it was, 1 if it could not be run, and 2 on a usage error.
                       allows what the run needs: both, or --container-open-network
                       [env HEPH_CONTAINER_NETWORK, HEPH_CONTAINER_PROXY]
   --container-open-network  say that the container's network is not limited
+  --require-container  fail a run before its agent starts when no container image is set:
+                      what `heph worker` gives the executor unless it was started with
+                      --uncontained
   --gh PROGRAM        the GitHub command-line tool to use [default: gh]
   --heartbeat-seconds N  how often a heartbeat is written while the agent runs
                       [default: 30]
@@ -78,6 +82,8 @@ pub struct Container {
     pub proxy: Option<String>,
     /// Said by the operator: the network is not limited.
     pub open: bool,
+    /// Run no agent unless there is an image to run it in.
+    pub required: bool,
 }
 
 impl Container {
@@ -89,6 +95,7 @@ impl Container {
             network: named("HEPH_CONTAINER_NETWORK"),
             proxy: named("HEPH_CONTAINER_PROXY"),
             open: false,
+            required: false,
         }
     }
 }
@@ -149,6 +156,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
             "--container-network" => container.network = Some(value("--container-network")?),
             "--container-proxy" => container.proxy = Some(value("--container-proxy")?),
             "--container-open-network" => container.open = true,
+            "--require-container" => container.required = true,
             "--gh" => gh = value("--gh")?,
             "--continue-patch" => continue_patch = Some(PathBuf::from(value("--continue-patch")?)),
             "--continued-attempt" => continued_attempt = Some(value("--continued-attempt")?),

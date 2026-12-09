@@ -22,10 +22,7 @@ defmodule ControlPlane.PrepushTest do
   @approved_at "2026-11-18T07:00:00Z"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-prepush-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    intake = Application.get_env(:control_plane, :intake)
-    settle = Application.get_env(:control_plane, :settle)
+    gh = StandInGitHub.install_for_test("prepush")
 
     Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [@repo])
     Application.put_env(:control_plane, :settle, reviews: [@repo], athenaeum_ref: @ref)
@@ -33,9 +30,6 @@ defmodule ControlPlane.PrepushTest do
 
     on_exit(fn ->
       Prepush.forget()
-      Application.put_env(:control_plane, :intake, intake)
-      Application.put_env(:control_plane, :settle, settle)
-      File.rm_rf(dir)
     end)
 
     packs(gh, ["rust", "spec", "empty"])

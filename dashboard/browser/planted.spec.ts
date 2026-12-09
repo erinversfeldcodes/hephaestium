@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { checkAccessible, checkContained, checkKeyboard, checkNoSideScroll } from "./checks";
+import { checkAccessible, checkActivation, checkContained, checkKeyboard, checkNoSideScroll, checkTheme, watchClicks } from "./checks";
 import { origin, prepare, themes } from "./pages";
 
 // A check that has never failed is not known to work. Each is shown a page with one fault put in,
@@ -54,5 +54,55 @@ test.describe("a planted fault is refused", () => {
     await checkAccessible(page);
     await page.addStyleTag({ content: "main h2, main label { color: #555 !important; }" });
     await expect(checkAccessible(page)).rejects.toThrow(/color-contrast/);
+  });
+
+  test("a link that does nothing when Enter is pressed on it", async ({ page }) => {
+    const shown = await prepare(page, origin, themes[0]);
+    const clicks = await watchClicks(page);
+    await page.addInitScript(() => {
+      // Enter is taken before the page can turn it into a click, as a control built from a plain element would.
+      document.addEventListener(
+        "keydown",
+        (event) => {
+          if (event.key === "Enter" && (event.target as HTMLElement).tagName === "A") event.preventDefault();
+        },
+        true,
+      );
+    });
+    await expect(checkActivation(page, clicks, () => shown.open("/queue", "Queue"), () => shown.answers.quiet())).rejects.toThrow(/was not activated by Enter/);
+  });
+
+  test("a page that offers other controls each time it is opened", async ({ page }) => {
+    const shown = await prepare(page, origin, themes[0]);
+    const clicks = await watchClicks(page);
+    let opened = 0;
+    await expect(
+      checkActivation(
+        page,
+        clicks,
+        async () => {
+          await shown.open("/queue", "Queue");
+          opened += 1;
+          // From the second opening a control is added, and stays: the page never settles on the first's.
+          if (opened > 1) await page.evaluate(() => document.querySelector("main")?.insertAdjacentHTML("afterbegin", "<button>extra</button>"));
+        },
+        () => shown.answers.quiet(),
+      ),
+    ).rejects.toThrow(/offered other controls/);
+  });
+
+  test("a page that shows the dark theme when the light one is asked for", async ({ page }) => {
+    const shown = await prepare(page, origin, themes[0]);
+    await shown.open("/board", "Board");
+    await checkTheme(page, "light");
+    await page.addStyleTag({ content: "body { background: #101010 !important; color: #f0f0f0 !important; }" });
+    await expect(checkTheme(page, "light")).rejects.toThrow(/theme was asked for/);
+  });
+
+  test("text that is the colour of its ground in the theme on show", async ({ page }) => {
+    const shown = await prepare(page, origin, themes[0]);
+    await shown.open("/board", "Board");
+    await page.addStyleTag({ content: "body { color: #f4f4f4 !important; }" });
+    await expect(checkTheme(page, "light")).rejects.toThrow(/nearly the colour of its ground/);
   });
 });

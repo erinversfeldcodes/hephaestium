@@ -8,7 +8,7 @@ use std::path::Path;
 
 use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::{CostUnit, Workload, cost};
-use executor::adapter::Adapter;
+use executor::adapter::{Adapter, ContextSample};
 use executor::claude_code::ClaudeCode;
 use serde_json::{Value, json};
 
@@ -273,7 +273,9 @@ fn the_launch_carries_the_prompt_the_model_the_permissions_and_the_tools() {
     assert!(
         prompt.contains("No person will answer")
             && prompt.contains(".heph-question")
-            && prompt.contains("resolved-by:"),
+            && prompt.contains("resolved-by:")
+            && prompt.contains("Recommended answer:")
+            && prompt.contains("About:"),
         "the agent must be told nobody answers mid-run, how to stop with a question, and how to say the base already fixes the ticket: {prompt}"
     );
     assert!(
@@ -322,7 +324,6 @@ fn the_started_command_line_holds_no_word_of_the_prompt() {
     );
     for phrase in [
         "Make the reset spec wait for hydration",
-        "mix ecto.gen.migration",
         "No person will answer",
         "pkill",
     ] {
@@ -358,7 +359,11 @@ fn pkill_and_killall_are_refused_and_the_agent_is_told_why() {
             "Bash(stress-ng:*)",
             "Bash(while true:*)",
             "Bash(while ::*)",
-            "Bash(until false:*)"
+            "Bash(until false:*)",
+            "Task",
+            "Agent",
+            "WebSearch",
+            "WebFetch"
         ])
     );
     let _ = std::fs::remove_dir_all(&directory);
@@ -555,6 +560,11 @@ fn the_prompt_tells_the_agent_to_run_the_tests_its_change_affects_with_the_manif
         prompt.contains("`cargo test-changed --quiet`") && prompt.contains("`mix test --stale`"),
         "the prompt must hold each component's own command from the manifest: {prompt}"
     );
+    assert_eq!(
+        prompt.matches("mix test --stale").count(),
+        1,
+        "a command is said in one place only: {prompt}"
+    );
     assert!(
         prompt.contains("control-plane"),
         "the command is run from the component's root, so the prompt says which: {prompt}"
@@ -600,8 +610,8 @@ fn this_repositorys_own_manifest_names_a_command_for_each_stack_and_the_prompt_h
         .collect();
     assert_eq!(
         commands.len(),
-        2,
-        "the Rust crates and the control plane each say how to test what changed: {commands:?}"
+        3,
+        "the Rust crates, the control plane and the dashboard each say how to test what changed: {commands:?}"
     );
 
     let scratch = common::Scratch::new("affected-tests-own");
@@ -610,7 +620,11 @@ fn this_repositorys_own_manifest_names_a_command_for_each_stack_and_the_prompt_h
     let prompt = &plan.stdin;
 
     for command in &commands {
-        assert!(prompt.contains(command), "{command} is not in: {prompt}");
+        assert_eq!(
+            prompt.matches(command.trim_matches('`')).count(),
+            1,
+            "{command} is said once, in one place: {prompt}"
+        );
     }
 }
 
@@ -757,4 +771,103 @@ fn an_allowed_call_that_rejects_overage_is_no_limit() {
     let line = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796083200,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"out_of_credits","isUsingOverage":false}}"#;
 
     assert!(executor::claude_code::limit_of(line).is_none());
+}
+
+fn with_an_earlier_attempt() -> contracts::v1alpha1::Workload {
+    use contracts::v1alpha1::{AttemptFinding, EarlierAttempt};
+    let mut workload = common::parsed_workload(|_| {});
+    workload.earlier_attempts = vec![EarlierAttempt {
+        ended: "refused by the review lenses".to_owned(),
+        why: "a lens refused it".to_owned(),
+        findings: vec![AttemptFinding {
+            lens: "spec".to_owned(),
+            title: "an item is not done".to_owned(),
+            location: "src/lib.rs:12".to_owned(),
+            evidence: "the evidence".to_owned(),
+            revision: "do it".to_owned(),
+        }],
+        ..EarlierAttempt::default()
+    }];
+    workload
+}
+
+#[test]
+fn a_second_attempt_can_read_what_the_first_found_and_is_told_where() {
+    let workspace =
+        std::env::temp_dir().join(format!("executor-cc-attempts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&workspace);
+    std::fs::create_dir_all(&workspace).expect("a workspace");
+    let workload = with_an_earlier_attempt();
+
+    ClaudeCode.prepare(&workload, &workspace).expect("prepared");
+    let prompt = ClaudeCode.plan(&workload, &workspace).stdin;
+
+    let findings =
+        std::fs::read_to_string(executor::attempts::directory(&workspace).join("1/findings.md"))
+            .expect("the finding was left to read");
+    assert!(findings.contains("an item is not done"), "{findings}");
+    assert!(
+        prompt.contains(
+            &executor::attempts::directory(&workspace)
+                .display()
+                .to_string()
+        ),
+        "the agent is told where: {prompt}"
+    );
+    assert!(prompt.contains("read-only"), "{prompt}");
+    let _ = std::fs::remove_dir_all(&workspace);
+    let _ = std::fs::remove_dir_all(executor::attempts::directory(&workspace));
+}
+
+#[test]
+fn a_first_attempt_is_told_of_no_folder_and_none_is_made() {
+    let workspace = std::env::temp_dir().join(format!("executor-cc-first-{}", std::process::id()));
+    std::fs::create_dir_all(&workspace).expect("a workspace");
+    let workload = common::parsed_workload(|_| {});
+
+    ClaudeCode.prepare(&workload, &workspace).expect("prepared");
+    let prompt = ClaudeCode.plan(&workload, &workspace).stdin;
+
+    assert!(!executor::attempts::directory(&workspace).exists());
+    assert!(!prompt.contains("More of each is in"), "{prompt}");
+    let _ = std::fs::remove_dir_all(&workspace);
+}
+
+#[test]
+fn an_assistant_line_with_usage_is_a_request_and_a_compact_boundary_is_a_compaction() {
+    let request = r#"{"type":"assistant","message":{"id":"msg_1","usage":{"input_tokens":4,"cache_creation_input_tokens":10,"cache_read_input_tokens":20,"output_tokens":3}}}"#;
+    assert_eq!(
+        ClaudeCode.context(request),
+        Some(ContextSample::Request {
+            id: "msg_1".to_owned(),
+            input: 4,
+            cache_creation: 10,
+            cache_read: 20
+        })
+    );
+    let compacted = r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":9}}"#;
+    assert_eq!(
+        ClaudeCode.context(compacted),
+        Some(ContextSample::Compacted)
+    );
+}
+
+#[test]
+fn a_line_that_cannot_be_told_apart_or_measured_says_nothing_of_the_context() {
+    for line in [
+        // No id: it cannot be told from another line of the same request.
+        r#"{"type":"assistant","message":{"usage":{"input_tokens":4}}}"#,
+        // No input counts: only output, which is not context.
+        r#"{"type":"assistant","message":{"id":"m","usage":{"output_tokens":4}}}"#,
+        // No usage at all, as in the recorded run.
+        r#"{"type":"assistant","message":{"id":"m","content":[]}}"#,
+        // Another system line, and the final result, whose usage is a total of the run.
+        r#"{"type":"system","subtype":"init","model":"x"}"#,
+        r#"{"type":"result","usage":{"input_tokens":4}}"#,
+    ] {
+        assert_eq!(ClaudeCode.context(line), None, "{line}");
+    }
+    for line in RECORDED.lines() {
+        assert_eq!(ClaudeCode.context(line), None, "{line}");
+    }
 }

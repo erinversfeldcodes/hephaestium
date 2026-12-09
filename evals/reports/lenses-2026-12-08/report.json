@@ -1,0 +1,79 @@
+{
+  "baseline": "shipped",
+  "comparisons": [
+    {
+      "arm": "replicate",
+      "baseline": "shipped",
+      "fewest_repeats": 1,
+      "metrics": {
+        "cost_usd": {
+          "baseline": 0.07467432727272728,
+          "candidate": 0.07779856363636364,
+          "change": "relative",
+          "enough": true,
+          "estimate": 0.04183815881227759,
+          "hi": 0.14841554918721545,
+          "lo": -0.021614570618089357,
+          "n_entries": 11,
+          "note": ""
+        },
+        "delivery_rate": {
+          "baseline": 1.0,
+          "candidate": 1.0,
+          "change": "difference",
+          "enough": true,
+          "estimate": 0.0,
+          "hi": 0.0,
+          "lo": 0.0,
+          "n_entries": 11,
+          "note": ""
+        },
+        "duration_s": {
+          "baseline": 15.80318181818182,
+          "candidate": 16.228454545454543,
+          "change": "relative",
+          "enough": true,
+          "estimate": 0.02691057612103398,
+          "hi": 0.09829778884971385,
+          "lo": -0.02545375051849197,
+          "n_entries": 11,
+          "note": ""
+        },
+        "lens_precision": {
+          "baseline": 0.3333333333333333,
+          "candidate": 0.45454545454545453,
+          "change": "difference",
+          "enough": true,
+          "estimate": 0.12121212121212122,
+          "hi": 0.5,
+          "lo": -0.09790209790209792,
+          "n_entries": 6,
+          "note": ""
+        },
+        "lens_recall": {
+          "baseline": 0.5,
+          "candidate": 0.8333333333333334,
+          "change": "difference",
+          "enough": true,
+          "estimate": 0.33333333333333337,
+          "hi": 0.75,
+          "lo": 0.0,
+          "n_entries": 6,
+          "note": ""
+        }
+      },
+      "paired_entries": 11,
+      "repeats": 1,
+      "unpaired_entries": []
+    }
+  ],
+  "corpus": "lenses-with-manifest",
+  "min_entries": 5,
+  "suite": {
+    "budget_usd": 3.0,
+    "completed_runs": 22,
+    "planned_runs": 22,
+    "spent_usd": 1.6772017999999997,
+    "stopped_by_budget": false
+  }
+}

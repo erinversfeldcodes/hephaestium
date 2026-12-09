@@ -14,7 +14,7 @@ defmodule ControlPlane.Workspaces do
 
   require Logger
 
-  alias ControlPlane.{Runner, Workloads}
+  alias ControlPlane.{Runner, Workloads, Clock}
 
   @default_keep_hours 72
   @named ~r/\A(\d+)-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\z/
@@ -69,13 +69,9 @@ defmodule ControlPlane.Workspaces do
 
   defp due?(%{state: state} = workload, now) do
     state in Workloads.terminal_states() and
-      DateTime.diff(now, utc(workload.finished_at || workload.updated_at), :second) >=
+      DateTime.diff(now, Clock.utc(workload.finished_at || workload.updated_at), :second) >=
         keep_seconds()
   end
-
-  # `finished_at` is a DateTime and the schema's own `updated_at` a NaiveDateTime, both UTC.
-  defp utc(%DateTime{} = time), do: time
-  defp utc(%NaiveDateTime{} = time), do: DateTime.from_naive!(time, "Etc/UTC")
 
   defp keep_seconds, do: Runner.config(:workspace_keep_hours, @default_keep_hours) * 3600
 

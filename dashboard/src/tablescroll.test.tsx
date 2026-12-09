@@ -4,7 +4,6 @@ import { fakeClient } from "./fixtures";
 import { RunPage } from "./views/RunPage";
 import { SpendPage } from "./views/SpendPage";
 import { TicketDetailPage } from "./views/TicketDetailPage";
-import { TicketListPage } from "./views/TicketListPage";
 import { WorkersPage } from "./views/WorkersPage";
 
 const never = () => new Promise<never>(() => undefined);
@@ -22,18 +21,12 @@ function expectScrolling(container: HTMLElement, tables: number) {
 }
 
 describe("every table is inside a scrolling container", () => {
-  it("on the ticket list", async () => {
-    const { container } = render(<TicketListPage client={fakeClient()} />);
-    await screen.findByRole("table");
-    expectScrolling(container, 1);
-  });
-
-  it("on the ticket page: its runs and its findings by lens", async () => {
+  it("on the ticket page: its runs, the spend behind its bars what ran each step and the findings by lens", async () => {
     const { container } = render(
       <TicketDetailPage client={fakeClient()} repository="erinversfeldcodes/gazebolang" number={12} />,
     );
-    await screen.findByRole("table", { name: "Findings by lens" });
-    expectScrolling(container, 2);
+    await screen.findByRole("table", { name: "Runs in a table" });
+    expectScrolling(container, 5);
   });
 
   it("on a run's page: its gates", async () => {

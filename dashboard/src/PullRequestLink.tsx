@@ -1,4 +1,5 @@
 import type { PullRequest } from "./api";
+import { ExternalLink } from "./ExternalLink";
 
 /**
  * A link to a ticket's pull request: its number, with a small dot for how its checks stand
@@ -9,7 +10,7 @@ import type { PullRequest } from "./api";
 export function PullRequestLink({ pullRequest }: { readonly pullRequest: PullRequest | null }) {
   if (pullRequest === null) return null;
   return (
-    <a className="pull-request" href={pullRequest.url} rel="noreferrer noopener">
+    <ExternalLink className="pull-request" href={pullRequest.url}>
       <span
         className="checks-dot"
         data-checks={pullRequest.checks}
@@ -17,6 +18,6 @@ export function PullRequestLink({ pullRequest }: { readonly pullRequest: PullReq
         aria-label={`checks ${pullRequest.checks}, pull request ${pullRequest.state}`}
       />
       {`#${pullRequest.number}`}
-    </a>
+    </ExternalLink>
   );
 }

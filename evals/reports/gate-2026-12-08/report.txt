@@ -1,0 +1,11 @@
+corpus synthetic, frozen 2026-12-05 (sha256 f6d4c51a9b765b23af4354d5a4ab08053abb85267c4e9a109ba55cd3289a2217)
+suite: 78 runs; spent $5.931 of a budget of $20.00 (the suite was bounded by it)
+1 runs gave no cost and were charged their cap against the budget; they are left out of the cost figure
+
+candidate against current: n = 13 entries, 3 repeats
+  difference by entry, 95% interval by bootstrap over entries (10000 resamples, fixed seed); a difference is given only for 5 or more entries
+  delivery rate          candidate 1.000   current 0.944   change +0.056  95% interval [+0.000, +0.139]  (no difference shown; n = 12 entries)
+  lens precision         candidate 1.000   current 1.000   change +0.000  95% interval [+0.000, +0.000]  (no difference shown; n = 5 entries)
+  lens recall            candidate 0.762   current 0.857   change -0.095  95% interval [-0.286, +0.133]  (no difference shown; n = 5 entries)
+  cost per run (USD)     candidate 0.064   current 0.064   change +1.2%  95% interval [-5.9%, +8.8%]  (no difference shown; n = 13 entries)
+  duration per run (s)   candidate 29.940   current 36.801   change -18.6%  95% interval [-56.7%, +27.0%]  (no difference shown; n = 13 entries)

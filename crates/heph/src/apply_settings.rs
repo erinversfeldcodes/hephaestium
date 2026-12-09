@@ -111,7 +111,7 @@ struct Answers {
 pub fn apply(
     root: &Path,
     answers_path: &Path,
-    repository: &str,
+    repository: &contracts::repository::Repository,
     yes: bool,
 ) -> Result<Applied, CouldNotApply> {
     let answers_text = std::fs::read_to_string(answers_path).map_err(|error| {
@@ -166,7 +166,7 @@ fn plan(
     report: &Value,
     state: &State,
     answers: &Answers,
-    repository: &str,
+    repository: &contracts::repository::Repository,
 ) -> (Vec<Change>, Vec<(String, String)>) {
     let mut changes = Vec::new();
     let mut skipped = Vec::new();

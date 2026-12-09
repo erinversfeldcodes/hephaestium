@@ -1,0 +1,15 @@
+{
+  "questions": [
+    {
+      "about": "Guards survive a restart",
+      "asked_at": null,
+      "earlier_answer": null,
+      "question": "Which database should the guards be stored in?",
+      "recommended": "Postgres.",
+      "repository": "erinversfeldcodes/gazebolang",
+      "ticket": 20,
+      "title": "Make the reset spec wait for hydration",
+      "workload": "00000000-0000-4000-8000-000000000003"
+    }
+  ]
+}

@@ -29,7 +29,7 @@ const SECRETS: [(&str, &str, bool); 2] = [
 
 /// What `run` was asked to do.
 pub struct Options {
-    pub repository: String,
+    pub repository: contracts::repository::Repository,
     pub ticket: i64,
     pub model: String,
     pub timeout_seconds: u64,
@@ -50,6 +50,9 @@ pub enum Ended {
     /// It ended some other way, and the run's summary said how.
     Otherwise,
 }
+
+/// The variable that names the container image, which the executor reads too.
+pub const CONTAINER_VARIABLE: &str = "HEPH_CONTAINER";
 
 pub(crate) fn environment(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
@@ -177,6 +180,7 @@ pub fn run(options: &Options) -> Result<Ended, String> {
             // Running it is the approval, by whoever is signed in, now.
             approver: None,
             approved_at: None,
+            base_branch: None,
         },
         options.local_head.as_deref(),
     )
@@ -196,7 +200,7 @@ pub fn run(options: &Options) -> Result<Ended, String> {
         eprintln!("heph: {said}");
     }
     let directory = runs
-        .join(options.repository.replace('/', "-"))
+        .join(options.repository.to_string().replace('/', "-"))
         .join(format!("{}-{}", options.ticket, workload.id));
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -211,6 +215,11 @@ pub fn run(options: &Options) -> Result<Ended, String> {
     std::fs::write(&workload_file, text + "\n")
         .map_err(|e| format!("could not write {}: {e}", workload_file.display()))?;
 
+    if environment(CONTAINER_VARIABLE).is_none() {
+        eprintln!(
+            "heph: warning: no container is set (HEPH_CONTAINER), so the agent runs with no filesystem or network boundary: it can read and write what this account can and reach any host"
+        );
+    }
     Ran {
         directory: &directory,
         id: &workload.id,
@@ -574,7 +583,7 @@ pub fn render(event: &Value) -> Option<String> {
         let commit = ready["commit"].as_str().unwrap_or_default();
         return Some(format!(
             "workspace ready at {}",
-            &commit[..commit.len().min(7)]
+            crate::text::short(commit, 7)
         ));
     }
     if let Some(message) = event.get("agentMessage") {

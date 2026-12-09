@@ -29,7 +29,9 @@ defmodule ControlPlane.Tickets do
     Spend,
     Tracker,
     Workload,
-    Workloads
+    WorkloadView,
+    Workloads,
+    Text
   }
 
   @ready "heph:ready"
@@ -91,6 +93,10 @@ defmodule ControlPlane.Tickets do
   request settled at once when webhooks are on, because no webhook says that it ended.
   """
   @spec ended(%Workload{}) :: :ok | {:error, String.t()}
+  # A judgement made again on purpose belongs to no ticket and no pull request: nothing is said
+  # of it on either.
+  def ended(%Workload{provenance: %{"calibrationRepeatOf" => _}}), do: :ok
+
   # The limit refused the run, which says nothing of the work: it is queued again, the labels
   # stay, and a ticket whose own run it was is told once.
   def ended(%Workload{state: "limited"} = workload) do
@@ -159,12 +165,13 @@ defmodule ControlPlane.Tickets do
        when is_map(verdict) do
     closing =
       Evaluations.closing?(workload.repository) and not Evaluations.epic?(workload) and
-        Evaluations.closes?(verdict)
+        Evaluations.may_close?(workload, verdict)
 
     # The reason is on the ticket before it is closed, so a closure is never without one.
     held = [
       epic: Evaluations.epic?(workload),
       enabled: Evaluations.closing?(workload.repository),
+      uncalibrated: Evaluations.uncalibrated?(workload),
       link: Dashboard.ticket_link(workload.repository, workload.ticket_number)
     ]
 
@@ -257,7 +264,7 @@ defmodule ControlPlane.Tickets do
 
   defp announce_failed(%Workload{} = workload) do
     why = Dashboard.said_reason(workload)
-    second_attempt = workload.workload["completeness"]["refused"] not in [nil, ""]
+    second_attempt = WorkloadView.completeness_refused(workload) not in [nil, ""]
 
     post(workload, CompletenessComment.failure(why, second_attempt))
   end
@@ -378,7 +385,7 @@ defmodule ControlPlane.Tickets do
     back_in_flight(
       workload,
       labels,
-      "**Hephaestium:** resumed by #{login}. The pull request #{url || get_in(workload.record || %{}, ["pullRequest", "url"])} will be looked at again, and revised if its checks or its reviews call for it."
+      "**Hephaestium:** resumed by #{login}. The pull request #{url || WorkloadView.pull_request_url(workload)} will be looked at again, and revised if its checks or its reviews call for it."
     )
   end
 
@@ -579,7 +586,7 @@ defmodule ControlPlane.Tickets do
   # on it, and its labels are still set by whoever calls this. A ticket the tracker cannot be
   # read for is told, since saying nothing about an open one is the worse mistake.
   defp note(workload, text) do
-    url = get_in(workload.record || %{}, ["pullRequest", "url"])
+    url = WorkloadView.pull_request_url(workload)
 
     if closed?(workload),
       do: :ok,
@@ -845,7 +852,7 @@ defmodule ControlPlane.Tickets do
       nil
     else
       [
-        "Spent on this ticket so far: #{Amounts.describe(ticket.totals)} across #{count(ticket.workloads, "workload")}.",
+        "Spent on this ticket so far: #{Amounts.describe(ticket.totals)} across #{Text.count(ticket.workloads, "workload")}.",
         kinds(ticket.by_kind),
         epic_spend(repository, workload)
       ]
@@ -867,16 +874,13 @@ defmodule ControlPlane.Tickets do
   defp epic_spend(repository, %Workload{workload: %{"ticket" => %{"parent" => parent}}}) do
     with {epic, ""} when epic > 0 <- Integer.parse(to_string(parent)),
          %{totals: totals} = rollup when totals != %{} <- Spend.epic(repository, epic) do
-      "Its epic ##{epic} has spent #{Amounts.describe(totals)} across #{count(length(rollup.tickets), "ticket")} so far."
+      "Its epic ##{epic} has spent #{Amounts.describe(totals)} across #{Text.count(length(rollup.tickets), "ticket")} so far."
     else
       _ -> nil
     end
   end
 
   defp epic_spend(_repository, _workload), do: nil
-
-  defp count(1, noun), do: "1 #{noun}"
-  defp count(number, noun), do: "#{number} #{noun}s"
 
   @doc """
   What a run spent, as the status comment says it: the total, and for a run that read its own

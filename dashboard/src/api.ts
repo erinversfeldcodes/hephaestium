@@ -8,87 +8,79 @@
 // at all, since it can carry what an agent said. What an agent said is read from its own route,
 // and only when a person asks for it.
 
-export class ApiError extends Error {
-  readonly status: number;
+import {
+  ApiError,
+  errorOf,
+  fields,
+  list,
+  maybeText,
+  oneOf,
+  shapeError,
+  text,
+  webUrl,
+  type Fields,
+} from "./schema";
+import {
+  agentText,
+  alert,
+  attemptDiff,
+  calibration,
+  deviceToken,
+  finding,
+  fleetReport,
+  gate,
+  labelQueue,
+  mergedTickets,
+  outcomeReport,
+  question,
+  queueEntry,
+  requirementChanges,
+  reviewEffort,
+  runDetail,
+  schedule,
+  session,
+  sloReport,
+  spendDay,
+  spendOverview,
+  ticketDetail,
+  ticketSummary,
+  ticketTrace,
+  verdictTrigger,
+  type AgentText,
+  type Alert,
+  type AttemptDiff,
+  type Calibration,
+  type Call,
+  type ChangeSize,
+  type DeviceToken,
+  type Finding,
+  type FleetReport,
+  type Gate,
+  type LabelKind,
+  type LabelQueue,
+  type MergedTickets,
+  type OutcomeGroup,
+  type OutcomeReport,
+  type QueueEntry,
+  type Question,
+  type RequirementChange,
+  type ReviewEffort,
+  type RunDetail,
+  type Schedule,
+  type Session,
+  type SloReport,
+  type SpendDay,
+  type SpendOverview,
+  type TicketDetail,
+  type TicketSize,
+  type TicketSummary,
+  type TicketTrace,
+  type VerdictTrigger,
+} from "./shapes";
 
-  constructor(status: number, message: string) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-  }
-}
-
-export interface Session {
-  readonly login: string;
-}
-
-/** What was spent, each unit on its own: dollars and tokens are never added to each other. */
-export type Totals = Readonly<Record<string, number>>;
-
-/** A ticket's pull request as the control plane last recorded it, never read from the code host. */
-export interface PullRequest {
-  readonly number: number;
-  readonly url: string;
-  readonly state: "open" | "merged" | "closed";
-  readonly checks: "passing" | "failing" | "pending" | "none";
-}
-
-export interface TicketSummary {
-  readonly repository: string;
-  readonly number: number;
-  readonly title: string | null;
-  readonly workloads: number;
-  readonly settledAt: string | null;
-  /** The latest run, or null for an approved ticket that has no run yet. */
-  readonly latest: {
-    readonly id: string;
-    readonly state: string;
-    readonly kind: string;
-    readonly at: string;
-  } | null;
-  /** Present while the ticket waits for a run to start: no workload yet, or a queued one. */
-  readonly waiting: Waiting | null;
-  /** The ticket's pull request, or null when it has none. */
-  readonly pullRequest: PullRequest | null;
-  /** The ticket's workloads, oldest first: what its track is drawn from. */
-  readonly runs: readonly TrackRun[];
-  /** What the ticket's runs have cost, in dollars. */
-  readonly spendUsd: number;
-  /** What the ticket asks of a person, or null when it asks nothing. */
-  readonly needs: Needs | null;
-  /** Why its waiting work is not being done, when something holds it. */
-  readonly held: string | null;
-}
-
-/** What a workload is for, as the control plane names its kinds. */
-const workKinds = ["implementation", "revision", "review", "completeness", "gap"] as const;
-export type WorkKind = (typeof workKinds)[number];
-
-/** What a judging of a ticket said, as the control plane keeps it. */
-const verdictWords = ["met", "owed", "not_met", "cannot_judge"] as const;
-export type JudgingVerdict = (typeof verdictWords)[number];
-
-const findingSources = ["before the push", "review"] as const;
-/** Where a finding was made: before the push, or in a review of the pushed change. */
-export type FindingSource = (typeof findingSources)[number];
-
-const findingOutcomes = ["fixed", "rejected"] as const;
-/** What a later reading said of a finding. */
-export type FindingOutcome = (typeof findingOutcomes)[number];
-
-/** A run not yet given, as the queue lists it. */
-export interface QueueEntry {
-  readonly id: string;
-  readonly repository: string;
-  readonly ticket: number;
-  readonly title: string | null;
-  readonly kind: WorkKind;
-  readonly lens: string | null;
-  readonly createdAt: string;
-  readonly dueAt: string | null;
-  readonly pinned: boolean;
-  readonly waitsFor: string;
-}
+export { ApiError, webUrl };
+export { CHANGE_SIZES, OUTCOME_GROUPS, TICKET_SIZES } from "./shapes";
+export type * from "./shapes";
 
 /** Where a person moves a waiting run: to either end, or by some places. */
 export type Move =
@@ -110,116 +102,38 @@ function moveOnTheWire(move: Move): Readonly<Record<string, unknown>> {
   }
 }
 
-/** The tickets that count against the limit on open ones, and the limit now. */
-export interface Schedule {
-  readonly open: number;
-  readonly limit: number;
-  readonly inFlight: number;
-  readonly needsYou: number;
+/** What a report is narrowed to, so that like is compared with like. */
+export interface OutcomeFilters {
+  readonly changeSize: ChangeSize | null;
+  readonly ticketSize: TicketSize | null;
 }
 
-/** One workload of a ticket, as far as the track needs to know it. */
-export interface TrackRun {
-  readonly kind: string;
-  readonly state: string;
-  /** The lens of a review, or null for any other workload. */
-  readonly lens: string | null;
-  readonly at: string;
-  /** The gate a failed run stopped at, or null when it stopped at none. */
-  readonly failedGate: string | null;
-  /** What a judging said, or null for a run that is not one or has not said. */
-  readonly verdict: JudgingVerdict | null;
-}
-
-/** What a ticket needs from a person: its question, or the step its runs failed at. */
-export type Needs =
-  | { readonly kind: "question"; readonly text: string }
-  | { readonly kind: "failure"; readonly step: string; readonly runs: number }
-  | { readonly kind: "verdict"; readonly verdict: JudgingVerdict; readonly holding: readonly string[] }
-  | { readonly kind: "cancelled" };
-
-/** A ticket waiting for work to start. `since` is null where the control plane does not hold the time. */
-export interface Waiting {
-  readonly since: string | null;
-  readonly approvedBy: string | null;
-  /** True for a queued workload that no worker has claimed, as no executor of its approver is connected. */
-  readonly noWorker: boolean;
-}
-
-export interface Run {
-  readonly id: string;
-  readonly kind: string;
-  readonly state: string;
-  readonly approvedBy: string | null;
-  readonly createdAt: string;
-  readonly startedAt: string | null;
-  readonly finishedAt: string | null;
-  /** The lens of a review run, when the control plane says it. */
-  readonly lens?: string | null;
-  /** The hash of the ticket text the run was given, when its record keeps one. */
-  readonly ticketText?: string | null;
-  /** What a judging said, when the control plane says it. */
-  readonly verdict?: JudgingVerdict | null;
-}
-
-/** One run, as the run's page shows it. Its `reason` is not here: see the note at the top. */
-export interface RunDetail {
-  readonly id: string;
-  readonly repository: string;
-  readonly ticket: number;
-  readonly kind: string;
-  readonly state: string;
-  readonly startedAt: string | null;
-  readonly finishedAt: string | null;
-}
-
-export interface TicketDetail {
-  readonly repository: string;
-  readonly number: number;
-  readonly title: string | null;
-  readonly url: string | null;
-  /** The ticket's pull request, or null when it has none. */
-  readonly pullRequest: PullRequest | null;
-  readonly workloads: readonly Run[];
-  readonly spend: {
-    readonly totals: Totals;
-    readonly byKind: Readonly<Record<string, Totals>>;
-    readonly workloads: number;
-  };
-}
-
-export interface SpendDay {
-  readonly day: string;
-  readonly totals: Totals;
-}
-
-/** One gate a run ran: what it was and what it came to. Nothing in it is an agent's text. */
-export interface Gate {
-  readonly name: string;
-  readonly outcome: string | null;
-  readonly reason: string | null;
-  readonly ciCheck: string | null;
-  readonly durationMs: number | null;
-}
-
-/** One finding a lens made, and what is known of it. The text is the lens's own words. */
-export interface Finding {
-  readonly workload: string;
-  /** Names it among the workload's findings, for a mark. */
-  readonly key: string;
-  readonly source: FindingSource;
-  readonly lens: string;
-  readonly round: number;
-  readonly title: string;
-  readonly severity: string | null;
-  readonly location: string | null;
+/** One requirement of a verdict. The text, evidence and gap are the agent's words. */
+export interface Requirement {
+  readonly status: string;
+  readonly text: string | null;
+  readonly evidenceKind: string | null;
   readonly evidence: string | null;
-  readonly revision: string | null;
-  /** What a later reading said of it; null where none has. */
-  readonly outcome: FindingOutcome | null;
-  readonly saidBy: string | null;
-  /** A person's word that it was wrong. */
-  readonly wrong: { readonly by: string; readonly at: string } | null;
+  /** What was missing, or what is to be done, when the requirement is not met. */
+  readonly gap: string | null;
+  /** Who or what settles it: the evidence, a person, the passing of time. */
+  readonly settledBy: string | null;
+}
+
+/** One thing a verdict says cannot be settled yet, as the agent wrote it. */
+export interface OwedItem {
+  readonly what: string;
+  /** The command that produces the evidence. */
+  readonly run: string | null;
+  /** The condition under which it can be run. */
+  readonly when: string | null;
+  /** The threshold that decides it. */
+  readonly settledBy: string | null;
+  /** How the evidence comes: `arrives` of itself, or `needs_action` by someone doing something; null for an item judged before that was recorded. */
+  readonly arrival: string | null;
+  /** For an item that needs an action: what is to be done, and who does it. */
+  readonly actionDo: string | null;
+  readonly actionWho: string | null;
 }
 
 /** One completeness verdict of a ticket, as given. The requirements are the agent's words. */
@@ -227,50 +141,12 @@ export interface Verdict {
   readonly workload: string;
   readonly at: string | null;
   readonly verdict: string;
-  readonly requirements: readonly {
-    readonly status: string;
-    readonly text: string | null;
-    readonly evidenceKind: string | null;
-    readonly evidence: string | null;
-  }[];
-}
-
-/** One finding a lens made, and whether the lens still makes it. */
-export interface LensFinding {
-  readonly title: string;
-  readonly severity: string | null;
-  readonly blocking: boolean;
-  readonly state: "resolved" | "remaining";
-}
-
-/** What a ticket's reviewing came to under one lens. */
-export interface LensEffort {
-  readonly lens: string;
-  readonly reviews: number;
-  readonly found: number;
-  readonly resolved: number;
-  readonly remaining: number;
-  readonly findings: readonly LensFinding[];
-}
-
-/** How much reviewing a ticket needed. */
-export interface ReviewEffort {
-  readonly localRounds: number;
-  readonly reviews: number;
-  readonly revisions: number;
-  readonly lenses: readonly LensEffort[];
-}
-
-/** A run's question, waiting for a person to answer it. */
-export interface Question {
-  readonly workload: string;
-  readonly repository: string;
-  readonly ticket: number;
-  readonly title: string | null;
-  readonly question: string;
-  readonly askedAt: string | null;
-  /** What a person already answered to this same question on this ticket, or null. */
-  readonly earlierAnswer: string | null;
+  readonly trigger: VerdictTrigger;
+  /** What changed in each requirement since the verdict before, or null for the first. */
+  readonly changes: readonly { readonly text: string; readonly change: RequirementChange }[] | null;
+  readonly requirements: readonly Requirement[];
+  /** What the verdict says is owed: empty for a verdict that owes nothing, or was kept without the list. */
+  readonly owed: readonly OwedItem[];
 }
 
 /**
@@ -283,35 +159,9 @@ export interface ReplyResult {
   readonly error: string | null;
 }
 
-/** What a revision says of one finding it was started by: what it changed and what shows it, or why it cannot. */
-export interface FindingAccount {
-  readonly finding: string;
-  readonly changed: string;
-  readonly evidence: string;
-  readonly cannot: string;
-}
-
-/** What an agent wrote in one run: its last message, the question it stopped to ask, what stopped it and what it says of each finding. */
-export interface AgentText {
-  readonly account: string | null;
-  readonly question: string | null;
-  readonly diagnosis: string | null;
-  readonly findings: readonly FindingAccount[];
-}
-
-/** One of a person's device tokens. The token itself is never here: it is shown once, on making. */
-export interface DeviceToken {
-  readonly id: string;
-  readonly name: string;
-  readonly createdAt: string;
-  readonly lastSeenAt: string | null;
-  readonly revokedAt: string | null;
-  /** Whether a worker with this token is connected now. */
-  readonly connected: boolean;
-  /** How many workloads this worker holds a lease on now. */
-  readonly running: number;
-  /** How many workloads this worker has said it may run at once. */
-  readonly slots: number;
+/** What cancelling a run did: it ended at once (it had not been taken), or its worker was asked to stop it and it ends cancelled when the worker says so. */
+export interface Cancelled {
+  readonly state: "cancelled" | "cancelling";
 }
 
 /** A device token just made. `secret` is the only time it can be read. */
@@ -331,6 +181,16 @@ export interface Client {
   /** The tickets that have had runs, the most recently active first. */
   tickets(): Promise<readonly TicketSummary[]>;
   schedule(): Promise<Schedule>;
+  /** The service levels over this many days ending now, or over the control plane's own window when null. */
+  slo(days: number | null): Promise<SloReport>;
+  /** The alerts that are true now. */
+  alerts(): Promise<readonly Alert[]>;
+  /** The ticket's whole life as a trace, with a diagnosis of where it stands. */
+  trace(repository: string, number: number): Promise<TicketTrace>;
+  /** What two runs of a ticket recorded differently, by their ids. */
+  attemptDiff(repository: string, number: number, a: string, b: string): Promise<AttemptDiff>;
+  /** What this many slots would do, predicted from the records and checked against what happened; the connected slots when null. */
+  fleet(slots: number | null): Promise<FleetReport>;
   queue(): Promise<readonly QueueEntry[]>;
   /** Move a waiting run. A refusal is an answer, not an error. */
   move(workloadId: string, to: Move): Promise<Written<null>>;
@@ -340,6 +200,12 @@ export interface Client {
   ticket(repository: string, number: number): Promise<TicketDetail | null>;
   /** What a repository spent on each of the last days, newest first. */
   spendDays(repository: string, days: number): Promise<readonly SpendDay[]>;
+  /** What every repository spent over the last days, by day, repository and kind of step, in one answer. */
+  spendOverview(days: number): Promise<SpendOverview>;
+  /** What the tickets that merged in the last `days` days spent, from the ledger. */
+  mergedTickets(days: number): Promise<MergedTickets>;
+  /** How work came out, grouped by skill, lens, release or model, for the tickets first run in the last days. */
+  outcomes(group: OutcomeGroup, days: number, filters: OutcomeFilters): Promise<OutcomeReport>;
   /** The question waiting for a person on a ticket, or null when none is. */
   question(repository: string, number: number): Promise<Question | null>;
   /** Every question waiting for a person, on any ticket. */
@@ -356,6 +222,14 @@ export interface Client {
   reviewEffort(repository: string, number: number): Promise<ReviewEffort>;
   /** Every finding the lenses made on a ticket, with whether a person marked it wrong. */
   findings(repository: string, number: number): Promise<readonly Finding[]>;
+  /** Cancel a queued or running run, as the signed-in person. Never raises for a refusal. */
+  cancel(workloadId: string): Promise<Written<Cancelled>>;
+  /** The next thing a model judge said that nobody has labelled, for a repository or for all. */
+  labelQueue(repository: string | null): Promise<LabelQueue>;
+  /** Say whether what a judge said was right, as the signed-in person. Never raises for a refusal. */
+  label(kind: LabelKind, id: string, call: Call): Promise<Written<null>>;
+  /** How far each judge agrees with a person's labels, for a repository or for all. */
+  calibration(repository: string | null): Promise<Calibration>;
   /** Say a finding was wrong, or take that back. Never raises for a refusal. */
   markFinding(workload: string, key: string, wrong: boolean): Promise<Written<null>>;
   /** The signed-in person's device tokens, newest first as the API gives them. */
@@ -379,39 +253,52 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
     return parse(await response.json());
   }
 
+  /** `read`, where an answer of the status `none` says there is nothing there and is `null`, not an error. */
+  async function readOrNone<T>(path: string, none: number, parse: (body: unknown) => T): Promise<T | null> {
+    const response = await get(path);
+    if (response.status === none) return null;
+    if (!response.ok) throw new ApiError(response.status, response.statusText);
+    return parse(await response.json());
+  }
+
   const allQuestions = () => read("/api/questions", parseQuestions);
 
   return {
-    async session() {
-      const response = await get("/api/session");
-      if (response.status === 401) return null;
-      if (!response.ok) throw new ApiError(response.status, response.statusText);
-      return parseSession(await response.json());
-    },
+    session: () => readOrNone("/api/session", 401, parseSession),
 
     tickets: () => read("/api/tickets?limit=200", parseTickets),
     queue: () => read("/api/queue", parseQueue),
     findings: (repository, number) => read(`/api/tickets/${repository}/${number}/findings`, parseFindings),
+    labelQueue: (repository) => read(`/api/labels/queue${repositoryQuery(repository)}`, parseLabelQueue),
+    label: (kind, id, call) => write("/api/labels", { kind, id, call }, () => null),
+    calibration: (repository) => read(`/api/calibration${repositoryQuery(repository)}`, parseCalibration),
     markFinding: (workload, key, wrong) => write("/api/findings/mark", { workload, key, wrong }, () => null),
+    cancel: (workloadId) =>
+      write(`/api/workloads/${encodeURIComponent(workloadId)}/cancel`, {}, (body) => ({ state: oneOf(fields(body)["state"], ["cancelled", "cancelling"] as const) })),
     move: (workloadId, to) => write(`/api/workloads/${encodeURIComponent(workloadId)}/move`, moveOnTheWire(to), () => null),
     schedule: () => read("/api/schedule", parseSchedule),
+    slo: (days) => read(days === null ? "/api/slo" : `/api/slo?days=${days}`, parseSlo),
+    alerts: () => read("/api/alerts", parseAlerts),
+    trace: (repository, number) => read(`/api/tickets/${repository}/${number}/trace`, parseTrace),
+    attemptDiff: (repository, number, a, b) =>
+      read(`/api/tickets/${repository}/${number}/attempts/diff?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`, parseAttemptDiff),
+    fleet: (slots) => read(slots === null ? "/api/fleet" : `/api/fleet?slots=${slots}`, parseFleet),
 
-    async workload(id) {
-      const response = await get(`/api/workloads/${encodeURIComponent(id)}`);
-      if (response.status === 404) return null;
-      if (!response.ok) throw new ApiError(response.status, response.statusText);
-      return parseRun(await response.json());
-    },
-
-    async ticket(repository, number) {
-      const response = await get(`/api/tickets/${repository}/${number}`);
-      if (response.status === 404) return null;
-      if (!response.ok) throw new ApiError(response.status, response.statusText);
-      return parseTicket(await response.json());
-    },
+    workload: (id) => readOrNone(`/api/workloads/${encodeURIComponent(id)}`, 404, parseRun),
+    ticket: (repository, number) => readOrNone(`/api/tickets/${repository}/${number}`, 404, parseTicket),
 
     spendDays: (repository, days) =>
       read(`/api/spend/days?repository=${encodeURIComponent(repository)}&days=${days}`, parseDays),
+
+    spendOverview: (days) => read(`/api/spend/overview?days=${days}`, parseOverview),
+    mergedTickets: (days) => read(`/api/spend/merged?days=${days}`, parseMergedTickets),
+
+    outcomes: (group, days, filters) => {
+      const asked = new URLSearchParams({ group, days: String(days) });
+      if (filters.changeSize !== null) asked.set("change_size", filters.changeSize);
+      if (filters.ticketSize !== null) asked.set("ticket_size", filters.ticketSize);
+      return read(`/api/outcomes?${asked.toString()}`, parseOutcomes);
+    },
 
     questions: allQuestions,
 
@@ -477,8 +364,8 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
       });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
-        const error = body !== null && typeof body === "object" ? (body as Fields)["error"] : null;
-        return { ok: false, error: typeof error === "string" ? error : "The change was not made." };
+        const error = errorOf(body);
+        return { ok: false, error: error ?? "The change was not made." };
       }
       return { ok: true, value: parse(body) };
     } catch {
@@ -498,225 +385,8 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
   }
 }
 
-function shapeError(): ApiError {
-  return new ApiError(200, "an answer is not in the shape the API promises");
-}
-
-type Fields = Readonly<Record<string, unknown>>;
-
-function fields(value: unknown): Fields {
-  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-    return value as Fields;
-  }
-  throw shapeError();
-}
-
-function list(value: unknown): readonly unknown[] {
-  if (Array.isArray(value)) return value as readonly unknown[];
-  throw shapeError();
-}
-
-function text(value: unknown): string {
-  if (typeof value === "string") return value;
-  throw shapeError();
-}
-
-function count(value: unknown): number {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  throw shapeError();
-}
-
-function maybeText(value: unknown): string | null {
-  return value === null || value === undefined ? null : text(value);
-}
-
-function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T {
-  const word = text(value);
-  const found = allowed.find((known) => known === word);
-  if (found === undefined) throw shapeError();
-  return found;
-}
-
-function maybeOneOf<T extends string>(value: unknown, allowed: readonly T[]): T | null {
-  return value === null || value === undefined ? null : oneOf(value, allowed);
-}
-
-function maybeFields(value: unknown): Fields | null {
-  return value === null || value === undefined ? null : fields(value);
-}
-
-function totals(value: unknown): Totals {
-  const entries = Object.entries(fields(value)).map(([unit, amount]) => [unit, count(amount)] as const);
-  return Object.fromEntries(entries);
-}
-
-function parseSession(body: unknown): Session {
-  return { login: text(fields(body)["login"]) };
-}
-
-const pullStates = ["open", "merged", "closed"] as const;
-const pullChecks = ["passing", "failing", "pending", "none"] as const;
-
-function parsePullRequest(value: unknown): PullRequest | null {
-  if (value === null || value === undefined) return null;
-  const pull = fields(value);
-  const state = pullStates.find((s) => s === pull["state"]);
-  const checks = pullChecks.find((c) => c === pull["checks"]);
-  if (state === undefined || checks === undefined) throw new Error("a pull request has a state or checks that is not known");
-  return { number: count(pull["number"]), url: text(pull["url"]), state, checks };
-}
-
-function parseTickets(body: unknown): readonly TicketSummary[] {
-  return list(fields(body)["tickets"]).map((raw) => {
-    const row = fields(raw);
-    const latest = maybeFields(row["latest"]);
-    const waiting = maybeFields(row["waiting"]);
-    return {
-      repository: text(row["repository"]),
-      number: count(row["number"]),
-      title: maybeText(row["title"]),
-      workloads: count(row["workloads"]),
-      settledAt: maybeText(row["settled_at"]),
-      latest: latest && {
-        id: text(latest["id"]),
-        state: text(latest["state"]),
-        kind: text(latest["kind"]),
-        at: text(latest["at"]),
-      },
-      waiting: waiting && {
-        since: maybeText(waiting["since"]),
-        approvedBy: maybeText(waiting["approved_by"]),
-        noWorker: waiting["no_worker"] === true,
-      },
-      pullRequest: parsePullRequest(row["pull_request"]),
-      runs: list(row["runs"]).map((raw) => {
-        const run = fields(raw);
-        return {
-          kind: text(run["kind"]),
-          state: text(run["state"]),
-          lens: maybeText(run["lens"]),
-          at: text(run["at"]),
-          failedGate: maybeText(run["failed_gate"]),
-          verdict: maybeOneOf(run["verdict"], verdictWords),
-        };
-      }),
-      spendUsd: typeof row["spend_usd"] === "number" ? row["spend_usd"] : 0,
-      needs: parseNeeds(row["needs"]),
-      held: maybeText(row["held"]),
-    };
-  });
-}
-
-function parseQueue(body: unknown): readonly QueueEntry[] {
-  return list(fields(body)["waiting"]).map((raw) => {
-    const row = fields(raw);
-    return {
-      id: text(row["id"]),
-      repository: text(row["repository"]),
-      ticket: count(row["ticket"]),
-      title: maybeText(row["title"]),
-      kind: oneOf(row["kind"], workKinds),
-      lens: maybeText(row["lens"]),
-      createdAt: text(row["created_at"]),
-      dueAt: maybeText(row["due_at"]),
-      pinned: row["pinned"] === true,
-      waitsFor: text(row["waits_for"]),
-    };
-  });
-}
-
-function parseWrong(value: unknown): Finding["wrong"] {
-  const wrong = maybeFields(value);
-  return wrong && { by: text(wrong["by"]), at: text(wrong["at"]) };
-}
-
-function parseFindings(body: unknown): readonly Finding[] {
-  return list(fields(body)["findings"]).map((raw) => {
-    const row = fields(raw);
-    return {
-      workload: text(row["workload"]),
-      key: text(row["key"]),
-      source: oneOf(row["source"], findingSources),
-      lens: text(row["lens"]),
-      round: count(row["round"]),
-      title: text(row["title"]),
-      severity: maybeText(row["severity"]),
-      location: maybeText(row["location"]),
-      evidence: maybeText(row["evidence"]),
-      revision: maybeText(row["revision"]),
-      outcome: maybeOneOf(row["outcome"], findingOutcomes),
-      saidBy: maybeText(row["said_by"]),
-      wrong: parseWrong(row["wrong"]),
-    };
-  });
-}
-
-function parseSchedule(body: unknown): Schedule {
-  const row = fields(body);
-  return {
-    open: count(row["open"]),
-    limit: count(row["limit"]),
-    inFlight: count(row["in_flight"]),
-    needsYou: count(row["needs_you"]),
-  };
-}
-
-function parseNeeds(raw: unknown): Needs | null {
-  if (raw === null || raw === undefined) return null;
-  const needs = fields(raw);
-  if (needs["kind"] === "question") return { kind: "question", text: text(needs["text"]) };
-  if (needs["kind"] === "cancelled") return { kind: "cancelled" };
-  if (needs["kind"] === "verdict")
-    return { kind: "verdict", verdict: oneOf(needs["verdict"], verdictWords), holding: list(needs["holding"]).map(text) };
-  if (needs["kind"] === "failure") return { kind: "failure", step: text(needs["step"]), runs: count(needs["runs"]) };
-  throw shapeError();
-}
-
-function parseRun(body: unknown): RunDetail {
-  const run = fields(body);
-  return {
-    id: text(run["id"]),
-    repository: text(run["repository"]),
-    ticket: count(run["ticket_number"]),
-    kind: text(run["kind"]),
-    state: text(run["state"]),
-    startedAt: maybeText(run["started_at"]),
-    finishedAt: maybeText(run["finished_at"]),
-  };
-}
-
-function parseTicket(body: unknown): TicketDetail {
-  const ticket = fields(body);
-  const spend = fields(ticket["spend"]);
-  return {
-    repository: text(ticket["repository"]),
-    number: count(ticket["number"]),
-    title: maybeText(ticket["title"]),
-    url: maybeText(ticket["url"]),
-    pullRequest: parsePullRequest(ticket["pull_request"]),
-    workloads: list(ticket["workloads"]).map((raw) => {
-      const run = fields(raw);
-      return {
-        id: text(run["id"]),
-        kind: text(run["kind"]),
-        state: text(run["state"]),
-        approvedBy: maybeText(run["approved_by"]),
-        createdAt: text(run["created_at"]),
-        startedAt: maybeText(run["started_at"]),
-        finishedAt: maybeText(run["finished_at"]),
-        ...(run["lens"] === undefined ? {} : { lens: maybeText(run["lens"]) }),
-        ...(run["ticket_sha256"] === undefined ? {} : { ticketText: maybeText(run["ticket_sha256"]) }),
-        ...(run["verdict"] === undefined ? {} : { verdict: maybeOneOf(run["verdict"], verdictWords) }),
-      };
-    }),
-    spend: {
-      totals: totals(spend["totals"]),
-      byKind: Object.fromEntries(
-        Object.entries(fields(spend["by_kind"])).map(([kind, value]) => [kind, totals(value)] as const),
-      ),
-      workloads: count(spend["workloads"]),
-    },
-  };
+function repositoryQuery(repository: string | null): string {
+  return repository === null ? "" : `?repository=${encodeURIComponent(repository)}`;
 }
 
 const NOT_SENT = "The reply could not be sent, and nothing was changed.";
@@ -733,61 +403,11 @@ async function parseReply(response: Response): Promise<ReplyResult> {
   } catch {
     return unsent(NOT_SENT);
   }
-  const error = typeof body["error"] === "string" ? body["error"] : null;
+  const error = errorOf(body);
   const commented = body["commented"] === true;
   const approved = body["approved"] === true;
   if (response.ok) return commented && approved ? { commented, approved, error: null } : unsent(NOT_SENT);
   return { commented, approved, error: error ?? NOT_SENT };
-}
-
-function parseQuestions(body: unknown): readonly Question[] {
-  return list(fields(body)["questions"]).map((raw) => {
-    const row = fields(raw);
-    return {
-      workload: text(row["workload"]),
-      repository: text(row["repository"]),
-      ticket: count(row["ticket"]),
-      title: maybeText(row["title"]),
-      question: text(row["question"]),
-      askedAt: maybeText(row["asked_at"]),
-      earlierAnswer: maybeText(row["earlier_answer"]),
-    };
-  });
-}
-
-function parseAgentText(body: unknown): AgentText {
-  const text_ = fields(body);
-  return {
-    account: maybeText(text_["account"]),
-    question: maybeText(text_["question"]),
-    diagnosis: maybeText(text_["diagnosis"]),
-    findings: list(text_["findings"] ?? []).map((raw) => {
-      const row = fields(raw);
-      return {
-        finding: text(row["finding"]),
-        changed: text(row["changed"]),
-        evidence: text(row["evidence"]),
-        cannot: text(row["cannot"]),
-      };
-    }),
-  };
-}
-
-function maybeCount(value: unknown): number | null {
-  return value === null || value === undefined ? null : count(value);
-}
-
-function parseGates(body: unknown): readonly Gate[] {
-  return list(fields(body)["gates"]).map((raw) => {
-    const gate = fields(raw);
-    return {
-      name: text(gate["name"]),
-      outcome: maybeText(gate["outcome"]),
-      reason: maybeText(gate["reason"]),
-      ciCheck: maybeText(gate["ci_check"]),
-      durationMs: maybeCount(gate["duration_ms"]),
-    };
-  });
 }
 
 // A verdict's requirements are the agent's, and a verdict that lacks a field is still shown.
@@ -802,6 +422,15 @@ function parseVerdicts(body: unknown): readonly Verdict[] {
       workload: text(row["workload"]),
       at: maybeText(row["at"]),
       verdict: text(verdict["verdict"]),
+      trigger: verdictTrigger.read(row["trigger"]),
+      changes:
+        row["changes"] === null || row["changes"] === undefined
+          ? null
+          : list(row["changes"]).map((raw) => {
+              const change = fields(raw);
+              return { text: text(change["text"]), change: oneOf(change["change"], requirementChanges) };
+            }),
+      owed: parseOwed(verdict["owed"]),
       requirements: requirements.map((item) => {
         const requirement = fields(item);
         const evidence =
@@ -809,6 +438,8 @@ function parseVerdicts(body: unknown): readonly Verdict[] {
           requirement["evidence"] !== null
             ? (requirement["evidence"] as Fields)
             : {};
+        // The contract says where the evidence is as `where`; a verdict kept with `detail` is read as well.
+        const place = typeof evidence["where"] === "string" ? evidence["where"] : evidence["detail"];
         return {
           status: text(requirement["status"]),
           text:
@@ -817,66 +448,61 @@ function parseVerdicts(body: unknown): readonly Verdict[] {
               : null,
           evidenceKind:
             typeof evidence["kind"] === "string" ? evidence["kind"] : null,
-          evidence:
-            typeof evidence["detail"] === "string" ? evidence["detail"] : null,
+          evidence: typeof place === "string" ? place : null,
+          gap: typeof requirement["gap"] === "string" && requirement["gap"] !== "" ? requirement["gap"] : null,
+          settledBy: typeof requirement["settled_by"] === "string" && requirement["settled_by"] !== "" ? requirement["settled_by"] : null,
         };
       }),
     };
   });
 }
 
-function parseReviewEffort(body: unknown): ReviewEffort {
-  const effort = fields(body);
-  return {
-    localRounds: count(effort["local_rounds"]),
-    reviews: count(effort["reviews"]),
-    revisions: count(effort["revisions"]),
-    lenses: list(effort["lenses"]).map((raw) => {
-      const lens = fields(raw);
-      return {
-        lens: text(lens["lens"]),
-        reviews: count(lens["reviews"]),
-        found: count(lens["found"]),
-        resolved: count(lens["resolved"]),
-        remaining: count(lens["remaining"]),
-        findings: list(lens["findings"]).map((item) => {
-          const finding = fields(item);
-          const state = text(finding["state"]);
-          if (state !== "resolved" && state !== "remaining") throw shapeError();
-          return {
-            title: text(finding["title"]),
-            severity: maybeText(finding["severity"]),
-            blocking: finding["blocking"] === true,
-            state,
-          };
-        }),
-      };
-    }),
-  };
-}
-
-function parseDays(body: unknown): readonly SpendDay[] {
-  return list(fields(body)["days"]).map((raw) => {
-    const day = fields(raw);
-    return { day: text(day["day"]), totals: totals(day["totals"]) };
+/** What a verdict says is owed. An item with no words for what is owed is left out, and one lacking another field has it as null. */
+function parseOwed(value: unknown): readonly OwedItem[] {
+  if (!Array.isArray(value)) return [];
+  return (value as unknown[]).flatMap((raw): OwedItem[] => {
+    if (typeof raw !== "object" || raw === null) return [];
+    const item = raw as Fields;
+    const word = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+    const what = word(item["what"]);
+    if (what === null) return [];
+    const action = typeof item["action"] === "object" && item["action"] !== null ? (item["action"] as Fields) : {};
+    return [
+      {
+        what,
+        run: word(item["run"]),
+        when: word(item["when"]),
+        settledBy: word(item["settled_by"]),
+        arrival: word(item["arrival"]),
+        actionDo: word(action["do"]),
+        actionWho: word(action["who"]),
+      },
+    ];
   });
 }
 
-function parseDeviceToken(body: unknown): DeviceToken {
-  // Only these fields are read: a token's secret is not a field of what a list can show.
-  const row = fields(body);
-  return {
-    id: text(row["id"]),
-    name: text(row["name"]),
-    createdAt: text(row["createdAt"]),
-    lastSeenAt: maybeText(row["lastSeenAt"]),
-    revokedAt: maybeText(row["revokedAt"]),
-    connected: row["connected"] === true,
-    running: count(row["running"]),
-    slots: Math.max(1, count(row["slots"])),
-  };
-}
 
-function parseDeviceTokens(body: unknown): readonly DeviceToken[] {
-  return list(fields(body)["tokens"]).map(parseDeviceToken);
-}
+const parseSession = session.read;
+const parseTickets = (body: unknown) => list(fields(body)["tickets"]).map(ticketSummary.read);
+const parseQueue = (body: unknown) => list(fields(body)["waiting"]).map(queueEntry.read);
+const parseFindings = (body: unknown) => list(fields(body)["findings"]).map(finding.read);
+const parseFleet = fleetReport.read;
+const parseTrace = ticketTrace.read;
+const parseAttemptDiff = attemptDiff.read;
+const parseAlerts = (body: unknown) => list(fields(body)["alerts"]).map(alert.read);
+const parseSlo = sloReport.read;
+const parseLabelQueue = labelQueue.read;
+const parseCalibration = calibration.read;
+const parseSchedule = schedule.read;
+const parseRun = runDetail.read;
+const parseTicket = ticketDetail.read;
+const parseQuestions = (body: unknown) => list(fields(body)["questions"]).map(question.read);
+const parseAgentText = agentText.read;
+const parseGates = (body: unknown) => list(fields(body)["gates"]).map(gate.read);
+const parseReviewEffort = reviewEffort.read;
+const parseDays = (body: unknown) => list(fields(body)["days"]).map(spendDay.read);
+const parseOverview = spendOverview.read;
+const parseMergedTickets = mergedTickets.read;
+const parseOutcomes = outcomeReport.read;
+const parseDeviceToken = deviceToken.read;
+const parseDeviceTokens = (body: unknown) => list(fields(body)["tokens"]).map(deviceToken.read);

@@ -9,6 +9,30 @@ defmodule ControlPlane.StandInGitHub do
   read from the real GitHub.
   """
 
+  @doc """
+  Install both in a directory of its own for the test that calls this, point the control plane's
+  intake at them for `repositories`, and undo both when the test ends. Returns what `install/1`
+  does. `name` is only to tell the directories of a failed run apart.
+  """
+  def install_for_test(name, repositories \\ []) do
+    dir = Path.join(System.tmp_dir!(), "cp-#{name}-#{System.unique_integer([:positive])}")
+    stand_in = install(dir)
+    previous = Application.get_env(:control_plane, :intake)
+
+    Application.put_env(:control_plane, :intake,
+      gh: stand_in.gh,
+      heph: stand_in.heph,
+      repositories: repositories
+    )
+
+    ExUnit.Callbacks.on_exit(fn ->
+      Application.put_env(:control_plane, :intake, previous)
+      File.rm_rf(dir)
+    end)
+
+    stand_in
+  end
+
   @doc "Install both in `dir`, and return their paths."
   def install(dir) do
     File.mkdir_p!(Path.join(dir, "data"))
@@ -97,6 +121,10 @@ defmodule ControlPlane.StandInGitHub do
   end
 
   defp name(endpoint), do: String.replace(endpoint, ~r{[/?=&:%]}, "_")
+
+  @doc "The labels added to an issue (its endpoint, as `repos/o/n/issues/12`), as the `labels[]=` fields written."
+  def labels_added(gh, issue),
+    do: for({"POST", endpoint, [field]} <- writes(gh), endpoint == issue <> "/labels", do: field)
 
   @doc "Make the stand-in `gh` answer an endpoint with this, as JSON."
   def respond(%{dir: dir}, endpoint, term),

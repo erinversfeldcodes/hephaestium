@@ -9,8 +9,10 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use contracts::repository::Repository as RepositoryName;
 use contracts::v1alpha1::{
-    AgentRuntime, Approval, Budget, CostUnit, Limits, Repository, Ticket, Workload, agent_runtime,
+    AgentRuntime, Approval, Budget, CostUnit, Limits, Repository, Review, Ticket, Workload,
+    agent_runtime,
 };
 use pbjson_types::{Duration, Timestamp};
 use serde_json::Value;
@@ -28,8 +30,7 @@ pub const DEFAULT_BUDGET_USD: f64 = 5.0;
 
 /// What to build a workload from.
 pub struct Request<'a> {
-    /// `OWNER/NAME`.
-    pub repository: &'a str,
+    pub repository: &'a RepositoryName,
     pub ticket: i64,
     pub model: &'a str,
     pub timeout_seconds: u64,
@@ -38,6 +39,9 @@ pub struct Request<'a> {
     pub approver: Option<&'a str>,
     /// When it was approved, when that is not now.
     pub approved_at: Option<Timestamp>,
+    /// The branch the change is to be based on and delivered to, when it is not the repository's
+    /// default (an epic's integration branch). It must exist: this only reads.
+    pub base_branch: Option<&'a str>,
 }
 
 /// A workload, and what the person who asked for it should be told.
@@ -86,7 +90,12 @@ struct Facts {
 }
 
 /// Read the default branch and its tip, the issue, and the signed-in user.
-fn read(repository: &str, number: i64, approver: Option<&str>) -> Result<Facts, CouldNotBuild> {
+fn read(
+    repository: &RepositoryName,
+    number: i64,
+    approver: Option<&str>,
+    base_branch: Option<&str>,
+) -> Result<Facts, CouldNotBuild> {
     let base = format!("repos/{repository}");
 
     let repo = found(
@@ -95,10 +104,11 @@ fn read(repository: &str, number: i64, approver: Option<&str>) -> Result<Facts, 
             "{repository}: GitHub says there is no such repository, or it is not visible to gh"
         ),
     )?;
-    let branch = text(&repo, "default_branch");
-    if branch.is_empty() {
+    let default_branch = text(&repo, "default_branch");
+    if default_branch.is_empty() {
         return Err(CouldNotBuild(format!("{repository} has no default branch")));
     }
+    let branch = base_branch.map_or(default_branch, str::to_owned);
 
     let tip_response = found(
         &format!("{base}/commits/{branch}"),
@@ -206,16 +216,18 @@ fn count(issue: &Value, summary: &str, key: &str) -> i32 {
 /// ticket is not an open issue.
 pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, CouldNotBuild> {
     let repository = request.repository;
-    let (owner, name) = repository
-        .split_once('/')
-        .ok_or_else(|| CouldNotBuild(format!("{repository} is not OWNER/NAME")))?;
     let Facts {
         branch,
         tip,
         issue,
         blocked_by,
         approver,
-    } = read(repository, request.ticket, request.approver)?;
+    } = read(
+        repository,
+        request.ticket,
+        request.approver,
+        request.base_branch,
+    )?;
 
     let mut warnings = Vec::new();
     if let Some(head) = local_head
@@ -223,17 +235,13 @@ pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, C
     {
         warnings.push(format!(
             "your checkout is at {}, not at GitHub's tip of {branch} ({}); the run uses the tip, and sees only what is pushed",
-            &head[..head.len().min(7)],
-            &tip[..7]
+            crate::text::short(head, 7),
+            crate::text::short(&tip, 7)
         ));
     }
 
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| CouldNotBuild(format!("the clock is before 1970: {e}")))?;
-    let workload = Workload {
-        id: uuid4()?,
-        ticket: Some(Ticket {
+    let workload = assemble(Assembly {
+        ticket: Ticket {
             number: request.ticket,
             title: text(&issue, "title"),
             body: text(&issue, "body"),
@@ -242,41 +250,79 @@ pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, C
             sub_issues: count(&issue, "sub_issues_summary", "total"),
             sub_issues_completed: count(&issue, "sub_issues_summary", "completed"),
             blocked_by,
-        }),
-        repository: Some(Repository {
-            owner: owner.to_owned(),
-            name: name.to_owned(),
+            key: String::new(),
+        },
+        repository: Repository {
+            owner: repository.owner().to_owned(),
+            name: repository.name().to_owned(),
             base_branch: branch,
             base_commit: tip,
             ..Repository::default()
-        }),
+        },
+        model: request.model,
+        timeout_seconds: request.timeout_seconds,
+        budget_usd: request.budget_usd,
+        approver,
+        approved_at: request.approved_at,
+        review: None,
+    })?;
+    Ok(Built { workload, warnings })
+}
+
+/// What a workload is made from, however the ticket and the commit were found.
+pub struct Assembly<'a> {
+    pub ticket: Ticket,
+    pub repository: Repository,
+    pub model: &'a str,
+    pub timeout_seconds: u64,
+    pub budget_usd: f64,
+    pub approver: String,
+    pub approved_at: Option<Timestamp>,
+    /// Set for a workload that is a review of the commit, under one lens.
+    pub review: Option<Review>,
+}
+
+/// Put a workload together: the runtime, its limits and who approved it, around the ticket and the
+/// commit to start from.
+///
+/// # Errors
+///
+/// Returns why an id could not be made or the clock is wrong.
+pub fn assemble(parts: Assembly<'_>) -> Result<Workload, CouldNotBuild> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| CouldNotBuild(format!("the clock is before 1970: {e}")))?;
+    Ok(Workload {
+        id: uuid4()?,
+        ticket: Some(parts.ticket),
+        repository: Some(parts.repository),
         runtime: Some(AgentRuntime {
             kind: agent_runtime::Kind::ClaudeCode as i32,
             provider: agent_runtime::Provider::AnthropicSubscription as i32,
-            model: request.model.to_owned(),
+            model: parts.model.to_owned(),
             connection: String::new(),
         }),
         limits: Some(Limits {
             timeout: Some(Duration {
-                seconds: i64::try_from(request.timeout_seconds).unwrap_or(i64::MAX),
+                seconds: i64::try_from(parts.timeout_seconds).unwrap_or(i64::MAX),
                 nanos: 0,
             }),
             budget: Some(Budget {
                 unit: CostUnit::Usd as i32,
-                amount: request.budget_usd,
+                amount: parts.budget_usd,
             }),
         }),
         goal_documents: Vec::new(),
         approval: Some(Approval {
-            approved_by: approver,
-            approved_at: Some(request.approved_at.unwrap_or(Timestamp {
+            approved_by: parts.approver,
+            approved_at: Some(parts.approved_at.unwrap_or(Timestamp {
                 seconds: i64::try_from(now.as_secs()).unwrap_or(i64::MAX),
                 nanos: 0,
             })),
         }),
         // A workload built from a ticket alone is never a revision.
         revision: None,
-        review: None,
+        review: parts.review,
         completeness: None,
         gap: None,
         judged_after_merge: false,
@@ -289,10 +335,16 @@ pub fn build(request: &Request<'_>, local_head: Option<&str>) -> Result<Built, C
         // The control plane asks for a diagnosis; a run started by hand is read by the person
         // who started it.
         diagnose: false,
+        // The control plane asks for skills to be judged, for the repositories a person named.
+        judge_skills: false,
+        // Likewise the judgement of what the run did before the push.
+        judge_actions: false,
+        judge_actions_may_stop: None,
         restart: 0,
+        reach: None,
+        branch: String::new(),
         known_causes: Vec::new(),
-    };
-    Ok(Built { workload, warnings })
+    })
 }
 
 /// A random version 4 UUID, from the system's source of randomness.
@@ -315,12 +367,29 @@ fn uuid4() -> Result<String, CouldNotBuild> {
 /// The commit a checkout is at, if the path is a git checkout with one.
 #[must_use]
 pub fn head_of(root: &Path) -> Option<String> {
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .ok()?;
-    let head = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    (output.status.success() && head.len() == 40).then_some(head)
+    let head = crate::git::output(root, &["rev-parse", "HEAD"])
+        .ok()?
+        .trim()
+        .to_owned();
+    (head.len() == 40).then_some(head)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repository_that_is_not_owner_and_name_is_refused_before_github_is_asked() {
+        // A workload can no longer be asked for with text: the repository is read once, where
+        // `--repo` or the remote is, and so is refused before a request could be made.
+        for repository in ["nope", "a/b/c", "-a/b", "a/b c", "a_b/c", ""] {
+            let refused = crate::github::repository_of(Path::new("."), Some(repository))
+                .err()
+                .unwrap_or_else(|| panic!("{repository} was taken"));
+            assert!(
+                refused.to_string().contains("OWNER/NAME"),
+                "{repository}: {refused}"
+            );
+        }
+    }
 }

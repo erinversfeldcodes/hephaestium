@@ -11,7 +11,6 @@ defmodule ControlPlane.PullRequests do
   """
 
   import Ecto.Query
-  import ControlPlane.WorkloadKind.Query
 
   require Logger
 
@@ -100,17 +99,7 @@ defmodule ControlPlane.PullRequests do
   defp opened_by_workloads(repository \\ nil) do
     since = Workloads.fortnight_before(DateTime.utc_now())
 
-    query =
-      from w in Workload,
-        where:
-          w.state == "completed" and w.updated_at >= ^since and
-            change_run?(w.workload) and
-            fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
-        select: %{repository: w.repository, url: fragment("?->'pullRequest'->>'url'", w.record)}
-
-    query = if repository, do: where(query, [w], w.repository == ^repository), else: query
-
-    for workload <- Repo.all(query),
+    for workload <- Workloads.completed_pull_request_urls(since, repository),
         {:ok, number} <- [Workloads.pull_request_number(workload.repository, workload.url)],
         uniq: true,
         do: {workload.repository, String.to_integer(number)}
@@ -183,7 +172,16 @@ defmodule ControlPlane.PullRequests do
         [repository, number, url, state, checks, sha, now]
       )
 
-    if existed == 1 and same == 1, do: :unchanged, else: :recorded
+    if existed == 1 and same == 1 do
+      :unchanged
+    else
+      ControlPlane.TraceEvents.note(repository, :pull_request, number, "checks", %{
+        "state" => state,
+        "checks" => checks
+      })
+
+      :recorded
+    end
   end
 
   @doc """
@@ -196,15 +194,11 @@ defmodule ControlPlane.PullRequests do
 
   def for_tickets(tickets) do
     repositories = tickets |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
-    numbers = tickets |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
-    wanted = MapSet.new(tickets)
 
     opened =
       Repo.all(
-        from w in Workload,
-          where:
-            w.repository in ^repositories and w.ticket_number in ^numbers and
-              fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
+        from w in Workloads.for_tickets(Workload, tickets),
+          where: fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
           # Not one from before the ticket was last started again.
           where:
             fragment(
@@ -228,7 +222,6 @@ defmodule ControlPlane.PullRequests do
     # The newest workload that opened one wins, so a later pull request replaces an earlier.
     numbered =
       for w <- opened,
-          MapSet.member?(wanted, {w.repository, w.ticket_number}),
           {:ok, number} <- [Workloads.pull_request_number(w.repository, w.url)],
           reduce: %{} do
         acc -> Map.put(acc, {w.repository, w.ticket_number}, String.to_integer(number))
@@ -244,9 +237,24 @@ defmodule ControlPlane.PullRequests do
     for {{repository, _} = ticket, number} <- numbered,
         %PullRequest{} = row <- [rows[{repository, number}]],
         into: %{},
-        do: {ticket, %{number: row.number, url: row.url, state: row.state, checks: row.checks}}
+        do:
+          {ticket,
+           %{
+             number: row.number,
+             url: row.url,
+             state: row.state,
+             checks: row.checks,
+             # A merged pull request's checks are not read again, so what changed last is the merge.
+             merged_at: if(row.state == "merged", do: row.changed_at)
+           }}
   end
 
   defp to_integer(number) when is_integer(number), do: number
   defp to_integer(number) when is_binary(number), do: String.to_integer(number)
+
+  @doc "The records of these pull requests of a repository, as last kept."
+  @spec numbered(String.t(), [integer()]) :: [%PullRequest{}]
+  def numbered(repository, numbers),
+    do:
+      Repo.all(from p in PullRequest, where: p.repository == ^repository and p.number in ^numbers)
 end

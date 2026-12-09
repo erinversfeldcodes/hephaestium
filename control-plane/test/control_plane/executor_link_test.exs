@@ -138,6 +138,89 @@ defmodule ControlPlane.ExecutorLinkTest do
     )
   end
 
+  describe "a worker's disk" do
+    test "is recorded when the worker says it is refusing claims, and cleared when it says it claims again",
+         ctx do
+      assert %{status: 200, body: %{"recorded" => true}} =
+               StandInWorker.disk(ctx.port, ctx.mine, %{
+                 refusing: true,
+                 freeBytes: 1_000_000_000,
+                 floorBytes: 5_000_000_000
+               })
+
+      token = Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id)
+      assert token.disk_refusing
+      assert token.disk_free_bytes == 1_000_000_000
+      assert token.disk_floor_bytes == 5_000_000_000
+      assert token.disk_reported_at
+
+      assert %{status: 200} =
+               StandInWorker.disk(ctx.port, ctx.mine, %{
+                 refusing: false,
+                 freeBytes: 9_000_000_000,
+                 floorBytes: 5_000_000_000
+               })
+
+      refute Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id).disk_refusing
+    end
+
+    test "is recorded for the token that said it and for no other", ctx do
+      StandInWorker.disk(ctx.port, ctx.theirs, %{refusing: true, freeBytes: 1, floorBytes: 2})
+
+      refute Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id).disk_refusing
+    end
+
+    test "is refused without a device token, and a body that does not say is a 400", ctx do
+      assert %{status: 401} =
+               StandInWorker.disk(ctx.port, nil, %{refusing: true, freeBytes: 1, floorBytes: 2})
+
+      assert %{status: 401} =
+               StandInWorker.disk(ctx.port, "not-a-token", %{
+                 refusing: true,
+                 freeBytes: 1,
+                 floorBytes: 2
+               })
+
+      assert %{status: 400} =
+               StandInWorker.disk(ctx.port, ctx.mine, %{
+                 refusing: "yes",
+                 freeBytes: 1,
+                 floorBytes: 2
+               })
+
+      assert %{status: 400} =
+               StandInWorker.disk(ctx.port, ctx.mine, %{
+                 refusing: true,
+                 freeBytes: -1,
+                 floorBytes: 2
+               })
+
+      assert %{status: 400} = StandInWorker.disk(ctx.port, ctx.mine, %{refusing: true})
+
+      assert %{status: 400} =
+               StandInWorker.disk(ctx.port, ctx.mine, %{
+                 refusing: true,
+                 freeBytes: 1,
+                 floorBytes: -1
+               })
+
+      refute Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id).disk_refusing
+    end
+
+    test "says the worker is there, as any other word from it does", ctx do
+      assert Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id).last_seen_at == nil
+
+      assert %{status: 200} =
+               StandInWorker.disk(ctx.port, ctx.mine, %{
+                 refusing: false,
+                 freeBytes: 9,
+                 floorBytes: 2
+               })
+
+      assert Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id).last_seen_at
+    end
+  end
+
   describe "which workspaces a worker may clear" do
     defp set(id, changes),
       do: Repo.update_all(from(w in Workload, where: w.id == ^id), set: changes)
@@ -251,7 +334,12 @@ defmodule ControlPlane.ExecutorLinkTest do
 
     test "is given a queued review before an implementation that was queued earlier", ctx do
       implementation = queued()
-      Process.sleep(5)
+
+      # Queued earlier by what the row says, not by how long the test waited between two inserts.
+      Repo.update_all(from(w in Workload, where: w.id == ^implementation),
+        set: [inserted_at: DateTime.add(DateTime.utc_now(), -60, :second)]
+      )
+
       review = queued_review()
 
       assert %{status: 200, body: %{"workload" => %{"id" => ^review}}} =
@@ -402,12 +490,20 @@ defmodule ControlPlane.ExecutorLinkTest do
       assert Workloads.get(id).state == "preparing"
     end
 
+    defp wait_until_subscribed(attempts \\ 500) do
+      cond do
+        Registry.count(ControlPlane.ClaimWakeups) > 0 -> :ok
+        attempts == 0 -> flunk("no claim was waiting for work")
+        true -> Process.sleep(10) && wait_until_subscribed(attempts - 1)
+      end
+    end
+
     # The reviewing slot takes work the moment there is some, not at its next look.
     test "that is waiting is woken when work on a pull request appears", ctx do
       Application.put_env(:control_plane, :executor_link,
         enabled: true,
         lease_seconds: 120,
-        claim_wait_ms: 5_000,
+        claim_wait_ms: 15_000,
         reap_ms: 60_000
       )
 
@@ -415,15 +511,15 @@ defmodule ControlPlane.ExecutorLinkTest do
         Task.async(fn ->
           conn(:post, "/worker/claim")
           |> put_req_header("authorization", "Bearer " <> ctx.mine)
-          |> Router.call(Router.init(settings: settings(poll_ms: 4_000)))
+          |> Router.call(Router.init(settings: settings(poll_ms: 60_000)))
         end)
 
-      Process.sleep(300)
-      began = System.monotonic_time(:millisecond)
+      # The waiter is subscribed to the wake when the registry holds it; its own look is a
+      # minute away, so only the wake can give it the work before the claim's wait ends.
+      wait_until_subscribed()
       id = queued_review()
 
-      assert %{status: 200} = Task.await(waiting, 10_000)
-      assert System.monotonic_time(:millisecond) - began < 2_000
+      assert %{status: 200} = Task.await(waiting, 20_000)
       assert Workloads.get(id).state == "preparing"
     end
 
@@ -593,7 +689,9 @@ defmodule ControlPlane.ExecutorLinkTest do
       id = queued()
       StandInWorker.claim(ctx.port, ctx.mine)
 
-      near = DateTime.add(DateTime.utc_now(), 2, :second)
+      # Near its end, but far enough from it that a slow machine does not pass it before the
+      # event or the heartbeat arrives.
+      near = DateTime.add(DateTime.utc_now(), 60, :second)
 
       set = fn ->
         Repo.update_all(from(l in WorkloadLease, where: l.workload_id == ^id),
@@ -963,7 +1061,7 @@ defmodule ControlPlane.ExecutorLinkTest do
   describe "the routes a browser session writes with" do
     defp as(login), do: "heph_session=" <> Session.token(login, settings())
 
-    defp browser(method, path, opts \\ []) do
+    defp browser(method, path, opts) do
       conn(method, path, opts[:body] || "")
       |> then(fn conn ->
         if c = opts[:cookie], do: put_req_header(conn, "cookie", c), else: conn

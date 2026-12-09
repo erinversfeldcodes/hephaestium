@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use contracts::v1alpha1::event::Kind;
+use contracts::v1alpha1::finished::Outcome;
 use contracts::v1alpha1::skill_loaded;
 use contracts::v1alpha1::{Cost, Heartbeat, LaunchPlan, Load, SkillLoaded, Workload};
 use heph::process::{Go, Streamed, Tick, stream_with_input};
@@ -15,6 +16,7 @@ use crate::adapter::Adapter;
 use crate::run::{Refused, say};
 use crate::secrets::Secrets;
 use crate::stream::{Phase, Stream};
+use crate::tool::Tool;
 
 /// How the agent's part of the run ended.
 pub enum End {
@@ -27,6 +29,29 @@ pub enum End {
     /// The executor was told to stop, and the agent was stopped with everything it
     /// started.
     Cancelled,
+}
+
+impl End {
+    /// How the run ends on this: a clean end is a completed one, and being told to stop is a
+    /// failure with nothing to say.
+    #[must_use]
+    pub fn into_outcome(self) -> (Outcome, String) {
+        match self {
+            Self::Done => (Outcome::Completed, String::new()),
+            Self::Failed(reason) => (Outcome::Failed, reason),
+            Self::TimedOut(reason) => (Outcome::TimedOut, reason),
+            Self::Cancelled => (Outcome::Failed, String::new()),
+        }
+    }
+
+    /// How the run ends on this, or nothing when the agent finished cleanly and the run goes on.
+    #[must_use]
+    pub fn stops_the_run(self) -> Option<(Outcome, String)> {
+        match self {
+            Self::Done => None,
+            stopped => Some(stopped.into_outcome()),
+        }
+    }
 }
 
 /// Where the agent asks how long is left: a script beside the workspace, so that it is not part
@@ -115,6 +140,32 @@ fn write_load_helper(workspace: &Path) -> std::io::Result<()> {
     let path = load_path(workspace);
     std::fs::write(&path, script)?;
     std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+}
+
+/// Write the helper an agent runs a named observation of a live system with, when a person allowed
+/// any for this repository and this machine defines them.
+fn write_observe_helper(workload: &Workload, workspace: &Path) -> std::io::Result<()> {
+    let file = std::env::var_os(crate::observe::FILE_VARIABLE).map(std::path::PathBuf::from);
+    write_observe_helper_with(workload, workspace, file.as_deref(), std::env::current_exe)
+}
+
+/// As `write_observe_helper`, for this file and this way of finding the executor. The executor is
+/// looked for only when there is something to write, so that a machine that cannot say where the
+/// executor is does not fail a run that was allowed no observation.
+fn write_observe_helper_with(
+    workload: &Workload,
+    workspace: &Path,
+    file: Option<&Path>,
+    program: impl FnOnce() -> std::io::Result<PathBuf>,
+) -> std::io::Result<()> {
+    let allowed = workload
+        .reach
+        .as_ref()
+        .map_or(&[][..], |reach| &reach.observe[..]);
+    if allowed.is_empty() || file.is_none() {
+        return Ok(());
+    }
+    crate::observe::write_helper(&program()?, workspace, allowed, file)
 }
 
 /// The loads the run made, as the helper noted them.
@@ -339,7 +390,7 @@ fn skill_asked_for(kind: &Kind) -> Option<String> {
     let Kind::ToolCall(call) = kind else {
         return None;
     };
-    if call.name != "Skill" {
+    if Tool::of(&call.name) != Tool::Skill {
         return None;
     }
     let input = serde_json::to_value(call.input.as_ref()?).ok()?;
@@ -376,6 +427,7 @@ fn run_untimed<W: Write>(
         .prepare(workload, workspace)
         .and_then(|()| write_clock(workspace, timeout))
         .and_then(|()| write_load_helper(workspace))
+        .and_then(|()| write_observe_helper(workload, workspace))
     {
         return Ok(End::Failed(format!(
             "the agent could not be prepared: {error}"
@@ -417,6 +469,9 @@ fn run_untimed<W: Write>(
                 line_number.set(line_number.get() + 1);
                 if let Some(limit) = adapter.limit(line) {
                     out.borrow_mut().limited(limit);
+                }
+                if let Some(sample) = adapter.context(line) {
+                    out.borrow_mut().sampled(sample);
                 }
                 let kinds = match adapter.translate(line) {
                     Ok(kinds) => kinds,
@@ -538,5 +593,23 @@ mod clock_tests {
         assert!(late.contains("Stop verifying"), "{late}");
         assert!(late.contains("what you did not run"), "{late}");
         assert!(told_at(1800).contains("time is up"));
+    }
+}
+
+#[cfg(test)]
+mod observe_helper_tests {
+    use super::write_observe_helper_with;
+    use contracts::v1alpha1::Workload;
+
+    #[test]
+    fn the_executor_is_not_looked_for_when_nothing_is_allowed() {
+        let workload = Workload::default();
+        let found = write_observe_helper_with(
+            &workload,
+            std::path::Path::new("/nonexistent/work"),
+            Some(std::path::Path::new("/nonexistent/o.toml")),
+            || Err(std::io::Error::other("no executable")),
+        );
+        assert!(found.is_ok(), "{found:?}");
     }
 }

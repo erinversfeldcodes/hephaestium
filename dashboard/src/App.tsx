@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Client, Session } from "./api";
 import { Link, NavigateContext } from "./Link";
-import { parseRoute, spendPath, type Route } from "./route";
+import { labellingPath, outcomesPath, parseRoute, spendPath, type Route } from "./route";
 import { BoardPage } from "./views/BoardPage";
+import { FleetPage } from "./views/FleetPage";
+import { HealthPage } from "./views/HealthPage";
+import { LabellingPage } from "./views/LabellingPage";
+import { OutcomesPage } from "./views/OutcomesPage";
 import { QueuePage } from "./views/QueuePage";
 import { RunPage } from "./views/RunPage";
 import { SpendPage } from "./views/SpendPage";
 import { TicketDetailPage } from "./views/TicketDetailPage";
 import { WorkersPage } from "./views/WorkersPage";
-import { TicketListPage } from "./views/TicketListPage";
+import { useRemote, type Remote } from "./useRemote";
 
 type State =
   | { readonly kind: "loading" }
@@ -16,28 +20,21 @@ type State =
   | { readonly kind: "signed-in"; readonly session: Session }
   | { readonly kind: "unreachable" };
 
+/** Who is looking: a read that has no one signed in is signed out, and a read that failed is a control plane that cannot be reached. */
+function standing(read: Remote<Session | null>): State {
+  if (read.kind === "loading") return { kind: "loading" };
+  if (read.kind === "failed") return { kind: "unreachable" };
+  return read.value === null ? { kind: "signed-out" } : { kind: "signed-in", session: read.value };
+}
+
 function currentRoute(): Route {
   return parseRoute(window.location.pathname, window.location.search);
 }
 
 export function App({ client }: { readonly client: Client }) {
-  const [state, setState] = useState<State>({ kind: "loading" });
+  const session = useRemote(() => client.session(), [client]);
+  const state = standing(session);
   const [route, setRoute] = useState<Route>(currentRoute);
-
-  useEffect(() => {
-    let current = true;
-    client
-      .session()
-      .then((session) => {
-        if (current) setState(session ? { kind: "signed-in", session } : { kind: "signed-out" });
-      })
-      .catch(() => {
-        if (current) setState({ kind: "unreachable" });
-      });
-    return () => {
-      current = false;
-    };
-  }, [client]);
 
   // The back and forward buttons change the address without the app asking.
   useEffect(() => {
@@ -57,8 +54,9 @@ export function App({ client }: { readonly client: Client }) {
         <h1>Hephaestium</h1>
         {state.kind === "signed-in" && (
           <nav aria-label="Pages">
-            <Link to="/board" current={route.page === "board"}>Board</Link> <Link to="/queue" current={route.page === "queue"}>Queue</Link> <Link to="/" current={route.page === "tickets" || route.page === "ticket" || route.page === "run"}>Tickets</Link> <Link to={spendPath(null)} current={route.page === "spend"}>Spend</Link>{" "}
-            <Link to="/workers" current={route.page === "workers"}>Workers</Link>
+            <Link to="/" current={route.page === "board" || route.page === "ticket" || route.page === "run"}>Board</Link> <Link to="/queue" current={route.page === "queue"}>Queue</Link> <Link to={spendPath(null)} current={route.page === "spend"}>Spend</Link>{" "}
+            <Link to="/health" current={route.page === "health"}>Health</Link> <Link to="/fleet" current={route.page === "fleet"}>Fleet</Link> <Link to={outcomesPath("skill", null, null)} current={route.page === "outcomes"}>Outcomes</Link>{" "}
+            <Link to="/workers" current={route.page === "workers"}>Workers</Link> <Link to={labellingPath(null)} current={route.page === "labelling"}>Labelling</Link>
           </nav>
         )}
         {state.kind === "signed-in" && (
@@ -81,8 +79,6 @@ export function App({ client }: { readonly client: Client }) {
 
 function Page({ client, route }: { readonly client: Client; readonly route: Route }) {
   switch (route.page) {
-    case "tickets":
-      return <TicketListPage client={client} />;
     case "board":
       return <BoardPage client={client} />;
     case "queue":
@@ -95,6 +91,14 @@ function Page({ client, route }: { readonly client: Client; readonly route: Rout
       return <SpendPage client={client} repository={route.repository} />;
     case "workers":
       return <WorkersPage client={client} />;
+    case "fleet":
+      return <FleetPage client={client} slots={route.slots} />;
+    case "health":
+      return <HealthPage client={client} days={route.days} />;
+    case "labelling":
+      return <LabellingPage client={client} repository={route.repository} />;
+    case "outcomes":
+      return <OutcomesPage client={client} group={route.group} changeSize={route.changeSize} ticketSize={route.ticketSize} />;
     case "not-found":
       return <p>There is no such page.</p>;
   }

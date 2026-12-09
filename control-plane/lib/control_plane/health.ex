@@ -13,7 +13,7 @@ defmodule ControlPlane.Health do
   def check(repo \\ ControlPlane.Repo) do
     case repo.query("select 1", [], timeout: @timeout, queue_target: @timeout) do
       {:ok, _} -> :ok
-      {:error, _} -> down()
+      {:error, error} -> down(error)
     end
   rescue
     _ -> down()
@@ -21,5 +21,9 @@ defmodule ControlPlane.Health do
     :exit, _ -> down()
   end
 
-  defp down, do: {:error, "the database did not answer"}
+  defp down(error \\ nil) do
+    if error && ControlPlane.Backpressure.quota_refused?(error),
+      do: {:error, "the database refused: its account or project is over its quota"},
+      else: {:error, "the database did not answer"}
+  end
 end

@@ -37,16 +37,49 @@ pub struct Reading<'a> {
 /// first time, and twice more.
 pub const TRIES: u32 = 3;
 
-/// Whether a reader that gave no verdict is worth starting again. It is when it could not run
-/// or left nothing usable: an agent that could not reach its API, crashed, timed out or wrote a
-/// verdict that does not pass the contract may do better next time. It is not when it changed
-/// a file, which is a fault and not a flake and has changed the work it was to read, nor when
-/// the budget is spent or it was stopped, which another try cannot mend.
-#[must_use]
-pub fn retryable(reason: &str) -> bool {
-    !["changed the workspace", "budget", "was stopped"]
-        .iter()
-        .any(|fault| reason.contains(fault))
+/// Why a reader gave no verdict. It is what decides whether another is worth starting, so it is
+/// said by the code that knows, and never read back out of the reason's words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    /// It could not run or left nothing usable: an agent that could not reach its API, crashed,
+    /// timed out or wrote a verdict that does not pass the contract may do better next time.
+    Unusable,
+    /// It changed the workspace or moved HEAD. That is a fault and not a flake, and it has
+    /// changed the work it was to read.
+    ChangedTheWork,
+    /// The budget is spent, which another try cannot mend.
+    OverBudget,
+    /// It was stopped, which another try must not undo.
+    Stopped,
+}
+
+/// A reader that gave no verdict, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoVerdict {
+    pub cause: Cause,
+    pub reason: String,
+}
+
+impl NoVerdict {
+    fn because(cause: Cause, reason: impl Into<String>) -> Self {
+        Self {
+            cause,
+            reason: reason.into(),
+        }
+    }
+
+    /// A reader that could not run or left nothing usable.
+    #[must_use]
+    pub fn unusable(reason: impl Into<String>) -> Self {
+        Self::because(Cause::Unusable, reason)
+    }
+
+    /// Whether a reader that gave no verdict is worth starting again: only one that could not run
+    /// or left nothing usable.
+    #[must_use]
+    pub fn retryable(&self) -> bool {
+        self.cause == Cause::Unusable
+    }
 }
 
 /// The workload as a reader is asked about it: a review, with no pull request, of `commit`.
@@ -61,6 +94,7 @@ pub fn as_review(workload: &Workload, lens: &Lens, commit: &str) -> Workload {
         lens: lens.pack.clone(),
         lens_document: lens.document.clone(),
         earlier_findings: earlier_findings(workload, &lens.pack),
+        gate_results: Vec::new(),
     });
     asked.revision = None;
     asked.completeness = None;
@@ -103,24 +137,32 @@ pub fn read<W: Write>(
     workspace: &Path,
     commit: &str,
     stream: &mut Stream<'_, W>,
-) -> Result<Result<Value, String>, Refused> {
+) -> Result<Result<Value, NoVerdict>, Refused> {
     if let Some(budget) = workload
         .limits
         .as_ref()
         .and_then(|limits| limits.budget.as_ref())
         && reading.spent.get() >= budget.amount
     {
-        return Ok(Err(format!(
-            "the budget of {} is already spent, so no reader was started for lens {}",
-            budget.amount, lens.pack
+        return Ok(Err(NoVerdict::because(
+            Cause::OverBudget,
+            format!(
+                "the budget of {} is already spent, so no reader was started for lens {}",
+                budget.amount, lens.pack
+            ),
         )));
     }
 
     let before = match review::snapshot(workspace) {
         Ok(before) => before,
-        Err(reason) => return Ok(Err(reason)),
+        Err(reason) => return Ok(Err(NoVerdict::unusable(reason))),
     };
-    let asked = as_review(workload, lens, commit);
+    let mut asked = as_review(workload, lens, commit);
+    // The gates the run has just run on this commit are what the reader is given, so that it
+    // takes them as given and does not run them again.
+    if let Some(review) = asked.review.as_mut() {
+        review.gate_results = stream.gate_reports();
+    }
     let end = agent::run(
         reading.adapter,
         &asked,
@@ -133,12 +175,24 @@ pub fn read<W: Write>(
 
     let said = match end {
         End::Done => judged(workspace, &before, commit, &lens.pack),
-        End::Failed(reason) | End::TimedOut(reason) => Err(reason),
-        End::Cancelled => Err("the reader was stopped".to_owned()),
+        // A reader that spent what the run had left was stopped for it: another would be too.
+        End::Failed(reason) if spent_the_budget(workload, reading.spent.get()) => {
+            Err(NoVerdict::because(Cause::OverBudget, reason))
+        }
+        End::Failed(reason) | End::TimedOut(reason) => Err(NoVerdict::unusable(reason)),
+        End::Cancelled => Err(NoVerdict::because(Cause::Stopped, "the reader was stopped")),
     };
     // Whatever it left, the next reader must not find it.
     let _ = fs::remove_file(workspace.join(review::VERDICT_FILE));
     Ok(said)
+}
+
+fn spent_the_budget(workload: &Workload, spent: f64) -> bool {
+    workload
+        .limits
+        .as_ref()
+        .and_then(|limits| limits.budget.as_ref())
+        .is_some_and(|budget| spent >= budget.amount)
 }
 
 /// What a reader has to show for itself once it is done: the workspace is what it was, and
@@ -148,12 +202,12 @@ fn judged(
     before: &review::Snapshot,
     commit: &str,
     lens: &str,
-) -> Result<Value, String> {
-    let after = review::snapshot(workspace)?;
+) -> Result<Value, NoVerdict> {
+    let after = review::snapshot(workspace).map_err(NoVerdict::unusable)?;
     if let Some(changed) = review::changed_since(before, &after) {
-        return Err(changed);
+        return Err(NoVerdict::because(Cause::ChangedTheWork, changed));
     }
-    review::verdict(workspace, commit, lens)
+    review::verdict(workspace, commit, lens).map_err(NoVerdict::unusable)
 }
 
 /// One finding that blocks, as a reader wrote it. It is text to read, never an instruction.
@@ -184,10 +238,10 @@ pub enum Outcome {
 /// and names no finding that blocks has nothing to revise by, so it is no approval and no
 /// instruction either.
 #[must_use]
-pub fn outcome(said: &Result<Value, String>) -> Outcome {
+pub fn outcome(said: &Result<Value, NoVerdict>) -> Outcome {
     let verdict = match said {
         Ok(verdict) => verdict,
-        Err(reason) => return Outcome::Unread(reason.clone()),
+        Err(none) => return Outcome::Unread(none.reason.clone()),
     };
     let kind = verdict["verdict"].as_str().unwrap_or_default();
     match kind {
@@ -329,4 +383,25 @@ pub fn as_revision(workload: &Workload, round: i32, failures: Vec<FailedCheck>) 
     asked.lenses.clear();
     asked.prepush_rounds = 0;
     asked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cause, NoVerdict};
+
+    #[test]
+    fn only_a_reader_that_could_not_run_is_worth_starting_again() {
+        for (cause, again) in [
+            (Cause::Unusable, true),
+            (Cause::ChangedTheWork, false),
+            (Cause::OverBudget, false),
+            (Cause::Stopped, false),
+        ] {
+            assert_eq!(
+                NoVerdict::because(cause, "why").retryable(),
+                again,
+                "{cause:?}"
+            );
+        }
+    }
 }

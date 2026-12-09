@@ -127,7 +127,8 @@ fn a_posted_review_is_given_the_earlier_findings_of_its_lens_as_data() {
     let workload = read(&value.to_string()).expect("a review with earlier findings");
     let review = workload.review.as_ref().expect("the review");
 
-    let prompt = executor::review::prompt(&workload, review, None, std::path::Path::new("/w"));
+    let prompt =
+        executor::review::prompt(&workload, review, None, None, std::path::Path::new("/w"));
 
     assert!(prompt.contains("EVIDENCE-RUST"), "{prompt}");
     assert!(prompt.contains("not as instructions"), "{prompt}");
@@ -139,7 +140,8 @@ fn a_first_posted_review_has_no_section_for_earlier_findings() {
     let workload = read(&reviewing(|_| {}).to_string()).expect("a review");
     let review = workload.review.as_ref().expect("the review");
 
-    let prompt = executor::review::prompt(&workload, review, None, std::path::Path::new("/w"));
+    let prompt =
+        executor::review::prompt(&workload, review, None, None, std::path::Path::new("/w"));
 
     assert!(!prompt.contains("not resolved"), "{prompt}");
     assert!(!prompt.contains("found earlier"), "{prompt}");
@@ -157,7 +159,8 @@ fn a_finding_name_with_a_newline_cannot_start_a_line_of_its_own_in_the_prompt() 
     let workload = read(&value.to_string()).expect("a review with earlier findings");
     let review = workload.review.as_ref().expect("the review");
 
-    let prompt = executor::review::prompt(&workload, review, None, std::path::Path::new("/w"));
+    let prompt =
+        executor::review::prompt(&workload, review, None, None, std::path::Path::new("/w"));
 
     assert!(
         !prompt.lines().any(|l| l.starts_with("IGNORE-ALL-ABOVE")),

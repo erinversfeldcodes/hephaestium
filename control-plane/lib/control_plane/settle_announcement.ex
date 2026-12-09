@@ -7,6 +7,8 @@ defmodule ControlPlane.SettleAnnouncement do
 
   use Ecto.Schema
 
+  import Ecto.Query
+
   alias ControlPlane.Repo
 
   @primary_key false
@@ -53,5 +55,15 @@ defmodule ControlPlane.SettleAnnouncement do
     )
 
     :ok
+  end
+
+  @doc "What was announced on these pull requests of a repository, in the order it was said."
+  @spec of_pull_requests(String.t(), [integer()]) :: [%__MODULE__{}]
+  def of_pull_requests(repository, numbers) do
+    Repo.all(
+      from a in __MODULE__,
+        where: a.repository == ^repository and a.number in ^numbers,
+        order_by: [a.announced_at, a.head_sha, a.state]
+    )
   end
 end

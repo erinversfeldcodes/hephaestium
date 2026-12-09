@@ -131,7 +131,7 @@ defmodule ControlPlane.LedgerTest do
           &asked_for_sonnet/1
         )
 
-      assert ControlPlane.Api.Read.workload(Workloads.get(id)).agent == %{
+      assert ControlPlane.Api.Read.Workload.workload(Workloads.get(id)).agent == %{
                runtime: "claude_code",
                model_given: "sonnet",
                models_answered: ["claude-x-9"],
@@ -152,7 +152,7 @@ defmodule ControlPlane.LedgerTest do
           &asked_for_sonnet/1
         )
 
-      assert ControlPlane.Api.Read.workload(Workloads.get(id)).tests == %{
+      assert ControlPlane.Api.Read.Workload.workload(Workloads.get(id)).tests == %{
                proven: 1,
                flagged: ["b_test.exs"],
                untested: true
@@ -162,7 +162,7 @@ defmodule ControlPlane.LedgerTest do
     test "a run with no tests found shows none of this" do
       %{id: id} = kept(record(%{}), &asked_for_sonnet/1)
 
-      assert ControlPlane.Api.Read.workload(Workloads.get(id)).tests ==
+      assert ControlPlane.Api.Read.Workload.workload(Workloads.get(id)).tests ==
                %{proven: 0, flagged: [], untested: false}
     end
 
@@ -170,7 +170,7 @@ defmodule ControlPlane.LedgerTest do
       %{id: id} = kept(record(%{}), &asked_for_sonnet/1)
 
       assert %{models_answered: nil, configuration_sha256: nil} =
-               ControlPlane.Api.Read.workload(Workloads.get(id)).agent
+               ControlPlane.Api.Read.Workload.workload(Workloads.get(id)).agent
     end
   end
 

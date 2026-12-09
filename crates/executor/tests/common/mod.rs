@@ -472,3 +472,22 @@ pub fn output_within_ceiling(command: &mut Command) -> Output {
         stderr: err.join().expect("output"),
     }
 }
+
+/// Whether a test that needs something this machine may not have can go on. It cannot do without
+/// it quietly: where `what` is missing the test fails, unless the person running the tests said,
+/// in `HEPH_SKIP_UNAVAILABLE` (names separated by commas, or `all`), that they know it is missing
+/// and want it skipped. A skip is then said on standard error, so that it is seen.
+pub fn available_or_skipped(what: &str, available: bool) -> bool {
+    if available {
+        return true;
+    }
+    let said = std::env::var("HEPH_SKIP_UNAVAILABLE").unwrap_or_default();
+    assert!(
+        said.split(',')
+            .map(str::trim)
+            .any(|name| name == what || name == "all"),
+        "{what} is not available here, and this test needs it: install it, or set HEPH_SKIP_UNAVAILABLE={what} to say that it is known to be missing and this test is to be skipped"
+    );
+    eprintln!("skipped: {what} is not available here (HEPH_SKIP_UNAVAILABLE says so)");
+    false
+}

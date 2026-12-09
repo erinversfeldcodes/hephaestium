@@ -1,0 +1,138 @@
+{
+  "tickets": [
+    {
+      "approved_at": "2026-01-01T00:00:00Z",
+      "held": null,
+      "latest": {
+        "at": "2026-01-01T00:00:00Z",
+        "id": "00000000-0000-4000-8000-000000000006",
+        "kind": "completeness",
+        "state": "completed"
+      },
+      "merged_at": "2026-01-01T00:00:00Z",
+      "needs": {
+        "holding": [
+          "requirement 1 (Guards parse) rests on no evidence, not on something observed or tested",
+          "closing on evidence is not switched on for this repository"
+        ],
+        "kind": "verdict",
+        "verdict": "met"
+      },
+      "number": 12,
+      "pull_request": {
+        "checks": "passing",
+        "merged_at": "2026-01-01T00:00:00Z",
+        "number": 52,
+        "state": "merged",
+        "url": "https://github.com/erinversfeldcodes/gazebolang/pull/52"
+      },
+      "repository": "erinversfeldcodes/gazebolang",
+      "runs": [
+        {
+          "at": "2026-01-01T00:00:00Z",
+          "failed_gate": null,
+          "kind": "implementation",
+          "lens": null,
+          "state": "completed",
+          "verdict": null
+        },
+        {
+          "at": "2026-01-01T00:00:00Z",
+          "failed_gate": null,
+          "kind": "implementation",
+          "lens": null,
+          "state": "running",
+          "verdict": null
+        },
+        {
+          "at": "2026-01-01T00:00:00Z",
+          "failed_gate": null,
+          "kind": "completeness",
+          "lens": null,
+          "state": "completed",
+          "verdict": "owed"
+        },
+        {
+          "at": "2026-01-01T00:00:00Z",
+          "failed_gate": null,
+          "kind": "completeness",
+          "lens": null,
+          "state": "completed",
+          "verdict": "met"
+        }
+      ],
+      "settled_at": null,
+      "spend_usd": 0.5,
+      "title": "Make the reset spec wait for hydration",
+      "waiting": null,
+      "workloads": 4
+    },
+    {
+      "approved_at": "2026-01-01T00:00:00Z",
+      "held": null,
+      "latest": {
+        "at": "2026-01-01T00:00:00Z",
+        "id": "00000000-0000-4000-8000-000000000004",
+        "kind": "implementation",
+        "state": "queued"
+      },
+      "merged_at": null,
+      "needs": null,
+      "number": 40,
+      "pull_request": null,
+      "repository": "erinversfeldcodes/gazebolang",
+      "runs": [
+        {
+          "at": "2026-01-01T00:00:00Z",
+          "failed_gate": null,
+          "kind": "implementation",
+          "lens": null,
+          "state": "queued",
+          "verdict": null
+        }
+      ],
+      "settled_at": null,
+      "spend_usd": 0.0,
+      "title": "Make the reset spec wait for hydration",
+      "waiting": {
+        "approved_by": "erinversfeldcodes",
+        "no_worker": true,
+        "since": "2026-01-01T00:00:00Z"
+      },
+      "workloads": 1
+    },
+    {
+      "approved_at": "2026-01-01T00:00:00Z",
+      "held": null,
+      "latest": {
+        "at": "2026-01-01T00:00:00Z",
+        "id": "00000000-0000-4000-8000-000000000003",
+        "kind": "implementation",
+        "state": "blocked"
+      },
+      "merged_at": null,
+      "needs": {
+        "kind": "question",
+        "text": "Which database should the guards be stored in?"
+      },
+      "number": 20,
+      "pull_request": null,
+      "repository": "erinversfeldcodes/gazebolang",
+      "runs": [
+        {
+          "at": "2026-01-01T00:00:00Z",
+          "failed_gate": null,
+          "kind": "implementation",
+          "lens": null,
+          "state": "blocked",
+          "verdict": null
+        }
+      ],
+      "settled_at": null,
+      "spend_usd": 0.0,
+      "title": "Make the reset spec wait for hydration",
+      "waiting": null,
+      "workloads": 1
+    }
+  ]
+}

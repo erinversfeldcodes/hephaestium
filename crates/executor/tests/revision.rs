@@ -102,6 +102,11 @@ fn a_revision_is_pushed_to_the_pull_requests_branch_and_opens_no_pull_request() 
     assert_eq!(pr.number, 52);
     assert_eq!(pr.head_branch, PR_BRANCH);
     assert_eq!(
+        pr.commit,
+        git(&source, &["rev-parse", PR_BRANCH]),
+        "the commit the run pushed, which is the branch's head now"
+    );
+    assert_eq!(
         ran.record()
             .pull_request
             .as_ref()
@@ -242,6 +247,28 @@ fn prompt_of(value: &Value) -> String {
     plan.stdin
 }
 
+/// The prompt of a workload whose workspace holds this manifest, as a real one does.
+fn prompt_in_a_repository_with(value: &Value, manifest: &str) -> String {
+    // Tests of one binary run side by side, and two that give the same manifest must not share a
+    // directory, or one removes it from under the other.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let workload: Workload = serde_json::from_value(value.clone()).expect("a workload");
+    let directory = std::env::temp_dir().join(format!(
+        "executor-prompt-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&directory);
+    let path = directory.join(executor::workload::manifest_path(&workload));
+    std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+    std::fs::write(&path, manifest).expect("a manifest");
+    let plan = ClaudeCode.plan(&workload, &directory);
+    let _ = std::fs::remove_dir_all(&directory);
+    plan.stdin
+}
+
+const THIS_REPOSITORY: &str = include_str!("../../../.athenaeum/manifest.toml");
+
 #[test]
 fn the_prompt_of_a_revision_names_the_failing_checks_and_gives_their_output_as_data() {
     let head = "0123456789abcdef0123456789abcdef01234567";
@@ -367,24 +394,60 @@ fn all_the_output_together_is_capped_not_only_each_part() {
 }
 
 #[test]
-fn every_prompt_tells_the_agent_to_generate_a_migration_version_and_never_write_one() {
+fn a_repository_with_a_migrations_gate_is_told_to_generate_a_version_and_never_write_one() {
     let head = "0123456789abcdef0123456789abcdef01234567";
-    let first = prompt_of(&common::workload(head));
-    let revision = prompt_of(&revising(head, |_| {}));
+    let first = prompt_in_a_repository_with(&common::workload(head), THIS_REPOSITORY);
+    let revision = prompt_in_a_repository_with(&revising(head, |_| {}), THIS_REPOSITORY);
 
     for prompt in [first, revision] {
-        assert!(prompt.contains("mix ecto.gen.migration"), "{prompt}");
+        assert!(prompt.contains("scripts/check-migrations.sh"), "{prompt}");
         assert!(prompt.contains("never write or edit a migration's version by hand"));
     }
 }
 
 #[test]
-fn every_first_prompt_says_what_can_be_run_here_for_each_kind_of_test() {
-    let prompt = prompt_of(&common::workload(
-        "0123456789abcdef0123456789abcdef01234567",
-    ));
+fn a_repository_with_no_migrations_gate_is_told_nothing_of_migrations() {
+    let head = "0123456789abcdef0123456789abcdef01234567";
+    let manifest = "schema_version = 0\n\n[components.app]\nroot = \".\"\npaths = [\"**\"]\n";
 
-    assert!(prompt.contains("mix test"), "{prompt}");
-    assert!(prompt.contains("npx vitest run"), "{prompt}");
-    assert!(prompt.contains("already fetched"), "{prompt}");
+    let prompt = prompt_in_a_repository_with(&common::workload(head), manifest);
+
+    assert!(!prompt.contains("migration"), "{prompt}");
+}
+
+#[test]
+fn a_first_prompt_says_how_to_run_the_tests_of_each_component_from_the_manifest() {
+    let prompt = prompt_in_a_repository_with(
+        &common::workload("0123456789abcdef0123456789abcdef01234567"),
+        THIS_REPOSITORY,
+    );
+
+    assert!(prompt.contains("scripts/test-changed.sh rust"), "{prompt}");
+    assert!(
+        prompt.contains("scripts/test-changed.sh elixir"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("setup has already run"), "{prompt}");
+}
+
+#[test]
+fn a_repository_of_another_layout_is_told_nothing_about_this_one() {
+    let manifest = "schema_version = 0\n\n[components.web]\nroot = \"site\"\npaths = [\"site/**\"]\ntest_changed = [\"sh\", \"run-one.sh\"]\n";
+
+    let prompt = prompt_in_a_repository_with(
+        &common::workload("0123456789abcdef0123456789abcdef01234567"),
+        manifest,
+    );
+
+    assert!(prompt.contains("sh run-one.sh"), "{prompt}");
+    for ours in [
+        "control-plane",
+        "dashboard/",
+        "mix ",
+        "npm ",
+        "npx",
+        "vitest",
+    ] {
+        assert!(!prompt.contains(ours), "it names {ours}");
+    }
 }

@@ -31,6 +31,13 @@ async function expectedControls(page: Page): Promise<string[]> {
       // element that is no control but a place the page put focus on by hand is left out when it is out of the order.
       .filter((el) => el.matches(NATIVE) || (el as HTMLElement).tabIndex >= 0)
       .filter((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden")
+      // What lies inside a details that is closed cannot be reached, whatever box the browser keeps for it; the summary that closes it can.
+      .filter((el) => {
+        for (let box = el.closest("details:not([open])"); box !== null; box = box.parentElement?.closest("details:not([open])") ?? null) {
+          if (!(el.tagName === "SUMMARY" && el.parentElement === box)) return false;
+        }
+        return true;
+      })
       .map(label);
   }, [CONTROLS, NATIVE] as const);
 }
@@ -128,7 +135,17 @@ export async function checkActivation(page: Page, clicks: () => number, open: ()
   const controls = await expectedControls(page);
   const reopen = async () => {
     await open();
-    const again = await expectedControls(page);
+    let again = await expectedControls(page);
+    // A page that has just been opened may still be adding controls as its data arrives; it is read again until two
+    // reads a moment apart agree, and only a page that never settles, or settles on other controls, is refused.
+    const deadline = Date.now() + 5000;
+    while (JSON.stringify(again) !== JSON.stringify(controls) && Date.now() < deadline) {
+      await page.waitForTimeout(100);
+      const next = await expectedControls(page);
+      const settled = JSON.stringify(next) === JSON.stringify(again);
+      again = next;
+      if (settled) break;
+    }
     if (JSON.stringify(again) !== JSON.stringify(controls)) {
       throw new Error(`the page offered other controls when opened again.\n first: ${controls.join(" | ")}\n again: ${again.join(" | ")}`);
     }
@@ -137,6 +154,20 @@ export async function checkActivation(page: Page, clicks: () => number, open: ()
     await reopen();
     const kind = await focusControl(page, index);
     if (kind === "region") continue;
+    if (kind === "choice") {
+      // Typing the first letter of an option that is not chosen chooses it, where one starts with a letter the chosen one does not.
+      const other = await page.evaluate(() => {
+        const select = document.activeElement as HTMLSelectElement;
+        const chosen = select.selectedOptions[0]?.text.charAt(0).toLowerCase();
+        return [...select.options].map((option) => option.text.charAt(0).toLowerCase()).find((letter) => letter !== chosen) ?? null;
+      });
+      if (other === null) continue;
+      const before = await page.evaluate(() => (document.activeElement as HTMLSelectElement).value);
+      await page.keyboard.type(other);
+      const after = await page.evaluate(() => (document.activeElement as HTMLSelectElement).value);
+      if (after === before) throw new Error(`control ${index} is a choice that took no typing`);
+      continue;
+    }
     if (kind === "field") {
       await page.keyboard.type("x");
       const typed = await page.evaluate(() => (document.activeElement as HTMLInputElement).value);
@@ -166,26 +197,39 @@ export async function checkActivation(page: Page, clicks: () => number, open: ()
   }
 }
 
-async function focusControl(page: Page, index: number): Promise<"link" | "button" | "field" | "region"> {
+async function focusControl(page: Page, index: number): Promise<"link" | "button" | "field" | "choice" | "region"> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   for (let press = 0; press <= index; press += 1) await page.keyboard.press("Tab");
   return page.evaluate(() => {
     const el = document.activeElement as HTMLElement;
     if (el.tagName === "A") return "link";
-    if (el.tagName === "BUTTON") return "button";
+    // A summary opens and closes its details on Enter and on Space, as a button acts.
+    if (el.tagName === "BUTTON" || el.tagName === "SUMMARY") return "button";
+    // A choice among options is changed by typing the start of one.
+    if (el.tagName === "SELECT") return "choice";
     // A scrolling region takes the arrow keys, which the browser provides; it has nothing to activate.
     return el.tagName === "DIV" || el.tagName === "LI" ? "region" : "field";
   });
 }
 
-/** The theme asked for is the one on show: the page's background is light or dark as the theme says. */
+/**
+ * The theme asked for is the one on show: the page's background is light or dark as the theme says, and
+ * its text is the other, so that a colour fixed in one theme does not leave text the colour of its ground.
+ */
 export async function checkTheme(page: Page, shows: "light" | "dark"): Promise<void> {
-  const lightness = await page.evaluate(() => {
-    const [r = 0, g = 0, b = 0] = getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g)?.map(Number) ?? [];
-    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  const seen = await page.evaluate(() => {
+    const lightness = (colour: string) => {
+      const [r = 0, g = 0, b = 0] = colour.match(/[\d.]+/g)?.map(Number) ?? [];
+      return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    };
+    const style = getComputedStyle(document.body);
+    return { ground: lightness(style.backgroundColor), text: lightness(style.color) };
   });
-  const seen = lightness > 0.5 ? "light" : "dark";
-  if (seen !== shows) throw new Error(`the ${shows} theme was asked for and the page shows the ${seen} one`);
+  const found = seen.ground > 0.5 ? "light" : "dark";
+  if (found !== shows) throw new Error(`the ${shows} theme was asked for and the page shows the ${found} one`);
+  if (Math.abs(seen.ground - seen.text) < 0.4) {
+    throw new Error(`the ${shows} theme's text is nearly the colour of its ground: text ${seen.text.toFixed(2)}, ground ${seen.ground.toFixed(2)}`);
+  }
 }
 
 /** Presses Tab until the control with this accessible name has focus: the keyboard only, in page order. */

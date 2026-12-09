@@ -1,0 +1,84 @@
+{
+  "candidate_arm": "candidate",
+  "candidate_commit": "969fccaf9267b480c414bb3f67429b905e4ead87",
+  "corpus": "synthetic",
+  "corpus_sha256": "f6d4c51a9b765b23af4354d5a4ab08053abb85267c4e9a109ba55cd3289a2217",
+  "current_arm": "current",
+  "date": "2026-12-08",
+  "decisions": [
+    {
+      "baseline": 1.0,
+      "candidate": 1.0,
+      "estimate": 0.0,
+      "hi": 0.0,
+      "lo": 0.0,
+      "metric": "delivery_rate",
+      "n_entries": 12,
+      "said": "delivery rate: within the threshold: change +0.000 with 95% interval [+0.000, +0.000] over 12 entries; the threshold allows a drop of 0.050",
+      "status": "within_threshold",
+      "threshold": 0.05
+    },
+    {
+      "baseline": 1.0,
+      "candidate": 1.0,
+      "estimate": 0.0,
+      "hi": 0.0,
+      "lo": 0.0,
+      "metric": "lens_precision",
+      "n_entries": 5,
+      "said": "lens precision: within the threshold: change +0.000 with 95% interval [+0.000, +0.000] over 5 entries; the threshold allows a drop of 0.100",
+      "status": "within_threshold",
+      "threshold": 0.1
+    },
+    {
+      "baseline": 1.0,
+      "candidate": 0.8095238095238095,
+      "estimate": -0.19047619047619047,
+      "hi": 0.0,
+      "lo": -0.303030303030303,
+      "metric": "lens_recall",
+      "n_entries": 5,
+      "said": "lens recall: not shown worse: change -0.190 with 95% interval [-0.303, +0.000] over 5 entries; the threshold allows a drop of 0.100; the interval includes a drop beyond the threshold as well as none, so this sample cannot tell them apart",
+      "status": "not_shown_worse",
+      "threshold": 0.1
+    },
+    {
+      "baseline": 0.06442719230769232,
+      "candidate": 0.06324091794871795,
+      "estimate": -0.018412634735174405,
+      "hi": 0.06286206535817529,
+      "lo": -0.08676694254656347,
+      "metric": "cost_usd",
+      "n_entries": 13,
+      "said": "cost per run (USD): within the threshold: change -1.8% with 95% interval [-8.7%, +6.3%] over 13 entries; the threshold allows a rise of 25.0%",
+      "status": "within_threshold",
+      "threshold": 0.25
+    },
+    {
+      "baseline": 16.888487179487182,
+      "candidate": 17.233589743589743,
+      "estimate": 0.02043419048934858,
+      "hi": 0.11389252227913427,
+      "lo": -0.06555924729000795,
+      "metric": "duration_s",
+      "n_entries": 13,
+      "said": "duration per run (s): within the threshold: change +2.0% with 95% interval [-6.6%, +11.4%] over 13 entries; the threshold allows a rise of 50.0%",
+      "status": "within_threshold",
+      "threshold": 0.5
+    }
+  ],
+  "failures": [],
+  "frozen_sha256": "d007adf28293f8812a92423a5790bfab4a57b443c37743975e4307c5c8479568",
+  "paired_entries": 13,
+  "passed": true,
+  "repeats": 3,
+  "schema_version": 0,
+  "suite": {
+    "budget_usd": 8.0,
+    "completed_runs": 78,
+    "planned_runs": 78,
+    "spent_usd": 4.979056300000002,
+    "stopped_by_budget": false
+  },
+  "thresholds_sha256": "aee1cb801110a90fe055875a77a8e111b2c122e1a1db19cac02029685ac92c31"
+}

@@ -22,6 +22,7 @@ pub fn of(record: &RunRecord) -> Provenance {
         athenaeum_tag: heph::build::ATHENAEUM_TAG.to_owned(),
         athenaeum_commit: heph::build::ATHENAEUM_COMMIT.to_owned(),
         executor_commit: heph::build::COMMIT.to_owned(),
+        executor_commit_time: heph::build::COMMIT_TIME.to_owned(),
         skills: record.skills.iter().map(|s| s.name.clone()).collect(),
         lenses,
     }

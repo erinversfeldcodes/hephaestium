@@ -1,6 +1,7 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import type { Client, DeviceToken, IssuedToken } from "../api";
 import { when } from "../format";
+import { Copyable } from "../Copyable";
 import { TableScroll } from "../TableScroll";
 import { Shown, useRemote } from "../useRemote";
 
@@ -21,43 +22,6 @@ export function tokenFile(name: string): string {
 
 function shellQuote(text: string): string {
   return `'${text.replace(/'/g, `'\\''`)}'`;
-}
-
-// A block of text to copy, with a button beside it. Where the browser refuses the clipboard the
-// text is selected, so that it can be copied by hand.
-function Copyable({ label, text }: { readonly label: string; readonly text: string }) {
-  const block = useRef<HTMLPreElement>(null);
-  const [state, setState] = useState<"idle" | "copied" | "manual">("idle");
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-      setState("copied");
-      setTimeout(() => setState("idle"), 2000);
-    } catch {
-      const node = block.current;
-      if (node !== null) {
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        const selection = window.getSelection();
-        selection?.removeAllRanges();
-        selection?.addRange(range);
-      }
-      setState("manual");
-    }
-  }
-
-  return (
-    <div className="copyable">
-      <pre ref={block} aria-label={label}>
-        {text}
-      </pre>
-      <button type="button" onClick={() => void copy()} aria-label={`Copy ${label.toLowerCase()}`}>
-        {state === "copied" ? "Copied" : "Copy"}
-      </button>
-      {state === "manual" && <span role="status">Your browser did not allow copying. The text is selected: copy it by hand.</span>}
-    </div>
-  );
 }
 
 export function WorkersPage({
@@ -109,7 +73,8 @@ export function WorkersPage({
           <p>{`Save it to ${file}, which only you can read:`}</p>
           <Copyable label="Save command" text={`umask 077; printf '%s' ${shellQuote(issued.secret)} > ${file}`} />
           <p>Then run the worker, naming that file:</p>
-          <Copyable label="Command" text={`HEPH_WORKER_TOKEN_FILE=${file} heph worker --control-plane ${origin}`} />
+          <Copyable label="Command" text={`HEPH_WORKER_TOKEN_FILE=${file} heph worker --control-plane ${origin} --container IMAGE`} />
+          <p>Replace IMAGE with the container image agents run in. A worker refuses agent work without one, unless it is started with --uncontained, which runs agents with no filesystem or network boundary.</p>
           <p>{`To use this token as this machine's only worker, you may instead save it as ${DEFAULT_TOKEN_FILE}, which heph worker reads when no file is named.`}</p>
           <button type="button" onClick={() => setIssued(null)}>
             I have saved it

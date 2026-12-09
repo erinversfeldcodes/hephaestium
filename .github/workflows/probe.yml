@@ -1,0 +1,60 @@
+# Asks the production control plane, from outside it, whether it answers and its database
+# answers, every fifteen minutes. The control plane cannot say that it is down, so this is what
+# does. When the answer is no and no ticket about it is open, one is opened; it is a notice and
+# is not labelled for a run. See docs/runbooks/control-plane-down.md.
+name: probe
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+# Two probes at once would open two tickets.
+concurrency:
+  group: probe
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      # The address a person reaches the dashboard at, with no trailing slash. A repository
+      # variable replaces it when the host changes.
+      PROBE_URL: ${{ vars.HEPH_PROBE_URL || 'https://hephaestium-control-plane.fly.dev' }}
+      GH_TOKEN: ${{ github.token }}
+      REPOSITORY: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The control plane answers
+        id: probe
+        run: scripts/check-control-plane.sh "$PROBE_URL" 2>&1 | tee probe.txt; exit "${PIPESTATUS[0]}"
+      - name: A ticket is opened if none is
+        if: failure() && steps.probe.outcome == 'failure'
+        run: |
+          title="The control plane does not answer"
+          open=$(gh issue list --repo "$REPOSITORY" --state open --search "\"$title\" in:title" \
+            --json number --jq 'length')
+          if [ "$open" != "0" ]; then
+            echo "a ticket about it is open already"
+            exit 0
+          fi
+          {
+            echo "The probe of $PROBE_URL failed. What it said:"
+            echo
+            echo '```text'
+            cat probe.txt
+            echo '```'
+            echo
+            echo "The run: $RUN_URL"
+            echo
+            echo "What to do is in docs/runbooks/control-plane-down.md. This is a notice and not work: nothing runs it until a person approves it. Close it when the probe passes again."
+          } >body.md
+          gh issue create --repo "$REPOSITORY" --title "$title" --body-file body.md

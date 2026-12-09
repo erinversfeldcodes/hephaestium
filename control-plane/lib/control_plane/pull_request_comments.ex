@@ -20,7 +20,7 @@ defmodule ControlPlane.PullRequestComments do
 
   require Logger
 
-  alias ControlPlane.{Dashboard, Account, CodeHost, Finding, Workload, Workloads}
+  alias ControlPlane.{Dashboard, Account, CodeHost, Finding, Workload, Workloads, Text}
 
   @verdicts ["approved", "needs_revision", "failed"]
 
@@ -185,11 +185,8 @@ defmodule ControlPlane.PullRequestComments do
   defp summary([], _blocking), do: "No findings."
 
   defp summary(findings, blocking) do
-    "#{count(length(findings), "finding")}, #{blocking} of them blocking."
+    "#{Text.count(length(findings), "finding")}, #{blocking} of them blocking."
   end
-
-  defp count(1, word), do: "1 #{word}"
-  defp count(n, word), do: "#{n} #{word}s"
 
   # One finding. What is ours is the line above the block; what the agent wrote is in it.
   defp finding_block(finding) do

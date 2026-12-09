@@ -23,20 +23,10 @@ defmodule ControlPlane.AgentTextPointerTest do
   @question "Should I touch /srv/private/keys.pem?"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-pointer-#{System.unique_integer([:positive])}")
-    stand_in = StandInGitHub.install(dir)
-    previous = Application.get_env(:control_plane, :intake)
-
-    Application.put_env(:control_plane, :intake,
-      gh: stand_in.gh,
-      heph: stand_in.heph,
-      repositories: []
-    )
+    stand_in = StandInGitHub.install_for_test("pointer")
 
     on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
       Application.delete_env(:control_plane, :dashboard)
-      File.rm_rf(dir)
     end)
 
     {:ok, record} = Workloads.create(workload())

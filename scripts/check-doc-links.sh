@@ -35,7 +35,9 @@ while IFS= read -r file; do
       status=1
     fi
   done < <(grep -oE '\]\([^) ]+\)' "$file" | sed -E 's/^\]\(//; s/\)$//' || true)
-done < <(git ls-files --cached --others --exclude-standard -- '*.md' ':!.athenaeum/skills')
+# The lenses under evals are frozen copies of Athenaeum's, whose links are to Athenaeum's own tree;
+# changing them would change their hash.
+done < <(git ls-files --cached --others --exclude-standard -- '*.md' ':!.athenaeum/skills' ':(exclude,glob)evals/*/lens/**')
 
 if [ "$status" -ne 0 ]; then
   exit 1

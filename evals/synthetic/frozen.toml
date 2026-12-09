@@ -1,0 +1,56 @@
+schema_version = 0
+corpus = "synthetic"
+frozen_on = "2026-12-05"
+corpus_sha256 = "f6d4c51a9b765b23af4354d5a4ab08053abb85267c4e9a109ba55cd3289a2217"
+
+[[entry]]
+id = "s-001"
+sha256 = "8ca324fdc706968fb10d57df8da9f30f3f100f745ff8ffa1bcd0e9555a390de2"
+
+[[entry]]
+id = "s-002"
+sha256 = "498d4dadba9cc6f74e1074fae89a2d2f93de8791b08a39d806bcc7d06187b98f"
+
+[[entry]]
+id = "s-003"
+sha256 = "47fde348c83b58c93a844d901332029cc0a6fd0813a264bbc06cb4078544b4ad"
+
+[[entry]]
+id = "s-004"
+sha256 = "dba3a24d1b86d2d0408b9b6a21900d6cc53755a329a53718f20b71fd56f7c2b1"
+
+[[entry]]
+id = "s-005"
+sha256 = "cf2ea9086c71ebebc87902997d2def4e21dd6aec35951cb0f35a6e019ee06741"
+
+[[entry]]
+id = "s-006"
+sha256 = "4225896067baca3881905489d0450110e0e2a3b0f9d0beed4b50dfff95701520"
+
+[[entry]]
+id = "s-007"
+sha256 = "db8f47e8ec829a0662a412146b87f4bb3d746452da4ee2e3391b0b6051ce12c9"
+
+[[entry]]
+id = "r-1"
+sha256 = "0103fa24baafea4fe341f5767b248340436c586a6c9de881c30cf2132cfbf1b5"
+
+[[entry]]
+id = "r-2"
+sha256 = "f66cf6e23fa344ccdfa43a608c01f6deb33b524ce99b0894fb1ef23d7f816a7d"
+
+[[entry]]
+id = "r-3"
+sha256 = "2cccaaca8d0d7cf60afdde8afb1f79944feb36bedd88f4a0b049e26c88ee9ac2"
+
+[[entry]]
+id = "r-4"
+sha256 = "42696aac425403463728b9b4f521e43a2ab62afee9c84361e99e682eb2958624"
+
+[[entry]]
+id = "r-5"
+sha256 = "26d377c3c05f61c410af87a1a4b8ed21c698520af98c1041777aaa221a32bda7"
+
+[[entry]]
+id = "r-6"
+sha256 = "3c3175396bb4fd8dd0e98e0173cb2144437d27e1f35e1f60e2c2aec64c23e725"

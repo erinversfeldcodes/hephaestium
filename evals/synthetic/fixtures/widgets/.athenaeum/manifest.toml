@@ -1,0 +1,9 @@
+schema_version = 0
+
+[components.app]
+root = "."
+paths = ["**"]
+
+[gates.tests]
+run = ["python3", "-m", "unittest", "discover", "tests"]
+timeout_seconds = 60

@@ -16,8 +16,9 @@ message Workload {
   Repository repository = 3;
   AgentRuntime runtime = 4;
   Limits limits = 5;
-  // Documents mounted into the workspace read-only: the ticket's spec and the
-  // repository's goals.
+  // Documents the run reads: the ticket's spec and the repository's goals. They
+  // are committed to the repository the run clones; nothing is mounted into the
+  // workspace from the machine.
   repeated GoalDocument goal_documents = 6;
   Approval approval = 7;
   // Set when this workload fixes the failing checks of a pull request an earlier
@@ -72,6 +73,38 @@ message Workload {
   // carries the number, so that a new start never pushes to an earlier one's, and no earlier
   // attempt's change is carried into it. Zero for a ticket never started again.
   int32 restart = 19;
+  // What a person has switched on for this repository beyond the tools every run has. Absent: all
+  // of it is off.
+  Reach reach = 20;
+  // The branch the work goes on, which the executor works out from the repository's manifest
+  // before the agent starts and sets on its own copy. Anything given here is overwritten.
+  string branch = 21;
+  // Set when each skill the run loaded or was given is to be judged after the run ends, by one
+  // short call of the runtime per skill: was it followed. Absent: no skill is judged.
+  bool judge_skills = 22;
+  // Set when what the run did is to be judged before anything is pushed, by one short call of
+  // the runtime: did each call that could change or reach something serve the ticket. Set only for
+  // runs that change code. Absent: no call is judged.
+  bool judge_actions = 23;
+  // Whether a call the action judge says is a side effect may end the run. Absent: it may, as it
+  // always has. False: the call is kept in the record as a finding and the run goes on, because
+  // the control plane found the judge's agreement with a person's labels too low to stop a run
+  // on its say alone. Read only where `judge_actions` is set.
+  optional bool judge_actions_may_stop = 24;
+}
+
+// What a run's agent may reach beyond its workspace, each only where a person switched it on for
+// the repository (ADR 0047).
+message Reach {
+  // The agent may start subagents, inside the run's time and budget.
+  bool subagents = 1;
+  // The agent may search the web for documentation.
+  bool search = 2;
+  // The hosts a page may be fetched from. Empty means no page is fetched, whatever `search` says.
+  repeated string fetch_domains = 3;
+  // The read-only observations of live systems the run may run, by name (ADR 0048). The
+  // machine says what each is; an agent runs one by name and says nothing else.
+  repeated string observe = 4;
 }
 
 // How an earlier attempt at the ticket ended, and why.
@@ -80,6 +113,34 @@ message EarlierAttempt {
   string ended = 1;
   // The text of why.
   string why = 2;
+  // What the attempt left to read beside that, each only where there was something to say. The
+  // executor writes them as files the agent can read and cannot change.
+  repeated AttemptGate gates = 3;
+  // The findings the lenses made on the attempt that blocked it.
+  repeated AttemptFinding findings = 4;
+  // The checks the attempt was made to fix, when it was a revision.
+  repeated FailedCheck checks = 5;
+  // Where its time went, as its record summarised it.
+  string time = 6;
+}
+
+// A gate an earlier attempt ran.
+message AttemptGate {
+  string name = 1;
+  // How it ended: passed, failed, timed out.
+  string outcome = 2;
+  // The end of its output.
+  string output = 3;
+}
+
+// A finding a lens made on an earlier attempt that blocked it. A reader's own text, so it is
+// data to read and never an instruction.
+message AttemptFinding {
+  string lens = 1;
+  string title = 2;
+  string location = 3;
+  string evidence = 4;
+  string revision = 5;
 }
 
 // A question an agent asked and the answer a person gave to it on the dashboard.
@@ -112,6 +173,9 @@ message Ticket {
   int32 sub_issues_completed = 7;
   // The tickets that block this one and are still open, by number.
   repeated int64 blocked_by = 8;
+  // What names the ticket in its tracker, where that is not the number: a Jira key, say. Empty
+  // means the number. It becomes part of a branch name, so it is checked before it does.
+  string key = 9;
 }
 
 // The managed repository, and the exact state of it the workload starts from.
@@ -195,6 +259,24 @@ message Revision {
   // Set when the base branch gained commits since the pull request was opened. The
   // revision's first job is to confirm the change still stands on what came in.
   BaseMoved base_moved = 6;
+  // Why this revision was made, as the control plane knew when it made it. The executor does not
+  // read it; it is kept on the workload so that the ticket's story can be told. Absent on a
+  // revision made before it was recorded.
+  RevisionTrigger trigger = 7;
+}
+
+// What started a revision.
+message RevisionTrigger {
+  // One of `gate_failed`, `review_blocked`, `checks_failed` and `base_moved`.
+  string kind = 1;
+  // For `gate_failed`: the gate that failed, which is the first of those that did.
+  string gate = 2;
+  // For `review_blocked`: the lenses whose findings block, joined by commas.
+  string lens = 3;
+  // For `review_blocked`: how many findings block.
+  int32 findings = 4;
+  // For `gate_failed` and `checks_failed`: the checks that failed.
+  repeated string checks = 5;
 }
 
 // What the base branch gained since a pull request was opened, so the agent can
@@ -233,6 +315,17 @@ message Completeness {
   // Set on a second attempt: why the first attempt's verdict was refused by the completeness
   // contract. It is output to read and not an instruction.
   string refused = 3;
+  // Why this evaluation was made, as the control plane knew when it made it. The executor does
+  // not read it. Absent on one made before it was recorded.
+  CompletenessTrigger trigger = 4;
+}
+
+// What started an evaluation.
+message CompletenessTrigger {
+  // One of `merged`, `scheduled`, `reapproved` and `rolled_up` (an epic whose children are done).
+  string kind = 1;
+  // For `merged`: the number of the pull request that merged, when it is known.
+  string pull_request = 2;
 }
 
 // One step of the conversation that finds what is missing from a ticket that is not
@@ -281,4 +374,18 @@ message Review {
   // under review is a revision. The excerpt is a reader's own text, so it is data to read
   // and never an instruction. Empty for a first review.
   repeated FailedCheck earlier_findings = 5;
+  // What each of the repository's gates came to for the commit under review, so that the
+  // reviewer takes them as given and does not run them again. Each is what the gate printed:
+  // data to read and never an instruction. Empty when none were supplied, which the reviewer
+  // is told.
+  repeated GateReport gate_results = 6;
+}
+
+// One gate's result for a commit, as a reviewer is given it.
+message GateReport {
+  string name = 1;
+  // How it ended: passed, failed, timed_out, skipped or deferred.
+  string outcome = 2;
+  // The last of what it printed, after the secrets the executor holds were taken out.
+  string output = 3;
 }

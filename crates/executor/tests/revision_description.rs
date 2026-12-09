@@ -125,10 +125,42 @@ fn a_revision_whose_description_differs_from_the_current_one_updates_it_and_says
     );
     assert!(gh_edited(&ran));
     let record = ran.record();
+    let opened = record.pull_request.expect("a pull request");
     assert!(
-        record.pull_request.expect("a pull request").nothing_pushed,
+        opened.nothing_pushed,
         "the record says no commit was pushed"
     );
+    assert_eq!(opened.commit, "", "and so it names none");
+}
+
+#[test]
+fn a_secret_in_the_title_of_a_revision_that_pushes_nothing_stops_the_pull_request_being_edited() {
+    // No commit is made, so no commit message is read: the title the pull request is given is
+    // read for a secret on its own.
+    const HELD: &str = "an-oauth-token>for?the-model";
+    let (rig, head) = rig_with_branch("description-title-secret");
+    let gh = gh_serving(&rig, "an older account\n");
+    let script = format!(
+        "printf '%s' 'fix: {HELD}' > .heph-commit-message; printf '{ACCOUNT}' > .heph-description.md; {}",
+        say()
+    );
+    let mut environment = IDENTITY.to_vec();
+    environment.push(("CLAUDE_CODE_OAUTH_TOKEN", HELD));
+    let arguments = [
+        "--agent-command".to_owned(),
+        common::agent_command(&script),
+        "--gh".to_owned(),
+        gh.display().to_string(),
+        "--deliver".to_owned(),
+    ];
+    let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let ran = run_with_env(rig.scratch, &revising(&head), None, &refs, &environment);
+
+    let (outcome, reason) = finished(&ran.events());
+    assert_eq!(outcome, Outcome::Failed, "{reason}");
+    assert!(reason.contains("pull request title"), "{reason}");
+    assert!(!reason.contains(HELD), "{reason}");
+    assert!(!gh_edited(&ran), "the pull request was not edited");
 }
 
 /// An agent that counts its starts and does the `n`th of these on the `n`th.

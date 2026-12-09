@@ -1366,3 +1366,44 @@ fn a_checkout_with_no_remote_is_refused_with_what_to_do() {
     );
     assert_eq!(rig.seen("args.txt"), "", "nothing was run");
 }
+
+const NO_BOUNDARY: &str = "the agent runs with no filesystem or network boundary";
+
+#[test]
+fn a_run_with_no_container_says_once_that_the_agent_has_no_boundary_and_asks_for_none() {
+    let rig = rig("run-no-container");
+    rig.token_file("github-token");
+
+    let output = rig.run(&["12", "--repo", "acme/widgets"], &[]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        stderr(&output).matches(NO_BOUNDARY).count(),
+        1,
+        "{}",
+        stderr(&output)
+    );
+    // A person at a terminal is not made to have a container.
+    assert!(
+        !rig.seen("args.txt")
+            .lines()
+            .any(|a| a == "--require-container")
+    );
+}
+
+#[test]
+fn a_run_with_a_container_named_in_the_environment_does_not_say_there_is_no_boundary() {
+    let rig = rig("run-container");
+    rig.token_file("github-token");
+
+    let output = rig.run(
+        &["12", "--repo", "acme/widgets"],
+        &[("HEPH_CONTAINER", "agent-image")],
+    );
+
+    assert!(
+        !stderr(&output).contains(NO_BOUNDARY),
+        "{}",
+        stderr(&output)
+    );
+}

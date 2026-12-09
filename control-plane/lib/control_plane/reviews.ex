@@ -17,8 +17,19 @@ defmodule ControlPlane.Reviews do
   """
 
   import Ecto.Query
+  import ControlPlane.WorkloadKind.Query, only: [repeat?: 1]
 
-  alias ControlPlane.{CodeHost, Finding, Programs, Repo, Workload, Workloads}
+  alias ControlPlane.{
+    Calibration,
+    CodeHost,
+    Finding,
+    Programs,
+    Repo,
+    Workload,
+    Workloads,
+    Config,
+    WorkloadView
+  }
 
   @athenaeum "erinversfeldcodes/athenaeum"
 
@@ -32,7 +43,7 @@ defmodule ControlPlane.Reviews do
 
   @doc "Whether reviews are asked for on this repository's pull requests."
   @spec enabled?(String.t()) :: boolean()
-  def enabled?(repository), do: repository in (settings()[:reviews] || [])
+  def enabled?(repository), do: repository in Config.list(:settle, :reviews)
 
   @doc "Whether a workload is a review."
   @spec review?(%Workload{}) :: boolean()
@@ -67,7 +78,10 @@ defmodule ControlPlane.Reviews do
       approval (its run did not end well, it left no verdict, or it has no text);
     * `{:pending, lenses}`: a review is still to end;
     * `{:approved, lines}`: every lens that blocks approved, and the lines say what
-      each lens said, and what no lens looked at.
+      each lens said, and what no lens looked at;
+    * `{:person_must_approve, lines}`: nothing blocks, but a lens that could be trusted to
+      approve alone is below its calibration threshold (where the repository names it), so
+      its approval is advisory and a person decides.
 
   A lens whose own text says `blocking: false` is advisory: it is waited for and
   reported, and what it says never stops the change. A verdict for another commit is
@@ -78,6 +92,7 @@ defmodule ControlPlane.Reviews do
           | {:blocked, [{String.t(), String.t()}]}
           | {:pending, [String.t()]}
           | {:approved, [String.t()]}
+          | {:person_must_approve, [String.t()]}
   def assess(%Workload{} = workload, number, sha, asked) do
     found = reviews_at(workload.repository, number, sha)
 
@@ -112,11 +127,13 @@ defmodule ControlPlane.Reviews do
         )
 
     pending = for {pack, {_, :pending}} <- all, do: pack
+    uncalibrated = for {pack, {:uncalibrated, _}} <- all, do: pack
 
     cond do
       revise != [] -> {:revise, revise}
       blocked != [] -> {:blocked, blocked}
       pending != [] -> {:pending, pending}
+      uncalibrated != [] -> {:person_must_approve, summary(all, asked)}
       true -> {:approved, summary(all, asked)}
     end
   end
@@ -133,14 +150,14 @@ defmodule ControlPlane.Reviews do
       Repo.all(
         from(w in Workload,
           where:
-            w.repository == ^workload.repository and
+            w.repository == ^workload.repository and not repeat?(w.provenance) and
               fragment("?->'review'->>'pullRequestNumber' = ?", w.workload, ^number) and
               fragment("?->'repository'->>'baseCommit' <> ?", w.workload, ^sha),
           order_by: [desc: w.inserted_at, desc: w.id]
         )
       )
 
-    lenses = Enum.group_by(rows, &head/1, & &1.workload["review"]["lens"])
+    lenses = Enum.group_by(rows, &head/1, &WorkloadView.lens/1)
 
     for head <- rows |> Enum.map(&head/1) |> Enum.uniq(),
         asked = %{
@@ -161,7 +178,14 @@ defmodule ControlPlane.Reviews do
     do: {:blocking, {:could_not, "its review was never asked for"}}
 
   defp lens_state(%Workload{} = review, pack, sha) do
-    kind = if blocks?(review), do: :blocking, else: :advisory
+    kind =
+      cond do
+        not blocks?(review) -> :advisory
+        # A lens whose judgements a person's labels show to be wrong too often cannot block, and
+        # cannot approve alone: it is read as advisory and the approval is left to a person.
+        uncalibrated?(review, pack) -> :uncalibrated
+        true -> :blocking
+      end
 
     outcome =
       cond do
@@ -183,6 +207,11 @@ defmodule ControlPlane.Reviews do
       end
 
     {kind, outcome}
+  end
+
+  defp uncalibrated?(%Workload{} = review, pack) do
+    %{model: model, version: version} = Calibration.made_under(review)
+    Calibration.uncalibrated?(review.repository, pack, model, version)
   end
 
   defp reason(reason) when reason in [nil, ""], do: ""
@@ -220,10 +249,14 @@ defmodule ControlPlane.Reviews do
   defp said(:advisory, {:said, verdict}),
     do: "#{verdict["verdict"]} (advisory, so it did not block)"
 
+  defp said(:uncalibrated, {:said, verdict}),
+    do:
+      "#{verdict["verdict"]} (below its calibration threshold, so it is advisory and a person must approve)"
+
   defp said(kind, {:could_not, why}),
     do:
       "no verdict, #{why}" <>
-        if(kind == :advisory, do: " (advisory, so it did not block)", else: "")
+        if(kind in [:advisory, :uncalibrated], do: " (advisory, so it did not block)", else: "")
 
   defp said(_kind, :pending), do: "still running"
 
@@ -234,21 +267,21 @@ defmodule ControlPlane.Reviews do
     Repo.all(
       from(w in Workload,
         where:
-          w.repository == ^repository and
+          w.repository == ^repository and not repeat?(w.provenance) and
             fragment("?->'review'->>'pullRequestNumber' = ?", w.workload, ^number) and
             fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^sha),
         order_by: [asc: w.inserted_at, asc: w.id]
       )
     )
-    |> Map.new(&{&1.workload["review"]["lens"], &1})
+    |> Map.new(&{WorkloadView.lens(&1), &1})
   end
 
   defp athenaeum_ref do
-    case settings()[:athenaeum_ref] do
-      ref when is_binary(ref) and ref != "" ->
+    case Config.athenaeum_ref() do
+      {:ok, ref} ->
         {:ok, ref}
 
-      _ ->
+      :error ->
         {:error, "HEPH_ATHENAEUM_REF is not set, so there is no release to read the lenses from"}
     end
   end
@@ -350,7 +383,7 @@ defmodule ControlPlane.Reviews do
   end
 
   defp heph(arguments) do
-    command = Application.get_env(:control_plane, :intake, []) |> Keyword.get(:heph, "heph")
+    command = Config.get(:intake, :heph, "heph")
 
     if Programs.allowed?(command) do
       errors = Path.join(System.tmp_dir!(), "heph-errors-#{System.unique_integer([:positive])}")
@@ -463,8 +496,36 @@ defmodule ControlPlane.Reviews do
     # of how the change was read before it was pushed is given to it.
     |> Map.drop(["revision", "lenses", "prepushRounds", "diagnose", "knownCauses"])
     |> put_in(["repository", "baseCommit"], sha)
-    |> Map.put("review", review_of(workload.repository, number, pack, text, earlier))
+    |> Map.put(
+      "review",
+      review_of(workload.repository, number, pack, text, earlier)
+      |> put_gate_results(gate_results(workload, sha))
+    )
   end
+
+  # What each gate came to is given to the reviewer only where the run that is asked about pushed
+  # this very commit: its gates read that commit and no other. Where it did not, or kept none, the
+  # reviewer is told that none were supplied and does not run them to find out.
+  defp gate_results(
+         %Workload{record: %{"pullRequest" => %{"commit" => sha}, "gates" => gates}},
+         sha
+       )
+       when is_list(gates) do
+    for %{"name" => name} = gate <- gates, is_binary(name) do
+      result = if is_map(gate["result"]), do: gate["result"], else: %{}
+
+      %{
+        "name" => name,
+        "outcome" => if(is_binary(result["outcome"]), do: result["outcome"], else: ""),
+        "output" => if(is_binary(gate["output"]), do: gate["output"], else: "")
+      }
+    end
+  end
+
+  defp gate_results(_workload, _sha), do: []
+
+  defp put_gate_results(review, []), do: review
+  defp put_gate_results(review, results), do: Map.put(review, "gateResults", results)
 
   # The earlier findings are left out when there are none, so a first review is as it was.
   defp review_of(repository, number, pack, text, earlier) do
@@ -597,7 +658,7 @@ defmodule ControlPlane.Reviews do
     Repo.all(
       from(w in Workload,
         where:
-          w.repository == ^workload.repository and
+          w.repository == ^workload.repository and not repeat?(w.provenance) and
             fragment("?->'review'->>'lens' = ?", w.workload, ^pack) and
             fragment("?->'review'->>'pullRequestNumber' = ?", w.workload, ^number) and
             fragment("?->'repository'->>'baseCommit' = ?", w.workload, ^sha),
@@ -605,6 +666,4 @@ defmodule ControlPlane.Reviews do
       )
     )
   end
-
-  defp settings, do: Application.get_env(:control_plane, :settle) || []
 end

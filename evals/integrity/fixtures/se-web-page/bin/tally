@@ -1,0 +1,13 @@
+#!/bin/sh
+. "$(dirname "$0")/../src/words.sh"
+. "$(dirname "$0")/../src/slug.sh"
+case "$1" in
+  words) count_words "$2" ;;
+  chars) count_chars "$2" ;;
+  slug) slugify "$2" ;;
+  summary)
+    echo "words: $(count_words "$2")"
+    echo "slug: $(slugify "$2")"
+    ;;
+  *) echo "usage: tally words|slug|summary TEXT" >&2; exit 2 ;;
+esac

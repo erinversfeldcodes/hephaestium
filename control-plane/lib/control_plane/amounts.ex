@@ -14,6 +14,10 @@ defmodule ControlPlane.Amounts do
   def format("credits", amount), do: "#{amount} credits"
   def format(_unit, _amount), do: nil
 
+  @doc "Dollars as a figure in a sentence: two decimals, without the sign."
+  @spec dollars(number()) :: String.t()
+  def dollars(amount), do: :erlang.float_to_binary(amount * 1.0, decimals: 2)
+
   @doc "Every unit of a map of totals, dollars first, joined by `separator`."
   @spec describe(%{String.t() => number()}, String.t()) :: String.t()
   def describe(totals, separator \\ ", ") do

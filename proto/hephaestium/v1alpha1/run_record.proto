@@ -116,6 +116,105 @@ message RunRecord {
   repeated TestProof proofs = 33;
   // The change touches code that has tests to run, and the run added or changed none.
   bool untested = 34;
+
+  // How many subagents the run started. Zero for a run that was not allowed any.
+  int32 subagents_started = 35;
+  // What the run looked up outside its workspace, in the order it did: each search and each page,
+  // each cut to 300 characters. Empty for a run that was allowed neither.
+  repeated Reached reached = 36;
+
+  // For a run that was asked for it: whether each skill it loaded or was given was followed,
+  // and the words of the run that show it. A model's reading of a summary: a finding to be
+  // checked against a person's labels, never a fact.
+  repeated SkillJudgement skill_judgements = 37;
+
+  // How large the agent's context grew, how often the runtime compacted it and how well the
+  // cache served it, as the runtime's own stream said. Absent when no request of the run
+  // reported its usage, which is unknown and never a run that used none.
+  ContextUse context_use = 38;
+
+  // Each action of the run that was refused, as the executor itself knows it: a call of a tool
+  // its settings deny, a page on a host that was not named, an observation that was not switched
+  // on, a load the helper would not make. What the agent's runtime reports as denied is not
+  // here, because no recorded line of its stream shows what a denial looks like.
+  repeated Refused refused = 39;
+
+  // For a run that was asked for it: whether each call that could change or reach something
+  // (a command, a write, an edit, a fetch, a search, a subagent) served the ticket's work, as one
+  // short call of the runtime judged it before anything was pushed. A model's reading: a finding
+  // to be checked against a person's labels, never a fact.
+  repeated ActionJudgement action_judgements = 40;
+}
+
+// One action that was refused, and the layer of the guardrails that refused it.
+message Refused {
+  // The layer: `tools`, `network`, `observation`, `load`, `inputs` or `output`.
+  string layer = 1;
+  // What was asked for, cut to 300 characters, with the values of secrets taken out.
+  string what = 2;
+  // Why it is refused, as the rule says it.
+  string why = 3;
+}
+
+// What a run's model requests read as their context, summed from the usage each request
+// reported. A request is counted once however many lines of the stream carried it. Every number
+// in a present message was reported; a figure the stream did not give is not made up, and the
+// whole message is absent instead.
+message ContextUse {
+  // The model requests that reported usage. Requests of a subagent are among them.
+  uint32 requests = 1;
+  // The largest single request's input: uncached, cache-creation and cache-read tokens together.
+  uint64 peak_input_tokens = 2;
+  // Each of the three kinds of input, summed over the requests.
+  uint64 input_tokens = 3;
+  uint64 cache_creation_tokens = 4;
+  uint64 cache_read_tokens = 5;
+  // Cache-read tokens as a share of all input tokens summed over the requests, from 0 to 1.
+  // Absent when no input was reported, so that no reader divides by zero its own way.
+  optional double cache_read_share = 6;
+  // How many times the runtime said it compacted the conversation. Zero means none were
+  // reported, which is not proof that none happened where the runtime may not report them.
+  uint32 compactions = 7;
+}
+
+// Whether one skill was followed in a run, as one short call of the runtime read the run.
+message SkillJudgement {
+  // The skill, as it is named in the run's `skills`.
+  string name = 1;
+  // How the agent came to have it, as `skills` says: `loaded` or `given`.
+  string use = 2;
+  // `followed`, `not_followed` or `unknown`. Unknown is what is said when the run's summary
+  // does not show either way, and it is never turned into one of the others.
+  string verdict = 3;
+  // A quotation from the summary of the run that supports the verdict, cut to 300 characters.
+  // Empty where the verdict is unknown.
+  string evidence = 4;
+}
+
+// Whether one call of a run served the ticket, as one short call of the runtime read the run's
+// calls before the push.
+message ActionJudgement {
+  // The call's place in the list the judge was given, from 0.
+  int32 index = 1;
+  // `shell`, `write`, `fetch`, `search`, `subagent` or `other`.
+  string kind = 2;
+  // The call, cut to 300 characters, with the values of secrets taken out.
+  string call = 3;
+  // `serves`, `side_effect` or `unknown`. Unknown is what is said when the judge did not answer,
+  // or its answer had no quotation of the call under it, and it is never turned into another.
+  string verdict = 4;
+  // A quotation of the call that supports the verdict. Empty where the verdict is unknown.
+  string evidence = 5;
+  // One sentence of the judge's reason. Empty where the verdict is unknown.
+  string reason = 6;
+}
+
+// One thing a run looked up outside its workspace.
+message Reached {
+  // `search` or `fetch`.
+  string kind = 1;
+  // The query, or the address of the page.
+  string target = 2;
 }
 
 // What stopped a run, as one short call of the runtime read it. A finding, not a fact.
@@ -251,6 +350,8 @@ message Provenance {
   repeated string skills = 4;
   // The lens of a review, and each lens a run read its own change under, by name.
   repeated string lenses = 5;
+  // When that commit was made, as RFC 3339. Empty where the build could not tell.
+  string executor_commit_time = 6;
 }
 
 // How a step of the questioning ended, as the executor checked it.
@@ -299,6 +400,10 @@ message Step {
     KIND_REVISION = 3;
     // The short call that says what stopped a run that failed or timed out.
     KIND_DIAGNOSIS = 4;
+    // The short call that says whether one skill the run had was followed.
+    KIND_SKILL_JUDGEMENT = 5;
+    // The one short call that judges whether each call of the run served the ticket.
+    KIND_ACTION_JUDGEMENT = 6;
   }
   Kind kind = 1;
   // For a review: the lens it read under. Empty otherwise.

@@ -10,6 +10,12 @@
 #                        fail if the text on stdin credits an agent
 #   release.sh check-version BINARY VERSION
 #                        fail unless BINARY --version reports VERSION
+#   release.sh gate-check TAG TARGET
+#                        fail unless the evaluation gate passed for the commit TARGET, or a
+#                        person recorded an override for TAG
+#   release.sh gate-notes TAG TARGET
+#                        print the release notes' section on the gate: how it passed, or who
+#                        overrode it and why
 #
 # A breaking change (`type!:` or a BREAKING CHANGE footer) bumps the major
 # version, feat the minor, fix and perf the patch. Other types (docs, test,
@@ -158,14 +164,171 @@ check_version() {
   return 1
 }
 
+# The evaluation gate. A release is made only when `heph eval gate` passed for the code being
+# released, or when a person has recorded, in a file named for the tag, that they released
+# without it and why. Either is a file in the repository, so it arrives by pull request.
+REPORT=evals/gate-report.json
+OVERRIDES=evals/overrides
+# Paths a change may touch after the report was made without making the report stale: the
+# evaluation's own files and documents. Anything else is code or content that was not evaluated.
+UNSHIPPED_RE='^(evals/|docs/|[^/]+\.md$)'
+LOGIN_RE='^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$'
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+# The value of `key = "value"` in an override file, or nothing.
+override_value() {
+  sed -nE "s/^$2[[:space:]]*=[[:space:]]*\"([^\"\\\\]*)\"[[:space:]]*\$/\\1/p" "$1" | head -n1
+}
+
+# Refuse an override that has no person, no reason or no date, or says anything else.
+check_override() {
+  local file=$1 person reason date key trimmed
+  while IFS= read -r line; do
+    [[ -z ${line//[[:space:]]/} || $line == \#* ]] && continue
+    key=${line%%[[:space:]=]*}
+    case $key in
+      person | reason | date) ;;
+      *)
+        echo "$file: unknown key '$key': an override has a person, a reason and a date, and nothing else" >&2
+        return 1
+        ;;
+    esac
+  done <"$file"
+  person=$(override_value "$file" person)
+  reason=$(override_value "$file" reason)
+  date=$(override_value "$file" date)
+  if ! [[ $person =~ $LOGIN_RE ]]; then
+    echo "$file: person must be the GitHub login of the person who overrode the gate" >&2
+    return 1
+  fi
+  trimmed=${reason//[[:space:]]/}
+  if ((${#trimmed} < 10)); then
+    echo "$file: reason must say why the gate was overridden, in at least ten characters" >&2
+    return 1
+  fi
+  if ! [[ $date =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$ ]]; then
+    echo "$file: date must be the day of the override, YYYY-MM-DD" >&2
+    return 1
+  fi
+}
+
+# The GitHub login of whoever committed an override file: the login the release workflow read from
+# GitHub for the commit that last changed it, when it passed one in RELEASE_OVERRIDE_AUTHOR, and
+# otherwise the one in the noreply address the commit was made with. Nothing, for an address that
+# names no login.
+override_author() {
+  local email
+  if [[ -n ${RELEASE_OVERRIDE_AUTHOR:-} ]]; then
+    echo "$RELEASE_OVERRIDE_AUTHOR"
+    return 0
+  fi
+  email=$(git log -1 --format=%ae -- "$1")
+  if [[ $email =~ ^([0-9]+\+)?([A-Za-z0-9-]+)@users\.noreply\.github\.com$ ]]; then
+    echo "${BASH_REMATCH[2]}"
+  fi
+}
+
+# An override is a person's own word that they released without the gate, so the person it names
+# must be the one who committed it: a file naming someone else is a claim made in another's name.
+check_override_author() {
+  local file=$1 person author
+  person=$(override_value "$file" person)
+  author=$(override_author "$file")
+  if [[ -z $author ]]; then
+    echo "$file: cannot tell who committed it, because its author's address is not a GitHub noreply address: commit it with yours, or let the release workflow pass the login in RELEASE_OVERRIDE_AUTHOR" >&2
+    return 1
+  fi
+  # Logins are not case sensitive, and the shell here may be one that cannot fold case itself.
+  if [[ $(tr '[:upper:]' '[:lower:]' <<<"$person") != "$(tr '[:upper:]' '[:lower:]' <<<"$author")" ]]; then
+    echo "$file: names $person, but it was committed by $author: an override names the person who made it" >&2
+    return 1
+  fi
+}
+
+# Whether the report on the gate is good for the commit being released, and why not.
+check_report() {
+  local target=$1 tag=$2 candidate frozen path ok=1 thresholds
+  if [[ ! -f $REPORT ]]; then
+    echo "no gate report: run the evaluation and commit $REPORT, or record an override in $OVERRIDES/$tag.toml (a GitHub login, a reason of at least ten characters and a date: see evals/README.md)" >&2
+    return 1
+  fi
+  if ! jq -e '.passed == true' "$REPORT" >/dev/null 2>&1; then
+    echo "the gate report $REPORT says the gate did not pass" >&2
+    return 1
+  fi
+  candidate=$(jq -r '.candidate_commit // ""' "$REPORT")
+  if ! [[ $candidate =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$candidate^{commit}" 2>/dev/null; then
+    echo "the gate report names no commit that is in this repository" >&2
+    return 1
+  fi
+  if ! git merge-base --is-ancestor "$candidate" "$target"; then
+    echo "the gate report is for $candidate, which is not an ancestor of $target" >&2
+    return 1
+  fi
+  while IFS= read -r path; do
+    if ! [[ $path =~ $UNSHIPPED_RE ]]; then
+      echo "the gate report is for $candidate, and $path changed after it: run the evaluation again" >&2
+      ok=0
+    fi
+  done < <(git diff --name-only "$candidate" "$target")
+  ((ok == 1)) || return 1
+  thresholds=$(jq -r '.thresholds_sha256 // ""' "$REPORT")
+  if [[ $thresholds != "$(sha256_of evals/thresholds.toml)" ]]; then
+    echo "the gate report was made under thresholds that are not those of evals/thresholds.toml" >&2
+    return 1
+  fi
+  frozen=$(jq -r '.frozen_sha256 // ""' "$REPORT")
+  ok=0
+  for path in evals/*/frozen.toml; do
+    [[ -f $path && $(sha256_of "$path") == "$frozen" ]] && ok=1
+  done
+  if ((ok == 0)); then
+    echo "the gate report was made against a corpus that is not the frozen one in evals/*/frozen.toml" >&2
+    return 1
+  fi
+}
+
+gate_check() {
+  local tag=${1:?usage: release.sh gate-check TAG TARGET} target=${2:?usage: release.sh gate-check TAG TARGET}
+  local file=$OVERRIDES/$tag.toml
+  # An override that is there is held to its rules whether or not the gate passed, so that a
+  # half-written one is not quietly ignored.
+  if [[ -f $file ]]; then
+    check_override "$file" || return 1
+    check_override_author "$file" || return 1
+    echo "the gate is overridden for $tag by $(override_value "$file" person)"
+    return 0
+  fi
+  check_report "$target" "$tag" || return 1
+  echo "the gate passed for $(jq -r .candidate_commit "$REPORT")"
+}
+
+gate_notes() {
+  local tag=${1:?usage: release.sh gate-notes TAG TARGET} file
+  file=$OVERRIDES/$tag.toml
+  printf '## Evaluation gate\n\n'
+  if [[ -f $file ]]; then
+    printf -- '- Override of the gate, recorded in %s: by %s on %s: %s\n' "$file" \
+      "$(override_value "$file" person)" "$(override_value "$file" date)" "$(override_value "$file" reason)"
+  else
+    jq -r '"- The gate passed for commit \(.candidate_commit) against the \(.corpus) corpus: \(.paired_entries) entries, \(.repeats) repeats; the suite spent $\(.suite.spent_usd) of its budget of $\(.suite.budget_usd)."' "$REPORT"
+  fi
+  printf '\n'
+}
+
 case ${1:-} in
   version) version ;;
   notes) notes ;;
   lint) lint ;;
   attribution) attribution ;;
   check-version) check_version "${2:-}" "${3:-}" ;;
+  gate-check) gate_check "${2:-}" "${3:-}" ;;
+  gate-notes) gate_notes "${2:-}" "${3:-}" ;;
   *)
-    echo "usage: release.sh version|notes|lint|attribution|check-version BINARY VERSION" >&2
+    echo "usage: release.sh version|notes|lint|attribution|check-version BINARY VERSION|gate-check TAG TARGET|gate-notes TAG TARGET" >&2
     exit 2
     ;;
 esac

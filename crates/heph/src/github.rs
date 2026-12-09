@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::process::Command;
 
+use contracts::repository::Repository;
 use serde_json::Value;
 
 /// What GitHub said to one read.
@@ -107,6 +108,61 @@ pub fn write(
     endpoint: &str,
     body: Option<&Value>,
 ) -> Result<Result<(), String>, CouldNotRead> {
+    Ok(write_returning(method, endpoint, body)?.map(|_| ()))
+}
+
+/// Why a ticket was not made.
+#[derive(Debug)]
+pub enum IssueError {
+    /// `gh` could not be run at all.
+    NoGh(CouldNotRead),
+    /// GitHub refused it, and said why.
+    Refused(String),
+}
+
+impl std::fmt::Display for IssueError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoGh(error) => write!(f, "{error}"),
+            Self::Refused(why) => write!(f, "GitHub refused the ticket: {why}"),
+        }
+    }
+}
+
+/// Make a ticket with a title and a body and nothing else, so that it has no label and nothing
+/// starts from it. Gives its address, when GitHub said one.
+///
+/// # Errors
+///
+/// Returns that `gh` could not be run, or that GitHub refused it.
+pub fn create_issue(
+    repository: &Repository,
+    title: &str,
+    body: &str,
+) -> Result<Option<String>, IssueError> {
+    let created = write_returning(
+        "POST",
+        &format!("repos/{repository}/issues"),
+        Some(&serde_json::json!({ "title": title, "body": body })),
+    )
+    .map_err(IssueError::NoGh)?
+    .map_err(IssueError::Refused)?;
+    Ok(created
+        .get("html_url")
+        .and_then(Value::as_str)
+        .map(str::to_owned))
+}
+
+/// As [`write`], and what GitHub answered, as JSON (`null` where it said nothing).
+///
+/// # Errors
+///
+/// Returns why `gh` could not be run at all; a request GitHub refuses is `Ok(Err(message))`.
+pub fn write_returning(
+    method: &str,
+    endpoint: &str,
+    body: Option<&Value>,
+) -> Result<Result<Value, String>, CouldNotRead> {
     use std::io::Write as _;
     use std::process::Stdio;
 
@@ -121,7 +177,7 @@ pub fn write(
         } else {
             Stdio::null()
         })
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| {
@@ -141,7 +197,9 @@ pub fn write(
         .wait_with_output()
         .map_err(|error| CouldNotRead(format!("gh could not be waited for: {error}")))?;
     if output.status.success() {
-        return Ok(Ok(()));
+        return Ok(Ok(
+            serde_json::from_slice(&output.stdout).unwrap_or(Value::Null)
+        ));
     }
     let said = String::from_utf8_lossy(&output.stderr).trim().to_owned();
     Ok(Err(if said.is_empty() {
@@ -159,7 +217,7 @@ pub fn write(
 /// repository itself could not be read. A setting that cannot be read is not an
 /// error here: it is [`Fetched::Failed`], and the item is reported as not
 /// checked.
-pub fn read(repository: &str) -> Result<State, CouldNotRead> {
+pub fn read(repository: &Repository) -> Result<State, CouldNotRead> {
     let base = format!("repos/{repository}");
 
     let repo = match get(&base)? {
@@ -220,41 +278,37 @@ fn read_rulesets(base: &str) -> Result<Rulesets, CouldNotRead> {
     Ok(Rulesets::Known(active))
 }
 
-/// The repository, as `OWNER/NAME`, from `--repo` if given and otherwise from
-/// the `origin` remote of the repository at `root`, if that is on github.com.
+/// The repository, from `--repo` if given and otherwise from the `origin` remote of the
+/// repository at `root`, if that is on github.com. This is where the text is read as a
+/// repository, once; everything after it carries the type.
 ///
 /// # Errors
 ///
 /// Returns why the repository could not be named.
-pub fn repository_of(root: &Path, flag: Option<&str>) -> Result<String, CouldNotRead> {
+pub fn repository_of(root: &Path, flag: Option<&str>) -> Result<Repository, CouldNotRead> {
     if let Some(flag) = flag {
-        return valid(flag)
-            .ok_or_else(|| CouldNotRead(format!("--repo '{flag}' is not OWNER/NAME")));
+        return flag
+            .parse()
+            .map_err(|_| CouldNotRead(format!("--repo '{flag}' is not OWNER/NAME")));
     }
     // Said apart from a checkout with no remote, because what to do differs: this is not run
     // from a project at all.
-    let inside = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["rev-parse", "--git-dir"])
-        .output()
-        .is_ok_and(|output| output.status.success());
-    if !inside {
+    if crate::git::run(root, &["rev-parse", "--git-dir"]).is_err() {
         return Err(CouldNotRead(format!(
             "{} is not inside a git repository; run this from a project's checkout, or name the repository with --repo OWNER/NAME",
             root.display()
         )));
     }
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["remote", "get-url", "origin"])
-        .output()
-        .map_err(|error| {
-            CouldNotRead(format!("git could not be run to find the remote: {error}"))
-        })?;
-    let url = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if !output.status.success() || url.is_empty() {
+    let url = match crate::git::output(root, &["remote", "get-url", "origin"]) {
+        Ok(text) => text.trim().to_owned(),
+        Err(crate::git::GitError::NotRun(error)) => {
+            return Err(CouldNotRead(format!(
+                "git could not be run to find the remote: {error}"
+            )));
+        }
+        Err(crate::git::GitError::Failed { .. }) => String::new(),
+    };
+    if url.is_empty() {
         return Err(CouldNotRead(
             "the repository has no origin remote; name it with --repo OWNER/NAME".to_owned(),
         ));
@@ -280,21 +334,9 @@ fn without_credentials(url: &str) -> String {
     }
 }
 
-/// `owner/name` if that is what the text is.
-fn valid(text: &str) -> Option<String> {
-    let (owner, name) = text.split_once('/')?;
-    let plain = |part: &str| {
-        !part.is_empty()
-            && part.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' || byte == b'.'
-            })
-    };
-    (plain(owner) && plain(name)).then(|| format!("{owner}/{name}"))
-}
-
 /// The repository a github.com remote URL names, as https, scp-style ssh or
 /// `ssh://`.
-fn from_remote(url: &str) -> Option<String> {
+fn from_remote(url: &str) -> Option<Repository> {
     let path = url
         .strip_prefix("https://github.com/")
         .or_else(|| url.strip_prefix("git@github.com:"))
@@ -303,12 +345,43 @@ fn from_remote(url: &str) -> Option<String> {
         .strip_suffix(".git")
         .unwrap_or(path)
         .trim_end_matches('/');
-    valid(path)
+    path.parse().ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repository_named_by_the_flag_is_one_every_reader_accepts() {
+        let root = Path::new(".");
+        for flag in ["a/b", "octocat/Hello-World", "owner/.github"] {
+            assert_eq!(
+                repository_of(root, Some(flag))
+                    .ok()
+                    .map(|named| named.to_string()),
+                Some(flag.to_owned())
+            );
+        }
+        for flag in [
+            "a/b/c", "-a/b", "a_b/c", "a/..", "a/b.git", "a/b c", "nope", "",
+        ] {
+            let refused = repository_of(root, Some(flag)).expect_err(flag);
+            assert!(refused.to_string().contains("--repo"), "{flag}: {refused}");
+        }
+    }
+
+    #[test]
+    fn a_remote_that_names_no_repository_github_would_have_is_not_one() {
+        for url in [
+            "https://github.com/-a/b",
+            "https://github.com/a_b/c",
+            "https://github.com/a/..",
+            "git@github.com:a/b c.git",
+        ] {
+            assert_eq!(from_remote(url), None, "{url}");
+        }
+    }
 
     #[test]
     fn a_github_remote_names_its_repository() {
@@ -319,7 +392,11 @@ mod tests {
             "git@github.com:owner/name.git",
             "ssh://git@github.com/owner/name.git",
         ] {
-            assert_eq!(from_remote(url).as_deref(), Some("owner/name"), "{url}");
+            assert_eq!(
+                from_remote(url).map(|named| named.to_string()).as_deref(),
+                Some("owner/name"),
+                "{url}"
+            );
         }
         for url in [
             "https://example.org/owner/name.git",

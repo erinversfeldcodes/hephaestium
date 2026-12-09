@@ -14,7 +14,7 @@ defmodule ControlPlane.Soak do
 
   import Ecto.Query
 
-  alias ControlPlane.{Repo, Workload, WorkloadLease}
+  alias ControlPlane.{Repo, WorkloadLease, Workloads}
 
   @day 24 * 3600
 
@@ -35,6 +35,14 @@ defmodule ControlPlane.Soak do
     ~r/control plane stopped/i,
     ~r/run was lost/i
   ]
+
+  @doc "Whether a run's reason says it collided over what runs share."
+  @spec collided?(String.t() | nil) :: boolean()
+  def collided?(reason), do: matches?(reason, @collisions)
+
+  @doc "Whether a run's reason says it was lost."
+  @spec lost?(String.t() | nil) :: boolean()
+  def lost?(reason), do: matches?(reason, @losses)
 
   @doc """
   The report for the runs that started in `[from, to)`, for a test of `slots` slots at once.
@@ -84,22 +92,15 @@ defmodule ControlPlane.Soak do
     }
   end
 
-  # The runs that started in the window.
-  defp started_between(from, to),
-    do:
-      from(w in Workload,
-        where: not is_nil(w.started_at) and w.started_at >= ^from and w.started_at < ^to
-      )
-
   defp state_counts(from, to) do
-    from(w in started_between(from, to), group_by: w.state, select: {w.state, count()})
+    from(w in Workloads.started_between(from, to), group_by: w.state, select: {w.state, count()})
     |> Repo.all()
     |> Map.new()
   end
 
   defp ended_badly(from, to) do
     Repo.all(
-      from w in started_between(from, to),
+      from w in Workloads.started_between(from, to),
         where: w.state in ^ControlPlane.WorkloadState.failed(),
         select: map(w, [:id, :reason, :ticket_number])
     )
@@ -114,7 +115,8 @@ defmodule ControlPlane.Soak do
   defp put_back(from, to) do
     Repo.all(
       from l in WorkloadLease,
-        where: l.workload_id in subquery(from(w in started_between(from, to), select: w.id)),
+        where:
+          l.workload_id in subquery(from(w in Workloads.started_between(from, to), select: w.id)),
         where: l.requeues > 0,
         select: %{workload: l.workload_id, requeues: l.requeues}
     )
@@ -124,14 +126,14 @@ defmodule ControlPlane.Soak do
   defp interventions(from, to) do
     cancelled =
       Repo.all(
-        from w in started_between(from, to),
+        from w in Workloads.started_between(from, to),
           where: w.state == "cancelled" and ilike(w.reason, "%cancelled by%"),
           select: %{kind: "cancelled", workload: w.id, ticket: w.ticket_number}
       )
 
     resumed =
       Repo.all(
-        from w in started_between(from, to),
+        from w in Workloads.started_between(from, to),
           where: w.local_resumes > 0,
           select: %{kind: "resumed", workload: w.id, ticket: w.ticket_number}
       )
@@ -149,7 +151,7 @@ defmodule ControlPlane.Soak do
   # The most runs that were under way at one moment: how many were really at once.
   defp most_at_once(from, to) do
     Repo.all(
-      from w in started_between(from, to),
+      from w in Workloads.started_between(from, to),
         where: not is_nil(w.finished_at),
         select: {w.started_at, w.finished_at}
     )

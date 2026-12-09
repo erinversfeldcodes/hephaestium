@@ -96,27 +96,86 @@ approves.
    | `CONTROL_PLANE_GH_TOKEN` | `production`, until the App is set | the machine account's fine-grained token, see above. Set on Fly as `GH_TOKEN`; delete it once a ticket has opened a pull request as the App. |
    | `HEPH_REVIEW_APP_KEY` | `production`, optional | the review App's private key, only if it is to approve from the hosted control plane. Set with `HEPH_REVIEW_APP_ID` (a variable, below). Never printed. |
 
-   Variables (not secrets), environment `production`: `HEPH_API_ALLOWED_LOGINS` (the logins that may
-   sign in, comma-separated) and `HEPH_REPOSITORIES` (`erinversfeldcodes/hephaestium`, and others
-   comma-separated).
+   Variables (not secrets), environment `production`. `HEPH_API_ALLOWED_LOGINS` and
+   `HEPH_REPOSITORIES` are required by the deploy; each other one is optional and passed to the
+   control plane only when set, so a deployment that leaves one out behaves as it did without it.
+   The table is made from `deploy/settings.txt` by `scripts/render-settings-tables.sh --write`;
+   change the setting there, never here.
 
-   Variables, environment `production`, each optional and passed to the control plane only when
-   set, so a deployment that leaves one out behaves as it did without it:
+   <!-- settings:begin classes=variable ; generated from deploy/settings.txt by scripts/render-settings-tables.sh, do not edit between the markers -->
+   | Setting | Class | Kind | Default | What it is |
+   | --- | --- | --- | --- | --- |
+   | `HEPH_API_ALLOWED_LOGINS` | variable | `text` | none | The GitHub logins that may sign in, comma-separated |
+   | `HEPH_REPOSITORIES` | variable | `repositories` | none | The repositories whose tickets are taken in |
+   | `HEPH_APP_ID` | variable | `text` | none | The id of the App the control plane acts as |
+   | `HEPH_REVIEW_APP_ID` | variable | `text` | none | The id of the review App |
+   | `HEPH_ATHENAEUM_REF` | variable | `text` | none | The Athenaeum release lenses and skills are read from |
+   | `HEPH_REVISIONS` | variable | `int:0-` | none | Revisions a failing pull request gets |
+   | `HEPH_RERUNS` | variable | `int:0-` | none | Re-runs of a cancelled check |
+   | `HEPH_WORKLOAD_TIMEOUT` | variable | `int:60-14400` | `3600` | Seconds a workload may run |
+   | `HEPH_DIAGNOSE` | variable | `flag:on/off` | `on` | off stops failed runs being diagnosed |
+   | `HEPH_HARNESS_REPOSITORY` | variable | `repository` | none | Where a cause that stops several tickets is proposed |
+   | `HEPH_REVIEWS` | variable | `repos` | none | Repositories whose pull requests are reviewed under lenses |
+   | `HEPH_COMPLETENESS` | variable | `repos` | none | Repositories whose merged tickets are judged complete or not |
+   | `HEPH_CLOSURES` | variable | `repos` | none | Repositories where a ticket is closed when its verdict is met; each must also be in HEPH_COMPLETENESS |
+   | `HEPH_AUTOMERGE` | variable | `repos` | none | Repositories whose approved, green pull requests are merged |
+   | `HEPH_OPEN_LIMIT_MULTIPLIER` | variable | `multiplier` | `1.5` | Open tickets as a multiple of the connected slots |
+   | `HEPH_PROVEN_SLOTS` | variable | `int:1-64` | `1` | The most slots a worker is counted at, after a passing soak |
+   | `HEPH_INTEGRATION` | variable | `repos` | none | Repositories whose epics are delivered on one integration branch |
+   | `HEPH_SUBAGENTS` | variable | `repos` | none | Repositories whose runs may start subagents |
+   | `HEPH_SEARCH` | variable | `repos` | none | Repositories whose runs may search the web |
+   | `HEPH_FETCH_DOMAINS` | variable | `hosts` | none | Hosts a run may fetch a page from, where it may search |
+   | `HEPH_OBSERVE` | variable | `observe` | none | Named read-only observations a run may make, as owner/name=one+two |
+   | `HEPH_SLO_NOTICE_REPOSITORY` | variable | `repo` | none | The one repository a burnt service-level budget is told in |
+   | `HEPH_SLO_OBJECTIVES` | variable | `kv` | `window_days=28,delivery=0.8,merge=0.8,merge_hours=24,waste=0.35,availability=0.99,spend_usd=10.0` | The objectives of the service levels, replacing the defaults one by one |
+   | `HEPH_OTEL_ENDPOINT` | variable | `url` | none | Where the spans of each run are sent, as OTLP over HTTP |
+   | `HEPH_SKILL_JUDGEMENT` | variable | `repos` | none | Repositories whose runs have each skill they loaded judged as followed or not |
+   | `HEPH_ACTION_JUDGEMENT` | variable | `repos` | none | Repositories whose runs have what they did judged, before the push, as serving the ticket or not |
+   | `HEPH_CALIBRATION_GATE` | variable | `repos` | none | Repositories where a judge below its threshold cannot block or approve alone |
+   | `HEPH_CALIBRATION_MIN_AGREEMENT` | variable | `share` | `0.8` | The share of a person's labels a judge must agree with |
+   | `HEPH_CALIBRATION_MIN_SAMPLE` | variable | `int:1-` | `20` | The labels a judge needs before it can be below its threshold |
+   | `HEPH_CALIBRATION_REPEATS` | variable | `repos` | none | Repositories whose labelled lens readings and completeness verdicts are judged again on purpose, to measure the flip rate; each repeat is a paid judgement |
+   | `HEPH_CALIBRATION_REPEAT_EXTRA` | variable | `int:1-5` | `1` | The most extra judgements of one input that are ever asked for |
+   | `HEPH_CALIBRATION_REPEAT_SUBJECTS` | variable | `int:1-50` | `5` | The most inputs asked again in one hourly run |
+   <!-- settings:end -->
 
-   | Variable | What it sets |
-   | --- | --- |
-   | `HEPH_REVIEW_APP_ID` | the review App's id; needs `HEPH_REVIEW_APP_KEY` too |
-   | `HEPH_ATHENAEUM_REF` | the Athenaeum release lenses and skills are read from |
-   | `HEPH_OPEN_LIMIT_MULTIPLIER`, `HEPH_PROVEN_SLOTS` | optional variables: open tickets as a multiple of the slots (1.5), and the most slots a worker is counted at (1) until a soak has passed at more |
-   | `HEPH_REVISIONS` | how many revisions a pull request gets |
-   | `HEPH_RERUNS` | how many times a cancelled check is re-run |
-   | `HEPH_REVIEWS` | repositories whose pull requests are reviewed under lenses |
-   | `HEPH_COMPLETENESS` | repositories whose merged tickets are judged |
-   | `HEPH_CLOSURES` | repositories where a ticket is closed when its verdict is met (also list them in `HEPH_COMPLETENESS`) |
-   | `HEPH_AUTOMERGE` | repositories whose green, approved pull requests are merged |
+   What more there is to know of each variable:
 
-   The four that are lists of repositories may name only repositories in `HEPH_REPOSITORIES`; the
-   deploy stops before changing anything if one names another.
+   - `HEPH_API_ALLOWED_LOGINS`: the logins that may sign in, comma-separated
+   - `HEPH_REPOSITORIES`: the repositories whose tickets are taken in, `erinversfeldcodes/hephaestium` and others, comma-separated
+   - `HEPH_REVIEW_APP_ID`: the review App's id; needs `HEPH_REVIEW_APP_KEY` too
+   - `HEPH_ATHENAEUM_REF`: the Athenaeum release lenses and skills are read from
+   - `HEPH_SUBAGENTS`, `HEPH_SEARCH`, `HEPH_FETCH_DOMAINS`: what a run's agent may reach beyond its workspace, each off until a person lists the repositories (ADR 0047): subagents, a search of the web, and the hosts a page may be fetched from
+   - `HEPH_SKILL_JUDGEMENT`: repositories whose runs have each skill they loaded or were given judged as followed or not, after the run, by a short paid call for each skill (ADR 0056); off until a person lists the repositories
+   - `HEPH_ACTION_JUDGEMENT`: repositories whose runs that change code have each call that could change or reach something judged, before anything is pushed, by one short paid call: a call judged to do what the ticket did not ask for ends the run as failed with the workspace kept (ADR 0065); off until a person lists the repositories, and a person should read its false stops on the run page before trusting it
+   - `HEPH_CALIBRATION_GATE`, `HEPH_CALIBRATION_MIN_AGREEMENT`, `HEPH_CALIBRATION_MIN_SAMPLE`: where a judge below its threshold cannot block or approve alone (ADR 0056), the share of a person's labels it must agree with (0.8) and how many labels it needs first (20); the gate is off until a person lists the repositories
+   - `HEPH_INTEGRATION`: repositories whose epics are delivered on an integration branch, `epic/<number>`, with one pull request for the whole epic (ADR 0051); an epic's own label `heph:integration` or `heph:per-child` overrides it
+   - `HEPH_SLO_NOTICE_REPOSITORY`, `HEPH_SLO_OBJECTIVES`: the service levels (ADR 0053): the one repository (the deploy script checks it is within `HEPH_REPOSITORIES`) where a burnt budget is told as a ticket (off until named), and `key=value,key=value` objectives that replace the defaults one by one
+   - `HEPH_OTEL_ENDPOINT`: where the spans of each run (a workload and its steps and gates, with what each cost) are sent as OTLP over HTTP, such as `https://collector.example:4318`; nothing is sent until it is set, and a collector that is down loses spans and nothing else (ADR 0062)
+   - `HEPH_OBSERVE`: the read-only observations of live systems a run may make, named per repository as `owner/name=one+two` (ADR 0048); each is defined, with its own least-privilege identity, on the machine that runs work, in the file `HEPH_OBSERVATIONS_FILE` names
+   - `HEPH_OPEN_LIMIT_MULTIPLIER`, `HEPH_PROVEN_SLOTS`: optional variables: open tickets as a multiple of the slots (1.5), and the most slots a worker is counted at (1) until a soak has passed at more
+   - `HEPH_REVISIONS`: how many revisions a pull request gets
+   - `HEPH_WORKLOAD_TIMEOUT`: seconds a workload may run, 60 to 14400 (3600)
+   - `HEPH_DIAGNOSE`: `off` stops failed runs being diagnosed
+   - `HEPH_HARNESS_REPOSITORY`: the repository a cause that stops several tickets is proposed in
+   - `HEPH_RERUNS`: how many times a cancelled check is re-run
+   - `HEPH_REVIEWS`: repositories whose pull requests are reviewed under lenses
+   - `HEPH_COMPLETENESS`: repositories whose merged tickets are judged
+   - `HEPH_CLOSURES`: repositories where a ticket is closed when its verdict is met (each must also be in `HEPH_COMPLETENESS`; the deploy refuses one that is not)
+   - `HEPH_AUTOMERGE`: repositories whose green, approved pull requests are merged
+
+   One more variable is read by no deploy: `HEPH_PROBE_URL`, a repository variable that
+   `.github/workflows/probe.yml` asks every fifteen minutes (the production host when unset), with
+   `scripts/check-control-plane.sh`, see [control plane down](runbooks/control-plane-down.md).
+
+   Every setting, with its kind and default, is listed once in `deploy/settings.txt`. The deploy checks
+   each one that is set by its kind and range, and the settings that name repositories (the
+   [control plane's README](../control-plane/README.md#settings) says which) may name only
+   repositories in `HEPH_REPOSITORIES`; the deploy stops before changing anything if one is not
+   right, naming the variable and never its value. `scripts/check-settings.sh` fails in CI when this
+   section, that README, `runtime.exs` or `deploy-production.yml` disagrees with the file. The
+   settings that are set on the machine and not by a deploy (the database pool, the log level,
+   the lease and the like) are in the README's table and not here.
 
    Create the two environments, `production` and `preview`, under Settings, Environments. Put a
    required reviewer on `production` if you want a pause before it deploys.
@@ -268,7 +327,7 @@ machine.
 
 Against production, in this order. Each step names what a pass looks like.
 
-1. **Health**: `curl -sS https://<host>/` answers `200` (the dashboard's page). The health listener
+1. **Health**: `curl -sS https://<host>/` answers `200` (the dashboard's page), and `scripts/check-control-plane.sh https://<host>` passes: it asks `/api/health`, which answers only while the database does too. The health listener
    is private: `fly ssh console -a hephaestium-control-plane -C "wget -qO- localhost:8080/health"`
    *(unverified: the image has no `wget`; use `fly ssh console` and `/app/bin/control_plane rpc`
    if it is missing)*. `fly status` shows the machine passing both checks.
@@ -284,10 +343,18 @@ Against production, in this order. Each step names what a pass looks like.
    and the `heph worker` command. Reload: the token is not shown again.
 6. **`heph worker` enrols and makes a first claim**:
    `heph worker --control-plane https://<host>`. It prints nothing and stays running with no
-   error; a `204` claim every 25 seconds is normal; the Workers page shows the token
+   error apart from one start-up line that says where agents run; a `204` claim every 25 seconds is normal; the Workers page shows the token
    connected now. A wrong token ends with "does not accept the device token".
 
-   Two things about the machine the worker runs on:
+   Three things about the machine the worker runs on:
+
+   - A worker runs agents only in a container (ADR 0064). Start it with
+     `heph worker --control-plane https://<host> --container IMAGE` (or set `HEPH_CONTAINER`;
+     `HEPH_CONTAINER_NETWORK` and `HEPH_CONTAINER_PROXY`, or `--container-open-network`, say what
+     the container can reach), or, knowing that the agent then has no filesystem or network
+     boundary, with `--uncontained`. With neither, the start-up line says no image is set and
+     every workload fails at once with "this worker runs agents only in a container". The start-up
+     line is the first line of the worker's log; `--uncontained` is named in it.
 
    - If the worker will work on a private repository, run `gh auth setup-git` once first, so
      that `git` uses `gh`'s credentials for clones and pushes; without it the worker's `git`
@@ -326,8 +393,9 @@ the production branch in place discards what was written since.
   deploy; deliveries between the two are `401` and are redelivered by hand from the App's
   Advanced tab.
 - `HEPH_API_SECRET_KEY_BASE`: signs everyone out and breaks every sealed user-token cookie.
-- The App's private key: only the review App uses it; make a new key, set `HEPH_REVIEW_APP_KEY`,
-  deploy, delete the old key in the App.
+- An App's private key (the control plane's own, `HEPH_APP_KEY`, or the review App's,
+  `HEPH_REVIEW_APP_KEY`): make a new key in that App, set the secret, deploy, delete the old key in
+  the App.
 
 ## The Postgres version
 

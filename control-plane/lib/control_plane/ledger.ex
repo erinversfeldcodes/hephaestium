@@ -12,11 +12,9 @@ defmodule ControlPlane.Ledger do
   ledger that could not be written is repaired by the backfill.
   """
 
-  import Ecto.Query
-
   require Logger
 
-  alias ControlPlane.{Repo, SpendEntry, Workload}
+  alias ControlPlane.{Repo, SpendEntry, Workload, Workloads}
 
   @doc """
   Write the rows of a workload's record. Returns how many rows were written, which is none
@@ -50,17 +48,7 @@ defmodule ControlPlane.Ledger do
   """
   @spec backfill() :: non_neg_integer()
   def backfill do
-    unwritten =
-      Repo.all(
-        from w in Workload,
-          as: :workload,
-          where: not is_nil(w.record),
-          where:
-            not exists(
-              from e in SpendEntry, where: e.workload_id == parent_as(:workload).id, select: 1
-            ),
-          order_by: [w.inserted_at, w.id]
-      )
+    unwritten = Workloads.without_ledger_rows()
 
     Enum.count(unwritten, fn workload -> record(workload) > 0 end)
   end

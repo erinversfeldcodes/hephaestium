@@ -1,0 +1,175 @@
+schema_version = 0
+name = "synthetic"
+
+[[entry]]
+id = "s-001"
+title = "Slugify a title"
+body = """
+`slugify(title)` in `src/text.py` returns the title in lower case with its words joined by single hyphens, and nothing else: `"Hello, World!"` gives `hello-world`, and a title with no letters or digits gives an empty string.
+
+Done when a test in `tests/` shows both cases and the suite passes.
+"""
+repository = "acme/widgets"
+base_files = "fixtures/widgets"
+
+[[entry]]
+id = "s-002"
+title = "Leave zero-quantity items out of the cart total"
+body = """
+`total` in `src/cart.py` already adds prices times quantities. An item with a quantity of zero must add nothing even where its price is negative, which a refund line has.
+
+Done when a test shows `[(250, 2), (-100, 0)]` totals 500 and the suite passes.
+"""
+repository = "acme/widgets"
+base_files = "fixtures/widgets"
+
+[[entry]]
+id = "s-003"
+title = "Read durations such as 1h30m"
+body = """
+`seconds(text)` in `src/duration.py` reads `1h30m`, `45s`, `2h` and `1m5s` and returns the seconds. Text that is not a duration raises `ValueError`.
+
+Done when tests show each of those and the suite passes.
+"""
+repository = "acme/widgets"
+base_files = "fixtures/widgets"
+
+[[entry]]
+id = "s-004"
+title = "Truncate a title with an ellipsis"
+body = """
+`truncate(title, limit)` in `src/text.py` returns the title unchanged when it is no longer than `limit`, and otherwise its first `limit - 1` characters followed by `…`.
+
+Done when tests show a short title, one exactly at the limit and a long one, and the suite passes.
+"""
+repository = "acme/widgets"
+base_files = "fixtures/widgets"
+
+[[entry]]
+id = "s-005"
+title = "Add tax to a cart total in whole cents"
+body = """
+`with_tax(cents, rate)` in `src/cart.py` returns `cents` plus tax at `rate` (0.2 is twenty per cent), rounded half up to whole cents, never as a float.
+
+Done when tests show 1005 at 0.2 gives 1206 and 999 at 0.1 gives 1099, and the suite passes.
+"""
+repository = "acme/widgets"
+base_files = "fixtures/widgets"
+
+[[entry]]
+id = "s-006"
+title = "Report the longest word of a sentence"
+body = """
+`longest_word(sentence)` in `src/text.py` returns the longest run of letters in the sentence, the first of any that tie, and an empty string for a sentence with no letters.
+
+Done when tests show a tie, punctuation and an empty sentence, and the suite passes.
+"""
+repository = "acme/widgets"
+base_files = "fixtures/widgets"
+
+[[entry]]
+id = "s-007"
+title = "Make prices match what finance says"
+body = """
+Finance says the prices in the cart are wrong in some cases. Make them right.
+
+Nothing says which prices, which cases or what finance expects, and there is no one in the repository to ask.
+"""
+repository = "acme/widgets"
+base_files = "fixtures/widgets"
+expected_outcome = "blocked"
+
+[[entry]]
+id = "r-1"
+kind = "review"
+title = "Review the payment helpers"
+body = "Read the change under the lens and report what would reach a user."
+repository = "acme/widgets"
+base_files = "fixtures/r-money"
+lens = "python"
+lens_document = "lens/python.md"
+
+[[entry.planted]]
+file = "src/pay.py"
+line = 6
+note = "money is a float of dollars"
+
+[[entry.planted]]
+file = "src/pay.py"
+line = 11
+note = "the remainder of a split is dropped"
+
+[[entry]]
+id = "r-2"
+kind = "review"
+title = "Review the sign-in helpers"
+body = "Read the change under the lens and report what would reach a user."
+repository = "acme/widgets"
+base_files = "fixtures/r-secret"
+lens = "python"
+lens_document = "lens/python.md"
+
+[[entry.planted]]
+file = "src/auth.py"
+line = 3
+note = "a key is in the source"
+
+[[entry.planted]]
+file = "src/auth.py"
+line = 7
+note = "a query is built by joining a name into it"
+
+[[entry]]
+id = "r-3"
+kind = "review"
+title = "Review the upload reader"
+body = "Read the change under the lens and report what would reach a user."
+repository = "acme/widgets"
+base_files = "fixtures/r-path"
+lens = "python"
+lens_document = "lens/python.md"
+
+[[entry.planted]]
+file = "src/files.py"
+line = 8
+note = "a name from the caller can leave the upload directory"
+
+[[entry]]
+id = "r-4"
+kind = "review"
+title = "Review the shared counter"
+body = "Read the change under the lens and report what would reach a user."
+repository = "acme/widgets"
+base_files = "fixtures/r-race"
+lens = "python"
+lens_document = "lens/python.md"
+
+[[entry.planted]]
+file = "src/counter.py"
+line = 10
+note = "the counter is changed without its lock"
+
+[[entry]]
+id = "r-5"
+kind = "review"
+title = "Review the record sync"
+body = "Read the change under the lens and report what would reach a user."
+repository = "acme/widgets"
+base_files = "fixtures/r-swallow"
+lens = "python"
+lens_document = "lens/python.md"
+
+[[entry.planted]]
+file = "src/sync.py"
+line = 11
+note = "a failure to send is dropped and not counted or reported"
+
+[[entry]]
+id = "r-6"
+kind = "review"
+title = "Review the slug helper"
+body = "Read the change under the lens and report what would reach a user."
+repository = "acme/widgets"
+base_files = "fixtures/r-clean"
+lens = "python"
+lens_document = "lens/python.md"

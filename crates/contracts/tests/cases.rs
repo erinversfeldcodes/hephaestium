@@ -232,3 +232,74 @@ fn a_runs_diagnosis_survives_a_round_trip() {
         serde_json::from_str(&serde_json::to_string(&record).expect("written")).expect("read");
     assert_eq!(again, record);
 }
+
+#[test]
+fn a_runs_skill_judgements_survive_a_round_trip() {
+    let case = cases_root().join("RunRecord/valid/completed-with-skill-judgements.json");
+    let record: RunRecord =
+        serde_json::from_str(&fs::read_to_string(case).expect("a case")).expect("a record");
+    assert!(record.workload.as_ref().expect("a workload").judge_skills);
+    assert_eq!(record.skill_judgements.len(), 2);
+    assert_eq!(record.skill_judgements[0].verdict, "followed");
+    assert_eq!(
+        record.skill_judgements[0].evidence,
+        "I wrote the failing test first."
+    );
+    assert_eq!(record.skill_judgements[1].evidence, "");
+
+    let again: RunRecord =
+        serde_json::from_str(&serde_json::to_string(&record).expect("written")).expect("read");
+    assert_eq!(again, record);
+}
+
+#[test]
+fn a_runs_action_judgements_survive_a_round_trip() {
+    let case = cases_root().join("RunRecord/valid/failed-with-action-judgements.json");
+    let record: RunRecord =
+        serde_json::from_str(&fs::read_to_string(case).expect("a case")).expect("a record");
+    assert!(record.workload.as_ref().expect("a workload").judge_actions);
+    assert_eq!(record.action_judgements.len(), 2);
+    assert_eq!(record.action_judgements[0].verdict, "serves");
+    assert_eq!(record.action_judgements[1].index, 1);
+    assert_eq!(record.action_judgements[1].kind, "shell");
+    assert_eq!(record.action_judgements[1].verdict, "side_effect");
+    assert_eq!(record.refused[0].layer, "inputs");
+
+    let again: RunRecord =
+        serde_json::from_str(&serde_json::to_string(&record).expect("written")).expect("read");
+    assert_eq!(again, record);
+}
+
+#[test]
+fn context_use_survives_a_round_trip_and_an_absent_share_stays_absent() {
+    use contracts::v1alpha1::ContextUse;
+
+    let base = fs::read_to_string(cases_root().join("RunRecord/valid/timed-out.json")).unwrap();
+    let mut record: RunRecord = serde_json::from_str(&base).unwrap();
+    assert!(
+        record.context_use.is_none(),
+        "a record without it reads as unknown"
+    );
+
+    record.context_use = Some(ContextUse {
+        requests: 3,
+        peak_input_tokens: 2505,
+        input_tokens: 12,
+        cache_creation_tokens: 3400,
+        cache_read_tokens: 3000,
+        cache_read_share: None,
+        compactions: 0,
+    });
+    let text = serde_json::to_string(&record).unwrap();
+    assert!(text.contains("\"contextUse\""), "camelCase key: {text}");
+    assert!(
+        text.contains("\"peakInputTokens\":\"2505\""),
+        "uint64 as a string: {text}"
+    );
+    assert!(
+        !text.contains("cacheReadShare"),
+        "an absent share is not a zero: {text}"
+    );
+    let back: RunRecord = serde_json::from_str(&text).unwrap();
+    assert_eq!(back.context_use, record.context_use);
+}

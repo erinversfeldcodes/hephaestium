@@ -18,11 +18,14 @@ export function useRemote<T>(load: () => Promise<T>, dependencies: readonly unkn
  * `useRemote`, and a way to read again after something was done on the page. A read again keeps
  * what was shown until the new value arrives, so a list that was acted on is not taken away and
  * brought back, which would drop the keyboard's place in it. A change of what it depends on shows
- * waiting, since what was shown then belongs to something else.
+ * waiting, since what was shown then belongs to something else. A read again that fails shows
+ * the failure, unless `keepOnFailure` says what was shown stays: a page that is followed live is
+ * better left as it was than replaced by an error because one read missed.
  */
 export function useReloadable<T>(
   load: () => Promise<T>,
   dependencies: readonly unknown[],
+  options: { readonly keepOnFailure?: boolean } = {},
 ): readonly [Remote<T>, () => void] {
   const [state, setState] = useState<Remote<T>>({ kind: "loading" });
   const [again, setAgain] = useState(0);
@@ -39,7 +42,8 @@ export function useReloadable<T>(
         if (current) setState({ kind: "loaded", value });
       },
       (error: unknown) => {
-        if (current) setState({ kind: "failed", error });
+        if (!current) return;
+        setState((shown) => (options.keepOnFailure === true && shown.kind === "loaded" ? shown : { kind: "failed", error }));
       },
     );
     return () => {
@@ -50,12 +54,14 @@ export function useReloadable<T>(
   return [state, useCallback(() => setAgain((n) => n + 1), [])];
 }
 
-/** What a read looks like while it is not yet a value: waiting, failed, or signed out. */
+/** What a read looks like while it is not yet a value: waiting, failed (in `failure`'s words), or signed out. */
 export function Shown<T>({
   state,
+  failure = "This page could not be read from the control plane.",
   children,
 }: {
   readonly state: Remote<T>;
+  readonly failure?: string;
   readonly children: (value: T) => ReactNode;
 }) {
   if (state.kind === "loading") return <p>Loading</p>;
@@ -67,5 +73,5 @@ export function Shown<T>({
       </p>
     );
   }
-  return <p role="alert">This page could not be read from the control plane.</p>;
+  return <p role="alert">{failure}</p>;
 }

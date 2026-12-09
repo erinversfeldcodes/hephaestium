@@ -46,7 +46,9 @@ defmodule ControlPlane.Settle do
     Tickets,
     Tracker,
     Workload,
-    Workloads
+    WorkloadView,
+    Workloads,
+    Config
   }
 
   @good ["success", "skipped", "neutral"]
@@ -110,7 +112,7 @@ defmodule ControlPlane.Settle do
 
   defp open_pull_request(%Workload{record: %{"pushedBranch" => %{"branch" => branch} = kept}} = w)
        when is_binary(branch) and branch != "" do
-    base = get_in(w.workload, ["repository", "baseBranch"]) || "main"
+    base = WorkloadView.base_branch(w) || "main"
 
     with {:ok, %{url: url, number: number}} <-
            CodeHost.open_change(
@@ -150,7 +152,17 @@ defmodule ControlPlane.Settle do
   # others behind it are still settled, and the job does not crash for every ticket
   # because of one. The failure is logged, and the workload is looked at again next time.
   defp settle_safely(workload) do
-    settle(workload)
+    result = settle(workload)
+
+    ControlPlane.TraceEvents.note(
+      workload.repository,
+      :ticket,
+      workload.ticket_number,
+      "settle",
+      %{"result" => said(result)}
+    )
+
+    result
   rescue
     exception ->
       Backpressure.failed(exception)
@@ -158,6 +170,13 @@ defmodule ControlPlane.Settle do
       Logger.error(message)
       {:error, message}
   end
+
+  # What a pass came to, in the words the ticket's trace shows. A pass that finds what the last
+  # found is not kept again (see `ControlPlane.TraceEvents`).
+  defp said({:waiting, reason}), do: "waiting: " <> to_string(reason)
+  defp said({:error, message}), do: "error: " <> String.slice(to_string(message), 0, 200)
+  defp said(result) when is_atom(result), do: Atom.to_string(result)
+  defp said(result), do: result |> inspect() |> String.slice(0, 200)
 
   @doc """
   Settle the workloads of a ticket whose newest workload has ended when the ticket has closed or
@@ -583,6 +602,15 @@ defmodule ControlPlane.Settle do
     end
   end
 
+  # Nothing blocks, but a lens that is below its calibration threshold says approved: that is
+  # no approval from it alone. The review App is not asked to approve and nothing is merged;
+  # a person reads the lenses' verdicts and approves on the code host.
+  defp reviewed(_workload, _pull, _number, {:person_must_approve, lines}),
+    do:
+      {:waiting,
+       "a lens is below its calibration threshold, so a person must approve:\n" <>
+         Enum.join(lines, "\n")}
+
   defp reviewed(_workload, _pull, _number, {:pending, lenses}),
     do: {:waiting, "waiting for reviews: #{Enum.join(lenses, ", ")}"}
 
@@ -794,7 +822,14 @@ defmodule ControlPlane.Settle do
         %{"name" => name, "result" => run.conclusion, "excerpt" => excerpt}
       end
 
-    revise(workload, failures, pull, number, &Tickets.revising/4)
+    revise(
+      workload,
+      failures,
+      pull,
+      number,
+      &Tickets.revising/4,
+      %{"trigger" => failing_checks(workload, Enum.map(failures, & &1["name"]))}
+    )
   end
 
   defp act(workload, {:revise_review, findings, pull, number}, _notes) do
@@ -807,7 +842,17 @@ defmodule ControlPlane.Settle do
         }
       end
 
-    revise(workload, failures, pull, number, &Tickets.revising_for_review/4)
+    lenses = findings |> Enum.map(& &1.lens) |> Enum.uniq() |> Enum.sort()
+
+    trigger = %{
+      "kind" => "review_blocked",
+      "lens" => Enum.join(lenses, ", "),
+      "findings" => length(findings)
+    }
+
+    revise(workload, failures, pull, number, &Tickets.revising_for_review/4, %{
+      "trigger" => trigger
+    })
   end
 
   defp act(_workload, :base_updated, _notes), do: :ok
@@ -817,12 +862,27 @@ defmodule ControlPlane.Settle do
       Tickets.revising_for_conflict(workload, moved["overlappingFiles"], attempt, max)
     end
 
-    revise(workload, [], pull, number, tell, %{"baseMoved" => moved})
+    revise(workload, [], pull, number, tell, %{
+      "baseMoved" => moved,
+      "trigger" => %{"kind" => "base_moved"}
+    })
   end
 
   defp act(workload, verdict, notes), do: write(workload, verdict, notes)
 
-  defp revise(workload, failures, pull, number, tell, extra \\ %{}) do
+  # Checks went red. When every one that did is a gate the run itself made (its record names the
+  # gates it ran), the revision is for the gate, which is the first of them; otherwise for the
+  # checks.
+  defp failing_checks(workload, names) do
+    gates =
+      for %{"name" => name} <- List.wrap((workload.record || %{})["gates"]), do: name
+
+    if names != [] and Enum.all?(names, &(&1 in gates)),
+      do: %{"kind" => "gate_failed", "gate" => hd(names), "checks" => names},
+      else: %{"kind" => "checks_failed", "checks" => names}
+  end
+
+  defp revise(workload, failures, pull, number, tell, extra) do
     attempt = attempt(workload) + 1
 
     revision =
@@ -1025,7 +1085,7 @@ defmodule ControlPlane.Settle do
 
   defp strip_colours(text), do: String.replace(text, ~r/\e\[[0-9;]*[A-Za-z]/, "")
 
-  defp attempt(workload), do: get_in(workload.workload, ["revision", "attempt"]) || 0
+  defp attempt(workload), do: WorkloadView.attempt(workload)
 
   # A check GitHub cancelled because its job reached its time limit is a failure of the job, and
   # not a cancellation: a re-run is cold again, finishes no more than the first did and times
@@ -1155,7 +1215,7 @@ defmodule ControlPlane.Settle do
   # check, and why it was not run in the workspace.
   defp deferred(workload) do
     for %{"name" => gate, "result" => %{"outcome" => "deferred", "ci_check" => check} = result} <-
-          get_in(workload.record || %{}, ["gates"]) || [],
+          WorkloadView.gates(workload),
         is_binary(check) and check != "",
         do: %{gate: gate, check: check, reason: result["reason"]}
   end
@@ -1245,10 +1305,7 @@ defmodule ControlPlane.Settle do
   defp reruns, do: setting(:reruns)
 
   # A setting of settling, zero (none) unless set.
-  defp setting(name),
-    do: (Application.get_env(:control_plane, :settle) || []) |> Keyword.get(name, 0)
+  defp setting(name), do: Config.get(:settle, name, 0)
 
-  defp automerge?(repository) do
-    repository in ((Application.get_env(:control_plane, :settle) || [])[:automerge] || [])
-  end
+  defp automerge?(repository), do: repository in Config.list(:settle, :automerge)
 end

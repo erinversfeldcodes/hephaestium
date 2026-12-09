@@ -7,8 +7,8 @@ defmodule ControlPlane.Api.Endpoints do
 
   import Plug.Conn
 
-  alias ControlPlane.Api.Read
-  alias ControlPlane.{Spend, Workloads}
+  alias ControlPlane.Api.{Params, Read}
+  alias ControlPlane.{Spend, Workloads, Clock}
 
   @default_page 100
   @keepalive_ms 15_000
@@ -16,15 +16,15 @@ defmodule ControlPlane.Api.Endpoints do
   def session(conn, _params, _settings, login), do: json(conn, 200, %{login: login})
 
   def tickets(conn, _params, _settings, _login) do
-    with {:ok, limit} <- int(conn, "limit", 50, 1..200),
-         {:ok, offset} <- int(conn, "offset", 0, 0..1_000_000) do
-      json(conn, 200, %{tickets: Read.tickets(limit, offset)})
+    with {:ok, limit} <- Params.query_integer(conn, "limit", 50, 1..200),
+         {:ok, offset} <- Params.query_integer(conn, "offset", 0, 0..1_000_000) do
+      json(conn, 200, %{tickets: Read.Tickets.tickets(limit, offset)})
     else
       :error -> bad(conn, "limit and offset must be whole numbers in range")
     end
   end
 
-  def schedule(conn, _params, _settings, _login), do: json(conn, 200, Read.schedule())
+  def schedule(conn, _params, _settings, _login), do: json(conn, 200, Read.Tickets.schedule())
 
   def queue(conn, _params, _settings, _login),
     do: json(conn, 200, %{waiting: ControlPlane.Queue.list()})
@@ -61,13 +61,66 @@ defmodule ControlPlane.Api.Endpoints do
   def soak(conn, _params, _settings, _login) do
     conn = fetch_query_params(conn)
 
-    with {:ok, hours} <- int(conn, "hours", 24, 1..720),
-         {:ok, slots} <- int(conn, "slots", 1, 1..64) do
+    with {:ok, hours} <- Params.query_integer(conn, "hours", 24, 1..720),
+         {:ok, slots} <- Params.query_integer(conn, "slots", 1, 1..64) do
       to = DateTime.utc_now()
-      from = DateTime.add(to, -hours * 3600, :second)
+      from = Clock.hours_ago(to, hours)
       json(conn, 200, ControlPlane.Soak.report(from, to, slots))
     else
       _ -> bad(conn, "hours is a whole number from 1 to 720 and slots one from 1 to 64")
+    end
+  end
+
+  # `GET /api/refusals?days=7`: what the guardrails turned away on each of the last `days` days.
+  def refusals(conn, _params, _settings, _login) do
+    with {:ok, days} <- Params.query_integer(conn, "days", 7, 1..90) do
+      json(conn, 200, ControlPlane.Refusals.per_day(DateTime.utc_now(), days))
+    else
+      _ -> bad(conn, "days is a whole number from 1 to 90")
+    end
+  end
+
+  # `GET /api/slo?days=28`: the indicators over the last `days` days, ending now.
+  def slo(conn, _params, _settings, _login) do
+    with {:ok, days} <-
+           Params.query_integer(conn, "days", ControlPlane.Slo.objectives().window_days, 1..90) do
+      to = DateTime.utc_now()
+      json(conn, 200, ControlPlane.Slo.report(Clock.days_ago(to, days), to))
+    else
+      _ -> bad(conn, "days is a whole number from 1 to 90")
+    end
+  end
+
+  # `GET /api/alerts`: the alerts that are true now, each with its runbook's path in the repository.
+  def alerts(conn, _params, _settings, _login),
+    do: json(conn, 200, %{alerts: ControlPlane.Alerts.evaluate()})
+
+  # `GET /api/health`: 200 while the database answers, 503 and the reason while it does not, for a
+  # probe from outside the platform. It needs no login and tells nothing else.
+  def health(conn, _params, _settings, _login) do
+    case ControlPlane.Health.check() do
+      :ok -> json(conn, 200, %{status: "ok"})
+      {:error, reason} -> json(conn, 503, %{status: "unavailable", reason: reason})
+    end
+  end
+
+  # `GET /api/fleet?slots=4`: what that many slots would do, predicted from the records and checked
+  # against what happened. Without `slots` it is the slots connected now, and at least one.
+  def fleet(conn, _params, _settings, _login) do
+    with {:ok, slots} <-
+           Params.query_integer(conn, "slots", max(ControlPlane.Scheduling.slots(), 1), 1..64) do
+      json(
+        conn,
+        200,
+        ControlPlane.FleetModel.report(
+          DateTime.utc_now(),
+          slots,
+          ControlPlane.Scheduling.multiplier(),
+          ControlPlane.Slo.objectives().spend_usd
+        )
+      )
+    else
+      _ -> bad(conn, "slots is a whole number from 1 to 64")
     end
   end
 
@@ -81,15 +134,41 @@ defmodule ControlPlane.Api.Endpoints do
     end
   end
 
+  # `GET /api/tickets/:o/:n/trace`: the ticket's whole life as one tree of spans, built from what
+  # is stored, with what a diagnosis by rule says of it and what is not in it.
+  def trace(conn, params, _settings, _login) do
+    with {:ok, repository, number} <- ticket_params(params),
+         %{} = trace <- ControlPlane.TicketTrace.build(repository, number) do
+      json(conn, 200, Map.put(trace, :diagnosis, ControlPlane.TraceDiagnosis.of(trace)))
+    else
+      _ -> not_found(conn)
+    end
+  end
+
+  # `GET /api/tickets/:o/:n/attempts/diff?a=<run>&b=<run>`: what two runs of the ticket recorded
+  # differently, and what they recorded the same.
+  def attempts_diff(conn, params, _settings, _login) do
+    conn = fetch_query_params(conn)
+
+    with {:ok, repository, number} <- ticket_params(params),
+         a when is_binary(a) <- conn.query_params["a"],
+         b when is_binary(b) <- conn.query_params["b"] do
+      case ControlPlane.AttemptDiff.between(repository, number, a, b) do
+        {:ok, diff} -> json(conn, 200, diff)
+        :not_found -> not_found(conn)
+      end
+    else
+      :error -> not_found(conn)
+      _ -> bad(conn, "a and b are the ids of two runs of the ticket")
+    end
+  end
+
   def precision(conn, _params, _settings, _login) do
     conn = fetch_query_params(conn)
 
-    case conn.query_params["repository"] do
-      repository when is_binary(repository) and repository != "" ->
-        json(conn, 200, %{lenses: ControlPlane.Findings.precision(repository)})
-
-      _ ->
-        bad(conn, "repository is needed")
+    case Params.query_text(conn, "repository") do
+      nil -> bad(conn, "repository is needed")
+      repository -> json(conn, 200, %{lenses: ControlPlane.Findings.precision(repository)})
     end
   end
 
@@ -108,9 +187,36 @@ defmodule ControlPlane.Api.Endpoints do
     end
   end
 
+  # `GET /api/labels/queue?repository=`: the next thing a judge said that nobody has labelled,
+  # and how many are labelled and how many are left.
+  def label_queue(conn, _params, _settings, _login) do
+    conn = fetch_query_params(conn)
+    json(conn, 200, ControlPlane.Labelling.next(Params.query_text(conn, "repository")))
+  end
+
+  # `GET /api/calibration?repository=`: how far each judge agrees with a person's labels.
+  def calibration(conn, _params, _settings, _login) do
+    conn = fetch_query_params(conn)
+    json(conn, 200, ControlPlane.Calibration.report(Params.query_text(conn, "repository")))
+  end
+
+  # A label is a few bytes: what kind of thing, which one, and the person's call on it.
+  def label(conn, _params, _settings, login) do
+    with {:ok, %{"kind" => kind, "id" => id, "call" => call}, conn}
+         when is_binary(kind) and is_binary(id) and is_binary(call) <- sent(conn) do
+      case ControlPlane.Labelling.label(kind, id, call, login) do
+        :ok -> json(conn, 200, %{labelled: true})
+        {:error, :unknown} -> not_found(conn)
+        {:error, :bad_call} -> bad(conn, "a call is pass or fail")
+      end
+    else
+      _ -> bad(conn, "a label names a kind and a thing, and says pass or fail")
+    end
+  end
+
   def ticket(conn, params, _settings, _login) do
     with {:ok, repository, number} <- ticket_params(params),
-         %{} = ticket <- Read.ticket(repository, number) do
+         %{} = ticket <- Read.Tickets.ticket(repository, number) do
       json(conn, 200, ticket)
     else
       _ -> not_found(conn)
@@ -120,15 +226,16 @@ defmodule ControlPlane.Api.Endpoints do
   def workload(conn, %{"id" => id}, _settings, _login) do
     case find(id) do
       nil -> not_found(conn)
-      workload -> json(conn, 200, Read.workload(workload))
+      workload -> json(conn, 200, Read.Workload.workload(workload))
     end
   end
 
   def events(conn, %{"id" => id}, _settings, _login) do
     with %{} <- find(id),
-         {:ok, after_sequence} <- int(conn, "after", 0, 0..1_000_000_000),
-         {:ok, limit} <- int(conn, "limit", @default_page, 1..Read.max_page()) do
-      json(conn, 200, Read.events(id, after_sequence, limit))
+         {:ok, after_sequence} <- Params.query_integer(conn, "after", 0, 0..1_000_000_000),
+         {:ok, limit} <-
+           Params.query_integer(conn, "limit", @default_page, 1..Read.Events.max_page()) do
+      json(conn, 200, Read.Events.events(id, after_sequence, limit))
     else
       nil -> not_found(conn)
       :error -> bad(conn, "after and limit must be whole numbers in range")
@@ -138,20 +245,20 @@ defmodule ControlPlane.Api.Endpoints do
   def steps(conn, %{"id" => id}, _settings, _login) do
     case find(id) do
       nil -> not_found(conn)
-      workload -> json(conn, 200, %{steps: Read.steps(workload)})
+      workload -> json(conn, 200, %{steps: Read.Workload.steps(workload)})
     end
   end
 
   def gates(conn, %{"id" => id}, _settings, _login) do
     case find(id) do
       nil -> not_found(conn)
-      workload -> json(conn, 200, %{gates: Read.gates(workload)})
+      workload -> json(conn, 200, %{gates: Read.Workload.gates(workload)})
     end
   end
 
   def verdicts(conn, params, _settings, _login) do
     with {:ok, repository, number} <- ticket_params(params) do
-      json(conn, 200, %{verdicts: Read.verdicts(repository, number)})
+      json(conn, 200, %{verdicts: Read.Verdicts.verdicts(repository, number)})
     else
       _ -> not_found(conn)
     end
@@ -159,7 +266,7 @@ defmodule ControlPlane.Api.Endpoints do
 
   def review_effort(conn, params, _settings, _login) do
     with {:ok, repository, number} <- ticket_params(params) do
-      json(conn, 200, Read.review_effort(repository, number))
+      json(conn, 200, Read.Verdicts.review_effort(repository, number))
     else
       _ -> not_found(conn)
     end
@@ -168,7 +275,7 @@ defmodule ControlPlane.Api.Endpoints do
   def account(conn, %{"id" => id}, _settings, _login) do
     case find(id) do
       nil -> not_found(conn)
-      workload -> json(conn, 200, Read.agent_text(workload))
+      workload -> json(conn, 200, Read.Events.agent_text(workload))
     end
   end
 
@@ -205,15 +312,87 @@ defmodule ControlPlane.Api.Endpoints do
 
     with repository when is_binary(repository) and repository != "" <-
            conn.query_params["repository"],
-         {:ok, days} <- int(conn, "days", 7, 1..366) do
+         {:ok, days} <- Params.query_integer(conn, "days", 7, 1..366) do
       json(conn, 200, %{days: Spend.by_day(repository, days)})
     else
       _ -> bad(conn, "repository is needed, and days must be a whole number from 1 to 366")
     end
   end
 
+  # `GET /api/spend/merged?days=14`: what each ticket whose pull request merged in the window
+  # cost, from the ledger, with the median and mean of those known.
+  def spend_merged(conn, _params, _settings, _login) do
+    conn = fetch_query_params(conn)
+
+    case Params.query_integer(conn, "days", 14, 1..366) do
+      {:ok, days} -> json(conn, 200, Spend.merged_tickets(days))
+      _ -> bad(conn, "days must be a whole number from 1 to 366")
+    end
+  end
+
+  def spend_overview(conn, _params, _settings, _login) do
+    conn = fetch_query_params(conn)
+
+    case Params.query_integer(conn, "days", 28, 1..366) do
+      {:ok, days} -> json(conn, 200, Spend.overview(days))
+      _ -> bad(conn, "days must be a whole number from 1 to 366")
+    end
+  end
+
+  # `GET /api/outcomes?group=skill&days=28&change_size=small`: how work fared, grouped by skill,
+  # lens, release or model, with each group's sample size and what is not known.
+  def outcomes(conn, _params, _settings, _login) do
+    conn = fetch_query_params(conn)
+
+    with {:ok, group} <- Params.one_of(conn.query_params["group"], ControlPlane.Outcomes.groups()),
+         {:ok, days} <-
+           Params.query_integer(conn, "days", 28, 1..ControlPlane.Outcomes.max_days()),
+         filters = [
+           change_size: conn.query_params["change_size"],
+           ticket_size: conn.query_params["ticket_size"]
+         ],
+         %{} = report <- ControlPlane.Outcomes.report(group, days, filters) do
+      json(conn, 200, report)
+    else
+      _ ->
+        bad(
+          conn,
+          "group is one of #{Enum.join(ControlPlane.Outcomes.groups(), ", ")}; days is a whole number from 1 to #{ControlPlane.Outcomes.max_days()}; change_size and ticket_size are bands the report names"
+        )
+    end
+  end
+
+  # `GET /api/export?table=runs&format=csv&days=1`: one table of the record, joinable with the
+  # others, as CSV or JSON. What the agent wrote is in it only when `include=agent_text` asks,
+  # and a page that stopped at the row cap says where to go on, in the body and in a header.
+  def export(conn, _params, _settings, _login) do
+    conn = fetch_query_params(conn)
+
+    case ControlPlane.Export.Request.parse(conn.query_params) do
+      {:ok, request} ->
+        page = ControlPlane.Export.page(request)
+        conn = if page.next, do: put_resp_header(conn, "x-next-cursor", page.next), else: conn
+        exported(conn, request, page)
+
+      {:error, message} ->
+        bad(conn, message)
+    end
+  end
+
+  defp exported(conn, %{format: :json}, page),
+    do: json(conn, 200, %{page | columns: Enum.map(page.columns, &Atom.to_string/1)})
+
+  defp exported(conn, request, page) do
+    name = "heph-#{page.table}-#{Date.to_iso8601(DateTime.to_date(request.from))}.csv"
+
+    conn
+    |> put_resp_content_type("text/csv")
+    |> put_resp_header("content-disposition", ~s(attachment; filename="#{name}"))
+    |> send_resp(200, ControlPlane.Export.Csv.render(page))
+  end
+
   def questions(conn, _params, _settings, _login),
-    do: json(conn, 200, %{questions: Read.questions()})
+    do: json(conn, 200, %{questions: Read.Questions.questions()})
 
   @doc """
   A stream of a workload's events as server-sent events: those after the cursor (the `after`
@@ -247,12 +426,12 @@ defmodule ControlPlane.Api.Endpoints do
 
     case conn.query_params["after"] || List.first(get_req_header(conn, "last-event-id")) do
       nil -> {:ok, 0}
-      value -> parse_int(value, 0..1_000_000_000)
+      value -> Params.integer(value, 0..1_000_000_000)
     end
   end
 
   defp follow(conn, id, cursor, settings, last_sent) do
-    case Read.events_after(id, cursor, Read.max_page()) do
+    case Read.Events.events_after(id, cursor, Read.Events.max_page()) do
       [] ->
         Process.sleep(settings.poll_ms)
         idle(conn, id, cursor, settings, last_sent)
@@ -301,7 +480,7 @@ defmodule ControlPlane.Api.Endpoints do
   end
 
   defp frame(event) do
-    data = Jason.encode!(Read.event(event))
+    data = Jason.encode!(Read.Events.event(event))
     "id: #{event.sequence}\nevent: #{event.kind}\ndata: #{data}\n\n"
   end
 
@@ -313,29 +492,11 @@ defmodule ControlPlane.Api.Endpoints do
   end
 
   defp ticket_params(%{"owner" => owner, "name" => name, "number" => number}) do
-    case parse_int(number, 1..1_000_000_000) do
+    case Params.integer(number, 1..1_000_000_000) do
       {:ok, number} -> {:ok, "#{owner}/#{name}", number}
       :error -> :error
     end
   end
-
-  defp int(conn, name, default, range) do
-    conn = fetch_query_params(conn)
-
-    case conn.query_params[name] do
-      nil -> {:ok, default}
-      value -> parse_int(value, range)
-    end
-  end
-
-  defp parse_int(value, range) when is_binary(value) do
-    case Integer.parse(value) do
-      {number, ""} -> if number in range, do: {:ok, number}, else: :error
-      _ -> :error
-    end
-  end
-
-  defp parse_int(_, _), do: :error
 
   defp json(conn, status, body) do
     conn |> put_resp_content_type("application/json") |> send_resp(status, Jason.encode!(body))

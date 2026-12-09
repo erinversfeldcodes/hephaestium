@@ -24,7 +24,7 @@ use serde_json::Value;
 
 use crate::layout;
 use crate::link::{Claim, Client, Failure, Token};
-use crate::run;
+use crate::run::{self, CONTAINER_VARIABLE};
 use crate::run_database::{self, Given, Without};
 use crate::run_lock;
 use crate::workspaces;
@@ -137,6 +137,137 @@ pub struct Options {
     pub keep_runs_for: Duration,
     /// The free space, in bytes, under the runs directory below which no claim is made.
     pub min_free: u64,
+    /// Where agents run.
+    pub containment: Containment,
+}
+
+/// Where a worker's agents run, as the command line says it: each flag as it was given, whether
+/// or not they can be taken together. [`Containment::from_flags`] says whether they can.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContainmentFlags {
+    /// The image the agent, the setup and the gates run in, when the environment does not name one.
+    pub image: Option<String>,
+    /// The internal Docker network, and the proxy on it that allows what a run needs.
+    pub network: Option<String>,
+    pub proxy: Option<String>,
+    /// Said by the operator: the container's network is not limited.
+    pub open_network: bool,
+    /// Said by the operator: agents run with no container, and so with no filesystem or network
+    /// boundary.
+    pub uncontained: bool,
+}
+
+/// Where a worker's agents run: in a container, which is what the executor is told to require, or
+/// with no boundary, which the worker's operator must say.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Containment {
+    /// Nothing was said. The executor is told to require a container, and the image is the one
+    /// the environment names, if it names one; a worker with none fails every workload before
+    /// its agent starts, and says so.
+    #[default]
+    Required,
+    /// An image was given, and how its network is limited.
+    Container(Container),
+    /// The operator said there is no container.
+    Uncontained,
+}
+
+/// A container the agents run in, as the command line gave it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Container {
+    /// The image the agent, the setup and the gates run in.
+    pub image: String,
+    /// The internal Docker network, and the proxy on it that allows what a run needs.
+    pub network: Option<String>,
+    pub proxy: Option<String>,
+    /// Said by the operator: the container's network is not limited.
+    pub open_network: bool,
+}
+
+impl Containment {
+    /// What the flags say, when they can be taken together.
+    ///
+    /// # Errors
+    ///
+    /// Says that an image and `--uncontained` were both given, that `--uncontained` was given
+    /// while the environment names an image, or that a container's network was given without an
+    /// image.
+    pub fn from_flags(flags: &ContainmentFlags) -> Result<Self, String> {
+        if flags.image.is_some() && flags.uncontained {
+            return Err(
+                "--container and --uncontained say opposite things: give one of them".to_owned(),
+            );
+        }
+        // The executor reads the same variable, so an image in the environment would still run
+        // the agents in a container while the start-up line, and the person, believed there was
+        // none.
+        if flags.uncontained && run::environment(CONTAINER_VARIABLE).is_some() {
+            return Err(format!(
+                "--uncontained says there is no container, and {CONTAINER_VARIABLE} names an image: unset one of them"
+            ));
+        }
+        let image = match &flags.image {
+            Some(image) => image,
+            None if flags.network.is_some() || flags.proxy.is_some() || flags.open_network => {
+                return Err(
+                    "--container-network, --container-proxy and --container-open-network go with --container IMAGE"
+                        .to_owned(),
+                );
+            }
+            None if flags.uncontained => return Ok(Self::Uncontained),
+            None => return Ok(Self::Required),
+        };
+        Ok(Self::Container(Container {
+            image: image.clone(),
+            network: flags.network.clone(),
+            proxy: flags.proxy.clone(),
+            open_network: flags.open_network,
+        }))
+    }
+
+    /// The image agents run in: the flag's, else the environment's the executor reads.
+    fn image(&self) -> Option<String> {
+        match self {
+            Self::Container(container) => Some(container.image.clone()),
+            Self::Required | Self::Uncontained => run::environment(CONTAINER_VARIABLE),
+        }
+    }
+
+    /// What the executor is given: the container flags, and that it must have a container unless
+    /// the worker was told there is none.
+    fn arguments(&self) -> Vec<String> {
+        match self {
+            Self::Required => vec!["--require-container".to_owned()],
+            Self::Uncontained => Vec::new(),
+            Self::Container(container) => {
+                let mut words = vec!["--container".to_owned(), container.image.clone()];
+                for (flag, value) in [
+                    ("--container-network", &container.network),
+                    ("--container-proxy", &container.proxy),
+                ] {
+                    if let Some(value) = value {
+                        words.extend([flag.to_owned(), value.clone()]);
+                    }
+                }
+                if container.open_network {
+                    words.push("--container-open-network".to_owned());
+                }
+                words.push("--require-container".to_owned());
+                words
+            }
+        }
+    }
+
+    /// What the worker says when it starts, so that how it was started shows in its log.
+    fn start_up_line(&self) -> String {
+        match (self.image(), self) {
+            (Some(image), _) => {
+                format!("heph: worker: agents run only in a container (image {image})")
+            }
+            (None, Self::Uncontained) => "heph: worker: started --uncontained: agents run with no container, so with no filesystem or network boundary".to_owned(),
+            (None, Self::Required | Self::Container(_)) => "heph: worker: agents run only in a container, and no image is set: every workload will fail before its agent starts until the worker is started with --container IMAGE or, knowing there is no filesystem or network boundary, with --uncontained".to_owned(),
+        }
+    }
 }
 
 /// The variable that sets the free-space floor in gigabytes, when no flag does.
@@ -189,13 +320,16 @@ fn free_bytes(runs: &Path) -> Result<u64, String> {
 }
 
 /// Whether a claim may be made now. `refusing` remembers that the last look found too little
-/// room, so that the refusal is said once and the return is said once, not every poll. A
-/// reading that fails does not stop work: it is said and the claim goes ahead.
+/// room, so that the refusal is said once and the return is said once, not every poll. `tell` is
+/// called at those two moments only, with whether the worker is now refusing, the bytes free and
+/// the floor, so that whoever watches the workers is told what the log says. A reading that fails
+/// does not stop work: it is said and the claim goes ahead.
 fn has_room(
     reading: &dyn Fn() -> Result<u64, String>,
     floor: u64,
     refusing: &mut bool,
     log: &mut dyn std::io::Write,
+    tell: &dyn Fn(bool, u64, u64),
 ) -> bool {
     let free = match reading() {
         Ok(free) => free,
@@ -213,6 +347,7 @@ fn has_room(
                 log,
                 "heph: worker: not claiming: {free} bytes free under the runs directory is below the floor of {floor} bytes; a run could fail with no space left"
             );
+            tell(true, free, floor);
         }
         *refusing = true;
         return false;
@@ -222,6 +357,7 @@ fn has_room(
             log,
             "heph: worker: claiming again: {free} bytes free is at or above the floor of {floor} bytes"
         );
+        tell(false, free, floor);
     }
     *refusing = false;
     true
@@ -485,6 +621,7 @@ pub fn run(
     }
 
     drop_stray_databases(&run::runs_dir(options.runs_dir.as_deref())?);
+    println!("{}", options.containment.start_up_line());
 
     // Set when one slot finds the worker cannot go on, which ends the others too.
     let halted = AtomicBool::new(false);
@@ -598,14 +735,31 @@ fn slot_reading(
 ) -> Result<(), String> {
     let mut failures: u32 = 0;
     let mut refusing = false;
+    let mut limited = false;
     while !stop() {
         stop_what_finished_runs_left(options);
         if seconds_now() < CLAIM_AGAIN_AT.load(Ordering::SeqCst) {
+            // Said once for each limit, where the worker would have asked for work, so that a
+            // person reading the log, and a test, can see that it held back and did not merely
+            // not get round to it.
+            if !limited {
+                limited = true;
+                let _ = writeln!(
+                    log,
+                    "heph: worker: the usage limit still holds, so no work is asked for"
+                );
+            }
             pause(SHORTEST_POLL, stop);
             continue;
         }
+        limited = false;
         // Looked at when the worker would next ask for work, on the pace it already keeps.
-        if !has_room(reading, options.min_free, &mut refusing, log) {
+        // The control plane cannot see a worker's disk, and a worker under the floor claims
+        // nothing, so it is told here; a notice that does not get through is not worth a stop.
+        let tell = |refusing: bool, free: u64, floor: u64| {
+            let _ = client.disk(refusing, free, floor);
+        };
+        if !has_room(reading, options.min_free, &mut refusing, log, &tell) {
             pause(SHORTEST_POLL, stop);
             continue;
         }
@@ -846,6 +1000,7 @@ fn serve_in(
         log,
         own,
     );
+    command.args(options.containment.arguments());
     let mut child = command.spawn().map_err(|error| {
         format!(
             "could not start the executor ({}): {error}",
@@ -1373,12 +1528,13 @@ mod tests {
             workloads: 1,
             keep_runs_for: Duration::from_hours(168),
             min_free: 0,
+            containment: Containment::default(),
         }
     }
 
     fn said(free: u64, floor: u64, refusing: &mut bool) -> (bool, String) {
         let mut log = Vec::new();
-        let room = has_room(&|| Ok(free), floor, refusing, &mut log);
+        let room = has_room(&|| Ok(free), floor, refusing, &mut log, &|_, _, _| {});
         (room, String::from_utf8(log).expect("utf8"))
     }
 
@@ -1399,6 +1555,23 @@ mod tests {
         assert!(room && line.is_empty());
     }
 
+    #[test]
+    fn the_control_plane_is_told_when_the_worker_starts_and_stops_refusing_and_not_in_between() {
+        let told = std::cell::RefCell::new(Vec::new());
+        let tell =
+            |refusing: bool, free: u64, floor: u64| told.borrow_mut().push((refusing, free, floor));
+        let mut refusing = false;
+        let mut log = Vec::new();
+        for free in [9_000_u64, 4_999, 4_000, 4_999, 5_000, 9_000] {
+            has_room(&|| Ok(free), 5_000, &mut refusing, &mut log, &tell);
+        }
+
+        assert_eq!(
+            *told.borrow(),
+            vec![(true, 4_999, 5_000), (false, 5_000, 5_000)]
+        );
+    }
+
     // A claim server on this machine that answers "no work" and counts the claims it was
     // asked for.
     fn counting_server() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
@@ -1412,11 +1585,78 @@ mod tests {
                 let Ok(mut stream) = stream else { continue };
                 let mut buffer = [0_u8; 4096];
                 let _ = stream.read(&mut buffer);
-                seen.fetch_add(1, Ordering::SeqCst);
+                // Only claims are counted: a notice about the disk is not a ask for work.
+                if String::from_utf8_lossy(&buffer).contains("/worker/claim") {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                }
                 let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
             }
         });
         (address, count)
+    }
+
+    fn flags(image: Option<&str>, network: Option<&str>, uncontained: bool) -> ContainmentFlags {
+        ContainmentFlags {
+            image: image.map(str::to_owned),
+            network: network.map(str::to_owned),
+            proxy: None,
+            open_network: false,
+            uncontained,
+        }
+    }
+
+    #[test]
+    fn flags_that_say_opposite_things_or_a_network_with_no_image_are_not_a_containment() {
+        let both = Containment::from_flags(&flags(Some("img"), None, true));
+        assert!(both.is_err_and(|e| e.contains("opposite things")));
+        for uncontained in [false, true] {
+            let alone = Containment::from_flags(&flags(None, Some("net"), uncontained));
+            assert!(
+                alone.is_err_and(|e| e.contains("go with --container IMAGE")),
+                "uncontained {uncontained}"
+            );
+        }
+        let open = ContainmentFlags {
+            open_network: true,
+            ..ContainmentFlags::default()
+        };
+        assert!(Containment::from_flags(&open).is_err());
+    }
+
+    #[test]
+    fn what_the_flags_say_is_what_the_executor_is_given() {
+        assert_eq!(
+            Containment::from_flags(&ContainmentFlags::default()),
+            Ok(Containment::Required)
+        );
+        assert_eq!(Containment::Required.arguments(), ["--require-container"]);
+        assert_eq!(
+            Containment::from_flags(&flags(None, None, true)),
+            Ok(Containment::Uncontained)
+        );
+        assert_eq!(Containment::Uncontained.arguments(), Vec::<String>::new());
+        let container = Containment::from_flags(&ContainmentFlags {
+            image: Some("img".to_owned()),
+            network: Some("net".to_owned()),
+            proxy: Some("px".to_owned()),
+            open_network: true,
+            uncontained: false,
+        })
+        .expect("a container");
+        assert_eq!(
+            container.arguments(),
+            [
+                "--container",
+                "img",
+                "--container-network",
+                "net",
+                "--container-proxy",
+                "px",
+                "--container-open-network",
+                "--require-container"
+            ]
+        );
+        assert!(container.start_up_line().contains("image img"));
     }
 
     // The free-space reading is stubbed; the slot, the claim and the server are real.
@@ -1430,7 +1670,15 @@ mod tests {
             let mut options = options_for(&runs);
             options.min_free = floor;
             let began = Instant::now();
-            let stop = || began.elapsed() > Duration::from_millis(600);
+            // A slot that asks is let go as soon as it has, however slow the machine is; one that
+            // must not ask is given a stretch of time in which it could have.
+            let stop = || {
+                if asks {
+                    count.load(Ordering::SeqCst) > 0 || began.elapsed() > Duration::from_secs(20)
+                } else {
+                    began.elapsed() > Duration::from_millis(600)
+                }
+            };
             let mut log = Vec::new();
             slot_reading(&client, &options, 1, &stop, &|| Ok(free), &mut log).expect("slot");
             let asked = count.load(Ordering::SeqCst);
@@ -1456,7 +1704,8 @@ mod tests {
             &|| Err("boom".to_owned()),
             5,
             &mut refusing,
-            &mut log
+            &mut log,
+            &|_, _, _| {}
         ));
         assert!(String::from_utf8(log).expect("utf8").contains("boom"));
     }
@@ -1473,9 +1722,16 @@ mod tests {
             &|| free_bytes(&here),
             u64::MAX,
             &mut refusing,
-            &mut log
+            &mut log,
+            &|_, _, _| {}
         ));
-        assert!(has_room(&|| free_bytes(&here), 1, &mut refusing, &mut log));
+        assert!(has_room(
+            &|| free_bytes(&here),
+            1,
+            &mut refusing,
+            &mut log,
+            &|_, _, _| {}
+        ));
     }
 
     #[test]

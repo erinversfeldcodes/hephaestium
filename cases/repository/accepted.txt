@@ -1,0 +1,31 @@
+# Repository names the runtime accepts, one per line, in every language.
+# Rules (GitHub's): exactly one "/". Owner: letters, digits and single hyphens, no leading or
+# trailing hyphen, 1 to 39 characters. Name: letters, digits, "-", "_" and ".", 1 to 100
+# characters, not "." or "..", and not ending in ".git" (in any case). Nothing else, and no
+# whitespace or control characters.
+# Lines starting with "#" are comments and empty lines are skipped; a line is otherwise read
+# exactly as it stands, with no trimming.
+a/b
+octocat/Hello-World
+o/n
+0/0
+A1/B2
+a-b/c
+a-b-c/d
+a1-2b/c
+owner/.github
+owner/a.b
+owner/a_b
+owner/a-b
+owner/_
+owner/-
+owner/...
+owner/.hidden
+owner/name.gitx
+owner/git
+owner/.gi
+owner/a.git.b
+rust-lang/rust
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/x
+a/rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+

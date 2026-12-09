@@ -11,8 +11,17 @@ defmodule ControlPlane.Schedule do
   # What reads no code host does not change with webhooks.
   @unchanged [
     {"7 * * * *", Jobs.RecheckOwed},
+    # Does nothing unless a person named a repository (HEPH_CALIBRATION_REPEATS).
+    {"3 * * * *", Jobs.RepeatJudgements},
     {"17 * * * *", Jobs.SweepWorkspaces},
-    {"37 * * * *", Jobs.RefreshPullRequests}
+    {"37 * * * *", Jobs.RefreshPullRequests},
+    # The marks that availability is read from are written whether or not anything is waiting.
+    {"*/5 * * * *", Jobs.NoteAlive},
+    {"47 * * * *", Jobs.RaiseSloNotice},
+    # An alert is looked for often, since the conditions it names are the ones that stop work.
+    {"*/15 * * * *", Jobs.RaiseAlerts},
+    # Commits have no delivery that wakes it, so it is hourly with webhooks on and off.
+    {"57 * * * *", Jobs.FindLaterFixes}
   ]
 
   @poll [

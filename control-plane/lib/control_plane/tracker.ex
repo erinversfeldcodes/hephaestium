@@ -30,6 +30,12 @@ defmodule ControlPlane.Tracker do
   """
   @callback tickets_labelled(project, labels :: [String.t()], page :: pos_integer()) ::
               {:ok, [Ticket.t()], boolean()} | error
+  @doc """
+  The tickets, open or closed, that carry the label and were made since a time, with their
+  text, newest first.
+  """
+  @callback tickets_since(project, label :: String.t(), since :: DateTime.t()) ::
+              {:ok, [ControlPlane.TicketReport.t()]} | error
   @callback ticket(project, key) :: {:ok, Ticket.t()} | error
   @callback parent(project, key) :: {:ok, Ticket.t() | nil} | error
   @callback ticket_history(project, key, keyword()) :: {:ok, [TicketEvent.t()]} | error
@@ -61,6 +67,9 @@ defmodule ControlPlane.Tracker do
 
   def tickets_labelled(repository, labels, page),
     do: call(repository, :tickets_labelled, [labels, page])
+
+  def tickets_since(repository, label, since),
+    do: call(repository, :tickets_since, [label, since])
 
   def ticket(repository, key), do: call(repository, :ticket, [key])
 

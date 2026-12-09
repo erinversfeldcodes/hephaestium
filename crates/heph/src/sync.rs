@@ -14,7 +14,6 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::lock::{Harness, Lock};
 
@@ -32,7 +31,7 @@ const LINKS_INTO: &str = "../../.athenaeum/skills";
 #[derive(Debug)]
 pub enum SyncError {
     /// `git` could not be run, or failed.
-    Git(String),
+    Git(crate::git::GitError),
     /// The tag the lock names now points at a different commit.
     PinMoved {
         /// The tag.
@@ -55,7 +54,8 @@ pub enum SyncError {
 impl fmt::Display for SyncError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Git(message) | Self::Io(message) => formatter.write_str(message),
+            Self::Git(error) => write!(formatter, "{error}"),
+            Self::Io(message) => formatter.write_str(message),
             Self::PinMoved { rev, locked, found } => write!(
                 formatter,
                 "the tag {rev} now points at {found}, but the lock records {locked}; \
@@ -108,23 +108,13 @@ impl Drop for Upstream {
 }
 
 fn git(arguments: &[&str], directory: Option<&Path>) -> Result<String, SyncError> {
-    let mut command = Command::new("git");
-    command.args(arguments).env("GIT_TERMINAL_PROMPT", "0");
-    if let Some(directory) = directory {
-        command.current_dir(directory);
-    }
-    let output = command
-        .output()
-        .map_err(|error| SyncError::Git(format!("git could not be run: {error}")))?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
-    } else {
-        Err(SyncError::Git(format!(
-            "git {} failed: {}",
-            arguments.first().copied().unwrap_or_default(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        )))
-    }
+    crate::git::output_with(
+        directory.unwrap_or_else(|| Path::new(".")),
+        arguments,
+        &[("GIT_TERMINAL_PROMPT", "0")],
+    )
+    .map(|text| text.trim().to_owned())
+    .map_err(SyncError::Git)
 }
 
 /// Fetch the source at a release tag, and the commit it resolves to.

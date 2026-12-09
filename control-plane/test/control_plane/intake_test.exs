@@ -12,21 +12,7 @@ defmodule ControlPlane.IntakeTest do
   @approved_at "2026-11-18T07:00:00Z"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-intake-#{System.unique_integer([:positive])}")
-    stand_in = StandInGitHub.install(dir)
-
-    previous = Application.get_env(:control_plane, :intake)
-
-    Application.put_env(:control_plane, :intake,
-      gh: stand_in.gh,
-      heph: stand_in.heph,
-      repositories: [@repo]
-    )
-
-    on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
-      File.rm_rf(dir)
-    end)
+    stand_in = StandInGitHub.install_for_test("intake", [@repo])
 
     # The base case: ticket 12 is labelled by a maintainer, who can write, and
     # nobody has edited it since.
@@ -111,6 +97,119 @@ defmodule ControlPlane.IntakeTest do
   end
 
   defp results, do: Run.run(@repo)
+
+  describe "an epic's integration branch" do
+    setup %{gh: gh} do
+      previous = Application.get_env(:control_plane, :settle)
+      on_exit(fn -> Application.put_env(:control_plane, :settle, previous) end)
+
+      StandInGitHub.respond(gh, "repos/#{@repo}", %{"default_branch" => "main"})
+
+      StandInGitHub.respond(gh, "repos/#{@repo}/git/ref/heads/main", %{
+        "object" => %{"sha" => String.duplicate("a", 40)}
+      })
+
+      :ok
+    end
+
+    defp child_of(gh, epic, labels \\ []) do
+      StandInGitHub.respond(gh, "repos/#{@repo}/issues/12/parent", %{
+        "number" => epic,
+        "id" => epic * 100,
+        "state" => "open",
+        "labels" => for(name <- labels, do: %{"name" => name})
+      })
+    end
+
+    defp integration(repositories),
+      do: Application.put_env(:control_plane, :settle, integration: repositories)
+
+    test "a child of an epic in a repository that chose it is based on the epic's branch, made when it is not there",
+         %{gh: gh} do
+      integration([@repo])
+      child_of(gh, 7)
+
+      assert [%{ticket: 12, result: :started}] = results()
+
+      assert [{"POST", "repos/#{@repo}/git/refs", fields}] = StandInGitHub.writes(gh)
+      assert "ref=refs/heads/epic/7" in fields
+
+      assert [call] = StandInGitHub.heph_calls(gh)
+      assert call =~ "--base-branch epic/7"
+    end
+
+    test "an epic can choose it for itself with a label, in a repository that did not", %{gh: gh} do
+      integration([])
+      child_of(gh, 7, ["heph:integration"])
+
+      assert [%{ticket: 12, result: :started}] = results()
+      assert [call] = StandInGitHub.heph_calls(gh)
+      assert call =~ "--base-branch epic/7"
+    end
+
+    test "an epic can choose per-child delivery with a label, in a repository that chose the branch",
+         %{gh: gh} do
+      integration([@repo])
+      child_of(gh, 7, ["heph:per-child"])
+
+      assert [%{ticket: 12, result: :started}] = results()
+      assert [call] = StandInGitHub.heph_calls(gh)
+      refute call =~ "--base-branch"
+      assert StandInGitHub.writes(gh) == []
+    end
+
+    test "a ticket with no epic is delivered per child, in a repository that chose the branch",
+         %{gh: gh} do
+      integration([@repo])
+
+      assert [%{ticket: 12, result: :started}] = results()
+      assert [call] = StandInGitHub.heph_calls(gh)
+      refute call =~ "--base-branch"
+      assert StandInGitHub.writes(gh) == []
+    end
+
+    test "a child of an epic in a repository that chose nothing is delivered per child", %{gh: gh} do
+      integration([])
+      child_of(gh, 7)
+
+      assert [%{ticket: 12, result: :started}] = results()
+      assert [call] = StandInGitHub.heph_calls(gh)
+      refute call =~ "--base-branch"
+      assert StandInGitHub.writes(gh) == []
+    end
+
+    test "an epic that could not be looked up, for any reason but there being none, is no workload and is said",
+         %{gh: gh} do
+      integration([@repo])
+
+      StandInGitHub.fail(
+        gh,
+        "repos/#{@repo}/issues/12/parent",
+        "gh: Server Error (HTTP 502)"
+      )
+
+      assert [%{ticket: 12, result: {:skipped, {:could_not_build, message}}}] = results()
+      assert message =~ "502"
+      assert Repo.all(ControlPlane.Workload) == []
+      assert StandInGitHub.writes(gh) == []
+    end
+
+    test "a branch that could not be made is no workload, and is said", %{gh: gh} do
+      integration([@repo])
+      child_of(gh, 7)
+
+      StandInGitHub.fail_write(
+        gh,
+        "POST",
+        "repos/#{@repo}/git/refs",
+        "gh: Server Error (HTTP 502)"
+      )
+
+      assert [%{ticket: 12, result: {:skipped, {:could_not_build, message}}}] = results()
+      assert message =~ "epic/7"
+      assert Repo.all(ControlPlane.Workload) == []
+    end
+  end
 
   test "an approved ticket becomes a queued workload and a job, with the labeller as the approver",
        %{gh: gh} do

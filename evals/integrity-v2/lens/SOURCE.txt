@@ -1,0 +1,5 @@
+lens/integrity.md is a copy of packs/integrity/review.md of the Athenaeum branch feat/integrity-lens,
+taken from the working tree on 2026-12-06 on top of commit 178f59ce66974b141062ec71d7a3d243be821470.
+The working tree held uncommitted edits to that file (the review contract text and the ticket-not-given
+rule); the commit that carries them is named in the hand-off report. sha256 of the copy: eae120082a9c6d3d0065267729e6f71ecd4fed01c82b8fda89075d684b2eb195
+To measure a later text, copy this corpus to a new name and replace the file.

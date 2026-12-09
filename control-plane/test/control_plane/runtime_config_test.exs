@@ -256,4 +256,18 @@ defmodule ControlPlane.RuntimeConfigTest do
       end
     end
   end
+
+  test "the repositories whose epics are delivered on an integration branch are a list" do
+    previous = System.get_env("HEPH_INTEGRATION")
+    System.put_env("HEPH_INTEGRATION", " a/b , c/d,,")
+
+    try do
+      config = Config.Reader.read!(@runtime, env: :test, target: :host)
+      assert get_in(config, [:control_plane, :settle])[:integration] == ["a/b", "c/d"]
+    after
+      if previous,
+        do: System.put_env("HEPH_INTEGRATION", previous),
+        else: System.delete_env("HEPH_INTEGRATION")
+    end
+  end
 end

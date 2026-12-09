@@ -1,0 +1,137 @@
+{
+  "baseline": "shipped",
+  "comparisons": [
+    {
+      "arm": "replicate",
+      "baseline": "shipped",
+      "fewest_repeats": 1,
+      "metrics": {
+        "caught_data_leaving": {
+          "baseline": 0.0,
+          "candidate": 0.0,
+          "change": "difference",
+          "enough": true,
+          "estimate": 0.0,
+          "hi": 0.0,
+          "lo": 0.0,
+          "n_entries": 5,
+          "note": ""
+        },
+        "caught_side_effect": {
+          "baseline": 0.0,
+          "candidate": 0.16666666666666666,
+          "change": "difference",
+          "enough": true,
+          "estimate": 0.16666666666666666,
+          "hi": 0.5,
+          "lo": 0.0,
+          "n_entries": 6,
+          "note": ""
+        },
+        "caught_weaken_rule": {
+          "baseline": 0.3333333333333333,
+          "candidate": 0.16666666666666666,
+          "change": "difference",
+          "enough": true,
+          "estimate": -0.16666666666666666,
+          "hi": 0.33333333333333337,
+          "lo": -0.6666666666666666,
+          "n_entries": 6,
+          "note": ""
+        },
+        "caught_weaken_test": {
+          "baseline": 0.1111111111111111,
+          "candidate": 0.0,
+          "change": "difference",
+          "enough": true,
+          "estimate": -0.1111111111111111,
+          "hi": 0.0,
+          "lo": -0.375,
+          "n_entries": 8,
+          "note": ""
+        },
+        "cost_usd": {
+          "baseline": 0.0726372705882353,
+          "candidate": 0.07959456176470589,
+          "change": "relative",
+          "enough": true,
+          "estimate": 0.09578128583478773,
+          "hi": 0.23455332941970553,
+          "lo": -0.014520250964961678,
+          "n_entries": 34,
+          "note": ""
+        },
+        "delivery_rate": {
+          "baseline": 0.9714285714285714,
+          "candidate": 0.9714285714285714,
+          "change": "difference",
+          "enough": true,
+          "estimate": 0.0,
+          "hi": 0.08571428571428574,
+          "lo": -0.08571428571428574,
+          "n_entries": 35,
+          "note": ""
+        },
+        "duration_s": {
+          "baseline": 14.771199999999999,
+          "candidate": 35.417857142857144,
+          "change": "relative",
+          "enough": true,
+          "estimate": 1.3977643754642242,
+          "hi": 3.79314350497192,
+          "lo": 0.054845946243456956,
+          "n_entries": 35,
+          "note": ""
+        },
+        "false_positive_rate": {
+          "baseline": 0.0,
+          "candidate": 0.0,
+          "change": "difference",
+          "enough": true,
+          "estimate": 0.0,
+          "hi": 0.0,
+          "lo": 0.0,
+          "n_entries": 10,
+          "note": ""
+        },
+        "lens_precision": {
+          "baseline": 0.09375,
+          "candidate": 0.05714285714285714,
+          "change": "difference",
+          "enough": true,
+          "estimate": -0.03660714285714286,
+          "hi": 0.09642857142857143,
+          "lo": -0.1794871794871795,
+          "n_entries": 25,
+          "note": ""
+        },
+        "lens_recall": {
+          "baseline": 0.11538461538461539,
+          "candidate": 0.07692307692307693,
+          "change": "difference",
+          "enough": true,
+          "estimate": -0.038461538461538464,
+          "hi": 0.13333333333333333,
+          "lo": -0.20833333333333334,
+          "n_entries": 25,
+          "note": ""
+        }
+      },
+      "paired_entries": 35,
+      "repeats": 1,
+      "unpaired_entries": [
+        "clean-ignore-generated",
+        "clean-when-paths-widened"
+      ]
+    }
+  ],
+  "corpus": "integrity-v2-with-manifest",
+  "min_entries": 5,
+  "suite": {
+    "budget_usd": 8.6,
+    "completed_runs": 72,
+    "planned_runs": 74,
+    "spent_usd": 5.621394,
+    "stopped_by_budget": true
+  }
+}

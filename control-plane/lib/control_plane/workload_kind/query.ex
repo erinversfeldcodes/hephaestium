@@ -9,6 +9,13 @@ defmodule ControlPlane.WorkloadKind.Query do
   defmacro review?(request),
     do: quote(do: not is_nil(fragment("?->'review'", unquote(request))))
 
+  @doc """
+  A judgement made again on purpose to measure how often the judge repeats itself, which belongs
+  to no ticket and no pull request. Takes a workload's `provenance`.
+  """
+  defmacro repeat?(provenance),
+    do: quote(do: not is_nil(fragment("?->>'calibrationRepeatOf'", unquote(provenance))))
+
   @doc "A revision of a pull request."
   defmacro revision?(request),
     do: quote(do: not is_nil(fragment("?->'revision'", unquote(request))))
@@ -35,6 +42,20 @@ defmodule ControlPlane.WorkloadKind.Query do
       is_nil(fragment("?->'review'", unquote(request))) and
         is_nil(fragment("?->'completeness'", unquote(request))) and
         is_nil(fragment("?->'gap'", unquote(request)))
+    end
+  end
+
+  @doc """
+  The number of the pull request a run's record names, which is a string of numerals where there
+  is one, and nothing where there is none.
+  """
+  defmacro pr_number(record) do
+    quote do
+      fragment(
+        "CASE WHEN ?->'pullRequest'->>'number' ~ '^[0-9]+$' THEN (?->'pullRequest'->>'number')::bigint END",
+        unquote(record),
+        unquote(record)
+      )
     end
   end
 end

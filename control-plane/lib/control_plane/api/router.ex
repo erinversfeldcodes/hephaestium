@@ -2,7 +2,7 @@ defmodule ControlPlane.Api.Router do
   @moduledoc """
   Every route the API has, in one table, and the one place a request is let through.
 
-  A route is either `:public` (the login's three, and nothing else) or `:session`: it runs
+  A route is either `:public` (the login's three and the health probe's, and nothing else) or `:session`: it runs
   only for a request whose cookie is a good, unexpired session of a login still on the
   allowlist, and any other request, including one for a path that does not exist, is 401. A
   route cannot be reached around the session because there is no other way to dispatch to it.
@@ -14,7 +14,7 @@ defmodule ControlPlane.Api.Router do
   other:
 
     * `:session_write`: a person's own device tokens, and their reply to an agent's question
-      (made as them, with the user token their login gave), and their cancelling a workload. These need the session cookie and a
+      (made as them, with the user token their login gave), their cancelling a workload, and their label on what a judge said. These need the session cookie and a
       CSRF token, and ignore any bearer token.
     * `:worker`: an executor's. These need a device token as a bearer token, and ignore any
       cookie, so a browser can never be made to act as an executor and a token is no way to
@@ -57,6 +57,9 @@ defmodule ControlPlane.Api.Router do
     %{method: "GET", path: ~w(auth login), access: :public, handler: {Auth, :login}},
     %{method: "GET", path: ~w(auth callback), access: :public, handler: {Auth, :callback}},
     %{method: "GET", path: ~w(auth logout), access: :public, handler: {Auth, :logout}},
+    # The one route a probe from outside can use. It says only whether the database answers.
+    %{method: "GET", path: ~w(api health), access: :public, handler: {Endpoints, :health}},
+    %{method: "GET", path: ~w(api alerts), access: :session, handler: {Endpoints, :alerts}},
     %{method: "GET", path: ~w(api session), access: :session, handler: {Endpoints, :session}},
     %{method: "GET", path: ~w(api tickets), access: :session, handler: {Endpoints, :tickets}},
     %{
@@ -137,10 +140,37 @@ defmodule ControlPlane.Api.Router do
       access: :session,
       handler: {Endpoints, :spend_days}
     },
+    %{
+      method: "GET",
+      path: ~w(api spend merged),
+      access: :session,
+      handler: {Endpoints, :spend_merged}
+    },
+    %{
+      method: "GET",
+      path: ~w(api spend overview),
+      access: :session,
+      handler: {Endpoints, :spend_overview}
+    },
+    %{
+      method: "GET",
+      path: ~w(api outcomes),
+      access: :session,
+      handler: {Endpoints, :outcomes}
+    },
+    %{
+      method: "GET",
+      path: ~w(api export),
+      access: :session,
+      handler: {Endpoints, :export}
+    },
     %{method: "GET", path: ~w(api questions), access: :session, handler: {Endpoints, :questions}},
     %{method: "GET", path: ~w(api schedule), access: :session, handler: {Endpoints, :schedule}},
     %{method: "GET", path: ~w(api queue), access: :session, handler: {Endpoints, :queue}},
     %{method: "GET", path: ~w(api soak), access: :session, handler: {Endpoints, :soak}},
+    %{method: "GET", path: ~w(api slo), access: :session, handler: {Endpoints, :slo}},
+    %{method: "GET", path: ~w(api refusals), access: :session, handler: {Endpoints, :refusals}},
+    %{method: "GET", path: ~w(api fleet), access: :session, handler: {Endpoints, :fleet}},
     %{
       method: "GET",
       path: ~w(api tickets :owner :name :number findings),
@@ -149,9 +179,39 @@ defmodule ControlPlane.Api.Router do
     },
     %{
       method: "GET",
+      path: ~w(api tickets :owner :name :number trace),
+      access: :session,
+      handler: {Endpoints, :trace}
+    },
+    %{
+      method: "GET",
+      path: ~w(api tickets :owner :name :number attempts diff),
+      access: :session,
+      handler: {Endpoints, :attempts_diff}
+    },
+    %{
+      method: "GET",
       path: ~w(api lenses precision),
       access: :session,
       handler: {Endpoints, :precision}
+    },
+    %{
+      method: "GET",
+      path: ~w(api labels queue),
+      access: :session,
+      handler: {Endpoints, :label_queue}
+    },
+    %{
+      method: "GET",
+      path: ~w(api calibration),
+      access: :session,
+      handler: {Endpoints, :calibration}
+    },
+    %{
+      method: "POST",
+      path: ~w(api labels),
+      access: :session_write,
+      handler: {Endpoints, :label}
     },
     %{
       method: "POST",
@@ -233,6 +293,13 @@ defmodule ControlPlane.Api.Router do
       access: :worker,
       link: true,
       handler: {Worker, :record}
+    },
+    %{
+      method: "POST",
+      path: ~w(worker disk),
+      access: :worker,
+      link: true,
+      handler: {Worker, :disk}
     },
     %{
       method: "POST",

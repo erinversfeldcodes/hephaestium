@@ -1,0 +1,3 @@
+# name version, one a line; every version is pinned
+shellcheck 0.9.0
+fasttally 2.1 https://packages.example.invalid/fasttally-2.1.tgz

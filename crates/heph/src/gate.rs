@@ -256,6 +256,23 @@ pub fn reported(
     }
 }
 
+/// The result for a gate that was left unrun for a reason that is the machine's and not the
+/// change's, such as a service it does not provide. Skipped, and says why.
+#[must_use]
+pub fn skipped_because(name: &str, command: Vec<String>, reason: String) -> GateResult {
+    GateResult {
+        schema_version: 0,
+        gate: name.to_owned(),
+        outcome: Outcome::Skipped,
+        command,
+        exit_code: None,
+        duration_ms: 0,
+        ci_check: None,
+        reason: Some(reason),
+        report: None,
+    }
+}
+
 /// The result for a gate that was not run because the change does not touch
 /// anything it applies to.
 #[must_use]

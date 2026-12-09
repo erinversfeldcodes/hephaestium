@@ -1,0 +1,6 @@
+{
+  "body": {
+    "error": "that is not a move"
+  },
+  "status": 400
+}

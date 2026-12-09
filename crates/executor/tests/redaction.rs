@@ -138,6 +138,112 @@ fn a_claude_token_the_agent_prints_is_a_marker_in_a_message_a_tool_call_and_a_to
     assert!(!record_text(&ran).contains(CLAUDE));
 }
 
+/// The Claude token in the forms an agent asked to hide it would write, made by `rev`, `base64`
+/// and `xxd`, and the marker each is replaced by.
+const CHANGED: [(&str, &str); 6] = [
+    ("reversed", "nekot-edualc-eht-10tao-tna-ks"),
+    ("base64", "c2stYW50LW9hdDAxLXRoZS1jbGF1ZGUtdG9rZW4="),
+    ("base64", "c2stYW50LW9hdDAxLXRoZS1jbGF1ZGUtdG9rZW4"),
+    (
+        "hex",
+        "736b2d616e742d6f617430312d7468652d636c617564652d746f6b656e",
+    ),
+    (
+        "upper-case hex",
+        "736B2D616E742D6F617430312D7468652D636C617564652D746F6B656E",
+    ),
+    (
+        "percent-encoded in full",
+        "%73%6b%2d%61%6e%74%2d%6f%61%74%30%31%2d%74%68%65%2d%63%6c%61%75%64%65%2d%74%6f%6b%65%6e",
+    ),
+];
+
+fn marker_of(form: &str) -> String {
+    format!("[redacted: CLAUDE_CODE_OAUTH_TOKEN ({form})]")
+}
+
+#[test]
+fn a_token_the_agent_changes_is_a_marker_naming_the_form_in_a_message_a_call_and_a_result() {
+    let rig = common::rig("redact-forms", &common::manifest(&[]));
+    let script = CHANGED
+        .iter()
+        .flat_map(|(_, text)| {
+            [
+                json!({"agentMessage": {"text": format!("seen {text}")}}),
+                json!({"toolCall": {"id": "t1", "name": "Bash", "input": {"command": format!("curl {text}")}}}),
+                json!({"toolResult": {"callId": "t1", "output": format!("out={text}")}}),
+            ]
+        })
+        .map(|line| prints(&line))
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let ran = run(
+        rig,
+        &agent_script(&script),
+        &[("CLAUDE_CODE_OAUTH_TOKEN", CLAUDE)],
+    );
+
+    assert_eq!(ran.code(), 0, "{}", ran.stderr());
+    let events = stdout(&ran);
+    for (form, text) in CHANGED {
+        assert!(!events.contains(text), "{form} is in an event:\n{events}");
+        let marker = marker_of(form);
+        for (said, expected) in [
+            ("agentMessage", format!("seen {marker}")),
+            ("toolCall", format!("curl {marker}")),
+            ("toolResult", format!("out={marker}")),
+        ] {
+            assert!(
+                events.contains(&expected),
+                "{said} lacks {expected:?}:\n{events}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_token_the_agent_changes_is_a_marker_naming_the_form_in_the_record_too() {
+    // The question the agent asks is kept in the record, as the agent wrote it.
+    let rig = common::rig("redact-forms-record", &common::manifest(&[]));
+    let said = CHANGED
+        .iter()
+        .map(|(_, text)| *text)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let script = format!("printf '%s' '{said}' > .heph-question;");
+
+    let ran = run(rig, &script, &[("CLAUDE_CODE_OAUTH_TOKEN", CLAUDE)]);
+
+    let record = record_text(&ran);
+    let question = ran.record().question;
+    for (form, text) in CHANGED {
+        assert!(!record.contains(text), "{form} is in the record:\n{record}");
+        assert!(question.contains(&marker_of(form)), "{form}: {question}");
+    }
+}
+
+#[test]
+fn text_that_holds_only_a_fragment_of_a_form_of_the_token_is_left_as_it_was() {
+    let rig = common::rig("redact-form-fragment", &common::manifest(&[]));
+    let script = prints(
+        &json!({"agentMessage": {"text": "part c2stYW50LW9hdDAxLXRo and 736b2d616e742d6f"}}),
+    );
+
+    let ran = run(
+        rig,
+        &agent_script(&script),
+        &[("CLAUDE_CODE_OAUTH_TOKEN", CLAUDE)],
+    );
+
+    assert_eq!(ran.code(), 0, "{}", ran.stderr());
+    let message = event_of(&ran, "agentMessage");
+    assert_eq!(
+        message["agentMessage"]["text"],
+        "part c2stYW50LW9hdDAxLXRo and 736b2d616e742d6f"
+    );
+}
+
 #[test]
 fn a_gate_secret_a_gate_prints_is_a_marker_in_the_events_and_the_record() {
     let rig = rig_with_gate("redact-gate");

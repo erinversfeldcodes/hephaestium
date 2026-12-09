@@ -280,6 +280,17 @@ echo "$$" > "$d/pid-$id"
 
     /// As `start`, with more arguments to `heph worker`.
     fn start_with(&self, address: &str, mode: &Executor, extra_args: &[&str]) -> Worker {
+        self.start_in(address, mode, extra_args, &[])
+    }
+
+    /// As `start_with`, with these variables set in the worker's environment.
+    fn start_in(
+        &self,
+        address: &str,
+        mode: &Executor,
+        extra_args: &[&str],
+        variables: &[(&str, &str)],
+    ) -> Worker {
         let executor = self.executor(mode);
         let claude = self.secret_file();
         let out = self.home.0.join("worker.out");
@@ -302,6 +313,7 @@ echo "$$" > "$d/pid-$id"
         .env("HEPH_GITHUB_TOKEN", GITHUB_SECRET)
         .env_remove("HEPH_GITHUB_TOKEN_FILE")
         .env_remove("CLAUDE_CODE_OAUTH_TOKEN")
+        .envs(variables.iter().copied())
         .env("CLAUDE_CODE_OAUTH_TOKEN_FILE", claude)
         // Most tests here are not about databases, and a cluster for each would be slow:
         // a directory that holds no server means no run is given one.
@@ -674,7 +686,6 @@ fn a_stop_during_a_run_stops_the_executor_gives_the_workload_back_and_exits() {
         assert!(Instant::now() < until);
         std::thread::sleep(Duration::from_millis(25));
     }
-    std::thread::sleep(Duration::from_millis(300));
     let claims = server.to("/worker/claim").len();
 
     let status = worker.stops();
@@ -810,7 +821,7 @@ fn a_control_plane_that_cannot_be_reached_is_tried_again_and_not_given_up_on() {
     let address = format!("http://{}", free.local_addr().expect("an address"));
     drop(free);
     let mut worker = rig.start(&address, &Executor::Completes);
-    std::thread::sleep(Duration::from_millis(2500));
+    waits_for_output(&worker, "trying again");
 
     assert!(
         worker.child.try_wait().expect("to wait").is_none(),
@@ -880,6 +891,21 @@ fn gives_two() -> Server {
         }
         ok()
     })
+}
+
+/// Wait until the worker has said `text`, which is the positive sign that it got as far as
+/// whatever a test then shows it did not do. A fixed sleep shows only that nothing happened in
+/// that time, which on a loaded machine may be before the worker had done anything.
+fn waits_for_output(worker: &Worker, text: &str) {
+    let until = Instant::now() + Duration::from_secs(60);
+    while !worker.output().contains(text) {
+        assert!(
+            Instant::now() < until,
+            "the worker never said {text:?}: {}",
+            worker.output()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
 }
 
 fn waits_for_pid(rig: &Rig, id: &str) -> String {
@@ -999,7 +1025,11 @@ fn a_worker_runs_one_workload_at_a_time_unless_asked_for_more() {
         !s.to(&format!("/worker/workloads/{FIRST}/events"))
             .is_empty()
     });
-    std::thread::sleep(Duration::from_millis(1500));
+    // The worker says it is running the first before it is stopped, and a stop ends every slot
+    // it has before it returns, so a second slot that was going to claim has done so by then.
+    // A fixed wait would show only that nothing was claimed in that time.
+    waits_for_output(&worker, &format!("workload {FIRST}: running"));
+    worker.stops();
     assert_eq!(
         server.to("/worker/claim").len(),
         1,
@@ -1007,7 +1037,6 @@ fn a_worker_runs_one_workload_at_a_time_unless_asked_for_more() {
     );
     let claim: Value = serde_json::from_str(&server.to("/worker/claim")[0].body).expect("JSON");
     assert_eq!(claim["slots"], 1);
-    worker.stops();
 }
 
 #[test]
@@ -1160,7 +1189,7 @@ fn nothing_is_removed_when_the_control_plane_cannot_say_what_it_holds() {
     server.wait_for("the question", |s| {
         !s.to("/worker/workloads/held").is_empty()
     });
-    std::thread::sleep(Duration::from_millis(500));
+    waits_for_output(&worker, "none was removed");
     assert!(old.join("work/target/big").is_file());
     worker.stops();
 }
@@ -1182,7 +1211,7 @@ fn nothing_is_removed_when_the_held_answer_has_an_entry_that_is_not_an_id() {
     server.wait_for("the question", |s| {
         !s.to("/worker/workloads/held").is_empty()
     });
-    std::thread::sleep(Duration::from_millis(500));
+    waits_for_output(&worker, "none was removed");
     assert!(old.join("work/target/big").is_file());
     worker.stops();
 }
@@ -1448,7 +1477,8 @@ fn a_worker_whose_run_hit_the_usage_limit_claims_nothing_until_it_resets() {
     // What it said is sent as any run's is: the control plane queues the work again.
     assert_eq!(sequences(&server), ["1", "2"]);
     let claims = server.to("/worker/claim").len();
-    std::thread::sleep(Duration::from_secs(4));
+    // The worker says so when it reaches the point where it would have claimed and holds back.
+    waits_for_output(&worker, "the usage limit still holds");
 
     assert_eq!(
         server.to("/worker/claim").len(),
@@ -1979,7 +2009,7 @@ fn a_limit_with_no_reset_time_stops_claiming_for_a_quarter_of_an_hour() {
             .is_empty()
     });
     let claims = server.to("/worker/claim").len();
-    std::thread::sleep(Duration::from_secs(4));
+    waits_for_output(&worker, "the usage limit still holds");
 
     assert_eq!(
         server.to("/worker/claim").len(),
@@ -2058,4 +2088,192 @@ fn a_run_given_again_to_the_worker_that_lost_it_starts_from_its_own_checkout() {
         worker.output()
     );
     worker.stops();
+}
+
+/// What the executor was started with for the one workload a worker was given, and what the worker
+/// said when it started, with these arguments to `heph worker`.
+fn executor_args_given(name: &str, extra: &[&str]) -> (Vec<String>, String) {
+    let rig = Rig::new(name);
+    let server = gives_once(FIRST, 1);
+    let mut worker = rig.start_with(&server.address, &Executor::Completes, extra);
+    server.wait_for("the record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+    let args = std::fs::read_to_string(rig.seen().join(format!("args-{FIRST}"))).expect("a file");
+    assert!(worker.stops().success(), "{}", worker.output());
+    (args.lines().map(str::to_owned).collect(), worker.output())
+}
+
+#[test]
+fn a_worker_tells_its_executor_to_run_agents_only_in_a_container_unless_it_was_told_otherwise() {
+    let (args, said) = executor_args_given("contained-default", &[]);
+
+    assert!(args.iter().any(|a| a == "--require-container"), "{args:?}");
+    assert!(!args.iter().any(|a| a == "--container"), "{args:?}");
+    assert!(
+        said.contains("agents run only in a container") && said.contains("no image"),
+        "the start-up line says there is none: {said}"
+    );
+}
+
+#[test]
+fn a_worker_started_uncontained_does_not_require_one_and_says_so_when_it_starts() {
+    let (args, said) = executor_args_given("contained-off", &["--uncontained"]);
+
+    assert!(!args.iter().any(|a| a == "--require-container"), "{args:?}");
+    assert!(
+        said.contains("--uncontained") && said.contains("no filesystem or network boundary"),
+        "the start-up line shows it: {said}"
+    );
+}
+
+#[test]
+fn a_worker_given_an_image_passes_it_and_what_goes_with_it_and_still_requires_one() {
+    let (args, said) = executor_args_given(
+        "contained-image",
+        &[
+            "--container",
+            "agent-image",
+            "--container-network",
+            "heph-run",
+            "--container-proxy",
+            "http://allowlist:3128",
+        ],
+    );
+
+    let value_of = |flag: &str| {
+        let at = args
+            .iter()
+            .position(|a| a == flag)
+            .unwrap_or_else(|| panic!("{flag}: {args:?}"));
+        args[at + 1].clone()
+    };
+    assert_eq!(value_of("--container"), "agent-image");
+    assert_eq!(value_of("--container-network"), "heph-run");
+    assert_eq!(value_of("--container-proxy"), "http://allowlist:3128");
+    assert!(args.iter().any(|a| a == "--require-container"), "{args:?}");
+    assert!(said.contains("agent-image"), "{said}");
+}
+
+#[test]
+fn a_worker_started_uncontained_while_the_environment_names_an_image_is_refused_before_anything_is_claimed()
+ {
+    let rig = Rig::new("contained-env-and-flag");
+    let server = gives_once(FIRST, 1);
+    let mut worker = rig.start_in(
+        &server.address,
+        &Executor::Completes,
+        &["--uncontained"],
+        &[("HEPH_CONTAINER", "agent-image")],
+    );
+
+    let status = worker.ends();
+    assert!(!status.success(), "{}", worker.output());
+    let said = worker.output();
+    assert!(
+        said.contains("HEPH_CONTAINER") && said.contains("--uncontained"),
+        "{said}"
+    );
+    assert!(
+        server.to("/worker/claim").is_empty(),
+        "something was claimed"
+    );
+}
+
+#[test]
+fn an_image_named_only_in_the_environment_is_the_worker_image_and_is_still_required() {
+    let rig = Rig::new("contained-env");
+    let server = gives_once(FIRST, 1);
+    let mut worker = rig.start_in(
+        &server.address,
+        &Executor::Completes,
+        &[],
+        &[("HEPH_CONTAINER", "agent-image")],
+    );
+    server.wait_for("the record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+    let args = std::fs::read_to_string(rig.seen().join(format!("args-{FIRST}"))).expect("a file");
+
+    assert!(args.lines().any(|a| a == "--require-container"), "{args}");
+    assert!(worker.stops().success(), "{}", worker.output());
+    assert!(
+        worker.output().contains("image agent-image"),
+        "{}",
+        worker.output()
+    );
+}
+
+#[test]
+fn an_empty_image_in_the_environment_is_no_image_and_a_container_is_still_required() {
+    let rig = Rig::new("contained-empty");
+    let server = gives_once(FIRST, 1);
+    let mut worker = rig.start_in(
+        &server.address,
+        &Executor::Completes,
+        &[],
+        &[("HEPH_CONTAINER", "")],
+    );
+    server.wait_for("the record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+    let args = std::fs::read_to_string(rig.seen().join(format!("args-{FIRST}"))).expect("a file");
+
+    assert!(args.lines().any(|a| a == "--require-container"), "{args}");
+    assert!(worker.stops().success(), "{}", worker.output());
+    let said = worker.output();
+    assert!(
+        said.contains("no image is set") && !said.contains("image agent"),
+        "{said}"
+    );
+}
+
+#[test]
+fn every_slot_of_a_worker_with_two_is_required_to_run_its_agent_in_a_container() {
+    let rig = Rig::new("contained-two-slots");
+    let server = gives_two();
+    let mut worker = rig.start_with(
+        &server.address,
+        &Executor::Completes,
+        &["--workloads", "2", "--container", "agent-image"],
+    );
+    for id in [FIRST, SECOND] {
+        server.wait_for("a record", |s| {
+            !s.to(&format!("/worker/workloads/{id}/record")).is_empty()
+        });
+    }
+
+    for id in [FIRST, SECOND] {
+        let args = std::fs::read_to_string(rig.seen().join(format!("args-{id}"))).expect("a file");
+        let lines: Vec<&str> = args.lines().collect();
+        assert!(lines.contains(&"--require-container"), "{id}: {args}");
+        assert!(lines.contains(&"agent-image"), "{id}: {args}");
+    }
+    assert!(worker.stops().success(), "{}", worker.output());
+}
+
+#[test]
+fn a_worker_started_with_both_an_image_and_uncontained_is_refused_before_anything_is_claimed() {
+    let rig = Rig::new("contained-both");
+    let server = gives_once(FIRST, 1);
+    let mut worker = rig.start_with(
+        &server.address,
+        &Executor::Completes,
+        &["--container", "agent-image", "--uncontained"],
+    );
+
+    let status = worker.ends();
+    assert!(!status.success(), "{}", worker.output());
+    assert!(
+        worker.output().contains("--uncontained"),
+        "{}",
+        worker.output()
+    );
+    assert!(
+        server.to("/worker/claim").is_empty(),
+        "something was claimed"
+    );
 }

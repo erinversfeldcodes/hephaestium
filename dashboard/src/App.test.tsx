@@ -46,7 +46,7 @@ describe("the dashboard", () => {
 
     await user.click(await screen.findByRole("link", { name: "Teach the parser about guards" }));
 
-    expect(await screen.findByRole("region", { name: "Spend" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Where the spend went" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/tickets/erinversfeldcodes/gazebolang/12");
 
     window.history.back();
@@ -105,11 +105,19 @@ describe("the dashboard", () => {
             finished_at: null,
             settled_at: null,
             created_at: "2026-11-20T10:00:00Z",
+            spend: { usd: 0, tokens: 0, tokens_by_kind: { input: 0, output: 0, cache_creation: 0, cache_read: 0 }, running: false },
+            provenance: { control_plane: { known: false }, executor: { known: false } },
           },
         ],
         spend: { totals: { usd: 1 }, by_kind: { implementation: { usd: 1 } }, workloads: 1, parts: null },
       },
       "/api/spend/days?repository=o%2Fr&days=14": { days: [{ day: "2026-11-20", totals: { usd: 1 } }] },
+      "/api/spend/overview?days=28": {
+        days: [{ day: new Date().toISOString().slice(0, 10), totals: { usd: 1 }, by_repository: { "o/r": { usd: 1 } }, by_kind: { implementation: { usd: 1 } }, runs_finished: 1 }],
+        repositories: { "o/r": { usd: 1 } },
+        by_kind: { implementation: { usd: 1 } },
+        totals: { usd: 1 },
+      },
     };
     const fetcher = vi.fn<typeof fetch>(async (input) => {
       const body = answers[String(input)];
@@ -121,9 +129,9 @@ describe("the dashboard", () => {
     render(<App client={createClient(fetcher)} />);
 
     await user.click(await screen.findByRole("link", { name: "T" }));
-    await screen.findByRole("region", { name: "Spend" });
+    await screen.findByRole("region", { name: "Where the spend went" });
     await user.click(screen.getByRole("link", { name: "Spend" }));
-    await user.click(await screen.findByRole("link", { name: "o/r" }));
+    await user.click((await screen.findAllByRole("link", { name: "o/r" }))[0]!);
     await screen.findByRole("row", { name: /2026-11-20/ });
 
     await waitFor(() => expect(fetcher.mock.calls.length).toBeGreaterThanOrEqual(5));
@@ -140,7 +148,7 @@ describe("the dashboard", () => {
 
     await user.click(await screen.findByRole("link", { name: "Board" }));
 
-    expect(window.location.pathname).toBe("/board");
+    expect(window.location.pathname).toBe("/");
     expect(await screen.findByRole("region", { name: "In flight" })).toBeInTheDocument();
   });
 
@@ -151,6 +159,6 @@ describe("the dashboard", () => {
     await user.click(await screen.findByRole("link", { name: "Board" }));
 
     expect(screen.getByRole("link", { name: "Board" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("link", { name: "Tickets" })).not.toHaveAttribute("aria-current");
+    expect(screen.queryByRole("link", { name: "Tickets" })).toBeNull();
   });
 });

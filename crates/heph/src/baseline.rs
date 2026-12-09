@@ -840,11 +840,26 @@ fn covers_directory(named: &str, wanted: &str) -> bool {
     named == wanted
 }
 
+/// Whether a file is an input of a replay, under `evals/<corpus>/fixtures/`: a
+/// frozen copy of somebody else's repository, held by hash. Its manifests are
+/// not dependencies of this repository, and an update to one would change the
+/// corpus.
+fn is_replay_input(file: &str) -> bool {
+    let mut parts = file.split('/');
+    parts.next() == Some("evals") && parts.nth(1) == Some("fixtures")
+}
+
 fn dependabot_coverage(
     ecosystems: &BTreeMap<String, Ecosystem>,
     tree: &Tree,
 ) -> (Outcome, Option<String>) {
-    let wanted = detect(ecosystems, tree.files);
+    let own: Vec<String> = tree
+        .files
+        .iter()
+        .filter(|file| !is_replay_input(file))
+        .cloned()
+        .collect();
+    let wanted = detect(ecosystems, &own);
     if wanted.is_empty() {
         return (
             Outcome::NotApplicable,

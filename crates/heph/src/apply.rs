@@ -127,7 +127,7 @@ struct Planned {
 pub fn apply(
     root: &Path,
     answers_path: &Path,
-    repository: &str,
+    repository: &contracts::repository::Repository,
     year: u32,
     dry_run: bool,
 ) -> Result<Applied, CouldNotApply> {
@@ -211,16 +211,13 @@ pub fn apply(
 
 /// The values a template may use, by name. A value that is not given is absent.
 fn variables_for(
-    repository: &str,
+    repository: &contracts::repository::Repository,
     year: u32,
     answers: &Answers,
 ) -> BTreeMap<&'static str, Option<String>> {
-    let (owner, name) = repository
-        .split_once('/')
-        .unwrap_or((repository, repository));
     BTreeMap::from([
-        ("owner", Some(owner.to_owned())),
-        ("repository", Some(name.to_owned())),
+        ("owner", Some(repository.owner().to_owned())),
+        ("repository", Some(repository.name().to_owned())),
         ("year", Some(year.to_string())),
         ("licence", Some(answers.licence.clone())),
         ("holder", answers.holder.clone()),
@@ -551,6 +548,20 @@ mod tests {
         assert_eq!(year_of(20_089), 2025);
         assert_eq!(year_of(20_453), 2025);
         assert_eq!(year_of(20_454), 2026);
+    }
+
+    #[test]
+    fn a_repository_that_is_not_owner_and_name_is_refused_before_anything_is_read() {
+        // The repository is read once, where `--repo` or the remote is, so `apply` is never
+        // given text that is not one.
+        for repository in ["nope", "a/b/c", "-a/b", "a/b c", ""] {
+            let refused = crate::github::repository_of(Path::new("."), Some(repository))
+                .expect_err(repository);
+            assert!(
+                refused.to_string().contains("OWNER/NAME"),
+                "{repository}: {refused}"
+            );
+        }
     }
 
     #[test]

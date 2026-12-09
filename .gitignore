@@ -8,7 +8,7 @@ result-*
 target/
 _build/
 deps/
-node_modules/
+node_modules
 dashboard/dist/
 control-plane/tmp/
 

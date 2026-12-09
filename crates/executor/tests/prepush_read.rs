@@ -83,7 +83,12 @@ fn writes(contents: &Value) -> String {
 
 /// Read the local commit under `pack` with an agent that runs `script`. Returns what the
 /// reading came to, and what the workload had spent when it was done.
-fn read(local: &Local, pack: &str, script: &str, spent: f64) -> (Result<Value, String>, f64) {
+fn read(
+    local: &Local,
+    pack: &str,
+    script: &str,
+    spent: f64,
+) -> (Result<Value, prepush::NoVerdict>, f64) {
     let adapter = Stub {
         command: vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()],
         env_names: Vec::new(),
@@ -110,12 +115,16 @@ fn read(local: &Local, pack: &str, script: &str, spent: f64) -> (Result<Value, S
     (said, cell.get())
 }
 
-fn refused(said: &Result<Value, String>, words: &[&str]) {
-    let Err(reason) = said else {
+fn refused(said: &Result<Value, prepush::NoVerdict>, words: &[&str]) {
+    let Err(none) = said else {
         panic!("a verdict was kept: {said:?}");
     };
     for word in words {
-        assert!(reason.contains(word), "{word:?} is not in: {reason}");
+        assert!(
+            none.reason.contains(word),
+            "{word:?} is not in: {}",
+            none.reason
+        );
     }
 }
 
@@ -205,6 +214,28 @@ fn an_agent_that_edits_a_source_file_beside_gh_state_is_still_caught() {
 }
 
 #[test]
+fn a_reader_that_made_a_commit_is_a_fault_and_is_not_started_again() {
+    let local = local("prepush-commits");
+    let script = format!(
+        "git -c user.name=r -c user.email=r@example.invalid commit -q --allow-empty -m 'a commit by the reader'; {}",
+        writes(&verdict(&local.commit, "rust"))
+    );
+
+    let (kept, _) = read(&local, "rust", &script, 0.0);
+
+    let Err(none) = kept else {
+        panic!("a verdict was kept");
+    };
+    assert_eq!(
+        none.cause,
+        prepush::Cause::ChangedTheWork,
+        "{}",
+        none.reason
+    );
+    assert!(!none.retryable(), "{}", none.reason);
+}
+
+#[test]
 fn an_agent_that_fails_gives_none() {
     let local = local("prepush-fails");
 
@@ -251,7 +282,8 @@ fn a_reader_is_not_told_of_a_pull_request_or_of_anyone_elses_verdict() {
 
     let asked = prepush::as_review(&local.workload, &lens("rust"), &local.commit);
     let review = asked.review.as_ref().expect("a read is a review");
-    let prompt = executor::review::prompt(&asked, review, None, std::path::Path::new("/work/w"));
+    let prompt =
+        executor::review::prompt(&asked, review, None, None, std::path::Path::new("/work/w"));
 
     // What the executor writes, before the contract's own text, which has words of its own.
     let ours = prompt
@@ -306,7 +338,7 @@ fn revised(name: &str, failures: &[(&str, &str)]) -> Local {
 fn prompt_of(local: &Local, pack: &str) -> String {
     let asked = prepush::as_review(&local.workload, &lens(pack), &local.commit);
     let review = asked.review.as_ref().expect("a read is a review");
-    executor::review::prompt(&asked, review, None, std::path::Path::new("/work/w"))
+    executor::review::prompt(&asked, review, None, None, std::path::Path::new("/work/w"))
 }
 
 #[test]

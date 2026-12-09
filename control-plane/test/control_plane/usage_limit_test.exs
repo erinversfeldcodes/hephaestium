@@ -18,15 +18,7 @@ defmodule ControlPlane.UsageLimitTest do
   @reset "2100-01-01T00:00:00Z"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-limit-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    previous = Application.get_env(:control_plane, :intake)
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [])
-
-    on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
-      File.rm_rf(dir)
-    end)
+    gh = StandInGitHub.install_for_test("limit")
 
     %{gh: gh}
   end
@@ -48,8 +40,7 @@ defmodule ControlPlane.UsageLimitTest do
   defp comments(gh),
     do: for({"POST", @issue <> "/comments", [body]} <- StandInGitHub.writes(gh), do: body)
 
-  defp labels(gh),
-    do: for({"POST", @issue <> "/labels", [field]} <- StandInGitHub.writes(gh), do: field)
+  defp labels(gh), do: StandInGitHub.labels_added(gh, @issue)
 
   test "a limited run is not failed, and the same work is queued again", %{gh: gh} do
     run = limited(workload())

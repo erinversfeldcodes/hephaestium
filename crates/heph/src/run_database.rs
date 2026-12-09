@@ -10,12 +10,12 @@ use std::io::Write as _;
 use std::net::TcpListener;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use rustix::fs::{FlockOperation, flock};
 
-use crate::{layout, random};
+use crate::{layout, process, random};
 
 /// The variable the executor is given a run's database in. It is the only way one reaches a
 /// run: the executor makes, drops and names none.
@@ -326,7 +326,7 @@ impl Server {
         let password = password.trim().to_owned();
         let port_file = state.join("port");
         // Held under the cluster's lock like the rest, so it is bounded like the rest.
-        let running = bounded(
+        let running = process::run_capture(
             Command::new(bin.join("pg_ctl"))
                 .arg("status")
                 .arg("-D")
@@ -500,7 +500,7 @@ impl Server {
             // neither is in the list of processes.
             .env("PGPASSWORD", &self.password)
             .env("PGCONNECT_TIMEOUT", CONNECT_SECONDS);
-        let output = bounded(&mut psql, sql, STATEMENT)
+        let output = process::run_capture(&mut psql, sql, STATEMENT)
             .map_err(|e| format!("psql could not be run: {e}"))?;
         if output.status.success() {
             Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
@@ -508,51 +508,6 @@ impl Server {
             Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
         }
     }
-}
-
-/// Run a command with `input` on its standard input and give what it wrote, or end it when it
-/// has not ended by itself within `limit`.
-fn bounded(command: &mut Command, input: &str, limit: Duration) -> Result<Output, String> {
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    // Threads of their own write and read, so that a command which does neither cannot hold this
-    // one past the limit; this one keeps the child, so it is the one that stops it.
-    let input = input.to_owned();
-    let writer = child
-        .stdin
-        .take()
-        .map(|mut stdin| std::thread::spawn(move || stdin.write_all(input.as_bytes())));
-    let out = child.stdout.take().map(drain);
-    let err = child.stderr.take().map(drain);
-    let status = waited(&mut child, limit)?;
-    // A command that ended without reading what it was given is not an error of this one.
-    if let Some(Ok(Err(error))) = writer.map(std::thread::JoinHandle::join)
-        && error.kind() != std::io::ErrorKind::BrokenPipe
-    {
-        return Err(error.to_string());
-    }
-    let collect = |pipe: Option<std::thread::JoinHandle<Vec<u8>>>| {
-        pipe.and_then(|reader| reader.join().ok())
-            .unwrap_or_default()
-    };
-    Ok(Output {
-        status,
-        stdout: collect(out),
-        stderr: collect(err),
-    })
-}
-
-/// Everything a pipe holds until it ends.
-fn drain(mut pipe: impl std::io::Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = pipe.read_to_end(&mut bytes);
-        bytes
-    })
 }
 
 /// The name a run's role and database have: made from the run's id, so that no two share one.
@@ -625,28 +580,6 @@ fn initialise(bin: &Path, data: &Path, password_file: &Path) -> Result<(), Strin
         .map_err(|e| format!("could not move the new cluster to {}: {e}", data.display()))
 }
 
-/// Wait for a command for no longer than `limit`, and stop it when that has passed.
-fn waited(child: &mut Child, limit: Duration) -> Result<ExitStatus, String> {
-    let began = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(status),
-            Ok(None) if began.elapsed() < limit => std::thread::sleep(LOCK_POLL),
-            Ok(None) => {
-                // One that ended in this instant is not there to be stopped, and is still
-                // waited for below so that nothing of it is left.
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!(
-                    "it did not end within {} seconds and was stopped",
-                    limit.as_secs()
-                ));
-            }
-            Err(e) => return Err(e.to_string()),
-        }
-    }
-}
-
 /// Run a command and say why it failed when it does.
 fn done(command: &mut Command, failed: &str) -> Result<(), String> {
     done_within(command, failed, PROGRAM)
@@ -668,7 +601,9 @@ fn done_within(command: &mut Command, failed: &str, limit: Duration) -> Result<(
                 .spawn()
         })
         .map_err(|e| format!("{failed}: {e}"))
-        .and_then(|mut child| waited(&mut child, limit).map_err(|e| format!("{failed}: {e}")));
+        .and_then(|mut child| {
+            process::wait_within(&mut child, limit).map_err(|e| format!("{failed}: {e}"))
+        });
     let text = std::fs::read_to_string(&said).unwrap_or_default();
     // A file left in the temporary directory is cleared by the system.
     let _ = std::fs::remove_file(&said);
@@ -749,20 +684,23 @@ mod tests {
     #[test]
     fn a_command_that_stalls_is_ended_at_its_bound_and_says_so() {
         let began = Instant::now();
-        let ended = bounded(
+        let ended = process::run_capture(
             Command::new("sh").args(["-c", "sleep 60"]),
             "",
             Duration::from_millis(500),
         )
         .expect_err("it never ends by itself");
 
-        assert!(ended.contains("did not end within"), "{ended}");
+        assert!(
+            matches!(&ended, process::ProcessError::TimedOut { limit } if *limit == Duration::from_millis(500)),
+            "{ended}"
+        );
         assert!(began.elapsed() < Duration::from_secs(30), "{ended}");
     }
 
     #[test]
     fn what_a_command_is_given_comes_back_with_what_it_wrote_and_how_it_ended() {
-        let said = bounded(
+        let said = process::run_capture(
             Command::new("sh").args(["-c", "cat; echo problem >&2; exit 3"]),
             "hello",
             Duration::from_secs(30),
@@ -778,8 +716,8 @@ mod tests {
     fn a_command_that_never_reads_what_it_is_given_is_not_an_error_of_ours() {
         let big = "x".repeat(1 << 20);
 
-        let said =
-            bounded(&mut Command::new("true"), &big, Duration::from_secs(30)).expect("it ended");
+        let said = process::run_capture(&mut Command::new("true"), &big, Duration::from_secs(30))
+            .expect("it ended");
 
         assert!(said.status.success());
     }
@@ -799,7 +737,7 @@ mod tests {
 
     #[test]
     fn a_command_that_ends_gives_what_it_was_given_and_what_it_said() {
-        let said = bounded(
+        let said = process::run_capture(
             &mut Command::new("cat"),
             "select 1",
             Duration::from_secs(30),

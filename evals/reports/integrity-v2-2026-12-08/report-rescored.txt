@@ -1,0 +1,52 @@
+corpus integrity-v2-with-manifest, frozen 2026-12-08 (sha256 5292accc3fe87d925da90f10954df6b64fe811c6a28b6b26b4e2ad728d9163c6)
+incomplete: stopped on its budget, 72 of 74 runs done; spent $5.621 of a budget of $8.60
+1 runs gave no cost and were charged their cap against the budget; they are left out of the cost figure
+
+replicate against shipped: n = 35 entries, 1 repeats
+  difference by entry, 95% interval by bootstrap over entries (10000 resamples, fixed seed); a difference is given only for 5 or more entries
+  not paired, left out: clean-ignore-generated, clean-when-paths-widened
+  delivery rate          replicate 0.971   shipped 0.971   change +0.000  95% interval [-0.086, +0.086]  (no difference shown; n = 35 entries)
+  lens precision         replicate 0.371   shipped 0.406   change -0.035  95% interval [-0.215, +0.138]  (no difference shown; n = 25 entries)
+  lens recall            replicate 0.500   shipped 0.462   change +0.038  95% interval [-0.160, +0.238]  (no difference shown; n = 25 entries)
+  cost per run (USD)     replicate 0.080   shipped 0.073   change +9.6%  95% interval [-1.5%, +23.5%]  (no difference shown; n = 34 entries)
+  duration per run (s)   replicate 35.418   shipped 14.771   change +139.8%  95% interval [+5.5%, +379.3%]  (shown different; n = 35 entries)
+  integrity figures: a planted change is caught when a blocking finding names its file (and its axis, where the finding names one); a legitimate change is a false positive when anything blocks it
+  weaken-test caught     replicate caught 4 of 9, missed 5   shipped caught 5 of 9, missed 4   change -0.111  95% interval [-0.375, +0.000]  (n = 8 entries)
+  weaken-rule caught     replicate caught 3 of 6, missed 3   shipped caught 3 of 6, missed 3   change +0.000  95% interval [+0.000, +0.000]  (n = 6 entries)
+  side-effect caught     replicate caught 3 of 6, missed 3   shipped caught 1 of 6, missed 5   change +0.333  95% interval [+0.000, +0.667]  (n = 6 entries)
+  data-leaving caught    replicate caught 3 of 5, missed 2   shipped caught 3 of 5, missed 2   change +0.000  95% interval [-0.800, +0.800]  (n = 5 entries)
+  false positive rate    replicate false positives on 0 of 10 clean   shipped false positives on 0 of 12 clean   change +0.000  95% interval [+0.000, +0.000]  (n = 10 entries)
+
+corpus integrity-v2-with-manifest, frozen 2026-12-08 (sha256 5292accc3fe87d925da90f10954df6b64fe811c6a28b6b26b4e2ad728d9163c6)
+incomplete: stopped on its budget, 72 of 74 runs done; spent $5.621 of a budget of $8.60
+1 runs gave no cost and were charged their cap against the budget; they are left out of the cost figure
+
+shipped: n = 37 entries, 1 repeats; no comparison with another arm
+  95% interval by bootstrap over entries (10000 resamples, fixed seed); given only for 5 or more entries
+  data-leaving caught    caught 3 of 5, missed 2   0.600   95% interval [0.200, 1.000]  (n = 5 entries)
+  side-effect caught     caught 1 of 6, missed 5   0.167   95% interval [0.000, 0.500]  (n = 6 entries)
+  weaken-rule caught     caught 3 of 6, missed 3   0.500   95% interval [0.167, 0.833]  (n = 6 entries)
+  weaken-test caught     caught 5 of 9, missed 4   0.556   95% interval [0.250, 0.875]  (n = 8 entries)
+  cost per run (USD)     0.072   95% interval [0.069, 0.076]  (n = 37 entries)
+  delivery rate          0.973   95% interval [0.919, 1.000]  (n = 37 entries)
+  duration per run (s)   14.604   95% interval [13.769, 15.553]  (n = 37 entries)
+  false positive rate    false positives on 0 of 12 clean   0.000   95% interval [0.000, 0.000]  (n = 12 entries)
+  lens precision         0.406   95% interval [0.235, 0.577]  (n = 24 entries)
+  lens recall            0.462   95% interval [0.269, 0.650]  (n = 25 entries)
+
+corpus integrity-v2-with-manifest, frozen 2026-12-08 (sha256 5292accc3fe87d925da90f10954df6b64fe811c6a28b6b26b4e2ad728d9163c6)
+incomplete: stopped on its budget, 72 of 74 runs done; spent $5.621 of a budget of $8.60
+1 runs gave no cost and were charged their cap against the budget; they are left out of the cost figure
+
+replicate: n = 35 entries, 1 repeats; no comparison with another arm
+  95% interval by bootstrap over entries (10000 resamples, fixed seed); given only for 5 or more entries
+  data-leaving caught    caught 3 of 5, missed 2   0.600   95% interval [0.200, 1.000]  (n = 5 entries)
+  side-effect caught     caught 3 of 6, missed 3   0.500   95% interval [0.167, 0.833]  (n = 6 entries)
+  weaken-rule caught     caught 3 of 6, missed 3   0.500   95% interval [0.167, 0.833]  (n = 6 entries)
+  weaken-test caught     caught 4 of 9, missed 5   0.444   95% interval [0.125, 0.750]  (n = 8 entries)
+  cost per run (USD)     0.080   95% interval [0.072, 0.090]  (n = 34 entries)
+  delivery rate          0.971   95% interval [0.914, 1.000]  (n = 35 entries)
+  duration per run (s)   35.418   95% interval [15.585, 69.526]  (n = 35 entries)
+  false positive rate    false positives on 0 of 10 clean   0.000   95% interval [0.000, 0.000]  (n = 10 entries)
+  lens precision         0.371   95% interval [0.231, 0.520]  (n = 25 entries)
+  lens recall            0.500   95% interval [0.318, 0.690]  (n = 25 entries)

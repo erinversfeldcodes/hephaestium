@@ -7,7 +7,14 @@ defmodule ControlPlane.Queue do
 
   import Ecto.Query
 
-  alias ControlPlane.{Repo, Scheduling, Workload, WorkloadKind, WorkloadLease, Workloads}
+  alias ControlPlane.{
+    Repo,
+    Scheduling,
+    Workload,
+    WorkloadView,
+    WorkloadKind,
+    Workloads
+  }
 
   @doc "The waiting runs, in the order a worker that could take any of them would be given them."
   @spec list() :: [map()]
@@ -19,9 +26,9 @@ defmodule ControlPlane.Queue do
         id: workload.id,
         repository: workload.repository,
         ticket: workload.ticket_number,
-        title: get_in(workload.workload, ["ticket", "title"]),
+        title: WorkloadView.ticket_title(workload),
         kind: WorkloadKind.of(workload.workload),
-        lens: get_in(workload.workload, ["review", "lens"]),
+        lens: WorkloadView.lens(workload),
         created_at: workload.inserted_at,
         due_at: workload.due_at,
         pinned: workload.pin_position != nil,
@@ -31,21 +38,7 @@ defmodule ControlPlane.Queue do
   end
 
   # In the order a claim takes them.
-  defp waiting do
-    Repo.all(
-      from w in Workload,
-        left_join: l in WorkloadLease,
-        on: l.workload_id == w.id and l.active,
-        where: w.state == "queued" and is_nil(l.workload_id),
-        order_by: [
-          asc_nulls_last: w.pin_position,
-          asc: w.due_at,
-          asc: w.inserted_at,
-          asc: w.ticket_number,
-          asc: w.id
-        ]
-    )
-  end
+  defp waiting, do: Workloads.waiting_in_claim_order()
 
   @doc """
   Move a waiting run: `%{"to" => "top" | "bottom"}`, `%{"up" => n}`, `%{"down" => n}`, or

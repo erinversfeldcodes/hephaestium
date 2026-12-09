@@ -14,7 +14,7 @@ defmodule ControlPlane.Findings do
 
   import Ecto.Query
 
-  alias ControlPlane.{FindingMark, Repo, Workload, Workloads}
+  alias ControlPlane.{FindingMark, Repo, Workload, Workloads, Text}
 
   @doc "A ticket's findings, oldest first, each as the API gives it."
   @spec of_ticket(String.t(), integer()) :: [map()]
@@ -42,7 +42,7 @@ defmodule ControlPlane.Findings do
       entry(id, "before the push", finding["lens"], finding["round"] || 1, finding)
       |> Map.merge(%{
         outcome: outcome(finding["outcome"]),
-        said_by: blank(finding["saidBy"])
+        said_by: Text.blank(finding["saidBy"])
       })
     end
   end
@@ -129,9 +129,6 @@ defmodule ControlPlane.Findings do
   defp outcome("OUTCOME_REJECTED"), do: "rejected"
   defp outcome(_), do: nil
 
-  defp blank(""), do: nil
-  defp blank(text), do: text
-
   defp marks([]), do: %{}
 
   defp marks(ids) do
@@ -193,6 +190,19 @@ defmodule ControlPlane.Findings do
   """
   @spec precision(String.t()) :: %{String.t() => map()}
   def precision(repository) do
+    repository
+    |> all()
+    |> Enum.group_by(& &1.lens)
+    |> Map.new(fn {lens, findings} -> {lens, counts(findings)} end)
+    |> Map.reject(fn {_lens, counts} -> counts.raised == 0 end)
+  end
+
+  @doc """
+  Every finding the lenses made in a repository, each as `of_ticket/2` gives it, with the
+  workload that holds it.
+  """
+  @spec all(String.t()) :: [map()]
+  def all(repository) do
     workloads =
       Workloads.with_findings(repository,
         workload: ["review"],
@@ -203,10 +213,9 @@ defmodule ControlPlane.Findings do
 
     workloads
     |> Enum.group_by(& &1.ticket_number)
-    |> Enum.flat_map(fn {_ticket, of_the_ticket} -> found(of_the_ticket, marks) end)
-    |> Enum.group_by(& &1.lens)
-    |> Map.new(fn {lens, findings} -> {lens, counts(findings)} end)
-    |> Map.reject(fn {_lens, counts} -> counts.raised == 0 end)
+    |> Enum.flat_map(fn {ticket, of_the_ticket} ->
+      for finding <- found(of_the_ticket, marks), do: Map.put(finding, :ticket, ticket)
+    end)
   end
 
   defp counts(findings) do

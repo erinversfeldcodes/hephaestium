@@ -6,52 +6,6 @@ import { days, detail, fakeClient, question, replied, summary } from "./fixtures
 import { SpendPage } from "./views/SpendPage";
 import { BoardPage } from "./views/BoardPage";
 import { TicketDetailPage } from "./views/TicketDetailPage";
-import { TicketListPage } from "./views/TicketListPage";
-
-const forever = () => new Promise<never>(() => undefined);
-
-describe("the ticket list", () => {
-  it("lists each ticket with its title, its latest run and how many runs it has had", async () => {
-    render(<TicketListPage client={fakeClient()} />);
-
-    const row = await screen.findByRole("row", { name: /Teach the parser about guards/ });
-    expect(within(row).getByRole("link", { name: "Teach the parser about guards" })).toHaveAttribute(
-      "href",
-      "/tickets/erinversfeldcodes/gazebolang/12",
-    );
-    expect(within(row).getByText("erinversfeldcodes/gazebolang #12")).toBeInTheDocument();
-    expect(within(row).getByText("review")).toBeInTheDocument();
-    expect(within(row).getByText("running")).toBeInTheDocument();
-    expect(within(row).getByText("2")).toBeInTheDocument();
-  });
-
-  it("names a ticket by its number when it has no title", async () => {
-    render(<TicketListPage client={fakeClient({ tickets: async () => [{ ...summary, title: null }] })} />);
-
-    expect(await screen.findByRole("link", { name: "#12" })).toBeInTheDocument();
-  });
-
-  it("says when there are no tickets", async () => {
-    render(<TicketListPage client={fakeClient({ tickets: async () => [] })} />);
-
-    expect(await screen.findByText("No ticket has had a run yet.")).toBeInTheDocument();
-  });
-
-  it("says it is loading, and says so when it fails", async () => {
-    const { unmount } = render(<TicketListPage client={fakeClient({ tickets: forever })} />);
-    expect(screen.getByText("Loading")).toBeInTheDocument();
-    unmount();
-
-    render(<TicketListPage client={fakeClient({ tickets: async () => Promise.reject(new ApiError(500, "x")) })} />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("could not be read");
-  });
-
-  it("offers the sign-in when the session has ended", async () => {
-    render(<TicketListPage client={fakeClient({ tickets: async () => Promise.reject(new ApiError(401, "x")) })} />);
-
-    expect(await screen.findByRole("link", { name: "Sign in with GitHub" })).toHaveAttribute("href", "/auth/login");
-  });
-});
 
 describe("a ticket", () => {
   it("shows its runs with their state and kind, who approved, and what it spent", async () => {
@@ -67,10 +21,9 @@ describe("a ticket", () => {
     expect(within(runs[0]!).getByText("octocat")).toBeInTheDocument();
     expect(within(runs[1]!).getByText("running")).toBeInTheDocument();
 
-    const spend = screen.getByRole("region", { name: "Spend" });
-    expect(within(spend).getByText("$1.50 and 12,345 tokens")).toBeInTheDocument();
-    expect(within(spend).getByText("implementation")).toBeInTheDocument();
-    expect(within(spend).getByText("$1.25")).toBeInTheDocument();
+    const spend = screen.getByRole("region", { name: "Where the spend went" });
+    expect(spend).toHaveTextContent("$1.50 and 12,345 tokens over 2 steps");
+    expect(within(within(spend).getByRole("list", { name: "Dollars by step" })).getAllByRole("listitem")[0]).toHaveTextContent("Implementation$1.25 10k");
   });
 
   it("says when there is no such ticket", async () => {
@@ -112,6 +65,7 @@ describe("a ticket", () => {
     expect(agentText).not.toHaveBeenCalled();
     expect(screen.queryByText("It is in a.ex.")).not.toBeInTheDocument();
 
+    await userEvent.click(await screen.findByRole("button", { name: /^Implemented/ }));
     const run = screen.getByRole("group", { name: /implementation/ });
     expect(run).toHaveAttribute("id", "run-w-1");
     await userEvent.click(within(run).getByRole("button", { name: "Read what the agent said" }));
@@ -126,6 +80,7 @@ describe("a ticket", () => {
     });
     render(<TicketDetailPage client={client} repository="erinversfeldcodes/gazebolang" number={12} />);
 
+    await userEvent.click(await screen.findByRole("button", { name: /^Implemented/ }));
     const run = await screen.findByRole("group", { name: /implementation/ });
     await userEvent.click(within(run).getByRole("button", { name: "Read what the agent said" }));
 
@@ -149,6 +104,7 @@ describe("a ticket", () => {
     });
     render(<TicketDetailPage client={client} repository="erinversfeldcodes/gazebolang" number={12} />);
 
+    await userEvent.click(await screen.findByRole("button", { name: /^Implemented/ }));
     const run = await screen.findByRole("group", { name: /implementation/ });
     await userEvent.click(within(run).getByRole("button", { name: "Read what the agent said" }));
 
@@ -172,6 +128,7 @@ describe("a ticket", () => {
       />,
     );
 
+    await userEvent.click(await screen.findByRole("button", { name: /^Implemented/ }));
     const run = await screen.findByRole("group", { name: /implementation/ });
     await userEvent.click(within(run).getByRole("button", { name: "Read what the agent said" }));
 
@@ -191,11 +148,12 @@ describe("a ticket", () => {
       />,
     );
 
+    await userEvent.click(await screen.findByRole("button", { name: /^Implemented/ }));
     const run = await screen.findByRole("group", { name: /implementation/ });
     await userEvent.click(within(run).getByRole("button", { name: "Read what the agent said" }));
 
     expect(await within(run).findByRole("alert")).toHaveTextContent("could not be read");
-    expect(screen.getByRole("region", { name: "Spend" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Where the spend went" })).toBeInTheDocument();
   });
 
 });
@@ -220,15 +178,6 @@ describe("spend", () => {
     expect(asked).toEqual([["erinversfeldcodes/gazebolang", 14]]);
   });
 
-  it("asks which repository when none is chosen, from those that have tickets", async () => {
-    render(<SpendPage client={fakeClient()} repository={null} />);
-
-    expect(await screen.findByRole("link", { name: "erinversfeldcodes/gazebolang" })).toHaveAttribute(
-      "href",
-      "/spend?repository=erinversfeldcodes%2Fgazebolang",
-    );
-  });
-
   it("says when nothing was spent in the period", async () => {
     render(<SpendPage client={fakeClient({ spendDays: async () => [] })} repository="o/r" />);
 
@@ -241,7 +190,7 @@ describe("a question waiting for a person", () => {
     const asked = { ...question, question: "Use <b>Postgres</b>?\nOr SQLite?" };
     render(<TicketDetailPage client={fakeClient({ question: async () => asked })} repository="o/r" number={12} />);
 
-    const panel = await screen.findByRole("region", { name: "Question" });
+    const panel = await screen.findByRole("region", { name: "Needs your answer" });
     expect(panel).toHaveTextContent("Use <b>Postgres</b>?");
     expect(panel.querySelector("b")).toBeNull();
   });
@@ -265,7 +214,7 @@ describe("a question waiting for a person", () => {
     render(<TicketDetailPage client={fakeClient()} repository="o/r" number={12} />);
 
     await screen.findByRole("region", { name: "Runs" });
-    expect(screen.queryByRole("region", { name: "Question" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Needs your answer" })).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
@@ -382,7 +331,7 @@ describe("the board", () => {
     workloads: 3,
     latest: at("failed", 120),
     runs: runs("failed"),
-    needs: { kind: "failure" as const, step: "format-rust", runs: 3 },
+    needs: { kind: "failure" as const, step: "format-rust", runs: 3, reason: null },
   };
   const shipped = {
     ...summary,
@@ -394,7 +343,7 @@ describe("the board", () => {
     pullRequest: { number: 9, url: "https://example.test/9", state: "merged" as const, checks: "passing" as const },
   };
   const rows = [inFlight, asking, broken, shipped];
-  const row = (name: string) => screen.getByRole("link", { name }).closest("li") as HTMLElement;
+  const row = (name: string) => screen.getByRole("link", { name }).closest('[role="row"]') as HTMLElement;
 
   it("groups rows by what they ask of a person, and shows no group that is empty", async () => {
     render(<BoardPage client={fakeClient({ tickets: async () => rows })} />);
@@ -406,6 +355,45 @@ describe("the board", () => {
       "href",
       "/tickets/o/other/5",
     );
+  });
+
+  it("says each row's state in the ticket's words, and a shipped ticket whose last run failed as shipped", async () => {
+    const shippedAfterFailure = {
+      ...shipped,
+      number: 6,
+      title: "Shipped though it failed",
+      settledAt: null,
+      latest: at("failed", 30),
+      runs: [...runs("completed"), { kind: "completeness", state: "failed", lens: null, at: ago(5), failedGate: null, verdict: null }],
+    };
+    const reviewsQueued = {
+      ...inFlight,
+      number: 7,
+      title: "Reviews queued",
+      latest: at("queued", 3),
+      waiting: { since: ago(3), approvedBy: "octocat", noWorker: false },
+      pullRequest: { number: 8, url: "https://example.test/8", state: "open" as const, checks: "pending" as const },
+      runs: [...runs("completed"), { kind: "review", state: "queued", lens: "spec", at: ago(3), failedGate: null, verdict: null }],
+    };
+    render(<BoardPage client={fakeClient({ tickets: async () => [...rows, shippedAfterFailure, reviewsQueued] })} />);
+
+    await screen.findByRole("link", { name: "Moving one" });
+    const word = (name: string) => row(name).querySelector(".where .state")?.textContent;
+    expect(word("Asked one")).toBe("needs you");
+    expect(word("Moving one")).toBe("in flight");
+    expect(word("Other repo")).toBe("shipped");
+    expect(word("Shipped though it failed")).toBe("shipped");
+    expect(word("Reviews queued")).toBe("in flight");
+  });
+
+  it("shows the time on the step a ticket in flight is on, and none for one that is not", async () => {
+    const going = { ...inFlight, number: 31, title: "Going one", approvedAt: ago(95) };
+    render(<BoardPage client={fakeClient({ tickets: async () => [going, { ...asking, approvedAt: ago(95) }, { ...inFlight, number: 32, title: "Unknown one", approvedAt: null }] })} />);
+
+    await screen.findByRole("link", { name: "Going one" });
+    expect(row("Going one").querySelector(".stage")).toHaveTextContent("Implementing · 1 h 35 m elapsed");
+    expect(row("Asked one").querySelector(".stage")).not.toHaveTextContent("elapsed");
+    expect(row("Unknown one").querySelector(".stage")).not.toHaveTextContent("elapsed");
   });
 
   it("shows no group with nothing in it", async () => {

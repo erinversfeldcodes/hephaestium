@@ -1,0 +1,4 @@
+# one rule a line: name = on|off
+no-tabs = on
+no-trailing-space = on
+max-line-length = 120

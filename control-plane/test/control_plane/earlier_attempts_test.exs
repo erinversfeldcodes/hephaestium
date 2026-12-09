@@ -88,4 +88,117 @@ defmodule ControlPlane.EarlierAttemptsTest do
     assert Enum.all?(carried, &String.valid?(&1["why"]))
     assert Enum.all?(carried, &(&1["why"] =~ "cut"))
   end
+
+  describe "what is left to read of each attempt, beside what the prompt says" do
+    defp reviewed(parent, lens, findings) do
+      {:ok, review} =
+        Workloads.create(
+          Map.put(workload(), "review", %{"lens" => lens, "pullRequestNumber" => "9"}),
+          parent: parent
+        )
+
+      Repo.update_all(from(w in Workload, where: w.id == ^review.id),
+        set: [state: "completed", record: %{"review" => %{"findings" => findings}}]
+      )
+    end
+
+    defp finding(title, blocking?),
+      do: %{
+        "title" => title,
+        "blocking" => blocking?,
+        "severity" => if(blocking?, do: "P1", else: "P3"),
+        "location" => "src/lib.rs:12",
+        "evidence" => "the evidence of #{title}",
+        "revision" => "fix #{title}"
+      }
+
+    test "an attempt carries the blocking findings the lenses made on it, and not the others" do
+      id = attempt("completed", %{}, 0, "refused by the review lenses")
+      reviewed(id, "spec", [finding("blocks", true), finding("only a note", false)])
+
+      assert [%{"findings" => [found]}] = attempts()
+
+      assert found == %{
+               "lens" => "spec",
+               "title" => "blocks",
+               "location" => "src/lib.rs:12",
+               "evidence" => "the evidence of blocks",
+               "revision" => "fix blocks"
+             }
+    end
+
+    test "an attempt carries every gate it ran with how it ended and the end of its output" do
+      record = %{
+        "gates" => [
+          %{"name" => "format", "result" => %{"outcome" => "passed"}, "output" => "fine"},
+          %{"name" => "test", "result" => %{"outcome" => "failed"}, "output" => "1) boom failed"}
+        ]
+      }
+
+      attempt("failed", record, 0, "gate test failed")
+
+      assert [%{"gates" => gates}] = attempts()
+
+      assert gates == [
+               %{"name" => "format", "outcome" => "passed", "output" => "fine"},
+               %{"name" => "test", "outcome" => "failed", "output" => "1) boom failed"}
+             ]
+    end
+
+    test "a revision's attempt carries the checks it was made to fix" do
+      {:ok, created} =
+        Workloads.create(
+          Map.put(workload(), "revision", %{
+            "pullRequestNumber" => "9",
+            "attempt" => 1,
+            "failures" => [%{"name" => "rust", "result" => "failure", "excerpt" => "FAILED x"}]
+          })
+        )
+
+      Repo.update_all(from(w in Workload, where: w.id == ^created.id),
+        set: [state: "failed", reason: "timed out in a gate"]
+      )
+
+      assert [%{"checks" => [check]}] = attempts()
+      assert check == %{"name" => "rust", "result" => "failure", "excerpt" => "FAILED x"}
+    end
+
+    test "the time an attempt spent by kind of work is carried as the record kept it" do
+      record = %{"timeSpent" => %{"byKind" => [%{"kind" => "gate", "ms" => "120000"}]}}
+      attempt("failed", record, 0, "ran out of time")
+
+      assert [%{"time" => time}] = attempts()
+      assert time =~ "gate 2 min"
+    end
+
+    test "nothing of another ticket is carried" do
+      other = %{
+        workload()
+        | "ticket" => Map.put(workload()["ticket"], "number", "13")
+      }
+
+      {:ok, created} = Workloads.create(other)
+
+      Repo.update_all(from(w in Workload, where: w.id == ^created.id),
+        set: [state: "failed", reason: "the other ticket's reason"]
+      )
+
+      assert EarlierAttempts.add(%{"id" => "new"}, @repo, @ticket) == %{"id" => "new"}
+    end
+
+    test "what is left to read is bounded, and says what was cut" do
+      long = String.duplicate("x", 50_000)
+
+      record = %{
+        "gates" => [%{"name" => "test", "result" => %{"outcome" => "failed"}, "output" => long}]
+      }
+
+      attempt("failed", record, 0, "gate test failed")
+
+      assert [%{"gates" => [%{"output" => output}]}] = attempts()
+      assert byte_size(output) <= 16_500
+      assert output =~ "cut"
+      assert String.ends_with?(output, "xxxx")
+    end
+  end
 end

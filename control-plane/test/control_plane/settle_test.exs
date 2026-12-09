@@ -18,16 +18,7 @@ defmodule ControlPlane.SettleTest do
   @runs "repos/#{@repo}/commits/#{@sha}/check-runs?per_page=100"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-settle-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    previous = Application.get_env(:control_plane, :intake)
-
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [])
-
-    on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
-      File.rm_rf(dir)
-    end)
+    gh = StandInGitHub.install_for_test("settle")
 
     {:ok, record} = Workloads.create(workload())
     id = record.id
@@ -72,8 +63,7 @@ defmodule ControlPlane.SettleTest do
 
   defp runs(list), do: %{"total_count" => length(list), "check_runs" => list}
 
-  defp labels(gh),
-    do: for({"POST", @issue <> "/labels", [field]} <- StandInGitHub.writes(gh), do: field)
+  defp labels(gh), do: StandInGitHub.labels_added(gh, @issue)
 
   defp removed(gh),
     do: for({"DELETE", @issue <> "/labels/" <> label, _} <- StandInGitHub.writes(gh), do: label)
@@ -814,6 +804,12 @@ defmodule ControlPlane.SettleTest do
       assert excerpt =~ "FAILED: reset spec at reset.rs:40"
       assert excerpt =~ "reset_spec failed"
       assert byte_size(excerpt) <= 8_000
+
+      assert revision.workload["revision"]["trigger"] == %{
+               "kind" => "checks_failed",
+               "checks" => ["ci"]
+             }
+
       refute excerpt =~ "noise line 1\n", "the tail of the log, not its start"
 
       assert_enqueued(
@@ -826,6 +822,22 @@ defmodule ControlPlane.SettleTest do
       assert [comment] = comments(gh)
       assert comment =~ "revision 1 of 2"
       assert comment =~ "ci"
+    end
+
+    test "a failed check that is a gate of the run is a revision for a failed gate", %{id: id} do
+      Workloads.keep_record(id, %{
+        "outcome" => "OUTCOME_COMPLETED",
+        "pullRequest" => %{"url" => @pr_url, "headBranch" => @branch},
+        "gates" => [%{"name" => "ci", "result" => %{"outcome" => "passed"}}]
+      })
+
+      assert result(id) == {:revising, 1}
+
+      assert revision_of(id).workload["revision"]["trigger"] == %{
+               "kind" => "gate_failed",
+               "gate" => "ci",
+               "checks" => ["ci"]
+             }
     end
 
     test "colour codes in a log do not reach the agent", %{gh: gh, id: id} do
@@ -1493,6 +1505,7 @@ defmodule ControlPlane.SettleTest do
       assert revision.state == "queued"
       assert %{"failures" => [], "baseMoved" => moved} = revision.workload["revision"]
       assert moved["overlappingFiles"] == ["e2e/tests/account.spec.ts"]
+      assert revision.workload["revision"]["trigger"] == %{"kind" => "base_moved"}
       assert [comment] = comments(gh)
       assert comment =~ "conflicts with its base"
       assert comment =~ "e2e/tests/account.spec.ts"

@@ -47,7 +47,12 @@
         "result": "needs_revision",
         "excerpt": "src/a.ts:1"
       }
-    ]
+    ],
+    "trigger": {
+      "kind": "review_blocked",
+      "lens": "spec",
+      "findings": 1
+    }
   },
   "diagnose": true,
   "knownCauses": [

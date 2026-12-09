@@ -11,7 +11,7 @@ defmodule ControlPlane.DeviceTokens do
 
   import Ecto.Query
 
-  alias ControlPlane.{DeviceToken, ExecutorLink, Repo, WorkloadLease}
+  alias ControlPlane.{DeviceToken, ExecutorLink, Repo, WorkloadLease, Config}
   alias ControlPlane.Api.Settings
 
   @prefix "hdt_"
@@ -72,7 +72,7 @@ defmodule ControlPlane.DeviceTokens do
   @spec slots(%DeviceToken{}, term()) :: :ok
   def slots(%DeviceToken{id: id}, slots) when is_integer(slots) and slots >= 1 and slots <= 64 do
     slots =
-      case (Application.get_env(:control_plane, :parallelism) || [])[:proven] do
+      case Config.get(:parallelism, :proven) do
         proven when is_integer(proven) and proven >= 1 -> min(slots, proven)
         _ -> slots
       end
@@ -94,6 +94,35 @@ defmodule ControlPlane.DeviceTokens do
     Repo.aggregate(
       from(l in WorkloadLease, where: l.token_id == ^id and l.active and l.expires_at > ^now),
       :count
+    )
+  end
+
+  @doc """
+  Keep what the executor says of its disk: that it refuses claims because the free space is under
+  its floor, or that it claims again. The control plane cannot see a worker's disk, and a worker
+  that claims nothing looks the same as one that is gone.
+  """
+  @spec disk(%DeviceToken{}, boolean(), non_neg_integer(), non_neg_integer()) :: :ok
+  def disk(%DeviceToken{id: id}, refusing, free, floor) do
+    Repo.update_all(from(t in DeviceToken, where: t.id == ^id),
+      set: [
+        disk_refusing: refusing,
+        disk_free_bytes: free,
+        disk_floor_bytes: floor,
+        disk_reported_at: now()
+      ]
+    )
+
+    :ok
+  end
+
+  @doc "The tokens, not revoked, whose executor said it refuses claims for want of disk."
+  @spec refusing_for_disk() :: [%DeviceToken{}]
+  def refusing_for_disk do
+    Repo.all(
+      from t in DeviceToken,
+        where: t.disk_refusing and is_nil(t.revoked_at),
+        order_by: [t.login, t.name]
     )
   end
 
@@ -164,9 +193,9 @@ defmodule ControlPlane.DeviceTokens do
   claimed within the time a claim waits and a little over. A workload whose approver has none
   waits.
   """
-  @spec connected?(String.t()) :: boolean()
-  def connected?(login) do
-    since = DateTime.add(now(), -ExecutorLink.connected_for_ms(), :millisecond)
+  @spec connected?(String.t(), DateTime.t()) :: boolean()
+  def connected?(login, at \\ now()) do
+    since = DateTime.add(at, -ExecutorLink.connected_for_ms(), :millisecond)
 
     Repo.exists?(
       from t in DeviceToken,

@@ -21,14 +21,25 @@ defmodule ControlPlane.EarlierAttempts do
   # length the commands take about a third of an attempt's share and leave the rest to why it ended.
   @command 200
 
+  # What is left to read of an attempt beside what the prompt says: each of its gates with the end
+  # of its output, the findings the lenses made on it that blocked, the checks it was made to fix,
+  # and where its time went. Each is cut from its start, as the prompt's text is.
+  @gate_output 16_000
+  @field 2_000
+  @check_excerpt 4_000
+
   @doc "Put the latest earlier attempts that did not end well in the request, when there are any."
   @spec add(map(), String.t(), integer()) :: map()
   def add(workload, repository, number) do
+    ticket = Workloads.for_ticket(repository, number)
+    children = Enum.group_by(ticket, & &1.parent_id)
+
     attempts =
-      repository
-      |> Workloads.for_ticket(number)
+      ticket
       |> Enum.reverse()
-      |> Enum.flat_map(&attempt/1)
+      |> Enum.flat_map(fn attempted ->
+        for item <- attempt(attempted), do: Map.merge(item, detail(attempted, children))
+      end)
       |> Enum.take(@attempts)
       |> within_total()
 
@@ -56,6 +67,62 @@ defmodule ControlPlane.EarlierAttempts do
     do: [item("refused by the review lenses", reason)]
 
   defp attempt(_workload), do: []
+
+  # What an attempt left to read, each part only where there is something to say.
+  defp detail(workload, children) do
+    record = workload.record || %{}
+
+    %{
+      "gates" => gates(record),
+      "findings" => findings(Map.get(children, workload.id, [])),
+      "checks" => checks(workload.workload),
+      "time" => time(record)
+    }
+    |> Enum.reject(fn {_, value} -> value in [nil, []] end)
+    |> Map.new()
+  end
+
+  defp gates(%{"gates" => gates}) when is_list(gates) do
+    for %{"name" => name, "result" => %{"outcome" => outcome}} = gate <- gates,
+        is_binary(name) do
+      %{
+        "name" => name,
+        "outcome" => outcome,
+        "output" => tail(to_string(gate["output"] || ""), @gate_output)
+      }
+    end
+  end
+
+  defp gates(_record), do: []
+
+  # The findings that blocked, of every review of this attempt's pull request.
+  defp findings(reviews) do
+    for %{state: "completed", workload: %{"review" => %{"lens" => lens}}, record: record} <-
+          reviews,
+        %{"blocking" => true} = finding <-
+          List.wrap(get_in(record || %{}, ["review", "findings"])) do
+      %{
+        "lens" => lens,
+        "title" => tail(to_string(finding["title"] || ""), @field),
+        "location" => tail(to_string(finding["location"] || ""), @field),
+        "evidence" => tail(to_string(finding["evidence"] || ""), @field),
+        "revision" => tail(to_string(finding["revision"] || ""), @field)
+      }
+    end
+  end
+
+  # What a revision was made to fix.
+  defp checks(%{"revision" => %{"failures" => failures}}) when is_list(failures) do
+    for %{"name" => name} = failure <- failures do
+      %{
+        "name" => name,
+        "result" => to_string(failure["result"] || ""),
+        "excerpt" => tail(to_string(failure["excerpt"] || ""), @check_excerpt)
+      }
+    end
+  end
+
+  defp checks(_workload), do: []
 
   # The text of why is kept from its end, so what a diagnosis adds goes last.
   defp with_diagnosis(why, workload) do

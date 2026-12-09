@@ -1,0 +1,57 @@
+# Strings every language refuses as a repository. See accepted.txt for the rules.
+# The empty string is refused too; an empty line cannot say so, so each reader tests it itself.
+# Some lines hold a tab, a control character or an invisible character; they are the file's own bytes.
+a
+/
+a/
+/b
+a//b
+a/b/c
+a/b/
+/a/b
+a/b/c/d
+-a/b
+a-/b
+-/b
+a--b/c
+a_b/c
+a.b/c
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/x
+a/rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+a/.
+a/..
+a/b.git
+a/b.GIT
+a/.git
+a/b.git.git
+a/b c
+a/b	c
+ a/b
+a/b 
+a /b
+a/ b
+a/b	
+	a/b
+a/bc
+a/bc
+a/bc
+a/b?
+a/b#c
+a/b@c
+a/b:c
+a/b\c
+a/b%2Fc
+a/b*c
+a/b~c
+a/b+c
+a/bé
+é/b
+ａ/b
+a/b​
+a b/c
+https://github.com/a/b
+git@github.com:a/b
+a/b.git/
+@a/b
+a@/b
+

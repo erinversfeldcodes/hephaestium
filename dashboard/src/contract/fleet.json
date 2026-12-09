@@ -1,0 +1,54 @@
+{
+  "backtest": {
+    "cuts": [
+      {
+        "actual": null,
+        "cut": "2026-01-01T00:00:00Z",
+        "ends": "2026-01-01T00:00:00Z",
+        "errors": null,
+        "predicted": null,
+        "refused": {
+          "needed": 20,
+          "reason": "0 runs ended in the 14 days read, and at least 20 are needed to predict anything",
+          "sample": 0
+        },
+        "slots": 1
+      },
+      {
+        "actual": null,
+        "cut": "2026-01-01T00:00:00Z",
+        "ends": "2026-01-01T00:00:00Z",
+        "errors": null,
+        "predicted": null,
+        "refused": {
+          "needed": 20,
+          "reason": "1 run ended in the 14 days read, and at least 20 are needed to predict anything",
+          "sample": 1
+        },
+        "slots": 1
+      }
+    ],
+    "mean_abs_error": null,
+    "measured": 0
+  },
+  "constraints": null,
+  "horizon_days": 7,
+  "limit": 1000,
+  "min_runs": 20,
+  "model": null,
+  "observed": {
+    "arrivals": 6,
+    "days": 14.0,
+    "delivered_tickets": 1,
+    "runs": 0
+  },
+  "prediction": null,
+  "refused": {
+    "needed": 20,
+    "reason": "0 runs ended in the 14 days read, and at least 20 are needed to predict anything",
+    "sample": 0
+  },
+  "slots": 1,
+  "to": "2026-01-01T00:00:00Z",
+  "window_days": 14
+}

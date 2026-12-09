@@ -13,18 +13,13 @@ defmodule ControlPlane.GitHubActsAsAppTest do
   @repo "erinversfeldcodes/gazebolang"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-acts-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    previous = Application.get_env(:control_plane, :intake)
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [@repo])
+    gh = StandInGitHub.install_for_test("acts", [@repo])
 
     on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
       Application.delete_env(:control_plane, :control_app)
-      File.rm_rf(dir)
     end)
 
-    %{gh: gh, dir: dir}
+    %{gh: gh, dir: gh.dir}
   end
 
   defp acts_as(fun), do: Application.put_env(:control_plane, :control_app, token: fun)

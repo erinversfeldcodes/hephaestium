@@ -1,14 +1,17 @@
 import type { Needs, Schedule, TicketSummary } from "./api";
 import { ago, unsnake } from "./format";
 import { assertNever } from "./never";
+import { ticketState } from "./ticketstate";
+import { span } from "./timeline";
 
-export type GroupId = "needs" | "flight" | "shipped";
+export type GroupId = "needs" | "flight" | "shipped" | "abandoned";
 
 /** The groups, by what they ask of a person. */
 export const groups: readonly { readonly id: GroupId; readonly title: string }[] = [
   { id: "needs", title: "Needs you" },
   { id: "flight", title: "In flight" },
   { id: "shipped", title: "Shipped this week" },
+  { id: "abandoned", title: "Abandoned this week" },
 ];
 
 const week = 7 * 24 * 3_600_000;
@@ -24,16 +27,27 @@ export function changedAt(ticket: TicketSummary): number {
 }
 
 /**
- * The group a ticket belongs in, or null when it belongs on no part of the board: a ticket
- * that was settled or closed more than a week ago has shipped, but not this week. A merged
- * ticket that is not yet judged stays however old it is, as it still has something to come.
+ * The group a ticket belongs in, from its state (see `ticketstate.ts`), or null when it belongs
+ * on no part of the board: a ticket that was closed or abandoned more than a week ago is not
+ * this week's. A merged ticket that is not yet judged stays however old it is, as it still has
+ * something to come.
  */
 export function groupOf(ticket: TicketSummary, now: Date): GroupId | null {
-  if (ticket.needs !== null) return "needs";
-  const closed = ticket.settledAt !== null || ticket.pullRequest?.state === "closed";
-  if (closed) return now.getTime() - changedAt(ticket) <= week ? "shipped" : null;
-  if (ticket.pullRequest?.state === "merged") return "shipped";
-  return "flight";
+  const thisWeek = now.getTime() - changedAt(ticket) <= week;
+  const state = ticketState(ticket);
+  switch (state) {
+    case "needs you":
+      return "needs";
+    case "waiting":
+    case "in flight":
+      return "flight";
+    case "shipped":
+      return ticket.settledAt === null || thisWeek ? "shipped" : null;
+    case "abandoned":
+      return thisWeek ? "abandoned" : null;
+    default:
+      return assertNever(state);
+  }
 }
 
 /** The tickets of each group that has any, the most recently changed first. */
@@ -47,6 +61,18 @@ export function grouped(
       tickets: tickets.filter((t) => groupOf(t, now) === group.id).sort((a, b) => changedAt(b) - changedAt(a)),
     }))
     .filter((group) => group.tickets.length > 0);
+}
+
+/**
+ * How long a ticket has been going, counted from when a person approved it, while it is in flight:
+ * the time on the step it is on. Null when it is not in flight or the control plane does not hold
+ * when it was approved.
+ */
+export function elapsedWords(ticket: TicketSummary, now: Date): string | null {
+  if (ticketState(ticket) !== "in flight" || ticket.approvedAt === null) return null;
+  const approved = Date.parse(ticket.approvedAt);
+  if (Number.isNaN(approved) || approved > now.getTime()) return null;
+  return `${span(now.getTime() - approved)} elapsed`;
 }
 
 /** A short account of a ticket's last event: "failed 2 h ago after 3 runs". */
@@ -68,7 +94,9 @@ export function lastEvent(ticket: TicketSummary, now: Date): string {
     }
   }
   if (ticket.settledAt !== null) return `closed ${when}`;
-  if (ticket.pullRequest?.state === "merged") return `merged, last run ${when}`;
+  if (ticket.pullRequest?.state === "merged") {
+    return ticket.mergedAt === null ? `merged, last run ${when}` : `merged ${ago(Date.parse(ticket.mergedAt), now.getTime())}`;
+  }
   if (ticket.pullRequest?.state === "closed") return `pull request closed, last run ${when}`;
   if (ticket.latest === null || ticket.latest.state === "queued") return `approved ${when}`;
   return `started ${when}`;
@@ -86,7 +114,14 @@ export function needsText(needs: Needs, runs: number): string {
       return `Judged: ${unsnake(needs.verdict)}. A person decides whether it closes.${why}`;
     }
     case "failure": {
-      const times = needs.runs >= runs ? `all ${needs.runs} runs` : `the last ${needs.runs} ${needs.runs === 1 ? "run" : "runs"}`;
+      const times =
+        needs.runs >= runs
+          ? needs.runs === 1
+            ? "its only run"
+            : `all ${needs.runs} runs`
+          : needs.runs === 1
+            ? "the last run"
+            : `the last ${needs.runs} runs`;
       return `Failed: ${needs.step} on ${times}. Fix it, or run it again.`;
     }
     default:

@@ -41,6 +41,8 @@ export interface Track {
   readonly stage: string;
   /** More about where, or null: "2 of 3 lenses read". */
   readonly detail: string | null;
+  /** True while the ticket's next step is a worker taking its run. */
+  readonly waiting: boolean;
 }
 
 const stateWords: Readonly<Record<StepState, string>> = { done: "done", now: "in progress", bad: "failed", todo: "not yet" };
@@ -67,7 +69,7 @@ const isRun = (w: TrackWorkload) => !isReview(w) && !isJudging(w);
  * runs say, as the code is in; a closed one that was not merged fails Merged.
  */
 export function trackOf({ workloads, pullRequest, settled }: TrackInput): Track {
-  const at = (current: StepId, mark: "now" | "bad", stage: string, detail: string | null = null): Track => {
+  const at = (current: StepId, mark: "now" | "bad", stage: string, detail: string | null = null, waiting = false): Track => {
     const index = order.indexOf(current);
     return {
       steps: order.map((id, i) => {
@@ -76,12 +78,14 @@ export function trackOf({ workloads, pullRequest, settled }: TrackInput): Track 
       }),
       stage,
       detail,
+      waiting,
     };
   };
   const finished = (stage: string): Track => ({
     steps: order.map((id) => ({ id, label: labels[id], state: "done" as const, say: say(id, "done", null) })),
     stage,
     detail: null,
+    waiting: false,
   });
 
   const judging = workloads.filter(isJudging).at(-1);
@@ -101,7 +105,7 @@ export function trackOf({ workloads, pullRequest, settled }: TrackInput): Track 
   }
 
   const run = workloads.filter(isRun).at(-1);
-  if (run === undefined || run.state === "queued") return at("run", "now", "Waiting for a worker");
+  if (run === undefined || run.state === "queued") return at("run", "now", "Waiting for a worker", null, true);
   const revising = run.kind === "revision";
   switch (run.state) {
     case "preparing":

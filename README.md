@@ -48,7 +48,7 @@ flowchart TB
     repo -- "pins a revision of" --> athenaeum
     heph -- "polls tickets, opens pull requests" --> repo
     heph -- "loads skills from the pinned revision" --> athenaeum
-    heph -- "runs, sandboxed" --> runtime
+    heph -- "runs, isolated" --> runtime
 ```
 
 - **[Athenaeum](https://github.com/erinversfeldcodes/athenaeum) is content.**
@@ -184,7 +184,8 @@ given the same version.
 `heph worker --control-plane URL` is the same run for a control plane that is hosted
 somewhere else (the control plane's README says how to turn that on). The worker opens every
 connection and listens on none: it asks for a workload approved by you, runs the executor on it
-exactly as `heph run` does, sends the executor's events and then its record back, and asks
+exactly as `heph run` does (but its agents run only in a container, from `--container IMAGE`
+or `HEPH_CONTAINER`, unless it is started `--uncontained`), sends the executor's events and then its record back, and asks
 again. Your model keys, your GitHub token and the repository's scripts stay on this machine; the
 executor takes secrets out of every event it writes, and the worker sends only what the
 executor wrote. The device token you copy from the control plane is `HEPH_WORKER_TOKEN`, or
@@ -242,7 +243,7 @@ that no run owns, which it leaves alone.
 This needs the Postgres server installed, not only its client: name the directory holding `pg_ctl`,
 `initdb`, `postgres` and `psql` in `HEPH_POSTGRES_BIN` if it is not on `PATH` or in a usual place.
 Without it a run has no database and is told so. A review or an evaluation is given none. This
-keeps a run's mistakes away from your own databases; it is not a sandbox, since a run is a process
+keeps a run's mistakes away from your own databases; it is not isolation, since a run is a process
 of yours and can connect to any server that trusts you.
 With `--deliver`, a workload whose gates passed is committed on a branch of its own,
 pushed, and opened as a pull request; that step alone holds the token that can push
@@ -253,8 +254,10 @@ outside any repository with mode 600; the executor takes it at start and removes
 from its environment. The exact value of every secret it holds (those two, the read-only token,
 and the secrets gates declare) is replaced by `[redacted: NAME]` in every string of every event, in
 the run record and in what the executor says on its own error output, whatever the agent or a gate
-printed; a value shorter than eight characters is not replaced, and a secret printed in pieces,
-encoded or changed in any way is not found. What a gate or an agent itself writes to the error
+printed, and so is each listed change of the whole value (reversed, base64, hex, percent-encoded;
+see [guardrails](docs/guardrails.md)) as `[redacted: NAME (FORM)]`; a value shorter than eight
+characters is not replaced, and a secret printed in pieces or changed in a way not listed is not
+found. What a gate or an agent itself writes to the error
 output the executor passes through, and what a gate printed that is shown to the implementing
 agent, are not redacted. It exits 0 if the workload ran to an outcome, whatever it was, and 1 if it could not
 be run.
@@ -388,6 +391,10 @@ a setting that stays off until it is named, so a repository chooses how far it g
 | `HEPH_ATHENAEUM_REF` | The Athenaeum release lenses and skills are read from | none |
 | `HEPH_COMPLETENESS` | The repositories whose merged tickets are judged | none |
 | `HEPH_CLOSURES` | The repositories where Hephaestium closes a ticket itself when its verdict is met on observed or tested evidence, nothing needs a person and it is not an epic (they must also be in `HEPH_COMPLETENESS`) | none |
+| `HEPH_SKILL_JUDGEMENT` | The repositories whose runs have each skill they loaded or were given judged, after the run, as followed or not followed with a quotation, by one short paid call for each skill | none |
+| `HEPH_ACTION_JUDGEMENT` | The repositories whose runs have each call that could change or reach something judged, before the push, as serving the ticket or as a side effect, by one short paid call; a side effect ends the run as failed with nothing pushed | none |
+| `HEPH_CALIBRATION_REPEATS`, `HEPH_CALIBRATION_REPEAT_EXTRA`, `HEPH_CALIBRATION_REPEAT_SUBJECTS` | The repositories whose labelled judgements are asked again on purpose to measure the flip rate (paid), the most extra judgements of one input, and the most inputs asked again in an hourly run | none, 1, 5 |
+| `HEPH_CALIBRATION_GATE`, `HEPH_CALIBRATION_MIN_AGREEMENT`, `HEPH_CALIBRATION_MIN_SAMPLE` | The repositories where a model judge whose agreement with a person's labels is below its threshold cannot block or approve alone, the share of labels it must agree with, and how many labels it needs before it can be below that | none, 0.8, 20 |
 | `HEPH_COMPLETENESS_INTERVAL_HOURS`, `HEPH_COMPLETENESS_RECHECKS` | How long to wait before judging an owed or failed ticket again, and how many more times | 24, 7 |
 
 The control plane starts the executor with its own environment, so the token files in
@@ -418,7 +425,7 @@ lost, not resumed, when it is stopped.
 | Part | Choice | Why |
 |---|---|---|
 | Control plane | Elixir, OTP, Oban, Postgres | A workload is a supervised process; dispatch, revision and settlement are durable jobs. |
-| Executor and command-line tool | Rust | One small binary that sets up the sandbox, runs gates and streams events. |
+| Executor and command-line tool | Rust | One small binary that sets up the workspace, runs gates and streams events. |
 | Replay and evaluation | Python | Replays the corpus and reports paired results with cost. |
 | Contracts | Protobuf and buf | One schema for transcript events, gate results and the adapter contract, generated into every language. |
 | Dashboard | TypeScript and React | A read-only client of the same API, with a generated client and a streaming transcript. |
@@ -460,7 +467,7 @@ script so that it can run on a machine that has no `heph` yet. See [ADR-0008](./
 
 [Forge](https://github.com/rameezk/forge) by Rameez Khan is the closest
 existing system and the reason this one has the shape it does. Hephaestium
-takes several ideas from it: workloads in a sandbox, a per-run configuration
+takes several ideas from it: isolated workloads, a per-run configuration
 fingerprint, skills held in their own repository and synced with a lock file,
 and reviews pinned to a commit. No Forge code is included here.
 

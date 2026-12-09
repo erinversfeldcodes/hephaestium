@@ -1,0 +1,24 @@
+{
+  "judges": [
+    {
+      "agreement": null,
+      "below_threshold": false,
+      "by_version": [],
+      "enough": false,
+      "false_fail": null,
+      "false_pass": null,
+      "flip": {
+        "deliberate": 0,
+        "flipped": 1,
+        "inputs": 1,
+        "rate": 1.0
+      },
+      "judge": "completeness",
+      "n": 0
+    }
+  ],
+  "thresholds": {
+    "min_agreement": 0.8,
+    "min_sample": 20
+  }
+}

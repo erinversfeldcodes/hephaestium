@@ -7,17 +7,31 @@ is isolated or bounded now, and where that is shown. What a day of running shows
 
 | Shared | Isolated or bounded by | Shown by |
 | --- | --- | --- |
-| **Processes**: what an agent or a gate starts | Each command runs in a process group of its own; what a run started in its workspace is stopped when it ends, however it ended, and a process outside the group is found by its working directory. A command that stops processes by pattern (`pkill`, `killall`) is refused to the agent, since a pattern that finds a run's processes finds every run's. In a container (`--container`), a run's processes are the container's and end with it. | `crates/heph/tests/process_cancel.rs`, `crates/executor/tests/agent.rs`, `crates/executor/tests/container.rs` |
+| **Processes** | Layer 3 of [the guardrails](guardrails.md#3-filesystem-and-processes) states how each command's processes are bounded and stopped, and what it does not stop. | the guardrails document |
 | **CPU load**: a test shown under load | `heph load` bounds it: 120 seconds each and 5 minutes in a run, at most half the cores at the lowest priority, none on a machine already loaded, and it ends with the command that asked for it. Once a run has had its 5 minutes the helper refuses further load: the command still runs, without load, and the refusal is in the record and the pull request. The commands that make load otherwise (`yes`, `stress`, endless loops) are refused to the agent by its runtime's deny list, which matches the start of a command and so is a best effort: the bound that holds is the helper's own. | `crates/heph/tests/load.rs`, `crates/executor/tests/load_run.rs` |
 | **The database a test needs** | A run is given a database of its own on a server that holds nothing else, made and dropped with the run, and a role that can drop nothing it did not make. A run that only reads is given none. The cluster's lock is waited for within a bound, and every command on it has one. | ADR 0043; `crates/heph/tests/run_database.rs`, `crates/heph/tests/worker.rs` |
 | **The disk** | A workspace is the run's own directory and is removed when the run completes, and kept for an hour otherwise; the machine's free space is looked at before a claim, and a worker below its minimum takes none; the shared tool caches are filled from and published back within a size limit. | `crates/heph/tests/worker.rs`, `crates/heph/tests/caches.rs` |
 | **Branches** | A ticket has one implementation or revision queued or running at a time, and a newer request replaces the queued one; its branch is its own (`heph/<ticket>-…`, and `-restart-<n>` when it is started again), pushed plain, never forced, so a branch that has moved is refused and merged in. | `control-plane/test/control_plane/scheduling_test.exs`, `resume_test.exs`; `crates/executor/tests/deliver*.rs` |
-| **What is open**: how many tickets are in hand | New tickets start only within a limit on open ones (1.5 times the connected slots), nothing starves, and a person's move is respected. | ADR 0046; `scheduling_test.exs` |
-| **The network** | In a container, a network that is internal and reaches only a proxy that allows the hosts in `docs/container-allowlist.txt`. | `crates/executor/tests/container.rs`; `scripts/container-network.sh` (not run against a real proxy) |
-| **Credentials** | The agent has its own model token and nothing else: not the worker's device token, not the GitHub token that pushes (which only delivery holds), not the home directory. In a container the work directory is the only thing it can see. A gate is given the secrets it declares and the agent none. | ADR 0027; `crates/executor/tests/container.rs`, `gate_secrets.rs` |
+| **What is open**: how many tickets are in hand | New tickets start only within a limit on open ones (a multiple of the connected slots, `HEPH_OPEN_LIMIT_MULTIPLIER`), nothing starves, and a person's move is respected. | ADR 0046; `scheduling_test.exs` |
+| **The network** | Layer 4 of [the guardrails](guardrails.md#4-network) states the internal network and its proxy. | the guardrails document; `scripts/container-network.sh` |
+| **Where an agent runs** | An unattended worker runs agents only in a container unless it was started `--uncontained` ([ADR 0064](adr/0064-an-unattended-worker-runs-agents-only-in-a-container-unless-told-otherwise.md)); it starts the executor with `--require-container`, which fails a workload before its agent starts when no image is set. `heph run` runs wherever it is run and says that the agent has no boundary when no container is set. Layers 3 and 4 of [the guardrails](guardrails.md) say what a container holds. | ADR 0064; `crates/heph/tests/worker.rs`, `crates/heph/tests/run.rs`, `crates/executor/tests/container.rs` |
+| **Credentials** | Layer 5 of [the guardrails](guardrails.md#5-secrets) states what an agent can learn of the credentials that exist. | the guardrails document |
+| **A repository's stack**: a service a journey is driven through | Stack commands run on the host, in the run's workspace, as the worker's account, and **not in the container** the agent and the gates run in: the container has no way to start a service beside itself. What bounds them is the manifest's own timeouts and what is left of the run's time, the variables the stack names and no others, and a stop that always runs. A command's processes are stopped when it ends, so a service that has to outlive `start` is handed to something that is not its process group (a container daemon, `setsid`). A machine says which services it can provide with `HEPH_STACK_SERVICES` (see below); a stack that needs one it does not provide is skipped, with the reason. Two runs on one machine share its ports and its daemon. | `crates/executor/tests/stack.rs`, `stack_run.rs` |
 | **The control plane's database** | When it struggles, nothing new is taken on and the wait grows only once for each wait that ends; how long each outage lasted is logged. | `control-plane/test/control_plane/backpressure_test.exs` |
 | **The code host** | The control plane acts as an App with a token of its installation on each repository, short-lived and renewed, rather than as a person. | `control_app_test.exs`, `github_acts_as_app_test.exs` |
 | **A worker's slots** | The control plane counts a worker's slots at no more than a soak has shown safe (`HEPH_PROVEN_SLOTS`), and at one until that is set. | `control-plane/test/control_plane/soak_test.exs` |
+
+## What a machine says it can provide to a stack
+
+A manifest's `[stack]` names the services it needs (`services = ["docker", "browser"]`) and the
+variables it needs (`requires`). A worker's machine says which services it provides with
+`HEPH_STACK_SERVICES`, a comma-separated list of the same names, set in the environment of the
+worker, which starts the executor with its own environment less its tokens and the run database's
+variable. It is unset on a machine
+that provides none, and then every stack that names a service is skipped, with the services the
+machine provides said in the reason, and never started halfway. The names are the repository's
+and the machine's to agree on; nothing checks that a name is true, so a machine lists only what it
+has. A stack with no `services` runs wherever the other gates pass.
 
 ## Raising the parallelism
 
@@ -32,8 +46,40 @@ login) reads what the control plane kept over the last hours and says:
   queue;
 - each **intervention**: a run a person cancelled, a ticket started again, a move in the queue.
 
-It passes only when the window is a day, at least N runs were really at once, and there was none
-of those, and at least half of the runs ended well. Then `HEPH_PROVEN_SLOTS` is set to N, and not before: a worker that declares more is counted at that many, and until it is set at one.
+The rule for passing, and that `HEPH_PROVEN_SLOTS` is set to N only then, is
+[ADR 0068](adr/0068-a-soak-raises-the-slot-cap-by-a-written-rule-and-a-release-is-gated-on-the-red-team-run.md); a worker is counted at one slot until it is set.
 
 What a soak has not yet shown is not shown here: no day has been run. The report and the cap are
-built and tested against made-up days; #471 stays open until a day of real runs passes.
+built and tested against made-up days, and no day of real runs has passed.
+
+## Open: an observation from inside a container
+
+A design question, not a decision. It is written down because ADR 0048 said that an observation
+whose identity is dangerous if read is for a machine that runs work in a container, with the helper
+outside it, and
+[ADR 0067](adr/0067-an-observation-runs-where-the-agent-runs-and-a-subagents-spend-is-the-runtimes-to-report.md)
+found that nothing makes that true: the helper is a script written beside the workspace that runs
+the executor binary by its path on the host, and a container mounts only the work directory. In a
+container the helper has nothing to run, so today an observation is for a run that is not
+contained, and there the agent's account can read the file that holds the credential.
+
+The question is how an agent in a container can ask for an observation, which runs on the host
+with the observation's own identity, without the container being given more than the workspace.
+
+| Option | How it works | What it would let an agent do |
+| --- | --- | --- |
+| Mount the executor binary and the observations file | The container sees the host's executor and the file that names each observation and its credentials, and the helper runs in the container. | Everything an uncontained run can: read every credential in the file, including those of observations the repository was not given, and make the calls itself. This undoes the reason for the container and is refused. |
+| A socket in the work directory, served by the host | The executor on the host listens on a Unix socket made inside the workspace; the helper in the container writes an observation's name and arguments to it, and the host runs it with the identity and returns the output, with secret values taken out. | Name any observation the repository was given, with arguments, as often as it likes, and read the output. It cannot read a credential or name an observation it was not given, but a socket in the workspace is as reachable as the workspace is: anything that can write the work directory can use it, and the arguments are the agent's input to a host process, so the host must treat them as untrusted. |
+| A request file the host answers | The helper writes a request to a folder in the workspace and waits; the executor, on the host, reads each request, runs it as above and writes the answer beside it. | The same as the socket, but through files and so slower, with nothing listening that a stray process could connect to. The host reads only a fixed shape, and a request that is not in it is dropped. |
+| A network service on the container's internal network | The host's observation service sits on the internal network of [the guardrails](guardrails.md#4-network), behind the proxy, which permits that one address. | The same calls again, and it widens the network rule: the proxy must now allow an address that is not the outside's, and anything else on the network can reach it. The most to build and the most to hold. |
+| No observation from a container | Observation stays for uncontained runs, as ADR 0067 says. | Nothing is widened. A run that needs an observation is run uncontained, with its identity made harmless if read, and the guardrails say so. |
+
+**A recommendation**: keep the last as the rule until a use needs the second or third, and then
+build the request file, not the socket. Both give an agent the same reach (the named observations of
+its repository, never a credential), and the file has no listener to attack, takes only a fixed
+shape, and can be limited by the number of requests a run may make and recorded in the run's
+record. Neither should be built without three things first: a test that an agent in a container
+cannot read the observations file or name an observation its repository was not given, a limit on
+requests for each run, and an output that is data to read and never an instruction. The mount of the
+executor binary and the network service are not recommended: the first gives up what a container is
+for, and the second spends the network rule for no more than a file would give.

@@ -1,0 +1,6 @@
+{
+  "body": {
+    "error": "sign in again to reply: this session cannot act as you"
+  },
+  "status": 401
+}

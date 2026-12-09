@@ -26,9 +26,7 @@ defmodule ControlPlane.TicketLabelsTest do
   ]
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-labels-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    previous = Application.get_env(:control_plane, :intake)
+    gh = StandInGitHub.install_for_test("labels")
 
     Application.put_env(:control_plane, :intake,
       gh: gh.gh,
@@ -44,9 +42,7 @@ defmodule ControlPlane.TicketLabelsTest do
 
     on_exit(fn ->
       Logger.configure(level: level)
-      Application.put_env(:control_plane, :intake, previous)
       TicketLabels.forget(@repo)
-      File.rm_rf(dir)
     end)
 
     for label <- ["heph:ready", "heph:restart"] do

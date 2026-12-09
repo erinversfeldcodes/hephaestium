@@ -182,7 +182,7 @@ defmodule ControlPlane.SchedulingTest do
       going = queue(2)
       assert claimed(token) == going
 
-      assert %{open: 2, needs_you: 1, in_flight: 1} = ControlPlane.Api.Read.schedule()
+      assert %{open: 2, needs_you: 1, in_flight: 1} = ControlPlane.Api.Read.Tickets.schedule()
     end
   end
 

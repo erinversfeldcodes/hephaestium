@@ -7,11 +7,12 @@ defmodule ControlPlane.Dashboard do
   """
 
   alias ControlPlane.Workload
+  alias ControlPlane.Config
 
   @doc "The dashboard's public address without a trailing slash, or nil when none is configured."
   @spec url() :: String.t() | nil
   def url do
-    case Application.get_env(:control_plane, :dashboard, [])[:url] do
+    case Config.get(:dashboard, :url) do
       url when is_binary(url) ->
         case String.trim(url) |> String.trim_trailing("/") do
           "" -> nil

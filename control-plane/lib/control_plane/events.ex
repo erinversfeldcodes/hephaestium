@@ -39,6 +39,22 @@ defmodule ControlPlane.Events do
     Repo.all(from e in Event, where: e.workload_id == ^workload_id, order_by: e.sequence)
   end
 
+  @shape ~w(stepStarted stepFinished gateStarted gateFinished)
+
+  @doc """
+  The events that say where a run's steps and gates began and ended, for each of these workloads,
+  in order. Every other event is left unread: a transcript is long and a trace needs only these.
+  """
+  @spec shape([Ecto.UUID.t()]) :: %{Ecto.UUID.t() => [%Event{}]}
+  def shape(workload_ids) do
+    Repo.all(
+      from e in Event,
+        where: e.workload_id in ^workload_ids and e.kind in ^@shape,
+        order_by: [e.workload_id, e.sequence]
+    )
+    |> Enum.group_by(& &1.workload_id)
+  end
+
   @doc "When the usage limit that ended a workload resets, as its finished event said."
   @spec resets_at(Ecto.UUID.t()) :: DateTime.t() | nil
   def resets_at(workload_id) do

@@ -1,0 +1,5 @@
+schema_version = 0
+
+[components.app]
+root = "."
+paths = ["**"]

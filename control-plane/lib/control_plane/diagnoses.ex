@@ -12,7 +12,7 @@ defmodule ControlPlane.Diagnoses do
 
   require Logger
 
-  alias ControlPlane.{Account, Dashboard, Repo, Tracker, Workload}
+  alias ControlPlane.{Account, Dashboard, Repo, Tracker, Workload, Workloads, Clock}
 
   # Three different tickets stopped by one cause in a week: one ticket failing again and again
   # is that ticket's trouble, and two can be chance. Not measured: production had diagnosed no
@@ -41,24 +41,14 @@ defmodule ControlPlane.Diagnoses do
     end
   end
 
-  defp since, do: DateTime.add(DateTime.utc_now(), -@days * 86_400, :second)
+  defp since, do: Clock.days_ago(DateTime.utc_now(), @days)
 
   # The causes in the system seen lately, the most recently seen first.
   defp known_causes, do: known_causes_query() |> Repo.all() |> Enum.filter(&cause?/1)
 
   @doc false
   def known_causes_query do
-    since = since()
-
-    from w in Workload,
-      where:
-        w.inserted_at > ^since and
-          fragment("?->'diagnosis'->>'harness' = 'true'", w.record) and
-          fragment("coalesce(?->'diagnosis'->>'cause', '') <> ''", w.record),
-      group_by: fragment("1"),
-      order_by: [desc: max(w.inserted_at)],
-      limit: @known,
-      select: fragment("?->'diagnosis'->>'cause'", w.record)
+    Workloads.known_causes_query(since(), @known)
   end
 
   # A cause is a model's word and goes into a title and a key, so only a short name is one:
@@ -102,21 +92,7 @@ defmodule ControlPlane.Diagnoses do
   # the diagnosis alone.
   @doc false
   def stopped_by_query(cause) do
-    since = since()
-
-    from w in Workload,
-      where:
-        w.inserted_at > ^since and
-          fragment("?->'diagnosis'->>'harness' = 'true'", w.record) and
-          fragment("?->'diagnosis'->>'cause' = ?", w.record, ^cause),
-      distinct: [w.repository, w.ticket_number],
-      order_by: [w.repository, w.ticket_number, desc: w.inserted_at],
-      select: %Workload{
-        id: w.id,
-        repository: w.repository,
-        ticket_number: w.ticket_number,
-        record: fragment("jsonb_build_object('diagnosis', ?->'diagnosis')", w.record)
-      }
+    Workloads.stopped_by_query(cause, since())
   end
 
   defp propose(workload, cause, stopped) do

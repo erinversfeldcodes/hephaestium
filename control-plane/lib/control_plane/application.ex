@@ -9,6 +9,7 @@ defmodule ControlPlane.Application do
     started_at = DateTime.utc_now()
 
     if ControlPlane.Webhooks.enabled?(), do: ControlPlane.Webhooks.check!()
+    ControlPlane.Slo.check!()
 
     oban =
       ControlPlane.Schedule.oban(

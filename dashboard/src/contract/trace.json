@@ -1,0 +1,214 @@
+{
+  "diagnosis": {
+    "category": "none",
+    "cites": [
+      {
+        "id": "span-001",
+        "name": "completeness"
+      }
+    ],
+    "rule": 8,
+    "said": "The latest run, a completeness run, did not go wrong."
+  },
+  "not_recorded": [
+    "webhook deliveries, settle passes and changes in how the checks stood before they were noted: nothing earlier than the trace's events is kept of them",
+    "a webhook delivery or a settle pass that said what the last one said: it is kept once, when it first said it",
+    "check runs: only a change in how the pull request's checks stand as a whole is kept, not each run or when it ended"
+  ],
+  "root": {
+    "attributes": {
+      "heph.repository": "erinversfeldcodes/gazebolang",
+      "heph.span.kind": "ticket",
+      "heph.ticket.number": 12
+    },
+    "children": [
+      {
+        "attributes": {
+          "heph.approved_by": "erinversfeldcodes",
+          "heph.span.kind": "approval"
+        },
+        "children": [
+          {
+            "attributes": {
+              "heph.cause.approved_at": "2026-01-01T00:00:00Z",
+              "heph.cause.approved_by": "erinversfeldcodes",
+              "heph.cause.kind": "approved",
+              "heph.cost.amount": [
+                0.5
+              ],
+              "heph.cost.source": [
+                "reported"
+              ],
+              "heph.cost.unit": [
+                "usd"
+              ],
+              "heph.outcome": "OUTCOME_COMPLETED",
+              "heph.repository": "erinversfeldcodes/gazebolang",
+              "heph.span.kind": "run",
+              "heph.ticket.number": 12,
+              "heph.workload.id": "00000000-0000-4000-8000-000000000001",
+              "heph.workload.kind": "implementation",
+              "heph.workload.state": "completed"
+            },
+            "children": [
+              {
+                "attributes": {
+                  "heph.cost.amount": [
+                    0.5
+                  ],
+                  "heph.cost.source": [
+                    "reported"
+                  ],
+                  "heph.cost.unit": [
+                    "usd"
+                  ],
+                  "heph.span.kind": "step",
+                  "heph.step.index": 0,
+                  "heph.step.kind": "implementation",
+                  "heph.step.round": 0,
+                  "heph.step.time_known": false,
+                  "heph.workload.id": "00000000-0000-4000-8000-000000000001"
+                },
+                "children": [],
+                "end": "2026-01-01T00:00:00Z",
+                "id": "span-002",
+                "kind": "step",
+                "name": "step implementation",
+                "parent_id": "span-003",
+                "start": "2026-01-01T00:00:00Z",
+                "status": "unset",
+                "status_message": null
+              },
+              {
+                "attributes": {
+                  "heph.gate.name": "format",
+                  "heph.gate.outcome": "passed",
+                  "heph.span.kind": "gate",
+                  "heph.workload.id": "00000000-0000-4000-8000-000000000001"
+                },
+                "children": [],
+                "end": "2026-01-01T00:00:00Z",
+                "id": "span-004",
+                "kind": "gate",
+                "name": "gate format",
+                "parent_id": "span-003",
+                "start": "2026-01-01T00:00:00Z",
+                "status": "unset",
+                "status_message": null
+              },
+              {
+                "attributes": {
+                  "heph.pull_request.checks": "passing",
+                  "heph.pull_request.head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "heph.pull_request.number": 52,
+                  "heph.pull_request.state": "merged",
+                  "heph.span.kind": "pull_request"
+                },
+                "children": [],
+                "end": "2026-01-01T00:00:00Z",
+                "id": "span-005",
+                "kind": "pull_request",
+                "name": "pull request #52",
+                "parent_id": "span-003",
+                "start": "2026-01-01T00:00:00Z",
+                "status": "unset",
+                "status_message": null
+              }
+            ],
+            "end": "2026-01-01T00:00:00Z",
+            "id": "span-003",
+            "kind": "run",
+            "name": "implementation",
+            "parent_id": "span-006",
+            "start": "2026-01-01T00:00:00Z",
+            "status": "ok",
+            "status_message": null
+          },
+          {
+            "attributes": {
+              "heph.cause.approved_at": "2026-01-01T00:00:00Z",
+              "heph.cause.approved_by": "erinversfeldcodes",
+              "heph.cause.kind": "approved",
+              "heph.repository": "erinversfeldcodes/gazebolang",
+              "heph.span.kind": "run",
+              "heph.ticket.number": 12,
+              "heph.workload.id": "00000000-0000-4000-8000-000000000002",
+              "heph.workload.kind": "implementation",
+              "heph.workload.state": "running"
+            },
+            "children": [],
+            "end": "2026-01-01T00:00:00Z",
+            "id": "span-007",
+            "kind": "run",
+            "name": "implementation",
+            "parent_id": "span-006",
+            "start": "2026-01-01T00:00:00Z",
+            "status": "unset",
+            "status_message": null
+          }
+        ],
+        "end": "2026-01-01T00:00:00Z",
+        "id": "span-006",
+        "kind": "approval",
+        "name": "approved by erinversfeldcodes",
+        "parent_id": "span-008",
+        "start": "2026-01-01T00:00:00Z",
+        "status": "unset",
+        "status_message": null
+      },
+      {
+        "attributes": {
+          "heph.cause.kind": "merged",
+          "heph.cause.pull_request": 9,
+          "heph.repository": "erinversfeldcodes/gazebolang",
+          "heph.span.kind": "run",
+          "heph.ticket.number": 12,
+          "heph.verdict": "owed",
+          "heph.workload.id": "00000000-0000-4000-8000-000000000005",
+          "heph.workload.kind": "completeness",
+          "heph.workload.state": "completed"
+        },
+        "children": [],
+        "end": "2026-01-01T00:00:00Z",
+        "id": "span-009",
+        "kind": "run",
+        "name": "completeness",
+        "parent_id": "span-008",
+        "start": "2026-01-01T00:00:00Z",
+        "status": "ok",
+        "status_message": null
+      },
+      {
+        "attributes": {
+          "heph.cause.kind": "scheduled",
+          "heph.cause.pull_request": 9,
+          "heph.repository": "erinversfeldcodes/gazebolang",
+          "heph.span.kind": "run",
+          "heph.ticket.number": 12,
+          "heph.verdict": "met",
+          "heph.workload.id": "00000000-0000-4000-8000-000000000006",
+          "heph.workload.kind": "completeness",
+          "heph.workload.state": "completed"
+        },
+        "children": [],
+        "end": "2026-01-01T00:00:00Z",
+        "id": "span-001",
+        "kind": "run",
+        "name": "completeness",
+        "parent_id": "span-008",
+        "start": "2026-01-01T00:00:00Z",
+        "status": "ok",
+        "status_message": null
+      }
+    ],
+    "end": "2026-01-01T00:00:00Z",
+    "id": "span-008",
+    "kind": "ticket",
+    "name": "ticket erinversfeldcodes/gazebolang#12",
+    "parent_id": null,
+    "start": "2026-01-01T00:00:00Z",
+    "status": "unset",
+    "status_message": null
+  },
+  "trace_id": "43c47007d1dbeea6203a34be25bebfaa"
+}

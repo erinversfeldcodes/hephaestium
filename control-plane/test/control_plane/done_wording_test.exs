@@ -16,15 +16,7 @@ defmodule ControlPlane.DoneWordingTest do
   @pr "https://github.com/erinversfeldcodes/gazebolang/pull/52"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-done-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    previous = Application.get_env(:control_plane, :intake)
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [])
-
-    on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
-      File.rm_rf(dir)
-    end)
+    gh = StandInGitHub.install_for_test("done")
 
     {:ok, record} = Workloads.create(workload())
     Workloads.keep_record(record.id, %{"pullRequest" => %{"url" => @pr}})
@@ -40,8 +32,7 @@ defmodule ControlPlane.DoneWordingTest do
     body
   end
 
-  defp labels(gh),
-    do: for({"POST", @issue <> "/labels", [field]} <- StandInGitHub.writes(gh), do: field)
+  defp labels(gh), do: StandInGitHub.labels_added(gh, @issue)
 
   @reviews "Reviews:\n- rust: approved\nNo component owns the files: AGENTS.md."
 

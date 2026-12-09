@@ -10,8 +10,19 @@ defmodule ControlPlane.Spend do
   """
 
   import Ecto.Query
+  import ControlPlane.WorkloadKind.Query, only: [pr_number: 1]
 
-  alias ControlPlane.{Amounts, Repo, SpendEntry}
+  alias ControlPlane.{
+    Amounts,
+    PullRequest,
+    Repo,
+    SpendEntry,
+    Workload,
+    Workloads,
+    Stats,
+    Clock,
+    Text
+  }
 
   @doc """
   What a ticket has spent: its totals, what each kind of step spent, how many workloads spent
@@ -144,7 +155,7 @@ defmodule ControlPlane.Spend do
   """
   @spec by_day(String.t(), pos_integer(), DateTime.t()) :: [%{day: Date.t(), totals: map()}]
   def by_day(repository, days, now \\ DateTime.utc_now()) do
-    since = DateTime.add(now, -days * 86_400, :second)
+    since = Clock.days_ago(now, days)
 
     rows =
       rows(from(e in SpendEntry, where: e.repository == ^repository and e.occurred_at >= ^since))
@@ -156,6 +167,133 @@ defmodule ControlPlane.Spend do
     end)
     |> Enum.sort_by(& &1.day, {:desc, Date})
   end
+
+  @doc """
+  What every repository spent over the last `days`: each UTC day (newest first) with what each
+  repository and each kind of step spent that day and how many workloads ended that day, and the
+  same for the whole window. Each unit is on its own. A kind is the step's, so reviewing can be
+  told from the rest.
+  """
+  @spec overview(pos_integer(), DateTime.t()) :: map()
+  def overview(days, now \\ DateTime.utc_now()) do
+    since = Clock.days_ago(now, days)
+    rows = rows(from(e in SpendEntry, where: e.occurred_at >= ^since))
+
+    ended =
+      from(w in ControlPlane.Workload,
+        where: w.finished_at >= ^since,
+        select: w.finished_at
+      )
+      |> Repo.all()
+      |> Enum.frequencies_by(&DateTime.to_date/1)
+
+    by = fn rows, field ->
+      rows
+      |> Enum.group_by(&(Map.get(&1, field) || "unknown"))
+      |> Map.new(fn {name, rows} -> {name, totals(rows)} end)
+    end
+
+    %{
+      days:
+        rows
+        |> Enum.group_by(&DateTime.to_date(&1.occurred_at))
+        |> Enum.map(fn {day, rows} ->
+          %{
+            day: day,
+            totals: totals(rows),
+            by_repository: by.(rows, :repository),
+            by_kind: by.(rows, :kind),
+            runs_finished: Map.get(ended, day, 0)
+          }
+        end)
+        |> Enum.sort_by(& &1.day, {:desc, Date}),
+      repositories: by.(rows, :repository),
+      by_kind: by.(rows, :kind),
+      totals: totals(rows)
+    }
+  end
+
+  @doc """
+  What each ticket whose pull request merged in the last `days` cost, from the ledger: all the
+  dollars the ticket ever spent, on every day and every kind of step, in its own repository. A
+  ticket counts once, however many runs opened or revised its pull request. A merged ticket that
+  spent no dollars (tokens only, or nothing the ledger holds) is merged and not known, never $0,
+  and the figures are of the known ones.
+  """
+  @spec merged_tickets(pos_integer(), DateTime.t()) :: map()
+  def merged_tickets(days, now \\ DateTime.utc_now()) do
+    since = Clock.days_ago(now, days)
+
+    merged =
+      Repo.all(
+        from p in PullRequest,
+          join: w in Workload,
+          on: w.repository == p.repository and pr_number(w.record) == p.number,
+          where: p.state == "merged" and p.changed_at >= ^since and p.changed_at <= ^now,
+          distinct: [w.repository, w.ticket_number],
+          select: {w.repository, w.ticket_number}
+      )
+
+    spent =
+      if merged == [] do
+        %{}
+      else
+        Repo.all(
+          from e in Workloads.for_tickets(SpendEntry, merged),
+            where: e.unit == "usd",
+            group_by: [e.repository, e.ticket_number],
+            select: {{e.repository, e.ticket_number}, sum(e.amount)}
+        )
+        |> Map.new()
+      end
+
+    tickets =
+      for {repository, number} = key <- Enum.sort(merged), usd = spent[key] do
+        %{repository: repository, number: number, usd: usd * 1.0}
+      end
+
+    %{
+      days: days,
+      merged: length(merged),
+      known: length(tickets),
+      usd: usd_figures(Enum.map(tickets, & &1.usd)),
+      tickets: tickets
+    }
+  end
+
+  defp usd_figures([]), do: nil
+
+  # Summed in order of size, as the figures always have been, so that they do not change in
+  # their last digit with the order the tickets were read in.
+  defp usd_figures(amounts) do
+    sorted = Enum.sort(amounts)
+    %{total: Enum.sum(sorted), mean: Stats.mean(sorted), median: Stats.median(sorted)}
+  end
+
+  @doc "The dollars the ledger holds for `[from, to)`, or nothing where it holds none."
+  @spec usd_between(DateTime.t(), DateTime.t()) :: float() | nil
+  def usd_between(from, to) do
+    Repo.one(from e in usd_in(from, to), select: sum(e.amount))
+  end
+
+  @doc "The tickets that spent the most dollars in `[from, to)`, costliest first: repository, number, dollars."
+  @spec costliest_tickets(DateTime.t(), DateTime.t(), pos_integer()) ::
+          [{String.t(), integer(), float()}]
+  def costliest_tickets(from, to, limit) do
+    Repo.all(
+      from e in usd_in(from, to),
+        group_by: [e.repository, e.ticket_number],
+        order_by: [desc: sum(e.amount), asc: e.repository, asc: e.ticket_number],
+        limit: ^limit,
+        select: {e.repository, e.ticket_number, sum(e.amount)}
+    )
+  end
+
+  defp usd_in(from, to),
+    do:
+      from(e in SpendEntry,
+        where: e.unit == "usd" and e.occurred_at >= ^from and e.occurred_at < ^to
+      )
 
   defp rows(query), do: Repo.all(query)
 
@@ -245,11 +383,11 @@ defmodule ControlPlane.Spend do
     else
       lines =
         for ticket <- epic.tickets do
-          "  ##{String.pad_trailing(Integer.to_string(ticket.ticket), 8)}#{Amounts.describe(ticket.totals)} (#{count(ticket.workloads, "workload")})"
+          "  ##{String.pad_trailing(Integer.to_string(ticket.ticket), 8)}#{Amounts.describe(ticket.totals)} (#{Text.count(ticket.workloads, "workload")})"
         end
 
       [
-        "Epic ##{number} in #{repository}: #{Amounts.describe(epic.totals)} across #{count(length(epic.tickets), "ticket")}"
+        "Epic ##{number} in #{repository}: #{Amounts.describe(epic.totals)} across #{Text.count(length(epic.tickets), "ticket")}"
         | lines
       ]
       |> Enum.join("\n")
@@ -280,8 +418,5 @@ defmodule ControlPlane.Spend do
   end
 
   defp summary(%{totals: totals, workloads: workloads}),
-    do: "#{Amounts.describe(totals)} across #{count(workloads, "workload")}"
-
-  defp count(1, noun), do: "1 #{noun}"
-  defp count(number, noun), do: "#{number} #{noun}s"
+    do: "#{Amounts.describe(totals)} across #{Text.count(workloads, "workload")}"
 end

@@ -7,13 +7,21 @@ compile_error!(
      started, and so supports only Unix"
 );
 
+pub mod action_judge;
+pub mod agent;
 pub mod apply;
 pub mod apply_settings;
+pub mod args;
 pub mod baseline;
 pub mod caches;
+pub mod civil;
 pub mod container;
+pub mod eval;
+pub mod forms;
 pub mod gate;
+pub mod git;
 pub mod github;
+pub mod io;
 pub mod layout;
 pub mod lenses;
 pub mod link;
@@ -23,11 +31,14 @@ pub mod lockfile;
 pub mod manifest;
 pub mod process;
 pub mod random;
+pub mod redteam;
+pub mod refine;
 pub mod run;
 pub mod run_database;
 pub mod run_lock;
 pub mod schema;
 pub mod sync;
+pub mod text;
 pub mod worker;
 pub mod workload;
 pub mod workspaces;
@@ -36,6 +47,8 @@ pub mod workspaces;
 pub mod build {
     /// The commit the binary was built from; empty where the build could not tell.
     pub const COMMIT: &str = env!("HEPH_BUILD_COMMIT");
+    /// When that commit was made, as RFC 3339; empty where the build could not tell.
+    pub const COMMIT_TIME: &str = env!("HEPH_BUILD_COMMIT_TIME");
     /// The Athenaeum release the binary is linked against, as its tag.
     pub const ATHENAEUM_TAG: &str = env!("HEPH_ATHENAEUM_TAG");
     /// The commit that tag named when the lock resolved it; empty where it is not known.

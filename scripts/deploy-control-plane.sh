@@ -24,22 +24,13 @@
 #                  (HEPH_APP_ID and HEPH_APP_KEY together: the App the control plane acts as; or,
 #                  without them, CONTROL_PLANE_GH_TOKEN) HEPH_API_ALLOWED_LOGINS HEPH_REPOSITORIES
 #                  (HEPH_REVIEW_APP_ID and HEPH_REVIEW_APP_KEY together, optional;
-#                   each of these is passed to the control plane only when set, so a deployment
-#                   that leaves one out keeps the behaviour it has without it:
-#                     HEPH_ATHENAEUM_REF  the Athenaeum release lenses and skills are read from
-#                     HEPH_REVISIONS      revisions a pull request gets
-#                     HEPH_RERUNS         re-runs of a cancelled check
-#                     HEPH_WORKLOAD_TIMEOUT  seconds a workload may run (3600)
-#                     HEPH_DIAGNOSE       'off' stops failed runs being diagnosed
-#                     HEPH_HARNESS_REPOSITORY  where a repeated cause is proposed
-#                     HEPH_REVIEWS        repositories whose pull requests are reviewed
-#                     HEPH_COMPLETENESS   repositories whose merged tickets are judged
-#                     HEPH_CLOSURES       repositories where a ticket is closed on its verdict
-#                     HEPH_AUTOMERGE      repositories whose approved, green pull requests merge
-#                     HEPH_OPEN_LIMIT_MULTIPLIER  open tickets as a multiple of the slots (1.5)
-#                     HEPH_PROVEN_SLOTS   the most slots a worker is counted at, after a passing soak (1)
-#                   HEPH_REVIEWS, HEPH_COMPLETENESS, HEPH_CLOSURES and HEPH_AUTOMERGE are lists
-#                   of repositories and may name only repositories in HEPH_REPOSITORIES;
+#                   every other secret and variable named in deploy/settings.txt is optional and is
+#                   passed to the control plane only when set, so a deployment that leaves one out
+#                   keeps the behaviour it has without it. That file says what each one is, its
+#                   kind and its default, and each one set is checked by its kind before anything
+#                   is created or changed, the message naming the variable and never its value.
+#                   A list of repositories may name only repositories in HEPH_REPOSITORIES, and
+#                   HEPH_CLOSURES only ones in HEPH_COMPLETENESS too;
 #                   HEPH_REVIEW_APP_KEY is a secret and is never printed;
 #                   FLY_APP, default hephaestium-control-plane; HEPH_API_BASE_URL, default
 #                   https://<app>.fly.dev; NEON_DATABASE and NEON_ROLE, default neondb and
@@ -51,6 +42,9 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/scripts/lib/preview-names.sh"
 # shellcheck source=lib/neon.sh
 source "$root/scripts/lib/neon.sh"
+# shellcheck source=lib/settings.sh
+source "$root/scripts/lib/settings.sh"
+read_settings "$root/deploy/settings.txt" || { echo "FAIL deploy: deploy/settings.txt names no setting" >&2; exit 1; }
 
 die() {
   echo "FAIL deploy: $*" >&2
@@ -71,6 +65,101 @@ require() {
   if ((${#missing[@]})); then
     die "not set: ${missing[*]}. Nothing was created or changed."
   fi
+}
+
+# trimmed <text>: the text without the space at its ends.
+trimmed() { echo "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'; }
+
+# check_kind <name> <kind> <value>: dies, naming the variable and never its value, when the value is
+# not one its kind accepts. A list that must be within HEPH_REPOSITORIES is checked for that apart.
+check_kind() {
+  local name=$1 kind=$2 value=$3 entry low high rest
+  case $kind in
+    int:*)
+      rest=${kind#int:}
+      low=${rest%%-*}
+      high=${rest#*-}
+      if ! [[ $value =~ ^[0-9]{1,9}$ ]] || ((10#$value < low)) || { [[ -n $high ]] && ((10#$value > high)); }; then
+        die "${name} must be a whole number${high:+ from ${low} to ${high}}${high:- of at least ${low}}. Nothing was created or changed."
+      fi
+      ;;
+    multiplier)
+      if ! [[ $value =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v v="$value" 'BEGIN { exit !(v > 0) }'; then
+        die "${name} must be a number above zero. Nothing was created or changed."
+      fi
+      ;;
+    share)
+      if ! [[ $value =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v v="$value" 'BEGIN { exit !(v > 0 && v <= 1) }'; then
+        die "${name} must be a share above 0 and at most 1. Nothing was created or changed."
+      fi
+      ;;
+    enum:* | flag:*)
+      rest=${kind#*:}
+      [[ /${rest}/ == *"/${value}/"* ]] ||
+        die "${name} must be one of: ${rest//\//, }. Nothing was created or changed."
+      ;;
+    url)
+      [[ $value =~ ^https?://[^/[:space:]]+ && $value != *[[:space:]]* ]] ||
+        die "${name} must be an http:// or https:// address. Nothing was created or changed."
+      ;;
+    hosts)
+      IFS=, read -ra entries <<<"$value"
+      for entry in ${entries[@]+"${entries[@]}"}; do
+        entry=$(trimmed "$entry")
+        [[ $entry =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] ||
+          die "${name} must be host names, comma-separated, with no scheme or path. Nothing was created or changed."
+      done
+      ;;
+    kv)
+      IFS=, read -ra entries <<<"$value"
+      for entry in ${entries[@]+"${entries[@]}"}; do
+        entry=$(trimmed "$entry")
+        [[ $entry =~ ^[a-z_]+=[0-9]+(\.[0-9]+)?$ ]] ||
+          die "${name} must be key=number pairs, comma-separated. Nothing was created or changed."
+      done
+      ;;
+    repositories | repos)
+      IFS=, read -ra entries <<<"$value"
+      for entry in ${entries[@]+"${entries[@]}"}; do
+        entry=$(trimmed "$entry")
+        [[ -z $entry ]] || valid_repository "$entry" ||
+          die "${name} must be repositories as owner/name, comma-separated. Nothing was created or changed."
+      done
+      ;;
+    repository | repo)
+      valid_repository "$(trimmed "$value")" ||
+        die "${name} must be one repository as owner/name. Nothing was created or changed."
+      ;;
+    observe)
+      IFS=, read -ra entries <<<"$value"
+      for entry in ${entries[@]+"${entries[@]}"}; do
+        entry=$(trimmed "$entry")
+        [[ -z $entry ]] || { [[ $entry == *=* ]] && valid_repository "${entry%%=*}" && [[ ${entry#*=} =~ ^[A-Za-z0-9_]+(\+[A-Za-z0-9_]+)*$ ]]; } ||
+          die "${name} must be owner/name=one+two, comma-separated. Nothing was created or changed."
+      done
+      ;;
+  esac
+}
+
+# outside_of <list> <repository-list>: the repositories of the first (before any =) that the second
+# does not hold.
+outside_of() {
+  local list=$1 taken_list=$2 repo in_list found
+  local -a named taken outside=()
+  IFS=, read -ra named <<<"$list"
+  IFS=, read -ra taken <<<"$taken_list"
+  for repo in ${named[@]+"${named[@]}"}; do
+    repo=$(trimmed "$repo")
+    # HEPH_OBSERVE writes `owner/name=one+two`: it is the repository before the `=` that counts.
+    repo=${repo%%=*}
+    [[ -n $repo ]] || continue
+    found=0
+    for in_list in ${taken[@]+"${taken[@]}"}; do
+      [[ $(trimmed "$in_list") == "$repo" ]] && found=1
+    done
+    ((found)) || outside+=("$repo")
+  done
+  echo "${outside[*]-}"
 }
 
 mode=${1:-}
@@ -120,26 +209,29 @@ case $mode in
     if [[ -n ${HEPH_REVIEW_APP_ID:-} || -n ${HEPH_REVIEW_APP_KEY:-} ]]; then
       require HEPH_REVIEW_APP_ID HEPH_REVIEW_APP_KEY
     fi
+    # Every setting that is set is of the kind the file says before anything is created: a value
+    # the control plane would refuse at boot is refused here, naming the variable.
+    for i in "${!SETTING_NAME[@]}"; do
+      case ${SETTING_CLASS[$i]} in secret | variable) ;; *) continue ;; esac
+      name=${SETTING_NAME[$i]}
+      [[ -n ${!name:-} ]] || continue
+      check_kind "$name" "${SETTING_KIND[$i]}" "${!name}"
+    done
     # A setting that names repositories may name only ones the control plane takes in: any other
     # would be a repository that is reviewed or merged but whose tickets never arrive.
-    for list in HEPH_REVIEWS HEPH_COMPLETENESS HEPH_CLOSURES HEPH_AUTOMERGE; do
+    for i in "${!SETTING_NAME[@]}"; do
+      case ${SETTING_KIND[$i]} in repos | repo | observe) ;; *) continue ;; esac
+      list=${SETTING_NAME[$i]}
       [[ -n ${!list:-} ]] || continue
-      outside=()
-      IFS=, read -ra named <<<"${!list}"
-      IFS=, read -ra taken <<<"$HEPH_REPOSITORIES"
-      for repo in ${named[@]+"${named[@]}"}; do
-        repo=$(echo "$repo" | tr -d '[:space:]')
-        [[ -n $repo ]] || continue
-        found=0
-        for in_list in ${taken[@]+"${taken[@]}"}; do
-          [[ $(echo "$in_list" | tr -d '[:space:]') == "$repo" ]] && found=1
-        done
-        ((found)) || outside+=("$repo")
-      done
-      if ((${#outside[@]})); then
-        die "${list} names ${outside[*]}, not in HEPH_REPOSITORIES. Nothing was created or changed."
-      fi
+      named_outside=$(outside_of "${!list}" "$HEPH_REPOSITORIES")
+      [[ -z $named_outside ]] || die "${list} names ${named_outside}, not in HEPH_REPOSITORIES. Nothing was created or changed."
     done
+    # A ticket is closed on a verdict, so a repository whose tickets are closed is one whose merged
+    # tickets are judged.
+    if [[ -n ${HEPH_CLOSURES:-} ]]; then
+      named_outside=$(outside_of "$HEPH_CLOSURES" "${HEPH_COMPLETENESS:-}")
+      [[ -z $named_outside ]] || die "HEPH_CLOSURES names ${named_outside}, not in HEPH_COMPLETENESS. Nothing was created or changed."
+    fi
     app=${FLY_APP:-hephaestium-control-plane}
     fly_config=fly.toml
     if [[ $app == heph-cp-pr-* ]]; then
@@ -215,8 +307,11 @@ if [[ $mode == production ]]; then
   if [[ -n ${HEPH_REVIEW_APP_ID:-} ]]; then
     secrets+=("HEPH_REVIEW_APP_ID=${HEPH_REVIEW_APP_ID}" "HEPH_REVIEW_APP_KEY=${HEPH_REVIEW_APP_KEY}")
   fi
-  for name in HEPH_ATHENAEUM_REF HEPH_REVISIONS HEPH_WORKLOAD_TIMEOUT HEPH_DIAGNOSE HEPH_HARNESS_REPOSITORY HEPH_RERUNS HEPH_REVIEWS HEPH_COMPLETENESS \
-    HEPH_CLOSURES HEPH_AUTOMERGE HEPH_OPEN_LIMIT_MULTIPLIER HEPH_PROVEN_SLOTS; do
+  # Every other secret and variable of the file, when set; the ones above are already in.
+  for i in "${!SETTING_NAME[@]}"; do
+    case ${SETTING_CLASS[$i]} in secret | variable) ;; *) continue ;; esac
+    name=${SETTING_NAME[$i]}
+    [[ ${secrets[*]} == *"${name}="* ]] && continue
     [[ -z ${!name:-} ]] || secrets+=("${name}=${!name}")
   done
 fi
@@ -252,10 +347,11 @@ v4=$(address_of v4 shared_v4)
 
 # The image is built from this commit and says so: the build context holds no git history.
 commit=$(git -C "$root" rev-parse HEAD) || die "could not read the commit being deployed"
+commit_time=$(git -C "$root" show -s --format=%cI HEAD) || die "could not read when the commit being deployed was made"
 
 echo "==> deploying ${app}"
 (cd "$root" && fly deploy --config "control-plane/${fly_config}" --app "$app" --ha=false --yes \
-  --env "HEPH_API_BASE_URL=${base_url}" --build-arg "HEPHAESTIUM_COMMIT=${commit}") || die "fly deploy failed for ${app}"
+  --env "HEPH_API_BASE_URL=${base_url}" --build-arg "HEPHAESTIUM_COMMIT=${commit}" --build-arg "HEPHAESTIUM_COMMIT_TIME=${commit_time}") || die "fly deploy failed for ${app}"
 
 # What a person would check first: the dashboard's page is served, and the API refuses a request
 # with no session.

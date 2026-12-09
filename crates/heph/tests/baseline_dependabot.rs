@@ -242,6 +242,41 @@ fn manifests_inside_directories_a_build_leaves_are_not_ecosystems() {
 }
 
 #[test]
+fn files_inside_the_frozen_replay_fixtures_are_not_ecosystems_of_the_repository() {
+    let scratch = Scratch::new("dp-replay-fixtures");
+    scratch.write(
+        "evals/lenses/fixtures/lens-platform-clean/Dockerfile",
+        "FROM scratch\n",
+    );
+    scratch.write(
+        "evals/lenses/fixtures/lens-platform-clean/requirements.txt",
+        "requests==2.0\n",
+    );
+    scratch.write("evals/integrity/fixtures/a/package-lock.json", "{}\n");
+
+    let (_, result) = check(&scratch);
+
+    assert_eq!(outcome(&result, COVERAGE), "not_applicable", "{result}");
+}
+
+#[test]
+fn a_manifest_in_evals_outside_a_corpus_fixtures_folder_is_still_an_ecosystem_of_the_repository() {
+    let scratch = Scratch::new("dp-evals-tools");
+    scratch.write("evals/tools/Dockerfile", "FROM scratch\n");
+    scratch.write("evals/fixtures/Dockerfile", "FROM scratch\n");
+
+    let (_, result) = check(&scratch);
+
+    assert_eq!(outcome(&result, COVERAGE), "unsatisfied", "{result}");
+    let said = detail(&result, COVERAGE);
+    assert!(said.contains("docker /evals/tools"), "{said}");
+    assert!(
+        said.contains("docker /evals/fixtures"),
+        "a fixtures folder with no corpus above it is not a replay input: {said}"
+    );
+}
+
+#[test]
 fn a_workspace_member_or_a_package_without_a_lockfile_is_not_an_ecosystem_of_its_own() {
     let scratch = Scratch::new("dp-workspace");
     scratch.write(

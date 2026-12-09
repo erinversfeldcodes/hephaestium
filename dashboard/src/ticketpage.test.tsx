@@ -1,21 +1,18 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import type { PullRequest, Run } from "./api";
+import type { PullRequest } from "./api";
 import { detail, fakeClient } from "./fixtures";
+import { T0, minutesAfter, run } from "./test-helpers";
 import { TicketDetailPage } from "./views/TicketDetailPage";
 
-const T0 = Date.parse("2026-11-19T09:00:00Z");
-const at = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
-const now = T0 + 5 * 3_600_000;
+const now = minutesAfter(300);
 const pull = (state: PullRequest["state"], checks: PullRequest["checks"] = "passing"): PullRequest => ({
   number: 63,
   url: "https://github.com/o/r/pull/63",
   state,
   checks,
 });
-function run(id: string, kind: string, state: string, from: number, to: number | null): Run {
-  return { id, kind, state, approvedBy: "octocat", createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to) };
-}
 
 function page(overrides: Parameters<typeof fakeClient>[0] = {}) {
   render(<TicketDetailPage client={fakeClient(overrides)} repository="o/r" number={12} now={now} />);
@@ -41,6 +38,43 @@ describe("the ticket page's header", () => {
     expect(within(pr).getByRole("img")).toHaveAccessibleName(`pull request ${state}`);
     // Checks of a pull request that is no longer open say nothing, so its dot carries none.
     expect(within(pr).getByRole("img")).not.toHaveAttribute("data-checks");
+  });
+
+  it("says where the ticket stands in the ticket's words, from the ticket and not from its last run", async () => {
+    const failedLast = { ...detail, pullRequest: pull("merged"), workloads: [run("a", "implementation", "completed", 0, 30), run("b", "completeness", "failed", 31, 40)] };
+    page({ ticket: async () => failedLast });
+    await screen.findByRole("heading", { name: "Teach the parser about guards" });
+    expect(document.querySelector(".sub .state")).toHaveTextContent("shipped");
+  });
+
+  it("says a ticket that asks something of a person needs them, from what the ticket says it needs", async () => {
+    page({ ticket: async () => ({ ...detail, needs: { kind: "cancelled" } }) });
+    await screen.findByRole("heading", { name: "Teach the parser about guards" });
+    expect(document.querySelector(".sub .state")).toHaveTextContent("needs you");
+  });
+
+  it("says in where it is that the newest run failed at a gate, from the run", async () => {
+    const stopped = { ...run("a", "implementation", "failed", 0, 30), failedGate: "format-rust" };
+    page({ verdicts: async () => [], ticket: async () => ({ ...detail, workloads: [stopped] }) });
+    const where = await screen.findByRole("region", { name: "Where it is" });
+    expect(where).toHaveTextContent("Failed at gates, format-rust");
+  });
+
+  it("counts the ticket's age and its elapsed time from the approval the control plane served, not from the first run", async () => {
+    const approved = new Date(T0 - 3 * 3_600_000).toISOString();
+    page({ ticket: async () => ({ ...detail, approvedAt: approved, workloads: [run("a", "implementation", "completed", 0, 30)] }) });
+    await screen.findByRole("heading", { name: "Teach the parser about guards" });
+    // Approved 3 h before the run was made, and now is 5 h after the run was made.
+    expect(screen.getByText(/approved by octocat · 8 h ago/)).toBeInTheDocument();
+    const figures = screen.getByLabelText("Figures");
+    // From the approval to the end of the last run: 3 h and 30 min.
+    expect(within(within(figures).getByText("Elapsed").parentElement!).getByText(/3 h/)).toBeInTheDocument();
+  });
+
+  it("falls back to the first run's start when the approval is not held", async () => {
+    page({ ticket: async () => ({ ...detail, approvedAt: null, workloads: [run("a", "implementation", "completed", 0, 30)] }) });
+    await screen.findByRole("heading", { name: "Teach the parser about guards" });
+    expect(screen.getByText(/approved by octocat · 5 h ago/)).toBeInTheDocument();
   });
 
   it("has no pull request link when there is no pull request", async () => {
@@ -141,7 +175,7 @@ describe("the gates", () => {
   it("shows chips for the gates and a line under them saying what happened", async () => {
     page();
     const panel = await screen.findByRole("region", { name: "Gates" });
-    const chips = await within(panel).findAllByRole("listitem");
+    const chips = within(await within(panel).findByRole("list", { name: "Gates" })).getAllByRole("listitem");
     expect(chips).toHaveLength(2);
     expect(chips[0]).toHaveTextContent("passedformat");
     expect(chips[1]).toHaveTextContent("deferredtest");
@@ -155,7 +189,7 @@ describe("the gates", () => {
 });
 
 describe("the runs panel's states and axis", () => {
-  it("words waiting, stopped and timed-out runs, and labels the axis in round minutes", async () => {
+  it("words queued, cancelled and timed-out runs, and labels the axis in round minutes", async () => {
     page({
       ticket: async () => ({
         ...detail,
@@ -164,9 +198,9 @@ describe("the runs panel's states and axis", () => {
     });
     const panel = await screen.findByRole("region", { name: "Runs" });
     const lanes = within(panel).getAllByRole("listitem");
-    expect(lanes[0]).toHaveTextContent("waiting");
-    expect(lanes[1]).toHaveTextContent("40 min · stopped");
-    expect(lanes[2]).toHaveTextContent("20 min · timed out");
+    expect(lanes[0]).toHaveTextContent("queued");
+    expect(lanes[1]).toHaveTextContent("40 min · cancelled");
+    expect(lanes[2]).toHaveTextContent("20 min · failed");
   });
 
   it("labels the axis in round minutes up to what the runs reach", async () => {
@@ -199,8 +233,11 @@ describe("which text of the ticket a run was given", () => {
       }),
     });
 
-    expect(await screen.findByRole("group", { name: "implementation run a" })).toHaveTextContent("ticket text aaaaaaa");
+    await userEvent.click(await screen.findByRole("button", { name: /^Implementation failed/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Implemented/ }));
+    expect(screen.getByRole("group", { name: "implementation run a" })).toHaveTextContent("ticket text aaaaaaa");
     expect(screen.getByRole("group", { name: "implementation run b" })).toHaveTextContent("ticket text bbbbbbb");
-    expect(screen.getByRole("group", { name: "review run c" })).not.toHaveTextContent("ticket text");
+    // A review's step is not a run's and names no ticket text.
+    expect(screen.queryByRole("group", { name: "review run c" })).toBeNull();
   });
 });

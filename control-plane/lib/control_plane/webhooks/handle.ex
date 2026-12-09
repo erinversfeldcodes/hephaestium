@@ -20,6 +20,7 @@ defmodule ControlPlane.Webhooks.Handle do
     PullRequests,
     ReadyRemovals,
     Settle,
+    TraceEvents,
     Tracker,
     WaitingTickets,
     Workloads
@@ -32,6 +33,7 @@ defmodule ControlPlane.Webhooks.Handle do
     if repository in repositories() do
       result = handle(event)
       record_pull_request(event)
+      note(event)
       result
     else
       :not_configured
@@ -65,6 +67,24 @@ defmodule ControlPlane.Webhooks.Handle do
   end
 
   defp record_pull_request(_event), do: :ok
+
+  # What the event named, for the ticket's trace: the ticket's own events are the ticket's, and
+  # what a change or its checks did is the pull request's. An event that names neither is not kept.
+  defp note(%Event{kind: kind, number: number} = event) do
+    subject =
+      cond do
+        kind in [:ticket_approved, :ticket_edited, :ticket_closed, :ticket_reopened] -> :ticket
+        kind == :comment_added and event.on == :ticket -> :ticket
+        true -> :pull_request
+      end
+
+    detail = %{"event" => Atom.to_string(kind)}
+
+    detail =
+      if event.cause, do: Map.put(detail, "cause", Atom.to_string(event.cause)), else: detail
+
+    TraceEvents.note(event.repository, subject, number, "webhook", detail)
+  end
 
   defp repositories, do: ControlPlane.Intake.repositories()
 

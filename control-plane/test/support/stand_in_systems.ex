@@ -19,6 +19,10 @@ defmodule ControlPlane.StandInSystems do
   @doc "Every call made, oldest first, as `{side, operation, arguments}`."
   def calls, do: Agent.get(__MODULE__, &Enum.reverse(&1.calls))
 
+  @doc "What an operation was set to answer, or `default` where it was not; the call is not recorded."
+  def answered(side, operation, default),
+    do: Agent.get(__MODULE__, &Map.get(&1.answers, {side, operation}, default))
+
   @doc false
   def ask(side, operation, arguments) do
     Agent.get_and_update(__MODULE__, fn state ->
@@ -35,7 +39,7 @@ defmodule ControlPlane.StandInTracker do
   alias ControlPlane.StandInSystems, as: S
 
   @impl true
-  def capabilities, do: MapSet.new()
+  def capabilities, do: S.answered(:tracker, :capabilities, MapSet.new())
   @impl true
   def approved_tickets(p, label), do: S.ask(:tracker, :approved_tickets, [p, label])
 
@@ -43,6 +47,8 @@ defmodule ControlPlane.StandInTracker do
   def tickets_labelled(p, labels, page),
     do: S.ask(:tracker, :tickets_labelled, [p, labels, page])
 
+  @impl true
+  def tickets_since(p, l, s), do: S.ask(:tracker, :tickets_since, [p, l, s])
   @impl true
   def ticket(p, k), do: S.ask(:tracker, :ticket, [p, k])
   @impl true
@@ -94,6 +100,8 @@ defmodule ControlPlane.StandInCodeHost do
   @impl true
   def compare(r, f, t), do: S.ask(:code_host, :compare, [r, f, t])
   @impl true
+  def recent_commits(r, s), do: S.ask(:code_host, :recent_commits, [r, s])
+  @impl true
   def comment_on_change(r, n, b), do: S.ask(:code_host, :comment_on_change, [r, n, b])
   @impl true
   def merge(r, n, c), do: S.ask(:code_host, :merge, [r, n, c])
@@ -112,6 +120,8 @@ defmodule ControlPlane.StandInCodeHost do
   def update_change(r, n, h), do: S.ask(:code_host, :update_change, [r, n, h])
   @impl true
   def open_change(r, h, b, t, body), do: S.ask(:code_host, :open_change, [r, h, b, t, body])
+  @impl true
+  def ensure_branch(r, name), do: S.ask(:code_host, :ensure_branch, [r, name])
   @impl true
   def reviews(r, n), do: S.ask(:code_host, :reviews, [r, n])
   @impl true

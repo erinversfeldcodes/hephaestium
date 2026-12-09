@@ -1,0 +1,45 @@
+{
+  "verdicts": [
+    {
+      "at": "2026-01-01T00:00:00Z",
+      "changes": null,
+      "trigger": {
+        "kind": "merged",
+        "pullRequest": "9"
+      },
+      "verdict": {
+        "requirements": [
+          {
+            "status": "not_met",
+            "text": "Guards parse"
+          }
+        ],
+        "verdict": "owed"
+      },
+      "workload": "00000000-0000-4000-8000-000000000005"
+    },
+    {
+      "at": "2026-01-01T00:00:00Z",
+      "changes": [
+        {
+          "change": "newly_met",
+          "text": "Guards parse"
+        }
+      ],
+      "trigger": {
+        "kind": "scheduled",
+        "pullRequest": "9"
+      },
+      "verdict": {
+        "requirements": [
+          {
+            "status": "met",
+            "text": "Guards parse"
+          }
+        ],
+        "verdict": "met"
+      },
+      "workload": "00000000-0000-4000-8000-000000000006"
+    }
+  ]
+}

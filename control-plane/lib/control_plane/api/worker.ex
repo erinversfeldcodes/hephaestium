@@ -16,6 +16,7 @@ defmodule ControlPlane.Api.Worker do
   | `POST /worker/workloads/:id/heartbeat` | Keeps the lease while nothing else is sent. The answer says `cancel: true` when a person asked for the workload to be cancelled: the executor stops what it runs and sends how it ended (cancelled) and its record. Events are answered the same way. |
   | `POST /worker/workloads/:id/record` | The run record, at the end. |
   | `POST /worker/workloads/held` | `{"ids": [...]}`: which of those workloads still need the workspace the executor made for them, as `{"held": [...]}`. Those not ended, and those that completed with a pull request not yet settled. The executor clears the others' workspaces after its retention period. |
+  | `POST /worker/disk` | `{"refusing": bool, "freeBytes": n, "floorBytes": n}`: the worker starts or stops refusing claims because its free disk space is under its floor. Kept on its token, and the disk alert names it while it refuses. |
   | `POST /worker/workloads/:id/release` | The operator stopped the executor: the workload is given back, to be queued again or failed as a lapse would decide. |
 
   A request about a workload the token does not hold, because the lease lapsed, was let go or
@@ -141,6 +142,23 @@ defmodule ControlPlane.Api.Worker do
       end
     else
       _ -> json(conn, 400, %{error: "the record must be a JSON object"})
+    end
+  end
+
+  def disk(conn, _params, _settings, token) do
+    DeviceTokens.seen(token)
+
+    case body(conn) do
+      {:ok, %{"refusing" => refusing, "freeBytes" => free, "floorBytes" => floor}, conn}
+      when is_boolean(refusing) and is_integer(free) and free >= 0 and is_integer(floor) and
+             floor >= 0 ->
+        :ok = DeviceTokens.disk(token, refusing, free, floor)
+        json(conn, 200, %{recorded: true})
+
+      _ ->
+        json(conn, 400, %{
+          error: ~s(a body of {"refusing": bool, "freeBytes": n, "floorBytes": n} is needed)
+        })
     end
   end
 

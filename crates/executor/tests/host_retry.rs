@@ -85,6 +85,24 @@ fn a_failure_that_is_not_passing_is_not_retried() {
 }
 
 #[test]
+fn a_refusal_that_quotes_a_word_of_a_passing_failure_is_still_a_refusal_and_is_not_retried() {
+    // The host's own status says the call was refused; a title that mentions a timeout is
+    // not a timeout.
+    let (ran, created, _) = deliver(
+        "retry-422-quoting",
+        "echo 'HTTP 422: Validation Failed (title: handle the timeout and the connection reset)' >&2; exit 1",
+        "exit 0",
+    );
+    assert_ne!(
+        finished(&ran.events()).0,
+        Outcome::Completed,
+        "{}",
+        ran.stderr()
+    );
+    assert_eq!(created, 1, "{}", ran.stderr());
+}
+
+#[test]
 fn a_pull_request_opened_despite_an_error_is_found_and_not_opened_again() {
     let (ran, created, listed) = deliver(
         "retry-found",

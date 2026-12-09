@@ -48,7 +48,8 @@ describe("the workers page", () => {
 
     expect(make).toHaveBeenCalledWith("work");
     expect(await screen.findByLabelText("Device token")).toHaveTextContent(SECRET);
-    expect(screen.getByLabelText("Command")).toHaveTextContent("heph worker --control-plane https://cp.example");
+    expect(screen.getByLabelText("Command")).toHaveTextContent("heph worker --control-plane https://cp.example --container IMAGE");
+    expect(container).toHaveTextContent("--uncontained");
     expect(container).toHaveTextContent("~/.config/hephaestium/worker-token-work");
     expect(within(screen.getByRole("table")).queryByText(SECRET)).toBeNull();
 
@@ -74,7 +75,7 @@ describe("the workers page", () => {
       `umask 077; printf '%s' '${SECRET}' > ~/.config/hephaestium/worker-token-work`,
     );
     expect(screen.getByLabelText("Command")).toHaveTextContent(
-      "HEPH_WORKER_TOKEN_FILE=~/.config/hephaestium/worker-token-work heph worker --control-plane https://cp.example",
+      "HEPH_WORKER_TOKEN_FILE=~/.config/hephaestium/worker-token-work heph worker --control-plane https://cp.example --container IMAGE",
     );
   });
 
@@ -102,7 +103,7 @@ describe("the workers page", () => {
     const blocks = [
       ["Device token", SECRET],
       ["Save command", `umask 077; printf '%s' '${SECRET}' > ~/.config/hephaestium/worker-token-work`],
-      ["Command", "HEPH_WORKER_TOKEN_FILE=~/.config/hephaestium/worker-token-work heph worker --control-plane https://cp.example"],
+      ["Command", "HEPH_WORKER_TOKEN_FILE=~/.config/hephaestium/worker-token-work heph worker --control-plane https://cp.example --container IMAGE"],
     ] as const;
 
     it.each(blocks)("copies the %s and shows Copied", async (label, text) => {

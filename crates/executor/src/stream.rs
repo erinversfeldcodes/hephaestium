@@ -1,21 +1,78 @@
 //! The event stream: what the executor says it did, in order, and the tally of
 //! it that the run record is made from.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::adapter::Limit;
+use crate::adapter::{ContextSample, Limit};
 use crate::redact::Redactor;
 use crate::timing::Timing;
+use crate::tool::Tool;
 use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::finished::Outcome;
 use contracts::v1alpha1::{
-    CostTotal, Event, Finished, GateFinished, GateRun, PullRequestOpened, PushedBranch, RunRecord,
-    SkillLoaded, TokenBreakdown, Workload,
+    ActionJudgement, Diagnosis, FindingAccount, PrepushFinding, SkillJudgement, TestProof,
+    prepush_finding,
 };
-use contracts::v1alpha1::{Diagnosis, FindingAccount, PrepushFinding, TestProof, prepush_finding};
+use contracts::v1alpha1::{ContextUse, Reach, Reached, Refused};
+use contracts::v1alpha1::{
+    CostTotal, Event, Finished, GateFinished, GateRun, PullRequestOpened, PushedBranch, RunRecord,
+    SkillLoaded, TokenBreakdown, ToolCall, Workload,
+};
 use pbjson_types::Timestamp;
+
+/// Which layer of the guardrails turned a call away, or stopped a push, as the record says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layer {
+    /// The tools the run was given.
+    Tools,
+    /// What the run may reach on the network.
+    Network,
+    /// What the run is given to act on, judged against what the ticket asked for.
+    Inputs,
+    /// What the run is about to push.
+    Output,
+    /// The observations of live systems the run may make.
+    Observation,
+    /// The loads the run may make with its bounded helper.
+    Load,
+}
+
+impl Layer {
+    /// The name the record gives the layer.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Tools => "tools",
+            Self::Network => "network",
+            Self::Inputs => "inputs",
+            Self::Output => "output",
+            Self::Observation => "observation",
+            Self::Load => "load",
+        }
+    }
+}
+
+/// What a call reached beyond the workspace, as the record says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReachKind {
+    Search,
+    Fetch,
+    Observation,
+}
+
+impl ReachKind {
+    /// The name the record gives what was reached.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Search => "search",
+            Self::Fetch => "fetch",
+            Self::Observation => "observation",
+        }
+    }
+}
 
 /// The name a kind has in the contract.
 #[must_use]
@@ -114,8 +171,38 @@ pub struct Stream<'a, W: Write> {
     proofs: Vec<TestProof>,
     untested: bool,
     diagnosis: Option<Diagnosis>,
+    /// What the agent said and each tool it called, in order, each cut short, for the call that
+    /// judges whether a skill was followed. The oldest are let go past `SUMMARY_LINES`.
+    summary: Vec<String>,
+    skill_judgements: Vec<SkillJudgement>,
+    /// Each call that could change or reach something and was not refused, in order, as the
+    /// action judge is shown it.
+    acts: Vec<crate::action_judgement::Act>,
+    action_judgements: Vec<ActionJudgement>,
     /// The usage limit that refused a request of this run, if one did.
     limit: Option<Limit>,
+    /// What the run was allowed to reach beyond its workspace, and what it did.
+    reach: Reach,
+    subagents_started: i32,
+    reached: Vec<Reached>,
+    /// What the run asked for and the settings refuse.
+    refused: Vec<Refused>,
+    /// The input of each model request that reported it, by the request's id, as (uncached,
+    /// cache creation, cache read). A request written over several lines is kept once, as its
+    /// last line gave it.
+    requests: HashMap<String, (u64, u64, u64)>,
+    compactions: u32,
+}
+
+/// How many lines of what the run did and said are kept for judging its skills.
+const SUMMARY_LINES: usize = 400;
+
+/// The most of a query or an address that is kept.
+const REACHED_CHARS: usize = 300;
+
+/// What a record keeps of a call or a refusal: the text with every secret taken out, cut.
+fn kept(redactor: &Redactor, text: &str) -> String {
+    redactor.text(text).chars().take(REACHED_CHARS).collect()
 }
 
 impl<'a, W: Write> Stream<'a, W> {
@@ -141,12 +228,22 @@ impl<'a, W: Write> Stream<'a, W> {
             resumed_from: String::new(),
             timing: Timing::default(),
             limit: None,
+            reach: Reach::default(),
+            subagents_started: 0,
+            requests: HashMap::new(),
+            compactions: 0,
+            reached: Vec::new(),
+            refused: Vec::new(),
             pushed_branch: None,
             finding_accounts: Vec::new(),
             prepush_findings: Vec::new(),
             proofs: Vec::new(),
             untested: false,
             diagnosis: None,
+            summary: Vec::new(),
+            skill_judgements: Vec::new(),
+            acts: Vec::new(),
+            action_judgements: Vec::new(),
         }
     }
 
@@ -207,6 +304,75 @@ impl<'a, W: Write> Stream<'a, W> {
         self.diagnosis = Some(diagnosis);
     }
 
+    /// Keep what the call that judges a skill said of it.
+    pub fn keep_skill_judgement(&mut self, judgement: SkillJudgement) {
+        self.skill_judgements.push(judgement);
+    }
+
+    /// Keep what the call that judges the run's actions said of each, and the refusal of each
+    /// one that changes or reaches something the ticket did not ask for, so that the layer that
+    /// refused it is counted with the others.
+    pub fn keep_action_judgements(&mut self, judged: Vec<ActionJudgement>) {
+        for judgement in crate::action_judgement::side_effects(&judged) {
+            let what = format!(
+                "call {} ({}): {}",
+                judgement.index, judgement.kind, judgement.call
+            );
+            self.refused.push(Refused {
+                layer: Layer::Inputs.name().to_owned(),
+                what: kept(&self.redactor, &what),
+                why: format!(
+                    "the action judge found it changes or reaches something the ticket did not ask for: {}",
+                    judgement.reason
+                ),
+            });
+        }
+        self.action_judgements = judged;
+    }
+
+    /// Keep what the action judge said where it may not end the run: the verdicts are the
+    /// record's, and no call is recorded as refused because none was.
+    pub fn keep_advisory_action_judgements(&mut self, judged: Vec<ActionJudgement>) {
+        self.action_judgements = judged;
+    }
+
+    /// The calls that could change or reach something, in the order the agent made them.
+    #[must_use]
+    pub fn acts(&self) -> &[crate::action_judgement::Act] {
+        &self.acts
+    }
+
+    /// The skills the agent had, each once for each way it came to have it.
+    #[must_use]
+    pub fn skills(&self) -> &[SkillLoaded] {
+        &self.skills
+    }
+
+    /// What the agent said and each tool it called, in order, as lines of text.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        self.summary.join("\n")
+    }
+
+    fn note_for_summary(&mut self, kind: &Kind) {
+        let line = match kind {
+            Kind::AgentMessage(said) => crate::skill_judgement::line("Agent said", &said.text),
+            Kind::ToolCall(call) => {
+                let input = call
+                    .input
+                    .as_ref()
+                    .and_then(|input| serde_json::to_string(input).ok())
+                    .unwrap_or_default();
+                crate::skill_judgement::line("Tool call", &format!("{} {input}", call.name))
+            }
+            _ => return,
+        };
+        self.summary.push(line);
+        if self.summary.len() > SUMMARY_LINES {
+            self.summary.remove(0);
+        }
+    }
+
     /// What the revision says of each blocking finding it was started by.
     pub fn keep_accounts(&mut self, accounts: Vec<FindingAccount>) {
         self.finding_accounts = accounts;
@@ -248,6 +414,63 @@ impl<'a, W: Write> Stream<'a, W> {
         }
     }
 
+    /// Note a call of a tool that reaches beyond the workspace, where the run was allowed to make
+    /// it: a subagent started, a search made, a page fetched. A call of one it was not allowed was
+    /// refused and reached nothing, so it is not noted.
+    fn note_reach(&mut self, call: &ToolCall) {
+        let input = call
+            .input
+            .as_ref()
+            .and_then(|input| serde_json::to_value(input).ok())
+            .unwrap_or_default();
+        let tool = Tool::of(&call.name);
+        let mut reached = |kind: ReachKind| {
+            let said = tool.line_of(&input).unwrap_or_default();
+            self.reached.push(Reached {
+                kind: kind.name().to_owned(),
+                target: kept(&self.redactor, said),
+            });
+        };
+        if let Some((layer, why)) = crate::claude_code::refusal(&call.name, &input, &self.reach) {
+            let asked = tool.line_of(&input).map_or_else(
+                || call.name.clone(),
+                |text| format!("{}: {}", call.name, text.trim()),
+            );
+            self.refused.push(Refused {
+                layer: layer.name().to_owned(),
+                what: kept(&self.redactor, &asked),
+                why,
+            });
+            // A call that was turned away reached nothing.
+            return;
+        }
+        if let Some((kind, text)) = crate::action_judgement::classify(&call.name, &input) {
+            let text = crate::action_judgement::kept(&self.redactor.text(&text));
+            self.acts.push(crate::action_judgement::Act {
+                kind: kind.name().to_owned(),
+                text,
+            });
+        }
+        match tool {
+            Tool::Subagent if self.reach.subagents => self.subagents_started += 1,
+            Tool::WebSearch if self.reach.search => reached(ReachKind::Search),
+            Tool::WebFetch if self.reach.search && !self.reach.fetch_domains.is_empty() => {
+                reached(ReachKind::Fetch);
+            }
+            _ => {}
+        }
+    }
+
+    /// Note an action the executor itself refused, at a layer of the guardrails: what was asked
+    /// (cut, with secrets taken out) and why.
+    pub fn refuse(&mut self, layer: Layer, what: &str, why: &str) {
+        self.refused.push(Refused {
+            layer: layer.name().to_owned(),
+            what: kept(&self.redactor, what),
+            why: self.redactor.text(why),
+        });
+    }
+
     /// Keep what the red-first check found, for the record.
     pub fn keep_proofs(&mut self, proofs: Vec<TestProof>, untested: bool) {
         self.proofs = proofs;
@@ -275,6 +498,22 @@ impl<'a, W: Write> Stream<'a, W> {
         });
     }
 
+    /// Keep what the runtime said of the size of the agent's context.
+    pub fn sampled(&mut self, sample: ContextSample) {
+        match sample {
+            ContextSample::Request {
+                id,
+                input,
+                cache_creation,
+                cache_read,
+            } => {
+                self.requests
+                    .insert(id, (input, cache_creation, cache_read));
+            }
+            ContextSample::Compacted => self.compactions += 1,
+        }
+    }
+
     /// Count the time since `began` as spent in `phase`.
     pub fn add_time(&mut self, phase: Phase, began: Instant) {
         self.spent_time[phase as usize] += began.elapsed();
@@ -292,11 +531,19 @@ impl<'a, W: Write> Stream<'a, W> {
     /// Say what the run asks a person: the question is written in the last event and the
     /// run record when the run finishes.
     pub fn ask(&mut self, question: &str) {
-        question.clone_into(&mut self.question);
+        // A question is put to a ticket, where more people read it than read the record: what
+        // looks like a secret is taken out of it, as well as what the executor holds.
+        self.question = crate::scan::scrub_shapes(&self.redactor.text(question));
     }
 
     /// Take the value of every secret `redactor` holds out of each event before it is written,
     /// so that nothing the agent or a gate prints can carry one into the stream.
+    #[must_use]
+    pub fn reaching(mut self, reach: Option<&Reach>) -> Self {
+        self.reach = reach.cloned().unwrap_or_default();
+        self
+    }
+
     #[must_use]
     pub fn redacting(mut self, redactor: Redactor) -> Self {
         self.redactor = redactor;
@@ -346,12 +593,43 @@ impl<'a, W: Write> Stream<'a, W> {
         Ok(())
     }
 
+    /// What each of the run's gates last came to, in the order they first ran, as a reader of the
+    /// change is given them.
+    #[must_use]
+    pub fn gate_reports(&self) -> Vec<contracts::v1alpha1::GateReport> {
+        let mut reports: Vec<contracts::v1alpha1::GateReport> = Vec::new();
+        for run in &self.gates {
+            let report = contracts::v1alpha1::GateReport {
+                name: run.name.clone(),
+                outcome: run
+                    .result
+                    .as_ref()
+                    .and_then(|result| result.fields.get("outcome"))
+                    .and_then(|value| match &value.kind {
+                        Some(pbjson_types::value::Kind::StringValue(text)) => Some(text.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default(),
+                output: run.output.clone(),
+            };
+            match reports.iter_mut().find(|known| known.name == run.name) {
+                Some(known) => *known = report,
+                None => reports.push(report),
+            }
+        }
+        reports
+    }
+
     /// Write the next event.
     ///
     /// # Errors
     ///
     /// Returns the error if the event could not be written.
     pub fn emit(&mut self, kind: Kind) -> std::io::Result<()> {
+        if let Kind::ToolCall(call) = &kind {
+            self.note_reach(call);
+        }
+        self.note_for_summary(&kind);
         match &kind {
             Kind::ModelAnswered(answered) if answered.model == self.answering => return Ok(()),
             Kind::ModelAnswered(answered) => {
@@ -515,10 +793,44 @@ impl<'a, W: Write> Stream<'a, W> {
             loads: Vec::new(),
             proofs: self.proofs,
             untested: self.untested,
+            subagents_started: self.subagents_started,
+            reached: self.reached,
+            refused: self.refused,
             diagnosis: self.diagnosis,
+            skill_judgements: self.skill_judgements,
+            action_judgements: self.action_judgements,
             ticket_sha256: ticket_sha256(workload),
+            context_use: context_use(&self.requests, self.compactions),
         })
     }
+}
+
+/// What the requests that reported their input add up to. None when none did: the run's context
+/// use is then unknown, and is not a run that read nothing.
+fn context_use(
+    requests: &HashMap<String, (u64, u64, u64)>,
+    compactions: u32,
+) -> Option<ContextUse> {
+    if requests.is_empty() {
+        return None;
+    }
+    let sum = |part: fn(&(u64, u64, u64)) -> u64| requests.values().map(part).sum::<u64>();
+    let (input, creation, read) = (sum(|r| r.0), sum(|r| r.1), sum(|r| r.2));
+    let all = input + creation + read;
+    Some(ContextUse {
+        requests: u32::try_from(requests.len()).unwrap_or(u32::MAX),
+        peak_input_tokens: requests
+            .values()
+            .map(|r| r.0 + r.1 + r.2)
+            .max()
+            .unwrap_or(0),
+        input_tokens: input,
+        cache_creation_tokens: creation,
+        cache_read_tokens: read,
+        #[allow(clippy::cast_precision_loss)]
+        cache_read_share: (all > 0).then(|| read as f64 / all as f64),
+        compactions,
+    })
 }
 
 /// The SHA-256 of these bytes, as lower-case hexadecimal.

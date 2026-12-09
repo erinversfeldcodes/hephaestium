@@ -172,6 +172,7 @@ defmodule ControlPlane.WebhookConfigTest do
       assert schedule[AnswerReplies] == "*/5 * * * *"
       assert schedule[ControlPlane.Jobs.RecheckOwed] == "7 * * * *"
       assert schedule[ControlPlane.Jobs.SweepWorkspaces] == "17 * * * *"
+      assert schedule[ControlPlane.Jobs.RepeatJudgements] == "3 * * * *"
       refute Map.has_key?(schedule, PruneDeliveries)
     end
 

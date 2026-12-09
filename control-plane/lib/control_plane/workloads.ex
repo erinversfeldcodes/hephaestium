@@ -6,7 +6,7 @@ defmodule ControlPlane.Workloads do
 
   require Logger
 
-  alias ControlPlane.{Repo, Workload}
+  alias ControlPlane.{Repo, Workload, WorkloadView, Clock}
 
   @doc """
   Keep a workload, given as the contract's JSON mapping, queued.
@@ -23,6 +23,13 @@ defmodule ControlPlane.Workloads do
         options
       )
       when is_binary(owner) and is_binary(name) do
+    workload = ControlPlane.Reach.add(workload, "#{owner}/#{name}")
+    workload = ControlPlane.SkillJudgements.ask(workload, "#{owner}/#{name}")
+    workload = ControlPlane.ActionJudgements.ask(workload, "#{owner}/#{name}")
+
+    workload =
+      ControlPlane.ActionJudgements.gate(workload, "#{owner}/#{name}", options[:athenaeum_ref])
+
     with {:ok, id} <- Ecto.UUID.cast(id),
          {:ok, number} <- ticket_number(workload) do
       made = %Workload{
@@ -67,6 +74,7 @@ defmodule ControlPlane.Workloads do
   defp provenance(options) do
     %{
       "controlPlaneCommit" => build_commit(),
+      "controlPlaneCommitTime" => Application.get_env(:control_plane, :build_commit_time),
       "athenaeumRef" => options[:athenaeum_ref],
       "ticketReadAt" => iso(options[:ticket_read_at] || DateTime.utc_now()),
       "editToldAt" => options[:edit_told_at] && iso(options[:edit_told_at])
@@ -153,7 +161,7 @@ defmodule ControlPlane.Workloads do
         provenance: provenance,
         settled_at: nil,
         resumed_for: approval_at,
-        budget_base: get_in(workload.workload, ["revision", "attempt"]) || 0,
+        budget_base: WorkloadView.attempt(workload),
         updated_at: DateTime.utc_now()
       ]
     )
@@ -164,11 +172,7 @@ defmodule ControlPlane.Workloads do
   @doc "The number of a workload's pull request, from the address its record holds."
   @spec pull_request_number(%Workload{}) :: {:ok, String.t()} | {:error, String.t()}
   def pull_request_number(%Workload{} = workload),
-    do:
-      pull_request_number(
-        workload.repository,
-        get_in(workload.record || %{}, ["pullRequest", "url"])
-      )
+    do: pull_request_number(workload.repository, WorkloadView.pull_request_url(workload))
 
   @doc """
   `pull_request_number/1` for a pull request address read on its own, so a caller that selects
@@ -191,7 +195,7 @@ defmodule ControlPlane.Workloads do
   """
   @spec recorded_branch(%Workload{}) :: String.t() | nil
   def recorded_branch(%Workload{} = workload) do
-    case get_in(workload.record || %{}, ["pullRequest", "headBranch"]) do
+    case WorkloadView.pull_request_branch(workload) do
       branch when is_binary(branch) and branch != "" -> branch
       _ -> nil
     end
@@ -294,7 +298,7 @@ defmodule ControlPlane.Workloads do
   def with_findings(repository, parts) do
     from(w in Workload,
       where:
-        w.repository == ^repository and
+        w.repository == ^repository and not repeat?(w.provenance) and
           (fragment("?->'prepushFindings' IS NOT NULL", w.record) or
              review?(w.workload)),
       order_by: [asc: w.inserted_at, asc: w.id]
@@ -309,7 +313,7 @@ defmodule ControlPlane.Workloads do
     query =
       from w in Workload,
         where:
-          w.repository in ^repositories and
+          w.repository in ^repositories and not repeat?(w.provenance) and
             completeness?(w.workload),
         order_by: [w.inserted_at, w.started_at, w.id]
 
@@ -328,6 +332,102 @@ defmodule ControlPlane.Workloads do
   end
 
   @doc """
+  Restrict a query of anything that has a `repository` and a `ticket_number` (workloads, the
+  spend ledger) to exactly these tickets, `[{repository, number}]`. Matching the pairs in the
+  database, and not the repositories and the numbers each, is what stops a query returning every
+  repository's ticket 7 when one repository's was asked for.
+  """
+  @spec for_tickets(Ecto.Queryable.t(), [{String.t(), integer()}]) :: Ecto.Query.t()
+  def for_tickets(query, tickets) do
+    repositories = Enum.map(tickets, &elem(&1, 0))
+    numbers = Enum.map(tickets, &elem(&1, 1))
+
+    from r in query,
+      where:
+        fragment(
+          "(?, ?) IN (SELECT t.repository, t.number FROM unnest(?::text[], ?::bigint[]) AS t(repository, number))",
+          r.repository,
+          r.ticket_number,
+          type(^repositories, {:array, :string}),
+          type(^numbers, {:array, :integer})
+        )
+  end
+
+  @doc "The runs that started in `[from, to)`."
+  @spec started_between(DateTime.t(), DateTime.t()) :: Ecto.Query.t()
+  def started_between(from, to) do
+    from w in Workload,
+      where: not is_nil(w.started_at) and w.started_at >= ^from and w.started_at < ^to
+  end
+
+  @doc """
+  The first run of each ticket that made a change, with when it was queued, when the ticket
+  closed and the number of the pull request its runs named: what a ticket's life is measured
+  from. A revision, a review and a judgement do not begin a ticket's life.
+  """
+  @spec first_change_runs() :: Ecto.Query.t()
+  def first_change_runs do
+    from w in Workload,
+      where: change_run?(w.workload) and not revision?(w.workload),
+      group_by: [w.repository, w.ticket_number],
+      select: %{
+        repository: w.repository,
+        ticket: w.ticket_number,
+        approved: min(w.inserted_at),
+        closed: max(w.ticket_closed_at),
+        pr: max(pr_number(w.record))
+      }
+  end
+
+  @doc """
+  How many runs were claimed in `[from, to)` and the mean seconds they waited from being queued to
+  being claimed (a wait that would be negative counts as none), or `nil` where none were.
+  """
+  @spec wait_between(DateTime.t(), DateTime.t()) :: %{
+          count: non_neg_integer(),
+          mean_seconds: float() | nil
+        }
+  def wait_between(from, to) do
+    {count, mean} =
+      Repo.one(
+        from w in Workload,
+          where: not is_nil(w.claimed_at) and w.claimed_at >= ^from and w.claimed_at < ^to,
+          select:
+            {count(w.id),
+             avg(fragment("greatest(extract(epoch from ? - ?), 0)", w.claimed_at, w.inserted_at))}
+      )
+
+    %{count: count, mean_seconds: mean && Decimal.to_float(mean)}
+  end
+
+  @doc """
+  How many queued runs with no lease have waited since `since` or before, for each person who
+  approved them (by login, in lower case).
+  """
+  @spec waiting_by_approver(DateTime.t()) :: [{String.t() | nil, non_neg_integer()}]
+  def waiting_by_approver(since) do
+    Repo.all(
+      from w in Workload,
+        left_join: l in ControlPlane.WorkloadLease,
+        on: l.workload_id == w.id and l.active,
+        where: w.state == "queued" and is_nil(l.workload_id) and w.inserted_at <= ^since,
+        group_by: fragment("lower(?->'approval'->>'approvedBy')", w.workload),
+        select: {fragment("lower(?->'approval'->>'approvedBy')", w.workload), count(w.id)}
+    )
+  end
+
+  @doc "The tickets whose branch was pushed at or before `since` and has no pull request yet."
+  @spec unopened_since(DateTime.t()) :: [{String.t(), integer()}]
+  def unopened_since(since) do
+    Repo.all(
+      from w in Workload,
+        where: w.state in ["pushed", "opening"] and w.finished_at <= ^since,
+        order_by: [w.finished_at, w.id],
+        select: {w.repository, w.ticket_number}
+    )
+  end
+
+  @doc """
   The workloads of a ticket, oldest first. Workloads made in the same instant are ordered by id,
   so the order is the same on every call rather than whatever the database happens to return.
   """
@@ -339,6 +439,45 @@ defmodule ControlPlane.Workloads do
         order_by: [w.inserted_at, w.id]
 
     query |> select_parts(parts) |> Repo.all()
+  end
+
+  @doc """
+  The workloads made in a window, oldest first, a page at a time: those made from `from` up to
+  but not including `to`, and after `position` (a made-at time and an id) where one is given,
+  which is itself included when `inclusive` is true. Ordered by made-at time and id, so that
+  going on from the last one seen reads each workload once.
+  """
+  @spec between(
+          DateTime.t(),
+          DateTime.t(),
+          {DateTime.t(), Ecto.UUID.t()} | nil,
+          boolean(),
+          pos_integer(),
+          parts()
+        ) :: [%Workload{}]
+  def between(from, to, position, inclusive, limit, parts) do
+    query =
+      from w in Workload,
+        where: w.inserted_at >= ^from and w.inserted_at < ^to,
+        order_by: [w.inserted_at, w.id],
+        limit: ^limit
+
+    query
+    |> after_position(position, inclusive)
+    |> select_parts(parts)
+    |> Repo.all()
+  end
+
+  defp after_position(query, nil, _inclusive), do: query
+
+  defp after_position(query, {at, id}, true) do
+    from w in query,
+      where: fragment("(?, ?) >= (?, ?)", w.inserted_at, w.id, ^at, type(^id, :binary_id))
+  end
+
+  defp after_position(query, {at, id}, false) do
+    from w in query,
+      where: fragment("(?, ?) > (?, ?)", w.inserted_at, w.id, ^at, type(^id, :binary_id))
   end
 
   # Choose which parts of the two documents a listing selects. The documents are large and a pass
@@ -398,7 +537,7 @@ defmodule ControlPlane.Workloads do
   its base has moved on, that it was judged, or that a webhook names it.
   """
   @spec fortnight_before(DateTime.t()) :: DateTime.t()
-  def fortnight_before(time), do: DateTime.add(time, -14 * 86_400, :second)
+  def fortnight_before(time), do: Clock.days_ago(time, 14)
 
   @doc """
   Look at each ticket of some listed workloads once: `fun.({repository, number}, newest, all)` is
@@ -703,6 +842,7 @@ defmodule ControlPlane.Workloads do
     )
 
     write_ledger(id)
+    ControlPlane.Trace.export(id)
     :ok
   end
 
@@ -720,7 +860,7 @@ defmodule ControlPlane.Workloads do
   @spec restarts(String.t(), integer()) :: non_neg_integer()
   def restarts(repository, number) do
     for_ticket(repository, number, workload: ["restart"])
-    |> Enum.map(&(get_in(&1.workload, ["restart"]) || 0))
+    |> Enum.map(&WorkloadView.restart/1)
     |> Enum.max(fn -> 0 end)
   end
 
@@ -778,9 +918,9 @@ defmodule ControlPlane.Workloads do
   def unopened_pull_request(repository, number) do
     newest = newest_change_run(repository, number)
 
-    with %Workload{state: state, record: %{"pushedBranch" => %{"branch" => branch}} = record}
+    with %Workload{state: state, record: %{"pushedBranch" => %{"branch" => branch}}}
          when state in ["failed", "pushed", "opening"] and is_binary(branch) <- newest,
-         nil <- get_in(record, ["pullRequest", "url"]) do
+         nil <- WorkloadView.pull_request_url(newest) do
       newest
     else
       _ -> nil
@@ -825,6 +965,61 @@ defmodule ControlPlane.Workloads do
       order_by: [asc: w.updated_at, asc: w.id],
       limit: @opened_each_pass,
       select: %Workload{id: w.id, ticket_number: w.ticket_number}
+  end
+
+  @doc """
+  Make a workload the delivery of an epic's integration branch: it ran nothing, and ended with
+  that branch pushed, so the pull request is opened for it as for any workload that pushed. Its
+  record says so, so that a reader can tell it from one an agent made.
+  """
+  @spec keep_assembly(Ecto.UUID.t(), String.t(), String.t(), String.t()) :: :ok
+  def keep_assembly(id, branch, title, body) do
+    now = DateTime.utc_now()
+
+    Repo.update_all(from(w in Workload, where: w.id == ^id),
+      set: [
+        state: "pushed",
+        started_at: now,
+        finished_at: now,
+        updated_at: now,
+        assembly_branch: branch,
+        record: %{
+          "outcome" => "OUTCOME_COMPLETED",
+          "pushedBranch" => %{"branch" => branch, "title" => title, "body" => body}
+        }
+      ]
+    )
+
+    :ok
+  end
+
+  @doc """
+  Make the delivery workload of an epic's integration branch in one step: it is made and put into
+  `pushed` in one transaction, so it is never in the queue where a worker could claim it, and a
+  failure leaves no workload behind. See `keep_assembly/4`.
+  """
+  @spec create_assembly(map(), String.t(), String.t(), String.t()) ::
+          {:ok, %Workload{}} | {:error, term()}
+  def create_assembly(built, branch, title, body) do
+    Repo.transaction(fn ->
+      with {:ok, record} <- create(built),
+           :ok <- keep_assembly(record.id, branch, title, body) do
+        get(record.id)
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+  rescue
+    # The database allows one delivery for an epic. Two passes that both saw nothing to deliver
+    # race to make it, and the one that loses is told so, whole: its workload is not kept.
+    error in Postgrex.Error ->
+      case error.postgres do
+        %{code: :unique_violation, constraint: "workloads_one_delivery_per_epic"} ->
+          {:error, :already_assembled}
+
+        _ ->
+          reraise error, __STACKTRACE__
+      end
   end
 
   @doc """
@@ -1056,15 +1251,9 @@ defmodule ControlPlane.Workloads do
   @doc "Those of these tickets whose newest run that is not a review judges what was merged."
   @spec being_judged([{String.t(), integer()}]) :: MapSet.t({String.t(), integer()})
   def being_judged(tickets) do
-    wanted = MapSet.new(tickets)
-    repositories = tickets |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
-    numbers = tickets |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
-
     latest =
-      from w in Workload,
-        where:
-          w.repository in ^repositories and w.ticket_number in ^numbers and
-            not review?(w.workload),
+      from w in for_tickets(Workload, tickets),
+        where: not review?(w.workload),
         distinct: [w.repository, w.ticket_number],
         order_by: [w.repository, w.ticket_number, desc: w.inserted_at, desc: w.id],
         select: %{
@@ -1075,24 +1264,20 @@ defmodule ControlPlane.Workloads do
 
     from(l in subquery(latest), where: l.judging, select: {l.repository, l.number})
     |> Repo.all()
-    |> Enum.filter(&MapSet.member?(wanted, &1))
     |> MapSet.new()
   end
 
   @doc "Those of these tickets with a run waiting or being worked."
   @spec under_way([{String.t(), integer()}]) :: MapSet.t({String.t(), integer()})
   def under_way(tickets) do
-    wanted = MapSet.new(tickets)
-    numbers = tickets |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
     live = ControlPlane.WorkloadState.active()
 
-    from(w in Workload,
-      where: w.ticket_number in ^numbers and w.state in ^live,
+    from(w in for_tickets(Workload, tickets),
+      where: w.state in ^live,
       distinct: true,
       select: {w.repository, w.ticket_number}
     )
     |> Repo.all()
-    |> Enum.filter(&MapSet.member?(wanted, &1))
     |> MapSet.new()
   end
 
@@ -1302,5 +1487,388 @@ defmodule ControlPlane.Workloads do
       {1, _} -> :ok
       {0, _} -> {:error, :already_handed_on}
     end
+  end
+
+  # --- reads made for other modules, kept here so that every query of the table is in one place ---
+
+  @doc "The repositories that have a run a person can label: a review, a judging, or a run that records findings or judgements."
+  @spec judged_repositories() :: [String.t()]
+  def judged_repositories do
+    Repo.all(
+      from w in Workload,
+        where:
+          review?(w.workload) or completeness?(w.workload) or
+            fragment("?->'prepushFindings' IS NOT NULL", w.record) or
+            fragment("?->'skillJudgements' IS NOT NULL", w.record) or
+            fragment("?->'actionJudgements' IS NOT NULL", w.record),
+        distinct: true,
+        select: w.repository
+    )
+  end
+
+  @doc """
+  The model asked for, the models that answered and the release of each of a repository's newest
+  `limit` runs, as `{id, asked, answered, release}`.
+  """
+  @spec made_under(String.t(), pos_integer()) :: [{Ecto.UUID.t(), term(), term(), term()}]
+  def made_under(repository, limit) do
+    Repo.all(
+      from w in Workload,
+        where: w.repository == ^repository,
+        order_by: [desc: w.inserted_at],
+        limit: ^limit,
+        select:
+          {w.id, fragment("?->'runtime'->>'model'", w.workload),
+           fragment("?->'modelsAnswered'", w.record),
+           fragment("?->>'athenaeumRef'", w.provenance)}
+    )
+  end
+
+  @doc "The newest `limit` reviews of a repository that approved the change, as the labelling queue reads them."
+  @spec lens_approvals(String.t(), pos_integer()) :: [map()]
+  def lens_approvals(repository, limit) do
+    Repo.all(
+      from w in Workload,
+        where:
+          w.repository == ^repository and review?(w.workload) and not repeat?(w.provenance) and
+            w.state == "completed" and fragment("?->'review'->>'verdict' = 'approved'", w.record),
+        order_by: [desc: w.inserted_at],
+        limit: ^limit,
+        select: %{
+          id: w.id,
+          ticket: w.ticket_number,
+          lens: fragment("?->'review'->>'lens'", w.record),
+          pull_request: fragment("?->'review'->>'pullRequestNumber'", w.workload),
+          commit: fragment("?->'review'->>'commit'", w.record)
+        }
+    )
+  end
+
+  @doc """
+  The newest `limit` runs of a repository whose record holds a non-empty list under the key
+  `field`, each as its id, ticket and that list.
+  """
+  @spec with_judgements(String.t(), String.t(), pos_integer()) :: [map()]
+  def with_judgements(repository, field, limit) do
+    Repo.all(
+      from w in Workload,
+        where:
+          w.repository == ^repository and
+            fragment("?->(?::text) IS NOT NULL", w.record, ^field) and
+            fragment("jsonb_array_length(?->(?::text)) > 0", w.record, ^field),
+        order_by: [desc: w.inserted_at],
+        limit: ^limit,
+        select: %{
+          id: w.id,
+          ticket: w.ticket_number,
+          judgements: fragment("?->(?::text)", w.record, ^field)
+        }
+    )
+  end
+
+  @doc "The runs that have a record and no row in the spend ledger."
+  @spec without_ledger_rows() :: [%Workload{}]
+  def without_ledger_rows do
+    Repo.all(
+      from w in Workload,
+        as: :workload,
+        where: not is_nil(w.record),
+        where:
+          not exists(
+            from e in ControlPlane.SpendEntry,
+              where: e.workload_id == parent_as(:workload).id,
+              select: 1
+          ),
+        order_by: [w.inserted_at, w.id]
+    )
+  end
+
+  @doc "The query for the causes of the runs a harness diagnosed since `since`, the most recently seen first, at most `limit`."
+  @spec known_causes_query(DateTime.t(), pos_integer()) :: Ecto.Query.t()
+  def known_causes_query(since, limit) do
+    from w in Workload,
+      where:
+        w.inserted_at > ^since and
+          fragment("?->'diagnosis'->>'harness' = 'true'", w.record) and
+          fragment("coalesce(?->'diagnosis'->>'cause', '') <> ''", w.record),
+      group_by: fragment("1"),
+      order_by: [desc: max(w.inserted_at)],
+      limit: ^limit,
+      select: fragment("?->'diagnosis'->>'cause'", w.record)
+  end
+
+  @doc """
+  The query for each ticket's newest run that a harness diagnosed with `cause` since `since`; of
+  each run only its diagnosis is read, not its request or the rest of its record.
+  """
+  @spec stopped_by_query(String.t(), DateTime.t()) :: Ecto.Query.t()
+  def stopped_by_query(cause, since) do
+    from w in Workload,
+      where:
+        w.inserted_at > ^since and
+          fragment("?->'diagnosis'->>'harness' = 'true'", w.record) and
+          fragment("?->'diagnosis'->>'cause' = ?", w.record, ^cause),
+      distinct: [w.repository, w.ticket_number],
+      order_by: [w.repository, w.ticket_number, desc: w.inserted_at],
+      select: %Workload{
+        id: w.id,
+        repository: w.repository,
+        ticket_number: w.ticket_number,
+        record: fragment("jsonb_build_object('diagnosis', ?->'diagnosis')", w.record)
+      }
+  end
+
+  @doc """
+  How many actions the guardrails refused, by the day the run ended and the layer that refused
+  them, over the runs that finished in `[from, to]`, as `{day, layer, count}`.
+  """
+  @spec refusals_by_day(DateTime.t(), DateTime.t()) :: [{Date.t(), String.t() | nil, integer()}]
+  def refusals_by_day(from, to) do
+    Repo.all(
+      from(w in Workload,
+        cross_join: r in fragment("jsonb_array_elements(?->'refused')", w.record),
+        where: w.finished_at >= ^from and w.finished_at <= ^to,
+        where: fragment("jsonb_typeof(?->'refused') = 'array'", w.record),
+        group_by: [
+          fragment("(? AT TIME ZONE 'UTC')::date", w.finished_at),
+          fragment("?->>'layer'", r)
+        ],
+        select:
+          {fragment("(? AT TIME ZONE 'UTC')::date", w.finished_at), fragment("?->>'layer'", r),
+           count()}
+      )
+    )
+  end
+
+  @doc """
+  The runs of a repository that make a change and opened a pull request, made on or after
+  `from`, the first opened first and a revision after what it revised, as `%{id, ticket, url}`.
+  """
+  @spec change_runs_with_pull_request(String.t(), DateTime.t()) :: [map()]
+  def change_runs_with_pull_request(repository, from) do
+    Repo.all(
+      from w in Workload,
+        where:
+          w.repository == ^repository and change_run?(w.workload) and w.inserted_at >= ^from and
+            fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
+        order_by: [
+          fragment("?->'revision' IS NOT NULL", w.workload),
+          w.inserted_at,
+          w.id
+        ],
+        select: %{
+          id: w.id,
+          ticket: w.ticket_number,
+          url: fragment("?->'pullRequest'->>'url'", w.record)
+        }
+    )
+  end
+
+  @doc """
+  The address of the pull request each change run that completed on or after `since` opened, as
+  `%{repository, url}`, for one repository or, given none, all.
+  """
+  @spec completed_pull_request_urls(DateTime.t(), String.t() | nil) :: [map()]
+  def completed_pull_request_urls(since, repository \\ nil) do
+    query =
+      from w in Workload,
+        where:
+          w.state == "completed" and w.updated_at >= ^since and
+            change_run?(w.workload) and
+            fragment("?->'pullRequest'->>'url' IS NOT NULL", w.record),
+        select: %{repository: w.repository, url: fragment("?->'pullRequest'->>'url'", w.record)}
+
+    query = if repository, do: where(query, [w], w.repository == ^repository), else: query
+
+    Repo.all(query)
+  end
+
+  @doc """
+  Every run of the tickets whose first run was made on or after `since`, oldest first, with the
+  columns the outcome measures read and not the request or the record.
+  """
+  @spec runs_of_tickets_begun_since(DateTime.t()) :: [map()]
+  def runs_of_tickets_begun_since(since) do
+    first_runs =
+      from w in Workload,
+        group_by: [w.repository, w.ticket_number],
+        having: min(w.inserted_at) >= ^since,
+        select: %{repository: w.repository, ticket_number: w.ticket_number}
+
+    Repo.all(
+      from w in Workload,
+        join: k in subquery(first_runs),
+        on: k.repository == w.repository and k.ticket_number == w.ticket_number,
+        order_by: [w.inserted_at, w.id],
+        select: %{
+          id: w.id,
+          repository: w.repository,
+          number: w.ticket_number,
+          state: w.state,
+          at: w.inserted_at,
+          kind:
+            fragment(
+              "(select k from unnest(?::text[]) with ordinality as t(k, n) where jsonb_exists(?, k) order by n limit 1)",
+              type(^ControlPlane.WorkloadKind.fields(), {:array, :string}),
+              w.workload
+            ),
+          lens: fragment("?->'review'->>'lens'", w.workload),
+          body_length: fragment("char_length(?->'ticket'->>'body')", w.workload),
+          sub_issues: fragment("?->'ticket'->>'subIssues'", w.workload),
+          skills: fragment("?->'skills'", w.record),
+          models: fragment("?->'modelsAnswered'", w.record),
+          tag: fragment("?->'provenance'->>'athenaeumTag'", w.record),
+          review_verdict: fragment("?->'review'->>'verdict'", w.record),
+          verdict: fragment("?->'completeness'->>'verdict'", w.record),
+          pull_request: fragment("?->'pullRequest'", w.record)
+        }
+    )
+  end
+
+  @doc "How many tickets had a pull request that merged in `[from, to)`."
+  @spec merged_ticket_count(DateTime.t(), DateTime.t()) :: non_neg_integer()
+  def merged_ticket_count(from, to) do
+    Repo.one(
+      from p in ControlPlane.PullRequest,
+        join: w in Workload,
+        on: w.repository == p.repository and pr_number(w.record) == p.number,
+        where: p.state == "merged" and p.changed_at >= ^from and p.changed_at < ^to,
+        select: count(fragment("DISTINCT (?, ?)", w.repository, w.ticket_number))
+    )
+  end
+
+  @doc "How many runs were queued in `[from, to)`."
+  @spec queued_between(DateTime.t(), DateTime.t()) :: non_neg_integer()
+  def queued_between(from, to),
+    do:
+      Repo.aggregate(
+        from(w in Workload, where: w.inserted_at >= ^from and w.inserted_at < ^to),
+        :count
+      )
+
+  @doc """
+  The runs that ended blocked with a question for a ticket that has had no run since (a later run
+  is what an answer starts), the newest asked first.
+  """
+  @spec asking() :: [%Workload{}]
+  def asking do
+    Repo.all(
+      from w in Workload,
+        as: :asked,
+        where: w.state == "blocked",
+        where: fragment("coalesce(?->>'question', '') <> ''", w.record),
+        where:
+          not exists(
+            from l in Workload,
+              where:
+                l.repository == parent_as(:asked).repository and
+                  l.ticket_number == parent_as(:asked).ticket_number and
+                  l.inserted_at > parent_as(:asked).inserted_at,
+              select: 1
+          ),
+        order_by: [desc: w.finished_at, desc: w.inserted_at, desc: w.id]
+    )
+  end
+
+  @doc """
+  The completeness verdict of each completed run of a ticket that has one, oldest first, as the
+  run, when it was given, the verdict and what triggered the judging.
+  """
+  @spec completeness_verdicts(String.t(), integer()) :: [map()]
+  def completeness_verdicts(repository, number) do
+    Repo.all(
+      from w in Workload,
+        where:
+          w.repository == ^repository and w.ticket_number == ^number and w.state == "completed" and
+            not is_nil(fragment("?->'completeness'", w.record)),
+        order_by: [asc: w.inserted_at, asc: w.id],
+        select: %{
+          workload: w.id,
+          at: coalesce(w.finished_at, w.inserted_at),
+          verdict: fragment("?->'completeness'", w.record),
+          trigger: fragment("?->'completeness'->'trigger'", w.workload)
+        }
+    )
+  end
+
+  @doc "Keep a person's answer on the run that asked the question."
+  @spec keep_answer(Ecto.UUID.t(), String.t()) :: :ok
+  def keep_answer(workload_id, answer) do
+    {1, _} =
+      Repo.update_all(from(w in Workload, where: w.id == ^workload_id), set: [answer: answer])
+
+    :ok
+  end
+
+  @doc """
+  The newest run of each ticket of the repositories `watched`, with the columns a list of tickets
+  shows and how many runs the ticket has, the most recently begun tickets first, at most `limit`.
+  """
+  @spec latest_run_of_each_ticket([String.t()], pos_integer()) :: [map()]
+  def latest_run_of_each_ticket(watched, limit) do
+    latest =
+      from w in Workload,
+        where: w.repository in ^watched,
+        distinct: [w.repository, w.ticket_number],
+        order_by: [w.repository, w.ticket_number, desc: w.inserted_at, desc: w.id],
+        select: %{
+          id: w.id,
+          repository: w.repository,
+          number: w.ticket_number,
+          state: w.state,
+          inserted_at: w.inserted_at,
+          title: fragment("?->'ticket'->>'title'", w.workload),
+          kind:
+            fragment(
+              "(select k from unnest(?::text[]) with ordinality as t(k, n) where jsonb_exists(?, k) order by n limit 1)",
+              type(^ControlPlane.WorkloadKind.fields(), {:array, :string}),
+              w.workload
+            ),
+          settled_at: w.settled_at,
+          approver: fragment("?->'approval'->>'approvedBy'", w.workload),
+          workloads: fragment("count(*) over (partition by ?, ?)", w.repository, w.ticket_number)
+        }
+
+    Repo.all(
+      from l in subquery(latest),
+        order_by: [desc: l.inserted_at, asc: l.repository, asc: l.number],
+        limit: ^limit
+    )
+  end
+
+  @doc "The runs waiting for an executor, in the order a claim takes them."
+  @spec waiting_in_claim_order() :: [%Workload{}]
+  def waiting_in_claim_order do
+    Repo.all(
+      from w in Workload,
+        left_join: l in ControlPlane.WorkloadLease,
+        on: l.workload_id == w.id and l.active,
+        where: w.state == "queued" and is_nil(l.workload_id),
+        order_by: [
+          asc_nulls_last: w.pin_position,
+          asc: w.due_at,
+          asc: w.inserted_at,
+          asc: w.ticket_number,
+          asc: w.id
+        ]
+    )
+  end
+
+  @doc """
+  The runs in `states` that were last touched before `before` and are held by no executor, the
+  oldest first. An executor on a developer's machine goes on holding its run across a restart of
+  the control plane: its lease lapsing is what loses it.
+  """
+  @spec unheld_in(list(), DateTime.t()) :: [%Workload{}]
+  def unheld_in(states, before) do
+    Repo.all(
+      from w in Workload,
+        where: w.state in ^states and w.updated_at < ^before,
+        where:
+          w.id not in subquery(
+            from l in ControlPlane.WorkloadLease, where: l.active, select: l.workload_id
+          ),
+        order_by: [w.inserted_at, w.id]
+    )
   end
 end

@@ -294,9 +294,9 @@ end
 # revisions a failing pull request gets, and the repositories whose green pull
 # requests are merged (none of any unless set).
 integer = fn name ->
-  case System.get_env(name) do
-    value when value in [nil, ""] -> []
-    value -> [{name, String.to_integer(value)}]
+  case whole_number.(name, 0..1_000_000) do
+    nil -> []
+    count -> [{name, count}]
   end
 end
 
@@ -340,7 +340,7 @@ case System.get_env("HEPH_PROVEN_SLOTS", "") |> String.trim() do
     end
 end
 
-# How many tickets may be open at once, as a multiple of the connected slots (see ADR 0046).
+# How many tickets may be open at once, as a multiple of the connected slots.
 case System.get_env("HEPH_OPEN_LIMIT_MULTIPLIER", "") |> String.trim() do
   "" ->
     :ok
@@ -369,7 +369,87 @@ settle =
          |> Enum.map(&String.trim/1) do
       [] -> []
       repositories -> [automerge: repositories]
+    end ++
+    case System.get_env("HEPH_INTEGRATION", "")
+         |> String.split(",", trim: true)
+         |> Enum.map(&String.trim/1) do
+      [] -> []
+      repositories -> [integration: repositories]
     end
+
+# What a run's agent may reach beyond its workspace, each off until a person lists the repository:
+# subagents, a search of the web, and the hosts a page may be fetched from.
+list = fn name ->
+  System.get_env(name, "")
+  |> String.split(",")
+  |> Enum.map(&String.trim/1)
+  |> Enum.reject(&(&1 == ""))
+end
+
+# The hosts a page may be fetched from are names, not addresses: no scheme, path or space.
+fetch_domains = list.("HEPH_FETCH_DOMAINS")
+
+for host <- fetch_domains,
+    not Regex.match?(~r/\A[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\z/, host) do
+  raise "HEPH_FETCH_DOMAINS must be host names, comma-separated, with no scheme or path, not #{inspect(host)}"
+end
+
+# Read-only observations of live systems: `owner/name=statements+logs, other/repo=page`.
+observe =
+  for entry <- list.("HEPH_OBSERVE"),
+      [repository, names] <- [String.split(entry, "=", parts: 2)],
+      names = names |> String.split("+") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")),
+      names != [],
+      into: %{},
+      do: {String.trim(repository), names}
+
+reach = [
+  subagents: list.("HEPH_SUBAGENTS"),
+  search: list.("HEPH_SEARCH"),
+  fetch_domains: fetch_domains,
+  observe: observe
+]
+
+if Enum.any?(reach, fn {_, value} -> value not in [[], %{}] end),
+  do: config(:control_plane, :reach, reach)
+
+# Where a burnt budget of the service levels is told: one repository, as owner/name. With none
+# named nothing is raised. The objectives are read as `key=value,key=value` and checked when the
+# control plane starts, since the keys and ranges are the service levels' own.
+slo_repository = System.get_env("HEPH_SLO_NOTICE_REPOSITORY", "") |> String.trim()
+slo_objectives = System.get_env("HEPH_SLO_OBJECTIVES", "") |> String.trim()
+
+if slo_repository != "" and not ControlPlane.Repository.valid?(slo_repository),
+  do:
+    raise(
+      "HEPH_SLO_NOTICE_REPOSITORY must be one repository as owner/name, not #{inspect(slo_repository)}"
+    )
+
+slo =
+  Enum.reject(
+    [
+      notice_repository: if(slo_repository != "", do: slo_repository),
+      objectives: if(slo_objectives != "", do: slo_objectives)
+    ],
+    fn {_, value} -> is_nil(value) end
+  )
+
+if slo != [], do: config(:control_plane, :slo, slo)
+
+# Where the spans of each run are sent, as OTLP over HTTP. With none set nothing is made or sent.
+otel_endpoint =
+  System.get_env("HEPH_OTEL_ENDPOINT", "") |> String.trim() |> String.trim_trailing("/")
+
+if otel_endpoint != "" do
+  case URI.parse(otel_endpoint) do
+    %URI{scheme: scheme, host: host}
+    when scheme in ["http", "https"] and is_binary(host) and host != "" ->
+      config :control_plane, :otel, endpoint: otel_endpoint
+
+    _ ->
+      raise "HEPH_OTEL_ENDPOINT must be an http:// or https:// address, not #{inspect(otel_endpoint)}"
+  end
+end
 
 # How many rounds a run reads its own change under the lenses it needs before it pushes. Zero
 # reads nothing; not set, it is two.
@@ -398,6 +478,8 @@ case System.get_env("HEPH_HARNESS_REPOSITORY", "") do
   repository -> config(:control_plane, :harness_repository, String.trim(repository))
 end
 
+# A year of hours and a hundred rechecks are far past anything meant, so a larger number is a
+# slip (a unit, an extra digit) and is refused like a value that is not a number.
 settle =
   settle ++
     prepush_rounds ++
@@ -413,19 +495,95 @@ settle =
       [] -> []
       repositories -> [completeness: repositories]
     end ++
+    case System.get_env("HEPH_SKILL_JUDGEMENT", "")
+         |> String.split(",", trim: true)
+         |> Enum.map(&String.trim/1) do
+      [] -> []
+      repositories -> [skill_judgement: repositories]
+    end ++
+    case System.get_env("HEPH_ACTION_JUDGEMENT", "")
+         |> String.split(",", trim: true)
+         |> Enum.map(&String.trim/1) do
+      [] -> []
+      repositories -> [action_judgement: repositories]
+    end ++
+    case System.get_env("HEPH_CALIBRATION_GATE", "")
+         |> String.split(",", trim: true)
+         |> Enum.map(&String.trim/1) do
+      [] -> []
+      repositories -> [calibration_gate: repositories]
+    end ++
+    case System.get_env("HEPH_CALIBRATION_MIN_AGREEMENT", "") |> String.trim() do
+      "" ->
+        []
+
+      text ->
+        case Float.parse(text) do
+          {share, ""} when share > 0 and share <= 1 ->
+            [calibration_min_agreement: share]
+
+          _ ->
+            raise "HEPH_CALIBRATION_MIN_AGREEMENT must be a share above 0 and at most 1, not #{inspect(text)}"
+        end
+    end ++
+    case System.get_env("HEPH_CALIBRATION_MIN_SAMPLE", "") |> String.trim() do
+      "" ->
+        []
+
+      text ->
+        case Integer.parse(text) do
+          {count, ""} when count >= 1 ->
+            [calibration_min_sample: count]
+
+          _ ->
+            raise "HEPH_CALIBRATION_MIN_SAMPLE must be a whole number of labels, at least 1, not #{inspect(text)}"
+        end
+    end ++
+    case System.get_env("HEPH_CALIBRATION_REPEATS", "")
+         |> String.split(",", trim: true)
+         |> Enum.map(&String.trim/1) do
+      [] -> []
+      repositories -> [calibration_repeats: repositories]
+    end ++
+    case System.get_env("HEPH_CALIBRATION_REPEAT_EXTRA", "") |> String.trim() do
+      "" ->
+        []
+
+      text ->
+        case Integer.parse(text) do
+          {count, ""} when count in 1..5 ->
+            [calibration_repeat_extra: count]
+
+          _ ->
+            raise "HEPH_CALIBRATION_REPEAT_EXTRA must be a whole number from 1 to 5, not #{inspect(text)}"
+        end
+    end ++
+    case System.get_env("HEPH_CALIBRATION_REPEAT_SUBJECTS", "") |> String.trim() do
+      "" ->
+        []
+
+      text ->
+        case Integer.parse(text) do
+          {count, ""} when count in 1..50 ->
+            [calibration_repeat_subjects: count]
+
+          _ ->
+            raise "HEPH_CALIBRATION_REPEAT_SUBJECTS must be a whole number from 1 to 50, not #{inspect(text)}"
+        end
+    end ++
     case System.get_env("HEPH_CLOSURES", "")
          |> String.split(",", trim: true)
          |> Enum.map(&String.trim/1) do
       [] -> []
       repositories -> [closures: repositories]
     end ++
-    case Integer.parse(System.get_env("HEPH_COMPLETENESS_INTERVAL_HOURS", "")) do
-      {hours, ""} when hours > 0 -> [completeness_interval_hours: hours]
-      _ -> []
+    case whole_number.("HEPH_COMPLETENESS_INTERVAL_HOURS", 1..8760) do
+      nil -> []
+      hours -> [completeness_interval_hours: hours]
     end ++
-    case Integer.parse(System.get_env("HEPH_COMPLETENESS_RECHECKS", "")) do
-      {times, ""} when times >= 0 -> [completeness_rechecks: times]
-      _ -> []
+    case whole_number.("HEPH_COMPLETENESS_RECHECKS", 0..100) do
+      nil -> []
+      times -> [completeness_rechecks: times]
     end ++
     case System.get_env("HEPH_ATHENAEUM_REF", "") do
       "" -> []
@@ -437,6 +595,12 @@ settle =
 case System.get_env("HEPH_BUILD_COMMIT", "") do
   "" -> :ok
   commit -> config :control_plane, :build_commit, commit
+end
+
+# When that commit was made, so a person can see how old the build was.
+case System.get_env("HEPH_BUILD_COMMIT_TIME", "") do
+  "" -> :ok
+  time -> config :control_plane, :build_commit_time, time
 end
 
 if settle != [] do

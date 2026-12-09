@@ -30,19 +30,9 @@ defmodule ControlPlane.UniversalLensesTest do
   @always "---\nname: spec\ndescription: x\nblocking: true\napplies: always\n---\nthe spec lens"
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "cp-universal-#{System.unique_integer([:positive])}")
-    gh = StandInGitHub.install(dir)
-    previous = Application.get_env(:control_plane, :intake)
-    previous_settle = Application.get_env(:control_plane, :settle)
+    gh = StandInGitHub.install_for_test("universal")
 
-    Application.put_env(:control_plane, :intake, gh: gh.gh, heph: gh.heph, repositories: [])
     Application.put_env(:control_plane, :settle, reviews: [@repo], athenaeum_ref: @ref)
-
-    on_exit(fn ->
-      Application.put_env(:control_plane, :intake, previous)
-      Application.put_env(:control_plane, :settle, previous_settle)
-      File.rm_rf(dir)
-    end)
 
     {:ok, record} = Workloads.create(workload())
     id = record.id

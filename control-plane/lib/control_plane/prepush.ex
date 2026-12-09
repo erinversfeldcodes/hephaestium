@@ -15,7 +15,7 @@ defmodule ControlPlane.Prepush do
   its own and never is, so that nothing a first round produced reaches it.
   """
 
-  alias ControlPlane.{CodeHost, Reviews}
+  alias ControlPlane.{CodeHost, Reviews, Config}
 
   @athenaeum "erinversfeldcodes/athenaeum"
   @default_rounds 2
@@ -39,7 +39,7 @@ defmodule ControlPlane.Prepush do
 
   @doc "How many rounds a run reads in: `HEPH_PREPUSH_ROUNDS`, or two. Zero reads nothing."
   @spec rounds() :: non_neg_integer()
-  def rounds, do: settings()[:prepush_rounds] || @default_rounds
+  def rounds, do: Config.get(:settle, :prepush_rounds, @default_rounds)
 
   @doc "Forget the libraries that were kept."
   @spec forget() :: :ok
@@ -49,11 +49,11 @@ defmodule ControlPlane.Prepush do
   end
 
   defp library do
-    case settings()[:athenaeum_ref] do
-      ref when is_binary(ref) and ref != "" ->
+    case Config.athenaeum_ref() do
+      {:ok, ref} ->
         kept(ref)
 
-      _ ->
+      :error ->
         {:error, "HEPH_ATHENAEUM_REF is not set, so there are no lenses to read the change under"}
     end
   end
@@ -92,6 +92,4 @@ defmodule ControlPlane.Prepush do
       end
     end
   end
-
-  defp settings, do: Application.get_env(:control_plane, :settle) || []
 end

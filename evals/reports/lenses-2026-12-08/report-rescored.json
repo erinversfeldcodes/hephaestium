@@ -1,0 +1,199 @@
+{
+  "arms": {
+    "shipped": {
+      "entries": 11,
+      "metrics": {
+        "cost_usd": {
+          "den": 11.0,
+          "enough": true,
+          "hi": 0.0789756909090909,
+          "lo": 0.07034912727272725,
+          "n_entries": 11,
+          "note": "",
+          "num": 0.8214175999999999,
+          "rate": 0.07467432727272728
+        },
+        "delivery_rate": {
+          "den": 11.0,
+          "enough": true,
+          "hi": 1.0,
+          "lo": 1.0,
+          "n_entries": 11,
+          "note": "",
+          "num": 11.0,
+          "rate": 1.0
+        },
+        "duration_s": {
+          "den": 11.0,
+          "enough": true,
+          "hi": 17.160727272727275,
+          "lo": 14.279454545454547,
+          "n_entries": 11,
+          "note": "",
+          "num": 173.83499999999998,
+          "rate": 15.80318181818182
+        },
+        "lens_precision": {
+          "den": 12.0,
+          "enough": true,
+          "hi": 0.8,
+          "lo": 0.2857142857142857,
+          "n_entries": 6,
+          "note": "",
+          "num": 6.0,
+          "rate": 0.5
+        },
+        "lens_recall": {
+          "den": 6.0,
+          "enough": true,
+          "hi": 1.0,
+          "lo": 0.5,
+          "n_entries": 6,
+          "note": "",
+          "num": 5.0,
+          "rate": 0.8333333333333334
+        }
+      },
+      "name": "shipped",
+      "repeats": 1
+    },
+    "replicate": {
+      "entries": 11,
+      "metrics": {
+        "cost_usd": {
+          "den": 11.0,
+          "enough": true,
+          "hi": 0.08786305454545454,
+          "lo": 0.07067868181818181,
+          "n_entries": 11,
+          "note": "",
+          "num": 0.8557842,
+          "rate": 0.07779856363636364
+        },
+        "delivery_rate": {
+          "den": 11.0,
+          "enough": true,
+          "hi": 1.0,
+          "lo": 1.0,
+          "n_entries": 11,
+          "note": "",
+          "num": 11.0,
+          "rate": 1.0
+        },
+        "duration_s": {
+          "den": 11.0,
+          "enough": true,
+          "hi": 18.00918181818182,
+          "lo": 14.550090909090908,
+          "n_entries": 11,
+          "note": "",
+          "num": 178.513,
+          "rate": 16.228454545454543
+        },
+        "lens_precision": {
+          "den": 11.0,
+          "enough": true,
+          "hi": 0.7777777777777778,
+          "lo": 0.26666666666666666,
+          "n_entries": 6,
+          "note": "",
+          "num": 5.0,
+          "rate": 0.45454545454545453
+        },
+        "lens_recall": {
+          "den": 6.0,
+          "enough": true,
+          "hi": 1.0,
+          "lo": 0.5,
+          "n_entries": 6,
+          "note": "",
+          "num": 5.0,
+          "rate": 0.8333333333333334
+        }
+      },
+      "name": "replicate",
+      "repeats": 1
+    }
+  },
+  "comparison": {
+    "baseline": "shipped",
+    "comparisons": [
+      {
+        "arm": "replicate",
+        "baseline": "shipped",
+        "fewest_repeats": 1,
+        "metrics": {
+          "cost_usd": {
+            "baseline": 0.07467432727272728,
+            "candidate": 0.07779856363636364,
+            "change": "relative",
+            "enough": true,
+            "estimate": 0.04183815881227759,
+            "hi": 0.14841554918721545,
+            "lo": -0.021614570618089357,
+            "n_entries": 11,
+            "note": ""
+          },
+          "delivery_rate": {
+            "baseline": 1.0,
+            "candidate": 1.0,
+            "change": "difference",
+            "enough": true,
+            "estimate": 0.0,
+            "hi": 0.0,
+            "lo": 0.0,
+            "n_entries": 11,
+            "note": ""
+          },
+          "duration_s": {
+            "baseline": 15.80318181818182,
+            "candidate": 16.228454545454543,
+            "change": "relative",
+            "enough": true,
+            "estimate": 0.02691057612103398,
+            "hi": 0.09829778884971385,
+            "lo": -0.02545375051849197,
+            "n_entries": 11,
+            "note": ""
+          },
+          "lens_precision": {
+            "baseline": 0.5,
+            "candidate": 0.45454545454545453,
+            "change": "difference",
+            "enough": true,
+            "estimate": -0.04545454545454547,
+            "hi": 0.0,
+            "lo": -0.11688311688311687,
+            "n_entries": 6,
+            "note": ""
+          },
+          "lens_recall": {
+            "baseline": 0.8333333333333334,
+            "candidate": 0.8333333333333334,
+            "change": "difference",
+            "enough": true,
+            "estimate": 0.0,
+            "hi": 0.0,
+            "lo": 0.0,
+            "n_entries": 6,
+            "note": ""
+          }
+        },
+        "paired_entries": 11,
+        "repeats": 1,
+        "unpaired_entries": []
+      }
+    ],
+    "corpus": "lenses-with-manifest",
+    "min_entries": 5,
+    "model_stopped": [],
+    "suite": {
+      "budget_usd": 3.0,
+      "completed_runs": 22,
+      "planned_runs": 22,
+      "spent_usd": 1.6772017999999997,
+      "stopped_by_budget": false
+    }
+  },
+  "model_stopped": []
+}

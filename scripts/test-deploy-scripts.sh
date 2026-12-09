@@ -4,7 +4,7 @@
 # GitHub. What this proves is what the scripts ask for and refuse; it does not prove that the
 # real services answer as the fixtures do.
 # The assertions read `$?` of the condition above them, and a failed one is reported, not fatal.
-# shellcheck disable=SC2319,SC2251
+# shellcheck disable=SC2319,SC2251,SC2030,SC2031
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -291,15 +291,84 @@ HEPH_APP_ID=77 HEPH_APP_KEY="" run deploy-control-plane.sh production
 [[ $status -ne 0 ]] && grep -q "HEPH_APP_KEY" "$scratch/out"
 expect "the App's id without its key is refused" $?
 
-# The settings that are passed only when set.
-settings="HEPH_ATHENAEUM_REF=v1 HEPH_REVISIONS=3 HEPH_RERUNS=1 HEPH_REVIEWS=a/b HEPH_COMPLETENESS=a/b HEPH_CLOSURES=a/b HEPH_AUTOMERGE=c/d HEPH_OPEN_LIMIT_MULTIPLIER=2 HEPH_PROVEN_SLOTS=2"
+# The settings that are passed only when set: every secret and variable row of deploy/settings.txt
+# that the deploy does not take as a requirement, each given a value its kind accepts.
+# shellcheck source=lib/settings.sh
+source "$here/lib/settings.sh"
+read_settings "$here/../deploy/settings.txt"
+
+# The repository shape every `repository` and `repos` setting is held to is the one in
+# cases/repository/, which the Rust, Elixir and TypeScript parsers are tested against too.
+# repository_cases <file>: the lines of a shared case file, comments and empty lines skipped, the
+# rest read exactly as they stand.
+repository_cases() {
+  local line
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ -z $line || $line == '#'* ]] || printf '%s\n' "$line"
+  done <"$here/../cases/repository/$1"
+}
+accepted_all=0 refused_all=0 accepted_count=0 refused_count=0
+while IFS= read -r line; do
+  accepted_count=$((accepted_count + 1))
+  valid_repository "$line" || accepted_all=1
+done < <(repository_cases accepted.txt)
+while IFS= read -r line; do
+  refused_count=$((refused_count + 1))
+  ! valid_repository "$line" || { refused_all=1; echo "taken: ${line}" >&2; }
+done < <(repository_cases rejected.txt)
+[[ $accepted_count -gt 10 && $accepted_all -eq 0 ]]
+expect "every string in cases/repository/accepted.txt is a repository to the deploy" $?
+[[ $refused_count -gt 10 && $refused_all -eq 0 ]] && ! valid_repository ""
+expect "every string in cases/repository/rejected.txt, and the empty one, is refused by the deploy" $?
+
+# sample_for <kind>: a value the kind accepts.
+sample_for() {
+  case $1 in
+    int:*) local low=${1#int:}; echo "${low%%-*}" ;;
+    multiplier) echo 2 ;;
+    share) echo 0.7 ;;
+    enum:* | flag:*) local list=${1#*:}; echo "${list%%/*}" ;;
+    url) echo https://collector.example:4318 ;;
+    hosts) echo docs.rs ;;
+    kv) echo delivery=0.9,window_days=14 ;;
+    observe) echo a/b=statements ;;
+    repositories | repository | repos | repo) echo a/b ;;
+    *) echo v1 ;;
+  esac
+}
+# A value one step outside what the kind accepts, or nothing where any text is accepted.
+bad_for() {
+  case $1 in
+    int:*) echo '-1' ;;
+    multiplier) echo 0 ;;
+    share) echo 1.5 ;;
+    enum:* | flag:*) echo maybe ;;
+    url) echo ftp://collector.example ;;
+    hosts) echo https://docs.rs/page ;;
+    kv) echo delivery ;;
+    observe) echo a/b ;;
+    repositories | repository) echo not-a-repository ;;
+    *) echo "" ;;
+  esac
+}
+# Rows the deploy takes as requirements or in pairs, so the pass-through below leaves them be.
+handled=" HEPH_API_SECRET_KEY_BASE HEPH_API_GITHUB_CLIENT_ID HEPH_API_GITHUB_CLIENT_SECRET HEPH_WEBHOOK_SECRET HEPH_API_ALLOWED_LOGINS HEPH_REPOSITORIES HEPH_APP_ID HEPH_APP_KEY HEPH_REVIEW_APP_ID HEPH_REVIEW_APP_KEY "
+optional=()
+for i in "${!SETTING_NAME[@]}"; do
+  case ${SETTING_CLASS[$i]} in secret | variable) ;; *) continue ;; esac
+  [[ $handled == *" ${SETTING_NAME[$i]} "* ]] || optional+=("$i")
+done
+((${#optional[@]} > 20))
+expect "deploy/settings.txt names the optional settings the deploy passes (${#optional[@]})" $?
+
 reset
 echo hephaestium-control-plane >>"$FIXTURES/apps-existing"
 (
-  export HEPH_REPOSITORIES="a/b, c/d" HEPH_REVIEW_APP_ID=42 HEPH_ATHENAEUM_REF=v1 HEPH_REVISIONS=3 HEPH_RERUNS=1
+  export HEPH_REPOSITORIES="a/b, c/d" HEPH_REVIEW_APP_ID=42
   # Each setting is exported inside its own subshell so it cannot leak into the next case.
-  # shellcheck disable=SC2030
-  export HEPH_REVIEWS=a/b HEPH_COMPLETENESS=a/b HEPH_CLOSURES=a/b HEPH_AUTOMERGE=c/d HEPH_OPEN_LIMIT_MULTIPLIER=2 HEPH_PROVEN_SLOTS=2
+  for i in "${optional[@]}"; do
+    export "${SETTING_NAME[$i]}=$(sample_for "${SETTING_KIND[$i]}")"
+  done
   export HEPH_REVIEW_APP_KEY="-----BEGIN KEY-----
 PLANTEDKEYBODY
 -----END KEY-----"
@@ -308,10 +377,13 @@ PLANTEDKEYBODY
 grep -q '^deployed ' "$scratch/out"
 expect "production deploys with every optional setting" $?
 secrets_line=$(tr '\n' ' ' <"$CALLS")
-for pair in $settings HEPH_REVIEW_APP_ID=42; do
+for i in "${optional[@]}"; do
+  pair="${SETTING_NAME[$i]}=$(sample_for "${SETTING_KIND[$i]}")"
   [[ $secrets_line == *" ${pair} "* || $secrets_line == *" ${pair}" ]]
-  expect "production passes ${pair%%=*} when set" $?
+  expect "production passes ${SETTING_NAME[$i]} when set" $?
 done
+[[ $secrets_line == *" HEPH_REVIEW_APP_ID=42 "* ]]
+expect "production passes the review App's id when set" $?
 [[ $secrets_line == *" HEPH_REVIEW_APP_KEY="* ]]
 expect "production passes the review key when set" $?
 ! grep -q "PLANTEDKEYBODY" "$scratch/out"
@@ -323,21 +395,103 @@ reset
 echo hephaestium-control-plane >>"$FIXTURES/apps-existing"
 run deploy-control-plane.sh production
 secrets_line=$(grep "secrets set" "$CALLS")
-for name in HEPH_ATHENAEUM_REF HEPH_REVISIONS HEPH_RERUNS HEPH_REVIEWS HEPH_COMPLETENESS HEPH_CLOSURES \
-  HEPH_AUTOMERGE HEPH_OPEN_LIMIT_MULTIPLIER HEPH_PROVEN_SLOTS HEPH_REVIEW_APP_ID HEPH_REVIEW_APP_KEY; do
+for i in "${optional[@]}"; do
+  [[ $secrets_line != *"${SETTING_NAME[$i]}="* ]]
+  expect "production leaves ${SETTING_NAME[$i]} out when not set" $?
+done
+for name in HEPH_REVIEW_APP_ID HEPH_REVIEW_APP_KEY; do
   [[ $secrets_line != *"${name}="* ]]
   expect "production leaves ${name} out when not set" $?
 done
 
+# A setting that names repositories may name only ones HEPH_REPOSITORIES takes in; every row of
+# that kind is tried.
+for i in "${!SETTING_NAME[@]}"; do
+  case ${SETTING_KIND[$i]} in repos | repo | observe) ;; *) continue ;; esac
+  name=${SETTING_NAME[$i]}
+  value="o/r,x/y"
+  [[ ${SETTING_KIND[$i]} == observe ]] && value="o/r=statements+logs, x/y=page"
+  [[ ${SETTING_KIND[$i]} == repo ]] && value="x/y"
+  reset
+  echo hephaestium-control-plane >>"$FIXTURES/apps-existing"
+  (
+    export "${name}=${value}"
+    run deploy-control-plane.sh production
+  )
+  ! grep -q '^deployed ' "$scratch/out" && grep -q "${name} names x/y" "$scratch/out" && ! grep -q "secrets set" "$CALLS"
+  expect "${name} naming a repository outside HEPH_REPOSITORIES stops the deploy before anything is set" $?
+done
+
+# A value its kind does not accept fails before Fly is asked anything, naming the variable.
+for i in "${!SETTING_NAME[@]}"; do
+  case ${SETTING_CLASS[$i]} in secret | variable) ;; *) continue ;; esac
+  name=${SETTING_NAME[$i]}
+  bad=$(bad_for "${SETTING_KIND[$i]}")
+  [[ -n $bad ]] || continue
+  # A list of repositories is checked for its shape in HEPH_REPOSITORIES, the only one of its kind.
+  reset
+  echo hephaestium-control-plane >>"$FIXTURES/apps-existing"
+  (
+    export "${name}=${bad}"
+    run deploy-control-plane.sh production
+  )
+  ! grep -q '^deployed ' "$scratch/out" && grep -q "^FAIL deploy: ${name} " "$scratch/out" && ! grep -q . "$CALLS"
+  expect "${name} given a value its kind (${SETTING_KIND[$i]}) refuses stops the deploy before Fly is asked anything" $?
+done
+
+# A repository in a setting is held to the same shape wherever it is named, so a value the shared
+# cases refuse stops the deploy, naming the variable.
+for pair in HEPH_SLO_NOTICE_REPOSITORY=a/b/c HEPH_SLO_NOTICE_REPOSITORY=-a/b HEPH_REPOSITORIES=a/b,a_b/c HEPH_OBSERVE=a_b/c=statements HEPH_OBSERVE=a/b=x=y; do
+  reset
+  echo hephaestium-control-plane >>"$FIXTURES/apps-existing"
+  (
+    export "${pair%%=*}=${pair#*=}"
+    run deploy-control-plane.sh production
+  )
+  grep -q "^FAIL deploy: ${pair%%=*} " "$scratch/out" && ! grep -q . "$CALLS"
+  expect "${pair} is refused before Fly is asked anything" $?
+done
+
+# The ends of a range.
+for pair in HEPH_WORKLOAD_TIMEOUT=59 HEPH_WORKLOAD_TIMEOUT=14401 HEPH_PROVEN_SLOTS=0 HEPH_PROVEN_SLOTS=65 HEPH_REVISIONS=abc HEPH_CALIBRATION_MIN_SAMPLE=0; do
+  reset
+  echo hephaestium-control-plane >>"$FIXTURES/apps-existing"
+  (
+    export "${pair%%=*}=${pair#*=}"
+    run deploy-control-plane.sh production
+  )
+  grep -q "^FAIL deploy: ${pair%%=*} " "$scratch/out" && ! grep -q . "$CALLS"
+  expect "${pair} is refused before Fly is asked anything" $?
+done
+for pair in HEPH_WORKLOAD_TIMEOUT=60 HEPH_WORKLOAD_TIMEOUT=14400 HEPH_PROVEN_SLOTS=64 HEPH_REVISIONS=0; do
+  reset
+  echo hephaestium-control-plane >>"$FIXTURES/apps-existing"
+  (
+    export "${pair%%=*}=${pair#*=}"
+    run deploy-control-plane.sh production
+  )
+  grep -q '^deployed ' "$scratch/out"
+  expect "${pair} is accepted" $?
+done
+
+# A ticket is closed on a verdict, so a repository whose tickets are closed is one whose merged
+# tickets are judged.
 reset
 echo hephaestium-control-plane >>"$FIXTURES/apps-existing"
 (
-  # shellcheck disable=SC2031
-  export HEPH_REVIEWS="o/r,x/y"
+  export HEPH_REPOSITORIES="a/b, c/d" HEPH_CLOSURES="a/b,c/d" HEPH_COMPLETENESS="a/b"
   run deploy-control-plane.sh production
 )
-! grep -q '^deployed ' "$scratch/out" && grep -q "HEPH_REVIEWS names x/y" "$scratch/out" && ! grep -q "secrets set" "$CALLS"
-expect "a list naming a repository outside HEPH_REPOSITORIES stops the deploy before anything is set" $?
+grep -q "HEPH_CLOSURES names c/d, not in HEPH_COMPLETENESS" "$scratch/out" && ! grep -q . "$CALLS"
+expect "a repository in HEPH_CLOSURES and not in HEPH_COMPLETENESS stops the deploy before Fly is asked anything" $?
+reset
+echo hephaestium-control-plane >>"$FIXTURES/apps-existing"
+(
+  export HEPH_REPOSITORIES="a/b, c/d" HEPH_CLOSURES="a/b" HEPH_COMPLETENESS="c/d, a/b"
+  run deploy-control-plane.sh production
+)
+grep -q '^deployed ' "$scratch/out"
+expect "a repository in both HEPH_CLOSURES and HEPH_COMPLETENESS is accepted" $?
 
 # ---- cleanup --------------------------------------------------------------------------------
 reset

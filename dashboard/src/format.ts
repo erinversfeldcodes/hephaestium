@@ -2,9 +2,30 @@ import type { Totals } from "./api";
 
 const counts = new Intl.NumberFormat("en-US");
 
+/** Dollars and cents: "$1.50". */
+export const usd = (value: number): string => `$${value.toFixed(2)}`;
+
+/** A figure to one decimal place. */
+export const oneDecimal = (value: number): string => value.toFixed(1);
+
+/**
+ * A share from 0 to 1 as a percentage with `digits` decimals. With none it is rounded to the nearest
+ * whole percent, one half going up, so that a share reads as the nearest whole number.
+ */
+export function percent(share: number, digits = 0): string {
+  return `${digits === 0 ? Math.round(share * 100) : (share * 100).toFixed(digits)}%`;
+}
+
+/** A length of time as a person reads it: seconds under a minute, then minutes, then hours. */
+export function span(seconds: number): string {
+  if (seconds < 60) return `${Math.round(seconds)} s`;
+  if (seconds < 3600) return `${oneDecimal(seconds / 60)} min`;
+  return `${oneDecimal(seconds / 3600)} hours`;
+}
+
 /** One amount in its own unit. */
 export function amount(unit: string, value: number): string {
-  if (unit === "usd") return `$${value.toFixed(2)}`;
+  if (unit === "usd") return usd(value);
   return `${counts.format(value)} ${unit}`;
 }
 

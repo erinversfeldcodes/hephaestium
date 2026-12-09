@@ -21,6 +21,7 @@ defmodule ControlPlane.Intake do
     Diagnoses,
     EarlierAttempts,
     Evaluations,
+    Integration,
     Prepush,
     Programs,
     Runner,
@@ -31,7 +32,9 @@ defmodule ControlPlane.Intake do
     Tracker,
     WaitingTickets,
     Webhooks,
-    Workloads
+    Workloads,
+    WorkloadView,
+    Config
   }
 
   require Logger
@@ -332,7 +335,7 @@ defmodule ControlPlane.Intake do
 
     case Settle.open_pushed(Workloads.get(workload.id)) do
       :ok ->
-        url = get_in(Workloads.get(workload.id).record, ["pullRequest", "url"])
+        url = WorkloadView.pull_request_url(Workloads.get(workload.id))
         _ = Tickets.resumed(workload, ticket.labels, approval.login, url)
 
       {:error, message} ->
@@ -371,7 +374,11 @@ defmodule ControlPlane.Intake do
   defp act({:evaluate, workload}, repo, issue, approval) do
     :ok = WaitingTickets.clear(repo, issue.key)
 
-    case Evaluations.after_merge(workload, %{login: approval.login, text: approval.text}) do
+    case Evaluations.after_merge(
+           workload,
+           %{login: approval.login, text: approval.text},
+           :reapproved
+         ) do
       {:started, id} -> {:evaluating, id}
       {:skipped, reason} -> {:skipped, reason}
     end
@@ -443,7 +450,7 @@ defmodule ControlPlane.Intake do
       repo
       |> Workloads.for_ticket(number, workload: ["approval"])
       |> Enum.any?(fn workload ->
-        with text when is_binary(text) <- get_in(workload.workload, ["approval", "approvedAt"]),
+        with text when is_binary(text) <- WorkloadView.approved_at(workload),
              {:ok, given, _} <- DateTime.from_iso8601(text) do
           DateTime.compare(given, at) == :eq
         else
@@ -513,12 +520,22 @@ defmodule ControlPlane.Intake do
     ]
 
     with true <- Programs.allowed?(heph()) || {:could_not_build, Programs.refusal(heph())},
-         {:ok, environment} <- credential(repo) do
-      run_heph(arguments, number, approval, environment)
+         {:ok, environment} <- credential(repo),
+         {:ok, base} <- base_branch(repo, number) do
+      run_heph(arguments ++ base, number, approval, environment)
     end
   rescue
     error in ErlangError ->
       {:could_not_build, "heph could not be run: #{inspect(error.original)}"}
+  end
+
+  # A child of an epic that is delivered on an integration branch starts from that branch.
+  defp base_branch(repo, number) do
+    case Integration.base_for(repo, number) do
+      {:ok, nil} -> {:ok, []}
+      {:ok, branch} -> {:ok, ["--base-branch", branch]}
+      {:error, message} -> {:could_not_build, message}
+    end
   end
 
   # heph prints the workload on its standard output and may warn on its error output
@@ -599,16 +616,15 @@ defmodule ControlPlane.Intake do
 
   @doc "The repositories the control plane watches; none named means every one it is told of."
   @spec repositories() :: [String.t()]
-  def repositories, do: Application.get_env(:control_plane, :intake, [])[:repositories] || []
+  def repositories, do: Config.list(:intake, :repositories)
 
-  defp heph, do: Application.get_env(:control_plane, :intake, []) |> Keyword.get(:heph, "heph")
+  defp heph, do: Config.get(:intake, :heph, "heph")
 
   # How long a workload may run. An hour: from 2026-11-24 12:00 to 11-25 06:30 UTC completed
   # implementations took a median 20.4 minutes, and 20 runs were stopped at 30.1 minutes, most
   # while a full test suite was still running. `HEPH_WORKLOAD_TIMEOUT` changes it.
   @default_timeout_seconds 3600
   defp timeout_seconds do
-    Application.get_env(:control_plane, :intake, [])
-    |> Keyword.get(:timeout_seconds, @default_timeout_seconds)
+    Config.get(:intake, :timeout_seconds, @default_timeout_seconds)
   end
 end

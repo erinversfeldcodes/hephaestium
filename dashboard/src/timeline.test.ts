@@ -1,16 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { Run } from "./api";
-import { runWord } from "./runwords";
+import { T0, minutesAfter, run } from "./test-helpers";
 import { timelineOf } from "./timeline";
 
-const T0 = Date.parse("2026-11-19T09:00:00Z");
-const at = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
-
-function run(id: string, kind: string, state: string, from: number, to: number | null): Run {
-  return { id, kind, state, approvedBy: null, createdAt: at(from), startedAt: at(from), finishedAt: to === null ? null : at(to) };
-}
-
-const now = T0 + 200 * 60_000;
+const now = minutesAfter(200);
 
 describe("the runs' timeline", () => {
   it("has a lane for each run, in the order they began", () => {
@@ -60,28 +52,5 @@ describe("the runs' timeline", () => {
   it("labels the axis only where the scale is true", () => {
     const { axis } = timelineOf([run("a", "implementation", "completed", 0, 40), run("b", "completeness", "completed", 300, 303)], now, true);
     expect(axis.ticks.map((t) => t.label)).toEqual(["0", "10 min", "20 min", "30 min", "40 min"]);
-  });
-});
-
-describe("a run's words", () => {
-  it.each([
-    ["queued", "waiting"],
-    ["running", "running"],
-    ["completed", "finished"],
-    ["failed", "failed"],
-    ["cancelled", "stopped"],
-    ["timed_out", "timed out"],
-    ["limited", "paused"],
-    ["pushed", "waiting"],
-    ["opening", "waiting"],
-  ])("calls %s %s", (state, word) => {
-    expect(runWord(state).word).toBe(word);
-    expect(runWord(state).meaning).not.toBe("");
-  });
-
-  it("never calls a run done", () => {
-    for (const state of ["queued", "preparing", "running", "gating", "blocked", "completed", "failed", "cancelled", "timed_out", "done"]) {
-      expect(runWord(state).word).not.toMatch(/^done$/i);
-    }
   });
 });
