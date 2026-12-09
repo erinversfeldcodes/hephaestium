@@ -776,6 +776,11 @@ impl Adapter for ClaudeCode {
             allowed_tools(workload.reach.as_ref()),
             "--settings".to_owned(),
             directory.join("settings.json").display().to_string(),
+            // Only the run's own settings are read. The repository's own, which a run could write
+            // to or a repository could ship with a hook in them, are not: a hook that is not this
+            // run's would run beside the command check.
+            "--setting-sources".to_owned(),
+            "user".to_owned(),
         ];
         if let Some(runtime) = &workload.runtime
             && !runtime.model.is_empty()

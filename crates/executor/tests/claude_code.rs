@@ -309,6 +309,8 @@ fn the_launch_carries_the_prompt_the_model_the_permissions_and_the_tools() {
         flag("--settings"),
         "/work/run-1.claude-config/settings.json"
     );
+    // The repository's own settings, and so its hooks, are not read: only the run's.
+    assert_eq!(flag("--setting-sources"), "user");
     assert_eq!(plan.working_directory, "/work/run-1");
 }
 
