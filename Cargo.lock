@@ -46,7 +46,7 @@ checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
 [[package]]
 name = "athenaeum"
 version = "0.0.0"
-source = "git+https://github.com/erinversfeldcodes/athenaeum?tag=v0.36.0#5bc1cea212f078cef1790c53336f50fbc29fc4d3"
+source = "git+https://github.com/erinversfeldcodes/athenaeum?tag=v0.29.0#64ecaff9d4ee1096d23043966a697ab179c16b40"
 
 [[package]]
 name = "autocfg"
