@@ -1,6 +1,6 @@
 # The base of a worker image: what every contained run needs whatever the repository is. Debian
-# slim, git, Node (the Claude Code CLI is an npm package), the Claude Code CLI at a pinned
-# version, and the command check (heph-hook) at the fixed path the executor asks for.
+# slim, git, the GitHub CLI, Node (the Claude Code CLI is an npm package), the Claude Code CLI at a
+# pinned version, and the command check (heph-hook) at the fixed path the executor asks for.
 #
 # Build from the repository's root, which holds the Rust the command check is built from, with
 # scripts/build-worker-image.sh, which gives the version below:
@@ -74,6 +74,28 @@ RUN set -eu; \
 
 FROM hook-${HEPH_HOOK_FROM} AS hook
 
+# ---- the GitHub CLI, a pinned release checked against a pinned hash -------------------------
+# For the steps that read GitHub (the completeness judge reads the pull request, its checks and the
+# ticket's comments with `gh`). The image holds no token and no `gh` configuration: the executor
+# gives the read-only GH_TOKEN to the steps that are meant to have it.
+FROM ${ALPINE} AS gh
+ARG TARGETARCH
+ARG GH_VERSION=2.106.1
+ARG GH_SHA256_ARM64=b661012cb007e5bb27ddc95946c1a4280d266f93af0c99cae7623b7480b72024
+ARG GH_SHA256_AMD64=1bbab1a7006c882dcfb729ea48dd592958b0a681b38da26692018f941955266d
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      arm64) a=arm64; sum=$GH_SHA256_ARM64 ;; \
+      amd64) a=amd64; sum=$GH_SHA256_AMD64 ;; \
+      *) echo "no pinned gh for $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    name=gh_${GH_VERSION}_linux_${a}; \
+    wget -q -O /tmp/gh.tgz "https://github.com/cli/cli/releases/download/v${GH_VERSION}/$name.tar.gz"; \
+    echo "$sum  /tmp/gh.tgz" | sha256sum -c -; \
+    mkdir /x /out; \
+    tar -xzf /tmp/gh.tgz -C /x --strip-components=2 "$name/bin/gh"; \
+    install -m 0555 -o root -g root /x/gh /out/gh
+
 # ---- Node, from the official image: the same files, with no second installer to trust ------
 FROM ${NODE} AS node
 
@@ -101,6 +123,11 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
     && npm cache clean --force \
     && test "$(claude --version | cut -d' ' -f1)" = "${CLAUDE_CODE_VERSION}"
+
+# The GitHub CLI: root-owned, no token, no configuration. It reads GH_TOKEN where a step is given
+# one.
+COPY --from=gh /out/gh /usr/local/bin/gh
+RUN gh --version
 
 # The command check: root-owned and read-only, at the path docs/isolation.md says.
 COPY --from=hook --chmod=0555 --chown=root:root /heph-hook /usr/local/bin/heph-hook

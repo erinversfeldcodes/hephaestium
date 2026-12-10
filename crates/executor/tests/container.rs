@@ -205,8 +205,10 @@ fn what_the_run_holds_is_named_to_docker_and_never_put_in_a_command_line() {
     );
     for variable in given {
         let proxy = variable.to_ascii_uppercase().contains("PROXY");
+        // The container's own temporary directory is the executor's choice, not the host's.
+        let temporary = variable == "TMPDIR=/tmp";
         assert!(
-            proxy || !variable.contains('='),
+            proxy || temporary || !variable.contains('='),
             "{variable} is given to docker with a value: {agent_run:?}"
         );
         assert!(
@@ -214,6 +216,65 @@ fn what_the_run_holds_is_named_to_docker_and_never_put_in_a_command_line() {
             "the device token is named to docker: {agent_run:?}"
         );
     }
+}
+
+#[test]
+fn every_contained_command_has_the_containers_temporary_directory_and_a_home_that_is_not_the_hosts()
+{
+    let rig = a_rig("container-environment", &with_a_step_and_a_gate());
+    let (bin, _) = stand_in_docker(&rig.scratch);
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").expect("a PATH")
+    );
+
+    let ran = run_extra(
+        rig,
+        &agent_script(""),
+        true,
+        &FLAGS,
+        &[("PATH", &path), ("TMPDIR", "/var/folders/zz/T/")],
+    );
+
+    assert_eq!(ran.code(), 0, "{}", ran.stderr());
+    let work = ran.scratch.path("work").display().to_string();
+    let runs: Vec<Vec<String>> = calls_of(&ran.scratch.path("docker-calls.log"))
+        .into_iter()
+        .filter(|call| call.first().is_some_and(|word| word == "run"))
+        .collect();
+    let gate = runs
+        .iter()
+        .find(|call| call.join(" ").contains("touch gate-ran"))
+        .expect("the gate ran in a container");
+    assert_eq!(runs.len(), 3, "{runs:?}");
+    for call in &runs {
+        let given: Vec<&String> = call
+            .windows(2)
+            .filter(|pair| pair[0] == "-e")
+            .map(|pair| &pair[1])
+            .collect();
+        assert!(given.iter().any(|word| *word == "TMPDIR=/tmp"), "{given:?}");
+        assert!(
+            given.iter().all(|word| !word.contains("/var/folders/zz")),
+            "the host's temporary directory reached the container: {given:?}"
+        );
+        let home: Vec<&&String> = given
+            .iter()
+            .filter(|word| word.as_str() == "HOME" || word.starts_with("HOME="))
+            .collect();
+        assert_eq!(home.len(), 1, "one home: {given:?}");
+    }
+    assert!(
+        gate.iter()
+            .any(|word| *word == format!("HOME={work}/.tool-home")),
+        "a gate that declares nothing is given the tool home inside the mount: {gate:?}"
+    );
+    assert!(
+        gate.windows(2)
+            .any(|pair| pair[0] == "--tmpfs" && pair[1] == "/tmp:exec,size=1g"),
+        "{gate:?}"
+    );
 }
 
 #[test]
