@@ -8,13 +8,17 @@
 # It builds both images (scripts/build-worker-image.sh) unless --skip-build, then runs each check
 # in a container started with the SAME limits as the executor's container module
 # (crates/heph/src/container.rs): --user HOSTUID:HOSTGID, --cap-drop ALL, --security-opt
-# no-new-privileges, --tmpfs /tmp, one read-write bind mount of the run directory at the same path,
-# and a HOME inside it (the executor gives a run HOME=<run directory>/.tool-home). Then:
+# no-new-privileges, the --tmpfs of /tmp (read from the container module, so that this test follows
+# it: executable and of a stated size), one read-write bind mount of the run directory at the same
+# path, TMPDIR=/tmp whatever the host has, and a HOME inside the mount (the executor gives a run
+# HOME=<run directory>/.tool-home, and a command that names none the same). Then:
 #
 #   1. the base image: heph-hook --version equals the executor's version, is root-owned and not
-#      writable, and claude --version is the pinned version;
+#      writable, claude --version is the pinned version, gh is the pinned version, HOME is writable and not /,
+#      TMPDIR is /tmp, and a program written to TMPDIR runs;
 #   2. the gazebolang image: just, cargo nextest, cargo deny, cargo audit, rustc (the version of
-#      the repository's rust-toolchain.toml), node and git run;
+#      the repository's rust-toolchain.toml), node and git run, and cargo builds a small project
+#      with a build script (which runs a program from TMPDIR) as the user with no passwd entry;
 #   3. nothing of the host's: no credential variable in the container's environment, no git
 #      credential configuration, and the host's home is not there;
 #   4. with a clone of gazebolang (--gazebolang DIR, made on the host by `gh repo clone`; if not
@@ -60,7 +64,7 @@ while [[ $# -gt 0 ]]; do
     --hook-from) hook_from=${2:?--hook-from needs source or release}; shift 2 ;;
     --network) network=${2:?--network needs a name}; shift 2 ;;
     --proxy) proxy=${2:?--proxy needs a url}; shift 2 ;;
-    -h | --help) sed -n '2,33p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,38p' "$0"; exit 0 ;;
     *) wi_fail "unknown argument '$1' (see --help)" ;;
   esac
 done
@@ -110,15 +114,19 @@ mkdir -p "$run_dir/.tool-home"
 docker run --rm --mount "type=bind,src=$run_dir,dst=$run_dir" "$base" test -d "$run_dir/.tool-home" >/dev/null 2>&1 \
   || wi_fail "the Docker daemon cannot bind-mount $run_dir (a daemon in a VM sees only some directories): set HEPH_TEST_SCRATCH to a directory under your home directory"
 
+# The tmpfs the executor mounts on /tmp, as the container module states it.
+tmpfs=$(sed -n 's/^const TMPFS: &str = "\(.*\)";$/\1/p' crates/heph/src/container.rs)
+[[ -n $tmpfs ]] || wi_fail "crates/heph/src/container.rs has no 'const TMPFS: &str = \"...\";' to read the /tmp mount from"
+
 # What the executor's container module puts on every command (limits(), wrap(), network_flags()).
 contained() {
   local image=$1
   shift
   local words=(
     docker run --rm --init --name "$container_name"
-    --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp
+    --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --tmpfs "$tmpfs"
     --mount "type=bind,src=$run_dir,dst=$run_dir" --workdir "$run_dir"
-    -e HOME="$run_dir/.tool-home"
+    -e HOME="$run_dir/.tool-home" -e TMPDIR=/tmp
   )
   words+=("${extra_env[@]+"${extra_env[@]}"}")
   if [[ -n $network ]]; then
@@ -149,6 +157,7 @@ echo "worker image test: executor version $version; flags as crates/heph/src/con
 
 echo "base image $base"
 expect "heph-hook is the executor's version" "$base" "heph-hook $version" /usr/local/bin/heph-hook --version
+gh_pin=$(sed -n 's/^ARG GH_VERSION=//p' worker-image/Dockerfile)
 claude_pin=$(sed -n 's/^ARG CLAUDE_CODE_VERSION=//p' worker-image/Dockerfile)
 expect "claude is the pinned version" "$base" "$claude_pin " claude --version
 expect "git runs" "$base" "git version" git --version
@@ -166,6 +175,18 @@ if contained "$base" sh -c 'echo ok > "$HOME/probe" && echo ok > /tmp/probe && e
 else
   bad "the run's user cannot write its HOME, /tmp or the run directory"
 fi
+
+expect "gh is the pinned version" "$base" "gh version $gh_pin " gh --version
+# shellcheck disable=SC2016 # the shell in the container expands them
+if contained "$base" sh -c 'test "$HOME" != / && test -w "$HOME" && touch "$HOME/probe"' >/dev/null 2>&1; then
+  pass "HOME is writable and is not /"
+else
+  bad "HOME is / or is not writable by the run's user"
+fi
+# shellcheck disable=SC2016 # the shell in the container expands them
+expect "TMPDIR is the container's /tmp" "$base" "/tmp" sh -c 'printf %s "$TMPDIR"'
+# shellcheck disable=SC2016 # the shell in the container expands them
+expect "a program written to TMPDIR runs" "$base" "ran" sh -c 'printf "#!/bin/sh\necho ran\n" > "$TMPDIR/probe.sh" && chmod +x "$TMPDIR/probe.sh" && "$TMPDIR/probe.sh"'
 
 echo "nothing of the host's"
 environment=$(contained "$base" env 2>&1) || bad "env failed: $environment"
@@ -189,6 +210,35 @@ expect "clippy runs" "$gazebolang" "clippy " cargo clippy --version
 expect "rustfmt runs" "$gazebolang" "rustfmt " cargo fmt --version
 expect "node runs" "$gazebolang" "v" node --version
 expect "heph-hook is still the executor's version" "$gazebolang" "heph-hook $version" /usr/local/bin/heph-hook --version
+
+# A build script that runs a program from TMPDIR, built by the user the container runs as, who has
+# no passwd entry and so no home but the one given: what cargo, cc and cmake do on a real run.
+tiny=$run_dir/tiny
+mkdir -p "$tiny/src"
+cat >"$tiny/Cargo.toml" <<'TOML'
+[package]
+name = "tiny"
+version = "0.0.0"
+edition = "2021"
+build = "build.rs"
+TOML
+echo 'fn main() { println!("built"); }' >"$tiny/src/main.rs"
+cat >"$tiny/build.rs" <<'RUST'
+use std::os::unix::fs::PermissionsExt;
+fn main() {
+    let dir = std::env::var("TMPDIR").expect("TMPDIR");
+    let probe = std::path::Path::new(&dir).join("probe-from-build-script.sh");
+    std::fs::write(&probe, "#!/bin/sh\necho ran\n").expect("write to TMPDIR");
+    std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let out = std::process::Command::new(&probe).output().expect("a program in TMPDIR runs");
+    assert!(out.status.success());
+}
+RUST
+if output=$(contained "$gazebolang" sh -c "cd $tiny && cargo build --offline --quiet" 2>&1); then
+  pass "cargo builds a project with a build script that runs a program from TMPDIR"
+else
+  bad "cargo build of a small project with a build script failed: $output"
+fi
 
 echo "gazebolang's gates"
 if [[ -z $clone ]]; then
