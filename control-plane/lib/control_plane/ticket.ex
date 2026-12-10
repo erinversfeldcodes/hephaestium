@@ -114,10 +114,21 @@ defmodule ControlPlane.Check do
   One run of a check on a commit. `state` is `:completed` or `:running`. `conclusion` is the
   code host's word for how it ended (`"success"`, `"failure"`, `"cancelled"`, ...) and nil
   while it runs. `title` and `summary` are what the check said of itself. `suite` is the id of
-  the check suite, one workflow run, the check belongs to; nil when not known.
+  the check suite, one workflow run, the check belongs to; nil when not known. `started_at` and
+  `completed_at` are when the run began and ended, nil when the host does not say.
   """
 
-  defstruct [:id, :name, :state, :conclusion, :title, :summary, :suite]
+  defstruct [
+    :id,
+    :name,
+    :state,
+    :conclusion,
+    :title,
+    :summary,
+    :suite,
+    :started_at,
+    :completed_at
+  ]
 
   @type t :: %__MODULE__{
           id: term(),
@@ -126,7 +137,9 @@ defmodule ControlPlane.Check do
           conclusion: String.t() | nil,
           title: String.t() | nil,
           summary: String.t() | nil,
-          suite: term()
+          suite: term(),
+          started_at: DateTime.t() | nil,
+          completed_at: DateTime.t() | nil
         }
 end
 

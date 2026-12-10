@@ -567,6 +567,14 @@ defmodule ControlPlane.ResumeTest do
       assert Workloads.get(original.id).resumed_for == nil
     end
 
+    # The revision pushed, so the head it settles on is not the commit it began from.
+    defp pushed(revision) do
+      ControlPlane.Repo.update_all(
+        Ecto.Query.from(w in ControlPlane.Workload, where: w.id == ^revision.id),
+        set: [workload: put_in(revision.workload, ["repository", "baseCommit"], "0ldc0mm1t")]
+      )
+    end
+
     test "an edit without a re-approval is not used by the revision, and the ticket is told once",
          %{gh: gh, original: original} do
       checks(gh, [run(1, "ci", "failure")])
@@ -593,6 +601,7 @@ defmodule ControlPlane.ResumeTest do
       # The next revision, for the same edit, says nothing more. The check fails another way
       # this time, so it is revised and not held as the same error.
       StandInGitHub.respond_text(gh, "repos/#{@repo}/actions/jobs/1/logs", "FAILED: login\n")
+      pushed(first)
       completed(first.id, "OUTCOME_COMPLETED", %{"pullRequest" => %{"url" => @pr_url}})
       assert result(first.id) == {:revising, 2}
       assert [_] = told.()
@@ -611,11 +620,13 @@ defmodule ControlPlane.ResumeTest do
       # each another way, so that it is the budget that stops them and not a repeated error.
       logs = "repos/#{@repo}/actions/jobs/1/logs"
       first = Enum.find(Workloads.for_ticket(@repo, 12), &(&1.parent_id == revision.id))
+      pushed(first)
       completed(first.id, "OUTCOME_COMPLETED", %{"pullRequest" => %{"url" => @pr_url}})
       StandInGitHub.respond_text(gh, logs, "FAILED: login\n")
       assert result(first.id) == {:revising, 4}
 
       second = Enum.find(Workloads.for_ticket(@repo, 12), &(&1.parent_id == first.id))
+      pushed(second)
       completed(second.id, "OUTCOME_COMPLETED", %{"pullRequest" => %{"url" => @pr_url}})
       StandInGitHub.respond_text(gh, logs, "FAILED: signup\n")
 

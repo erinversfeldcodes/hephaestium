@@ -67,12 +67,17 @@ and the design in [the walking skeleton](../docs/design/walking-skeleton.md).
   beside a cancelled check fails at once without spending a re-run. A cancelled run
   that a newer run replaced, or a check the ruleset does not require, is not re-run.
   A re-run GitHub refuses waits and is not counted. The final failure comment says
-  the check was re-run. A check that ended `cancelled` because its job reached its time
-  limit is not a cancellation: GitHub says so only in the job's annotations ("The job has
-  exceeded the maximum execution time"), which settle reads, and the check is then a
-  `timed_out` failure that is never re-run (a re-run is cold again and times out again) and is
-  revised or fails the ticket like any other, with the end of its log. Annotations that cannot
-  be read leave it a cancellation.
+  the check was re-run. A check whose job reached its own time limit is re-run once (when
+  `HEPH_RERUNS` is above zero, however many it allows) before any revision, and a second timeout ends the ticket
+  `heph:blocked` ([ADR 0073](../docs/adr/0073-a-failure-the-change-did-not-cause-is-handed-to-a-person-and-not-revised.md)):
+  one the host cancelled with an annotation that says so, or one it reports as failed whose job
+  ran ten minutes or more and whose log ends `##[error]The operation was canceled.`. With
+  `HEPH_RERUNS` at zero a timeout is revised as any failure. Also not revised: checks that are
+  red on the base branch too, a head a revision left where it was, and checks whose own output
+  reports the machine ran out of memory, rebooted or lost its runner; each ends the ticket
+  `heph:blocked` with the reason. A pull request handed to a person while behind its base has the
+  base brought in first, with no revision counted, unless a required check failed; a failure
+  comment says which failed checks are required and which are not.
 - Gates left to CI ([ADR 0028](../docs/adr/0028-a-gate-the-workspace-cannot-run-is-left-to-the-ci-check-that-exercises-it.md)).
   When the executor could not run a gate in the workspace and the repository names a
   `ci_check` for it, the run record says so, and settle adds that check to the ones

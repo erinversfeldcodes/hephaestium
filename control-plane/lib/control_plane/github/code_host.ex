@@ -350,7 +350,9 @@ defmodule ControlPlane.GitHub.CodeHost do
       conclusion: run["conclusion"],
       title: output["title"],
       summary: output["summary"],
-      suite: (run["check_suite"] || %{})["id"]
+      suite: (run["check_suite"] || %{})["id"],
+      started_at: time(run["started_at"]),
+      completed_at: time(run["completed_at"])
     }
   end
 

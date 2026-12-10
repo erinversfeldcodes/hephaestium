@@ -356,6 +356,35 @@ defmodule ControlPlane.Tickets do
     )
   end
 
+  # Some of the checks that failed are ones the ruleset does not require: the ticket says which
+  # are and which are not, and does not call a check that is not required one that must pass.
+  def settled(workload, {:failed, _names, extra, {:checks, required, other}}, _notes) do
+    first_error(
+      state_labels(workload, @failed) ++
+        [
+          note(
+            workload,
+            failed_checks(required, other) <>
+              reran(workload) <> if(extra, do: "\n\n" <> extra, else: "")
+          )
+        ]
+    )
+  end
+
+  # Handed to a person to decide: the cause is not one a revision could mend, and the text says
+  # why and what they decide.
+  def settled(workload, {:blocked, names, text}, _notes) do
+    first_error(
+      state_labels(workload, @blocked) ++
+        [
+          note(
+            workload,
+            "the pull request is blocked on a decision, and was not revised, for: #{Enum.join(names, ", ")}.#{reran(workload)}\n\n#{text}"
+          )
+        ]
+    )
+  end
+
   def settled(workload, {:conflicted, extra}, _notes) do
     first_error(
       state_labels(workload, @failed) ++
@@ -370,6 +399,14 @@ defmodule ControlPlane.Tickets do
 
   # A pull request closed without merging: whoever closed it knows, so only the label goes.
   def settled(workload, :abandoned, _notes), do: first_error([remove_label(workload, @running)])
+
+  defp failed_checks([], other),
+    do:
+      "the pull request's checks did not pass, and the ones that failed are not required by its ruleset: #{Enum.join(other, ", ")}."
+
+  defp failed_checks(required, other),
+    do:
+      "the pull request's required checks did not pass: #{Enum.join(required, ", ")}. These failed too and are not required: #{Enum.join(other, ", ")}."
 
   @resume_removes ["heph:ready", "heph:failed", "heph:done", "heph:blocked"]
 

@@ -536,7 +536,7 @@ defmodule ControlPlane.SettleTest do
 
     @annotations "repos/#{@repo}/check-runs/77/annotations"
 
-    test "a check cancelled because its job reached its time limit is a failure, not a re-run",
+    test "a check cancelled because its job reached its time limit is re-run once, and then fails",
          %{gh: gh, id: id} do
       reruns(3)
 
@@ -547,9 +547,14 @@ defmodule ControlPlane.SettleTest do
         }
       ])
 
-      assert result(id) == {:failed, ["ci"]}
-      assert rerun_writes(gh) == [], "a re-run is cold again and times out again"
-      assert Workloads.get(id).reruns in [nil, %{}], "and does not spend one"
+      assert {:waiting, _} = result(id)
+      assert rerun_writes(gh) == ["repos/#{@repo}/actions/jobs/77/rerun"]
+      assert Workloads.get(id).reruns == %{"ci" => 1}
+
+      assert {:blocked, ["ci"], _} = result(id)
+
+      assert length(rerun_writes(gh)) == 1,
+             "a timeout is re-run once, however many re-runs are allowed"
     end
 
     test "a cancelled check whose annotations say nothing of a time limit is re-run as before",
@@ -878,11 +883,19 @@ defmodule ControlPlane.SettleTest do
       assert %{"revision" => %{"attempt" => 2}} = revision_of(first.id).workload
     end
 
+    # The revision pushed, so the head it settles on is not the commit it began from.
+    defp pushed(revision) do
+      Repo.update_all(from(w in ControlPlane.Workload, where: w.id == ^revision.id),
+        set: [workload: put_in(revision.workload, ["repository", "baseCommit"], "0ldc0mm1t")]
+      )
+    end
+
     # A revision made for a check settles again. `error` is what the log then says.
     defp revised_for_ci_then(gh, id, error) do
       StandInGitHub.respond_text(gh, @logs, "FAILED: reset spec at reset.rs:40 in 12ms\n")
       assert result(id) == {:revising, 1}
       revision = revision_of(id)
+      pushed(revision)
 
       Workloads.keep_record(revision.id, %{
         "outcome" => "OUTCOME_COMPLETED",
@@ -1690,6 +1703,492 @@ defmodule ControlPlane.SettleTest do
       assert result(id) == {:revising, 1}
       assert %{"failures" => [%{"name" => "ci"}]} = base_revision_of(id).workload["revision"]
       refute Map.has_key?(base_revision_of(id).workload["revision"], "baseMoved")
+    end
+  end
+
+  describe "a check that ended at its job's own time limit" do
+    @timeout_branch "heph/12-an-earlier-title-of-the-ticket"
+    @timeout_logs "repos/#{@repo}/actions/jobs/31/logs"
+    @timeout_rerun "repos/#{@repo}/actions/jobs/31/rerun"
+    @cut_off "##[error]The operation was canceled.\n"
+
+    setup %{gh: gh} do
+      previous = Application.get_env(:control_plane, :settle)
+      on_exit(fn -> Application.put_env(:control_plane, :settle, previous) end)
+      Application.put_env(:control_plane, :settle, revisions: 2, reruns: 2)
+
+      StandInGitHub.respond(gh, @pull, pull_on(@timeout_branch))
+      StandInGitHub.respond(gh, @rules, [required(["ci", "preview"])])
+      :ok
+    end
+
+    defp iso(seconds_from_now),
+      do: DateTime.utc_now() |> DateTime.add(seconds_from_now) |> DateTime.to_iso8601()
+
+    defp ran_for(run, minutes),
+      do:
+        Map.merge(run, %{
+          "started_at" => iso(-(minutes * 60) - 120),
+          "completed_at" => iso(-120)
+        })
+
+    defp preview_ran(gh, minutes, log) do
+      StandInGitHub.respond(
+        gh,
+        @runs,
+        runs([
+          run(1, "ci", "completed", "success"),
+          ran_for(run(31, "preview", "completed", "failure"), minutes)
+        ])
+      )
+
+      StandInGitHub.respond_text(gh, @timeout_logs, log)
+    end
+
+    defp deploy_log(last),
+      do:
+        Enum.map_join(1..50, "", &"2026-12-10T11:0#{rem(&1, 10)}:00.0000000Z build step #{&1}\n") <>
+          last
+
+    defp timeout_reruns(gh),
+      do:
+        for(
+          {"POST", @timeout_rerun, _} <- StandInGitHub.writes(gh),
+          do: @timeout_rerun
+        )
+
+    test "a failure that ran 30 minutes and ends 'The operation was canceled' is re-run, not revised",
+         %{gh: gh, id: id} do
+      preview_ran(gh, 30, deploy_log("2026-12-10T11:30:01.0000000Z " <> @cut_off))
+
+      assert {:waiting, message} = result(id)
+      assert message =~ "preview"
+      assert timeout_reruns(gh) == [@timeout_rerun]
+      assert Workloads.get(id).reruns == %{"preview" => 1}
+      assert revision_of(id) == nil, "no revision is started for a timeout"
+      assert labels(gh) == []
+    end
+
+    test "a second timeout of the same check ends the ticket blocked, with the reason", %{
+      gh: gh,
+      id: id
+    } do
+      preview_ran(gh, 30, deploy_log(@cut_off))
+
+      assert {:waiting, _} = result(id)
+      assert {:blocked, ["preview"], text} = result(id)
+
+      assert timeout_reruns(gh) == [@timeout_rerun], "re-run once, not twice"
+      assert revision_of(id) == nil
+      assert labels(gh) == ["labels[]=heph:blocked"]
+      assert [comment] = comments(gh)
+      assert comment =~ "preview"
+      assert comment =~ "time limit"
+      assert comment =~ "re-run"
+      assert text =~ "time limit"
+      assert Workloads.get(id).settled_at
+    end
+
+    test "planted: a long failure whose log ends in an ordinary error is revised, not re-run",
+         %{gh: gh, id: id} do
+      preview_ran(gh, 30, deploy_log("FAILED: reset spec at reset.rs:40\n"))
+
+      assert result(id) == {:revising, 1}
+      assert timeout_reruns(gh) == []
+    end
+
+    test "planted: a short failure that says it was cancelled is revised, not re-run",
+         %{gh: gh, id: id} do
+      preview_ran(gh, 2, deploy_log(@cut_off))
+
+      assert result(id) == {:revising, 1}
+      assert timeout_reruns(gh) == []
+    end
+
+    test "planted: the cancelled line far from the end of the log does not count", %{
+      gh: gh,
+      id: id
+    } do
+      later = Enum.map_join(1..20, "", &"later line #{&1}\n")
+      preview_ran(gh, 30, deploy_log(@cut_off <> later))
+
+      assert result(id) == {:revising, 1}
+      assert timeout_reruns(gh) == []
+    end
+
+    test "with re-runs off a timeout is revised as it was", %{gh: gh, id: id} do
+      Application.put_env(:control_plane, :settle, revisions: 2)
+      preview_ran(gh, 30, deploy_log(@cut_off))
+
+      assert result(id) == {:revising, 1}
+      assert timeout_reruns(gh) == []
+    end
+
+    test "a check cancelled at its time limit is re-run once and then blocked", %{
+      gh: gh,
+      id: id
+    } do
+      StandInGitHub.respond(
+        gh,
+        @runs,
+        runs([run(1, "ci", "completed", "success"), run(31, "preview", "completed", "cancelled")])
+      )
+
+      StandInGitHub.respond(gh, "repos/#{@repo}/check-runs/31/annotations", [
+        %{"message" => "The job has exceeded the maximum execution time of 15m0s"}
+      ])
+
+      assert {:waiting, _} = result(id)
+      assert {:blocked, ["preview"], _} = result(id)
+      assert timeout_reruns(gh) == [@timeout_rerun]
+      assert revision_of(id) == nil
+    end
+
+    test "a real failure beside a timeout is revised for the real failure only", %{
+      gh: gh,
+      id: id
+    } do
+      StandInGitHub.respond(
+        gh,
+        @runs,
+        runs([
+          run(1, "ci", "completed", "failure"),
+          ran_for(run(31, "preview", "completed", "failure"), 30)
+        ])
+      )
+
+      StandInGitHub.respond_text(gh, @timeout_logs, deploy_log(@cut_off))
+      StandInGitHub.respond_text(gh, "repos/#{@repo}/actions/jobs/1/logs", "FAILED: spec\n")
+
+      assert result(id) == {:revising, 1}
+      assert [%{"name" => "ci"}] = revision_of(id).workload["revision"]["failures"]
+      assert timeout_reruns(gh) == []
+    end
+  end
+
+  describe "a pull request whose failing checks also fail at the base" do
+    @base_runs "repos/#{@repo}/commits/main/check-runs?per_page=100"
+
+    setup %{gh: gh} do
+      previous = Application.get_env(:control_plane, :settle)
+      on_exit(fn -> Application.put_env(:control_plane, :settle, previous) end)
+      Application.put_env(:control_plane, :settle, revisions: 2)
+
+      StandInGitHub.respond(gh, @pull, pull_on(@branch))
+      StandInGitHub.respond(gh, @rules, [required(["ci", "audit"])])
+      StandInGitHub.respond_text(gh, "repos/#{@repo}/actions/jobs/31/logs", "advisory found\n")
+      StandInGitHub.respond_text(gh, "repos/#{@repo}/actions/jobs/32/logs", "deny found\n")
+      :ok
+    end
+
+    defp red_on_pull(gh, names) do
+      checks =
+        for {name, index} <- Enum.with_index(names, 31),
+            do: run(index, name, "completed", "failure")
+
+      StandInGitHub.respond(gh, @runs, runs([run(1, "ci", "completed", "success") | checks]))
+    end
+
+    defp base_has(gh, list) do
+      checks = for {name, conclusion} <- list, do: run(900, name, "completed", conclusion)
+      StandInGitHub.respond(gh, @base_runs, runs(checks))
+    end
+
+    test "when every failing check is red at the base too, no revision: blocked, naming them",
+         %{gh: gh, id: id} do
+      red_on_pull(gh, ["audit", "deny"])
+      base_has(gh, [{"audit", "failure"}, {"deny", "failure"}, {"ci", "success"}])
+
+      assert {:blocked, ["audit", "deny"], _} = result(id)
+      assert revision_of(id) == nil
+      assert labels(gh) == ["labels[]=heph:blocked"]
+      assert [comment] = comments(gh)
+      assert comment =~ "audit"
+      assert comment =~ "deny"
+      assert comment =~ "also fail"
+      assert comment =~ "main"
+      assert comment =~ "decide"
+    end
+
+    test "planted: a failing check that is green at the base is revised", %{gh: gh, id: id} do
+      red_on_pull(gh, ["audit"])
+      base_has(gh, [{"audit", "success"}])
+
+      assert result(id) == {:revising, 1}
+    end
+
+    test "planted: one failing check red at the base and one not is revised", %{gh: gh, id: id} do
+      red_on_pull(gh, ["audit", "deny"])
+      base_has(gh, [{"audit", "failure"}, {"deny", "success"}])
+
+      assert result(id) == {:revising, 1}
+    end
+
+    test "a base that cannot be read leaves the revision as it was", %{gh: gh, id: id} do
+      red_on_pull(gh, ["audit"])
+      StandInGitHub.fail(gh, @base_runs, "gh: HTTP 500")
+
+      assert result(id) == {:revising, 1}
+    end
+
+    test "a revision that pushed nothing is not followed by another revision", %{gh: gh, id: id} do
+      red_on_pull(gh, ["audit"])
+      base_has(gh, [{"audit", "success"}])
+      {:ok, first} = Workloads.create(pushed_nothing(id), parent: id)
+      keep_pull(first.id)
+      complete(first.id)
+      Workloads.settle(id)
+
+      assert {:failed, ["audit"], extra} = result(first.id)
+      assert extra =~ "pushed nothing"
+      assert Enum.count(Workloads.for_ticket(@repo, 12)) == 2, "no further revision"
+    end
+
+    test "planted: a revision that did push is followed by another", %{gh: gh, id: id} do
+      red_on_pull(gh, ["audit"])
+      base_has(gh, [{"audit", "success"}])
+      {:ok, first} = Workloads.create(revision_workload(id, 1), parent: id)
+      keep_pull(first.id)
+      complete(first.id)
+      Workloads.settle(id)
+
+      assert {:revising, 2} = result(first.id)
+    end
+
+    defp pushed_nothing(parent_id),
+      do: put_in(revision_workload(parent_id, 1), ["repository", "baseCommit"], @sha)
+
+    defp keep_pull(id),
+      do:
+        Workloads.keep_record(id, %{
+          "outcome" => "OUTCOME_COMPLETED",
+          "pullRequest" => %{"url" => @pr_url}
+        })
+  end
+
+  describe "handing a pull request to a person" do
+    setup %{gh: gh, id: id} do
+      previous = Application.get_env(:control_plane, :settle)
+      on_exit(fn -> Application.put_env(:control_plane, :settle, previous) end)
+      Application.put_env(:control_plane, :settle, revisions: 1)
+
+      StandInGitHub.respond(gh, @compare, %{
+        "commits" => [
+          %{"sha" => "e4f5a6b7c8d9e0f1", "commit" => %{"message" => "fix: something on main"}}
+        ],
+        "files" => [%{"filename" => "other.txt"}]
+      })
+
+      StandInGitHub.respond(gh, @files, [%{"filename" => "crates/web/src/reset.rs"}])
+      StandInGitHub.respond(gh, @rules, [required(["ci"])])
+      StandInGitHub.respond_text(gh, "repos/#{@repo}/actions/jobs/31/logs", "e2e failed\n")
+
+      # The one revision is spent; the pull request is the revision's now.
+      {:ok, first} = Workloads.create(revision_workload(id, 1), parent: id)
+      keep_pull(first.id)
+      complete(first.id)
+      Workloads.settle(id)
+      %{first: first.id}
+    end
+
+    defp red(gh, name) do
+      StandInGitHub.respond(
+        gh,
+        @runs,
+        runs([run(1, "ci", "completed", "success"), run(31, name, "completed", "failure")])
+      )
+    end
+
+    test "behind, with only a check that is not required red and no revision left: the base is brought in, no revision counted",
+         %{gh: gh, first: first} do
+      StandInGitHub.respond(gh, @pull, behind_pull(@branch))
+      red(gh, "preview")
+
+      assert {:waiting, _} = result(first)
+      assert updates(gh) == [["expected_head_sha=" <> @sha]]
+      assert labels(gh) == [], "the new head is looked at again before anything is said"
+      assert length(Workloads.for_ticket(@repo, 12)) == 2, "no workload, so no revision, is made"
+    end
+
+    test "planted: behind with a required check red is left alone, and failed", %{
+      gh: gh,
+      first: first
+    } do
+      StandInGitHub.respond(gh, @pull, behind_pull(@branch))
+      StandInGitHub.respond(gh, @runs, runs([run(31, "ci", "completed", "failure")]))
+
+      assert {:failed, ["ci"], _} = result(first)
+      assert updates(gh) == []
+      assert labels(gh) == ["labels[]=heph:failed"]
+    end
+
+    test "planted: not behind, nothing is updated and the ticket is told as failed", %{
+      gh: gh,
+      first: first
+    } do
+      StandInGitHub.respond(gh, @pull, behind_pull(@branch, @repo, "clean"))
+      red(gh, "preview")
+
+      assert {:failed, ["preview"], _} = result(first)
+      assert updates(gh) == []
+      assert labels(gh) == ["labels[]=heph:failed"]
+    end
+
+    test "behind and blocked because the base is red too: the base is brought in first", %{
+      gh: gh,
+      first: first
+    } do
+      Application.put_env(:control_plane, :settle, revisions: 2)
+      StandInGitHub.respond(gh, @pull, behind_pull(@branch))
+      StandInGitHub.respond(gh, @rules, [required(["ci", "preview"])])
+      red(gh, "preview")
+
+      StandInGitHub.respond(
+        gh,
+        "repos/#{@repo}/commits/main/check-runs?per_page=100",
+        runs([run(900, "preview", "completed", "failure")])
+      )
+
+      assert {:waiting, _} = result(first)
+      assert length(updates(gh)) == 1
+      assert labels(gh) == []
+    end
+
+    test "a branch the runtime did not make is not updated", %{gh: gh, first: first} do
+      StandInGitHub.respond(gh, @pull, behind_pull("feature/someone-elses"))
+      red(gh, "preview")
+
+      assert {:failed, ["preview"], _} = result(first)
+      assert updates(gh) == []
+    end
+
+    test "the comment names which failing checks are required and which are not", %{
+      gh: gh,
+      first: first
+    } do
+      StandInGitHub.respond(gh, @pull, behind_pull(@branch, @repo, "clean"))
+
+      StandInGitHub.respond(
+        gh,
+        @runs,
+        runs([
+          run(30, "ci", "completed", "failure"),
+          run(31, "preview", "completed", "failure")
+        ])
+      )
+
+      StandInGitHub.respond_text(gh, "repos/#{@repo}/actions/jobs/30/logs", "ci failed\n")
+
+      assert {:failed, ["ci", "preview"], _} = result(first)
+      assert [comment] = comments(gh)
+      assert comment =~ "required checks did not pass: ci"
+      assert comment =~ "not required"
+      assert comment =~ "preview"
+    end
+
+    test "a check that is not required is not said to be a required check that did not pass", %{
+      gh: gh,
+      first: first
+    } do
+      StandInGitHub.respond(gh, @pull, behind_pull(@branch, @repo, "clean"))
+      red(gh, "preview")
+
+      assert {:failed, ["preview"], _} = result(first)
+      assert [comment] = comments(gh)
+      assert comment =~ "preview"
+      assert comment =~ "not required"
+      refute comment =~ "required checks did not pass"
+    end
+
+    test "planted: when every failing check is required the words are as they were", %{
+      gh: gh,
+      first: first
+    } do
+      StandInGitHub.respond(gh, @pull, behind_pull(@branch, @repo, "clean"))
+      StandInGitHub.respond(gh, @runs, runs([run(31, "ci", "completed", "failure")]))
+
+      assert {:failed, ["ci"], _} = result(first)
+      assert hd(comments(gh)) =~ "required checks did not pass: ci"
+    end
+  end
+
+  describe "a check whose own output blames the environment" do
+    @oom "[ 1202.5] Out of memory: Killed process 4021 (node) total-vm:1982512kB\n" <>
+           "The machine rebooted during this run: samples ended 201 s before the suite did, 2 Out of memory line(s)\n"
+
+    setup %{gh: gh} do
+      previous = Application.get_env(:control_plane, :settle)
+      on_exit(fn -> Application.put_env(:control_plane, :settle, previous) end)
+      Application.put_env(:control_plane, :settle, revisions: 2)
+
+      StandInGitHub.respond(gh, @pull, pull_on(@branch))
+      StandInGitHub.respond(gh, @rules, [required(["ci"])])
+
+      StandInGitHub.respond(
+        gh,
+        @runs,
+        runs([run(1, "ci", "completed", "success"), run(31, "preview", "completed", "failure")])
+      )
+
+      :ok
+    end
+
+    defp log_of(gh, text),
+      do: StandInGitHub.respond_text(gh, "repos/#{@repo}/actions/jobs/31/logs", text)
+
+    test "out-of-memory kills and a machine reboot are explained, and the ticket is blocked, not revised",
+         %{gh: gh, id: id} do
+      log_of(gh, Enum.map_join(1..300, "", &"test #{&1} ... ok\n") <> @oom <> "1 failed\n")
+
+      assert {:blocked, ["preview"], text} = result(id)
+      assert revision_of(id) == nil
+      assert labels(gh) == ["labels[]=heph:blocked"]
+      assert [comment] = comments(gh)
+      assert comment =~ "Out of memory"
+      assert comment =~ "machine rebooted"
+      assert comment =~ "environment"
+      assert comment =~ "confirm"
+      assert text =~ "environment"
+    end
+
+    test "planted: a failing check whose log only mentions memory in a test name is revised",
+         %{gh: gh, id: id} do
+      log_of(gh, "test handles out of memory errors ... FAILED\nassertion failed\n")
+
+      assert result(id) == {:revising, 1}
+    end
+
+    test "planted: an ordinary failure is revised", %{gh: gh, id: id} do
+      log_of(gh, "FAILED: reset spec at reset.rs:40\n")
+
+      assert result(id) == {:revising, 1}
+    end
+
+    test "a failure beside an environmental one is revised for the other only", %{
+      gh: gh,
+      id: id
+    } do
+      StandInGitHub.respond(
+        gh,
+        @runs,
+        runs([
+          run(30, "ci", "completed", "failure"),
+          run(31, "preview", "completed", "failure")
+        ])
+      )
+
+      log_of(gh, @oom)
+      StandInGitHub.respond_text(gh, "repos/#{@repo}/actions/jobs/30/logs", "FAILED: spec\n")
+
+      assert result(id) == {:revising, 1}
+      assert [%{"name" => "ci"}] = revision_of(id).workload["revision"]["failures"]
+    end
+
+    test "a runner told to shut down is explained too", %{gh: gh, id: id} do
+      log_of(gh, "step 4\nThe runner has received a shutdown signal.\n")
+
+      assert {:blocked, ["preview"], _} = result(id)
+      assert hd(comments(gh)) =~ "runner"
     end
   end
 

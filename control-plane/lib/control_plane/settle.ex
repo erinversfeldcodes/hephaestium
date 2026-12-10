@@ -319,10 +319,10 @@ defmodule ControlPlane.Settle do
     with {:ok, number} <- Workloads.pull_request_number(workload),
          {:ok, pull} <- CodeHost.change(workload.repository, number),
          {:ok, verdict} <- conflicted(workload, pull, number),
+         {:ok, verdict} <- read_logs(workload, verdict),
          {:ok, verdict} <- behind(workload, pull, number, verdict),
          {:ok, verdict, notes} <- reviews(workload, pull, number, verdict),
          {:ok, verdict} <- merge(workload, pull, number, verdict),
-         {:ok, verdict} <- read_logs(workload, verdict),
          notes = with_left_to_ci(workload, pull, verdict, notes),
          :ok <- announce(workload, pull, number, verdict, notes),
          :ok <- evaluate(workload, pull, verdict) do
@@ -379,6 +379,8 @@ defmodule ControlPlane.Settle do
         sha = pull.head_sha || ""
 
         if SettleAnnouncement.claim(repository, n, sha, state) do
+          verdict = naming_required(workload, pull, verdict)
+
           with {:error, _} = error <- act(workload, verdict, notes) do
             SettleAnnouncement.release(repository, n, sha, state)
             error
@@ -389,12 +391,35 @@ defmodule ControlPlane.Settle do
     end
   end
 
+  # A failure that includes checks the ruleset does not require is told as such, so the ticket
+  # does not say a required check failed of one that is not. Where the ruleset cannot be read the
+  # verdict is left as it was.
+  defp naming_required(workload, pull, {:failed, names}),
+    do: naming_required(workload, pull, {:failed, names, nil})
+
+  defp naming_required(workload, pull, {:failed, names, extra} = verdict) do
+    case CodeHost.required_checks(workload.repository, pull.base_ref || "main") do
+      {:ok, required} ->
+        {mine, other} = Enum.split_with(names, &(&1 in required))
+
+        if other == [],
+          do: verdict,
+          else: {:failed, names, extra, {:checks, mine, other}}
+
+      _ ->
+        verdict
+    end
+  end
+
+  defp naming_required(_workload, _pull, verdict), do: verdict
+
   defp claim_state({:rerun, _}), do: nil
   defp claim_state({:revise, _, _, _}), do: nil
   defp claim_state({:revise_review, _, _, _}), do: nil
   defp claim_state(:base_updated), do: nil
   defp claim_state({:revise_conflict, _, _, _}), do: nil
   defp claim_state({:conflicted, _}), do: "conflicted"
+  defp claim_state({:blocked, _names, _text}), do: "blocked"
   defp claim_state(:done), do: "done"
   defp claim_state({:done, _}), do: "done"
   defp claim_state(:abandoned), do: "abandoned"
@@ -416,7 +441,8 @@ defmodule ControlPlane.Settle do
 
   defp outcome(workload, verdict), do: finish(workload, verdict)
 
-  # A pull request whose checks are all green but whose branch is behind its base has the base
+  # A pull request whose checks are all green, or that is handed to a person (see
+  # `brought_in_first?/3`), but whose branch is behind its base has the base
   # merged into it by the host, with no agent run and no revision, before it is reviewed,
   # because the reviews would be of a head that is about to change. Only a branch the runtime
   # made, in this repository, and with no revision needed (a conflict is revised, and
@@ -424,19 +450,44 @@ defmodule ControlPlane.Settle do
   # while the pull request is still marked behind is revised in `act/3`. A conflict it marks
   # is handled before this, in `conflicted/3`, because it has to be answered whether or not
   # any check exists.
-  defp behind(workload, %{state: :open, mergeability: :behind} = pull, number, :done) do
-    if owned?(workload, pull) do
+  defp behind(workload, %{state: :open, mergeability: :behind} = pull, number, verdict)
+       when verdict == :done or is_tuple(verdict) do
+    if owned?(workload, pull) and brought_in_first?(workload, pull, verdict) do
       case base_moved(workload, pull, number) do
-        {:ok, %{"commits" => [_ | _]} = moved} -> update_base(workload, moved, pull, number)
-        {:ok, _nothing_came_in} -> {:ok, :done}
-        {:error, reason} -> {:error, reason}
+        {:ok, %{"commits" => [_ | _]} = moved} ->
+          update_base(workload, moved, pull, number, verdict)
+
+        {:ok, _nothing_came_in} ->
+          {:ok, verdict}
+
+        {:error, reason} ->
+          {:error, reason}
       end
     else
-      {:ok, :done}
+      {:ok, verdict}
     end
   end
 
   defp behind(_workload, _pull, _number, verdict), do: {:ok, verdict}
+
+  # What is handed to a person is brought up to date first, so that what they are asked to merge
+  # can be merged under a rule that a branch be current: a green one, one blocked for a decision,
+  # and one that failed only on checks the ruleset does not require. A failure of a required
+  # check is not handed over to be merged, so updating it would only start its checks again.
+  defp brought_in_first?(_workload, _pull, :done), do: true
+  defp brought_in_first?(_workload, _pull, {:blocked, _names, _text}), do: true
+
+  defp brought_in_first?(workload, pull, {:failed, names}),
+    do: brought_in_first?(workload, pull, {:failed, names, nil})
+
+  defp brought_in_first?(workload, pull, {:failed, names, _extra}) do
+    case CodeHost.required_checks(workload.repository, pull.base_ref || "main") do
+      {:ok, required} -> Enum.all?(names, &(&1 not in required))
+      _ -> false
+    end
+  end
+
+  defp brought_in_first?(_workload, _pull, _verdict), do: false
 
   # Only a same-repository branch the runtime made is updated: the runtime owns it.
   defp owned?(workload, pull) do
@@ -448,7 +499,7 @@ defmodule ControlPlane.Settle do
   # before the request, for the head being updated, so two passes at once update once and
   # write one comment; `expected_head_sha` makes the host refuse the second as well. A
   # conflict is revised as any other, and a request that failed is tried again by the next pass.
-  defp update_base(workload, moved, pull, number) do
+  defp update_base(workload, moved, pull, number, verdict) do
     repository = workload.repository
     n = String.to_integer(to_string(number))
     sha = pull.head_sha || ""
@@ -473,7 +524,7 @@ defmodule ControlPlane.Settle do
 
           case revisable(workload, {pull, number}) do
             :yes -> {:ok, {:revise_conflict, moved, pull, number}}
-            _ -> {:ok, :done}
+            _ -> {:ok, verdict}
           end
 
         {:error, message} ->
@@ -941,6 +992,9 @@ defmodule ControlPlane.Settle do
     write_to(Tickets.settled(workload, {:review_failed, names, extra}))
   end
 
+  defp write(workload, {:failed, _names, _extra, {:checks, _, _}} = verdict, _notes),
+    do: write_to(Tickets.settled(workload, verdict))
+
   defp write(workload, verdict, notes), do: write_to(Tickets.settled(workload, verdict, notes))
 
   defp write_to(result) do
@@ -991,14 +1045,25 @@ defmodule ControlPlane.Settle do
     unreadable = for {name, run, {:unreadable, why}} <- read, do: {name, run, why}
 
     if unreadable == [] do
-      runs = for({name, run, {:ok, text}} <- read, do: {name, run, text})
+      all = for({name, run, {:ok, text, why}} <- read, do: {name, run, text, why})
+
+      # A check whose own output blames the machine it ran on is not revised: the agent would
+      # change code to answer a fault that is not in it. When every failing check does so, a
+      # person is asked to confirm the explanation.
+      {environmental, mine} = Enum.split_with(all, fn {_name, _run, _text, why} -> why != [] end)
+      runs = for {name, run, text, _why} <- mine, do: {name, run, text}
       failures = for {name, _run, text} <- runs, do: {name, text}
 
-      if repeated?(workload, failures) do
-        names = failures |> Enum.map(&elem(&1, 0)) |> Enum.sort()
-        {:ok, {:failed, names, not_revised(workload, {:no, @repeated})}}
-      else
-        {:ok, {:revise, runs, pull, number}}
+      cond do
+        runs == [] ->
+          {:ok, environment_blocked(environmental)}
+
+        repeated?(workload, failures) ->
+          names = failures |> Enum.map(&elem(&1, 0)) |> Enum.sort()
+          {:ok, {:failed, names, not_revised(workload, {:no, @repeated})}}
+
+        true ->
+          {:ok, {:revise, runs, pull, number}}
       end
     else
       unread_logs = workload.unread_logs || %{}
@@ -1021,6 +1086,41 @@ defmodule ControlPlane.Settle do
   end
 
   defp read_logs(_workload, verdict), do: {:ok, verdict}
+
+  # What a job's own output says of the machine it ran on, read narrowly: the kernel's own report
+  # that it killed a process for want of memory, a sampler's finding that the machine rebooted,
+  # and the runner's own notice that it was shut down or lost. A test that merely mentions memory
+  # in its name is no such report.
+  @environment [
+    {~r/Out of memory: Killed process/,
+     "the machine ran out of memory and the kernel killed a process"},
+    {~r/The machine rebooted during this run/, "the machine rebooted during the run"},
+    {~r/The runner has received a shutdown signal|The hosted runner lost communication with the server/,
+     "the runner was shut down or lost"}
+  ]
+
+  defp environment_of(log) do
+    lines = String.split(log, "\n")
+
+    for {pattern, why} <- @environment, line = Enum.find(lines, &(&1 =~ pattern)) do
+      {why, line |> String.trim() |> String.slice(0, 200)}
+    end
+  end
+
+  defp environment_blocked(environmental) do
+    names = environmental |> Enum.map(&elem(&1, 0)) |> Enum.sort()
+
+    lines =
+      for {name, _run, _text, why} <- Enum.sort(environmental),
+          {reason, evidence} <- why do
+        "- #{name}: #{reason}: `#{evidence}`"
+      end
+
+    {:blocked, names,
+     "What these checks printed attributes their failure to the environment they ran in, not to the change, so no revision was made for them:\n" <>
+       Enum.join(lines, "\n") <>
+       "\n\nA person confirms this explanation, for example by giving the job more memory or running it again on a larger machine, or says it is wrong and the checks are revised."}
+  end
 
   defp note_unread(workload, lines, passes) do
     case Tickets.log_unread(workload, lines, passes, @read_passes) do
@@ -1054,8 +1154,8 @@ defmodule ControlPlane.Settle do
 
         cond do
           log == "" -> {:unreadable, "the log was empty"}
-          summary == "" -> {:ok, log}
-          true -> {:ok, summary <> @separator <> log}
+          summary == "" -> {:ok, log, environment_of(text)}
+          true -> {:ok, summary <> @separator <> log, environment_of(text)}
         end
 
       {:error, message} ->
@@ -1088,14 +1188,26 @@ defmodule ControlPlane.Settle do
 
   defp attempt(workload), do: WorkloadView.attempt(workload)
 
-  # A check GitHub cancelled because its job reached its time limit is a failure of the job, and
-  # not a cancellation: a re-run is cold again, finishes no more than the first did and times
-  # out again, spending the repository's CI minutes to get what the rules forbid, a green by
-  # trying again. GitHub says so only in the job's annotations ("The job has exceeded the
-  # maximum execution time of 15m0s"), so they are read, and the check is treated as `timed_out`,
-  # which is revised or failed like any other. Annotations that cannot be read leave it a
-  # cancellation, as it was.
-  defp timed_out(workload, %Check{conclusion: "cancelled", id: id} = run) do
+  # A check whose job reached its own time limit is a timeout, and not a failure of the change: the
+  # run is slow or the machine it waits on is busy, so it is re-run once before a revision is
+  # started, and a second timeout hands the ticket to a person instead of spending a revision on a
+  # code change nobody has shown to be the cause. The code host reports a timeout in two ways, and
+  # both are read:
+  #
+  #   * a check it cancelled, whose annotations say "The job has exceeded the maximum execution
+  #     time";
+  #   * a check it reports as failed, whose job ran at least `@timeout_floor_seconds` and whose
+  #     log ends in the runner's own `##[error]The operation was canceled.` (the step was
+  #     interrupted by the job's limit; a person's cancel is reported as cancelled). The limit
+  #     itself is not readable, so the floor keeps a failure that merely says it was cancelled
+  #     early, by a person or a runner that died, from being taken for one. A job with a limit
+  #     shorter than the floor is revised as a failure, which is the conservative reading.
+  #
+  # Annotations or a log that cannot be read leave the check as the host reported it.
+  @timeout_floor_seconds 10 * 60
+  @log_tail_lines 5
+
+  defp timed_out(workload, %Check{conclusion: "cancelled", id: id} = run, _rule?) do
     case CodeHost.check_annotations(workload.repository, id) do
       {:ok, annotations} ->
         if Enum.any?(annotations, &exceeded_time_limit?/1),
@@ -1107,9 +1219,35 @@ defmodule ControlPlane.Settle do
     end
   end
 
-  defp timed_out(_workload, run), do: run
+  defp timed_out(workload, %Check{conclusion: "failure", id: id} = run, true) do
+    with true <- ran_long_enough?(run),
+         {:ok, log} <- CodeHost.check_log(workload.repository, id),
+         true <- ends_cancelled?(log) do
+      %{run | conclusion: "timed_out"}
+    else
+      _ -> run
+    end
+  end
+
+  defp timed_out(_workload, run, _rule?), do: run
 
   defp exceeded_time_limit?(message), do: message =~ ~r/exceeded the maximum execution time/i
+
+  defp ran_long_enough?(%Check{started_at: %DateTime{} = from, completed_at: %DateTime{} = to}),
+    do: DateTime.diff(to, from) >= @timeout_floor_seconds
+
+  defp ran_long_enough?(_run), do: false
+
+  # The runner's mark that a step was interrupted, among the last lines of the job's log.
+  defp ends_cancelled?(log) do
+    log
+    |> strip_colours()
+    |> String.split("\n", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.take(-@log_tail_lines)
+    |> Enum.any?(&(&1 =~ ~r/##\[error\]The operation was canceled\.?$/))
+  end
 
   # The revisions used toward the budget: counted from the attempt the pull request had
   # reached when a maintainer last resumed it, so a resume grants a fresh budget.
@@ -1123,6 +1261,7 @@ defmodule ControlPlane.Settle do
     # failing check is investigated whether or not it blocks a merge (ADR 0024). The
     # required ones must also have appeared.
     deferred = deferred(workload)
+    timeout_rule? = reruns() > 0
     left_to = Enum.map(deferred, & &1.check)
     names = Enum.uniq(required ++ left_to ++ Map.keys(runs))
     looked_at = Enum.map(names, &{&1, runs[&1]})
@@ -1130,7 +1269,7 @@ defmodule ControlPlane.Settle do
     ended =
       for {name, run} <- looked_at,
           run != nil and run.state == :completed,
-          do: {name, timed_out(workload, run)}
+          do: {name, timed_out(workload, run, timeout_rule?)}
 
     # A run that is still going on the commit may be the one that superseded a cancelled
     # run of the same concurrency group, so while any is live a cancelled check is not a
@@ -1161,15 +1300,35 @@ defmodule ControlPlane.Settle do
       for({name, run} <- looked_at, is_nil(run) or run.state != :completed, do: name) ++
         Enum.map(superseded, &elem(&1, 0))
 
-    real = bad -- cancelled
-    revisable = revisable(workload, pull_and_number)
+    # With re-runs on, a check that timed out is re-run once and is no failure of the change;
+    # with them off it is revised as any failure, as it always was.
+    timeouts =
+      if timeout_rule?,
+        do: for({name, run} <- bad, run.conclusion == "timed_out", do: {name, run}),
+        else: []
+
+    real = (bad -- cancelled) -- timeouts
+
+    revisable =
+      workload
+      |> revisable(pull_and_number)
+      |> without_a_further_revision(workload, pull_and_number)
+
+    # What a revision could not mend: the same checks are red at the base already.
+    red_at_base = if real != [], do: also_red_at_base(workload, real, pull_and_number), else: []
 
     # The checks a gate was left to that no run of has appeared for.
     absent = for check <- Enum.uniq(left_to), runs[check] == nil, do: check
 
     cond do
-      failed != [] and bad == cancelled and rerunnable?(workload, cancelled) ->
-        {:ok, {:rerun, for({name, run} <- cancelled, do: {name, run.id})}}
+      failed != [] and real == [] and rerunnable?(workload, cancelled, timeouts) ->
+        {:ok, {:rerun, for({name, run} <- cancelled ++ timeouts, do: {name, run.id})}}
+
+      real == [] and Enum.any?(timeouts, fn {name, _} -> rerun_count(workload, name) >= 1 end) ->
+        {:ok, timed_out_twice(Enum.sort(failed), Enum.map(timeouts, &elem(&1, 0)))}
+
+      real != [] and length(red_at_base) == length(real) ->
+        {:ok, red_at_base_too(Enum.sort(Enum.map(real, &elem(&1, 0))), pull_and_number)}
 
       real != [] and revisable == :yes ->
         {pull, number} = pull_and_number
@@ -1246,13 +1405,83 @@ defmodule ControlPlane.Settle do
   defp done?({:done, _}), do: true
   defp done?(_), do: false
 
-  # Every cancelled check has re-runs left. With none allowed (the default) none has.
-  defp rerunnable?(workload, cancelled) do
+  # Every cancelled check has re-runs left, and every timed-out one has not been re-run yet: a
+  # timeout is re-run once however many re-runs are allowed, since a second one is not luck.
+  # With none allowed (the default) none has.
+  defp rerunnable?(workload, cancelled, timeouts) do
     max = reruns()
-    done = workload.reruns || %{}
 
-    max > 0 and Enum.all?(cancelled, fn {name, _} -> Map.get(done, name, 0) < max end)
+    max > 0 and Enum.all?(cancelled, fn {name, _} -> rerun_count(workload, name) < max end) and
+      Enum.all?(timeouts, fn {name, _} -> rerun_count(workload, name) < 1 end)
   end
+
+  defp rerun_count(workload, name), do: Map.get(workload.reruns || %{}, name, 0)
+
+  # The checks that ended at the job's time limit again after a re-run.
+  defp timed_out_twice(names, timed_out) do
+    {:blocked, names,
+     "#{Enum.join(timed_out, ", ")} ended because the job reached its own time limit, and a re-run ended the same way. " <>
+       "It was not revised: nothing shows that the change made it slow, and another revision would only spend the repository's CI minutes. " <>
+       "A person decides: whether the time limit is too short, the job needs more than the machine it runs on, or it competes with other jobs for a shared resource, " <>
+       "and runs it again once that is settled."}
+  end
+
+  # A check that fails on the base branch as well as on the pull request is red for a reason the
+  # change did not bring, and a revision would be asked to fix what it did not break. Which of the
+  # real failures are red on the base's newest run; a base that cannot be read says none.
+  defp also_red_at_base(workload, real, {pull, _number}) do
+    base = pull.base_ref || "main"
+
+    case CodeHost.checks(workload.repository, base) do
+      {:ok, runs} ->
+        on_base = newest(runs)
+
+        for {name, _run} = failing <- real, red_at?(on_base[name]), do: failing
+
+      _ ->
+        []
+    end
+  end
+
+  defp red_at?(%Check{state: :completed, conclusion: conclusion}),
+    do: conclusion in ["failure", "timed_out"]
+
+  defp red_at?(_), do: false
+
+  defp red_at_base_too(names, {pull, _number}) do
+    base = pull.base_ref || "main"
+    them = if length(names) == 1, do: "it", else: "them"
+
+    {:blocked, names,
+     "#{Enum.join(names, ", ")} also fail on `#{base}`, the base, so the base is already red for #{them} " <>
+       "and a revision would be asked to mend what the change did not break. It was not revised. " <>
+       "A person decides: mend the base first and run the checks again, or accept #{them} as known red and merge by hand."}
+  end
+
+  # A revision that pushed nothing left the head where it was, so another would start from the
+  # same place and be told the same thing. A person who has re-approved the ticket since has asked
+  # for a fresh try.
+  defp without_a_further_revision(:yes, workload, {pull, _number}) do
+    if pushed_nothing?(workload, pull),
+      do: {:no, "the last revision pushed nothing, so another would start from the same head"},
+      else: :yes
+  end
+
+  defp without_a_further_revision(other, _workload, _pull_and_number), do: other
+
+  defp pushed_nothing?(
+         %{
+           workload: %{
+             "revision" => %{"failures" => [_ | _]},
+             "repository" => %{"baseCommit" => sha}
+           }
+         } = workload,
+         pull
+       )
+       when is_binary(sha),
+       do: sha == pull.head_sha and not resumed_since?(workload)
+
+  defp pushed_nothing?(_workload, _pull), do: false
 
   # Whether a failing pull request is revised: revisions are on, there are some left,
   # and the pull request is a branch of this repository that the runtime made. Anything
