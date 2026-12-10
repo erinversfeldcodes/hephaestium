@@ -1,5 +1,13 @@
 # Paid measurements of the corpora, 2026-12-08
 
+> Note, 2026-12-10. Every review in the reports in this directory (`lenses-*`, `integrity-*`,
+> `gate-*`) was replayed as the starting files: one commit, with `origin/main` the same as `HEAD`,
+> so the diff the lens was told to read was empty (`gate-2026-12-09/README.md` shows how that came
+> out). Since the change that made a replayed review a diff (`evals/README.md`, "A replayed review
+> is a diff"), a review is of a change and each run says so in `review_of`. **Figures in these
+> reports are of the starting files and are not comparable with figures made after that change.**
+> The result files here are as they were made and are not edited.
+
 Three paid runs of a real model, made by hand from `epic/group-1-2-3-4-5` (head e4113a3). Heph and
 Athenaeum only; nothing from The Stacks; no `HEPH_*` switch set. The run records name Athenaeum
 `v0.33.0` (commit b543d1b3); an earlier version of this file said `v0.34.0`, which the records do
