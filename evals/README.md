@@ -46,7 +46,7 @@ name = "synthetic"
 
 [[entry]]
 id = "s-001"                  # letters, digits, - and _
-kind = "implement"            # or "review": one lens reads the starting files
+kind = "implement"            # or "review": one lens reviews a change (see "A replayed review is a diff")
 title = "Slugify a title"
 body = "The ticket's text."
 repository = "acme/widgets"   # OWNER/NAME, as the workload names it
@@ -84,6 +84,36 @@ defect only where it is the defect's axis; one that names none is judged by file
 Exactly one of `base_files` and `source` with `base_commit` names where an entry starts. Files
 are made into a one-commit repository with fixed names and dates when a replay needs one, so the
 same files are always the same commit.
+
+### A replayed review is a diff
+
+A review entry is replayed as a pull request is: the workspace holds two commits and
+`origin/main` is the first, so `git diff origin/main...HEAD` shows the change and the lens reviews
+it as it does in production. The head commit is the fixture as it is, so a planted `file:LINE` is
+the line in the file as it now stands, and that is what the scoring reads. The base commit is made
+from the fixture, in scratch, and the corpus on disk is never written:
+
+- where the entry's `body` carries the change as a fenced `diff` block (the integrity and lenses
+  corpora do), the base is the fixture with that diff taken back out, so each file the change
+  touched is there as it was;
+- otherwise (the synthetic reviews) the base is the fixture without the files with something
+  planted in them, or, for a clean entry, without every file but the manifest.
+
+A planted line is an added line of the diff, except where the defect is a line taken away (a
+deleted assertion, a removed gate or lint rule): there the planted line is the one the removal
+left, which the diff shows beside it. `crates/heph/src/eval/review_change_tests.rs` shows this for
+every review of the five review corpora. A review entry that starts from a repository
+(`source` and `base_commit`) has no change to make and is replayed as one commit; its results say
+`starting_files`. A replayed review has no pull request on GitHub, so the pull request number and
+address are placeholders and the description is the entry's `body`.
+
+Each run's `review_of` in `results.json` says `diff` or `starting_files`, and `heph eval report`
+prints which. Before this change every replayed review was of the starting files, with
+`origin/main` the same commit as `HEAD`: the diff the lens was told to read was empty, and a lens
+that went on to read the files found what was planted while one that trusted the diff approved.
+**Figures made before this change (`evals/reports/*`, `evals/gate-report.json` made before it) were
+of the starting files and are not comparable with figures made after it.** A release is
+judged on a gate report made after it: make a new one from the merged change.
 
 ### Freezing
 

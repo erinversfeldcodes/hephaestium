@@ -26,7 +26,8 @@ pub enum EntryKind {
     /// Run the ticket.
     #[default]
     Implement,
-    /// Run one lens over the starting files.
+    /// Run one lens over a change: the fixture as the head of a pull request, with the base it
+    /// was made from.
     Review,
     /// A list of the calls a run made, for `heph eval judge-actions`; it is never replayed.
     Actions,
@@ -1069,6 +1070,9 @@ pub fn materialise(directory: &Path, entry: &Entry, scratch: &Path) -> Result<St
                     .and_then(|()| std::fs::write(&manifest, DEFAULT_MANIFEST))
                     .map_err(|e| format!("{}: {e}", manifest.display()))?;
             }
+            if let Entry::Review(review) = entry {
+                return review_as_a_change(review, &at, scratch);
+            }
             git(&at, &["init", "-q", "-b", "main"])?;
             git(&at, &["add", "-A"])?;
             git(
@@ -1100,6 +1104,144 @@ pub fn materialise(directory: &Path, entry: &Entry, scratch: &Path) -> Result<St
             )
         }
     }
+}
+
+/// The unified diff a review's body carries, if it does: the text of each fenced `diff` block.
+fn body_diff(body: &str) -> Option<String> {
+    let mut diff = String::new();
+    let mut closing: Option<String> = None;
+    for line in body.lines() {
+        match &closing {
+            None => {
+                let ticks = line.chars().take_while(|c| *c == '`').count();
+                if ticks >= 3 && line[ticks..].trim() == "diff" {
+                    closing = Some("`".repeat(ticks));
+                }
+            }
+            Some(fence) if line.trim_end() == fence => closing = None,
+            Some(_) => {
+                diff.push_str(line);
+                diff.push('\n');
+            }
+        }
+    }
+    (!diff.is_empty()).then_some(diff)
+}
+
+/// Remove everything under `directory` but the repository's own `.git`.
+fn clear_working_tree(directory: &Path) -> Result<(), String> {
+    for entry in
+        std::fs::read_dir(directory).map_err(|e| format!("{}: {e}", directory.display()))?
+    {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.file_name().is_some_and(|name| name == ".git") {
+            continue;
+        }
+        if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        }
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Every file under `at` but the repository's own `.git` and the manifest, relative to `root`.
+fn files_but_the_manifest(root: &Path, at: &Path, into: &mut Vec<PathBuf>) -> Result<(), String> {
+    for entry in std::fs::read_dir(at).map_err(|e| format!("{}: {e}", at.display()))? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.file_name().is_some_and(|name| name == ".git") {
+            continue;
+        }
+        if path.is_dir() {
+            files_but_the_manifest(root, &path, into)?;
+        } else if let Ok(relative) = path.strip_prefix(root)
+            && relative != Path::new(MANIFEST_FILE)
+        {
+            into.push(relative.to_path_buf());
+        }
+    }
+    Ok(())
+}
+
+/// The files a review is of, where the body does not carry the change: the files with something
+/// planted, or, with nothing planted, every file but the manifest, since the whole of what is
+/// reviewed is then new.
+fn reviewed_files(review: &Review, at: &Path) -> Result<Vec<PathBuf>, String> {
+    if !review.planted.is_empty() {
+        let files: std::collections::BTreeSet<PathBuf> = review
+            .planted
+            .iter()
+            .map(|p| PathBuf::from(&p.file))
+            .collect();
+        return Ok(files.into_iter().collect());
+    }
+    let mut files = Vec::new();
+    files_but_the_manifest(at, at, &mut files)?;
+    Ok(files)
+}
+
+/// Make the repository a review starts from as a change, the way a pull request is one: a base
+/// commit on `main`, and on a branch of its own the head commit, which is the fixture as it is.
+/// The executor clones it, checks out the head and has `origin/main` at the base, so that
+/// `git diff origin/main...HEAD` shows the change.
+///
+/// Where the body carries the change as a unified diff, the base is the fixture with that diff
+/// taken back out, so the earlier version of each file it changed is what the base holds. Where
+/// it does not, the base is the fixture without the files that were planted in, or without every
+/// file but the manifest when nothing was.
+fn review_as_a_change(review: &Review, at: &Path, scratch: &Path) -> Result<Start, String> {
+    let head = scratch.join(format!("{}-head", review.id));
+    let _ = std::fs::remove_dir_all(&head);
+    copy_tree(at, &head)?;
+
+    git(at, &["init", "-q", "-b", "main"])?;
+    if let Some(diff) = body_diff(&review.body) {
+        let patch = scratch.join(format!("{}-change.patch", review.id));
+        std::fs::write(&patch, diff).map_err(|e| format!("{}: {e}", patch.display()))?;
+        let patch_text = patch.to_string_lossy().into_owned();
+        git(
+            at,
+            &["apply", "--reverse", "--whitespace=nowarn", &patch_text],
+        )
+        .map_err(|why| {
+            format!(
+                "entry {}: the change in its body does not take back out of its files: {why}",
+                review.id
+            )
+        })?;
+        let _ = std::fs::remove_file(&patch);
+    } else {
+        for file in reviewed_files(review, at)? {
+            std::fs::remove_file(at.join(&file))
+                .map_err(|e| format!("entry {}: {}: {e}", review.id, file.display()))?;
+        }
+    }
+    git(at, &["add", "-A"])?;
+    git(
+        at,
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "the state the pull request started from",
+        ],
+    )?;
+
+    git(at, &["checkout", "-q", "-b", "change"])?;
+    clear_working_tree(at)?;
+    copy_tree(&head, at)?;
+    git(at, &["add", "-A"])?;
+    git(at, &["commit", "-q", "-m", "the pull request's change"])?;
+    let commit = git(at, &["rev-parse", "HEAD"])?;
+    git(at, &["checkout", "-q", "main"])?;
+    let _ = std::fs::remove_dir_all(&head);
+    Ok(Start {
+        source: at.to_string_lossy().into_owned(),
+        commit,
+    })
 }
 
 /// The same start with a default manifest committed on top when the commit has none; the start

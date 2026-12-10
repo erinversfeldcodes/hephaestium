@@ -11,6 +11,8 @@ pub mod lens;
 pub mod replay;
 pub mod report;
 pub mod results;
+#[cfg(test)]
+mod review_change_tests;
 pub mod stats;
 pub mod verify;
 

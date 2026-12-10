@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use contracts::v1alpha1::{Repository, Review, Ticket};
 use serde_json::Value;
 
-use super::corpus::{self, Entry, EntryKind, Start};
+use super::corpus::{self, Entry, EntryKind, Start, StartsFrom};
 use super::results::{self, ArmUsed, Results, RunResult};
 use crate::agent::AgentCommand;
 use crate::process::ProcessError;
@@ -195,8 +195,9 @@ fn workload_for(
         .ok_or_else(|| format!("entry {}: names no repository", entry.id()))?;
     let review = match entry {
         Entry::Review(review) => Some(Review {
-            // A review is of a pull request; a replayed one is of the starting files, so the number
-            // and address are placeholders that name nothing on GitHub.
+            // A replayed review is of a change made from the fixture (see `corpus::materialise`),
+            // but there is no pull request on GitHub, so the number and address are placeholders
+            // that name nothing there.
             pull_request_number: 1,
             pull_request_url: format!("https://github.com/{}/pull/1", review.repository),
             lens: review.lens.clone(),
@@ -251,9 +252,9 @@ fn claude_token_file() -> Vec<(String, PathBuf)> {
         .unwrap_or_default()
 }
 
-/// A review reads the description of the pull request it reviews. A replayed review is of
-/// starting files and there is no pull request, so the `gh` it is given answers that one read with
-/// the entry's text and nothing else.
+/// A review reads the description of the pull request it reviews. A replayed review has a change
+/// and no pull request on GitHub, so the `gh` it is given answers that one read with the entry's
+/// text and nothing else.
 fn stand_in_gh(directory: &Path, body: &str) -> Result<PathBuf, String> {
     let text = directory.join("pull-request-description.txt");
     std::fs::write(&text, body).map_err(|e| e.to_string())?;
@@ -396,6 +397,16 @@ impl Plan<'_> {
             reason: String::new(),
             findings: Vec::new(),
             context_use: None,
+            review_of: match entry {
+                Entry::Review(review) => Some(
+                    match review.from {
+                        StartsFrom::Files(_) => results::REVIEW_OF_DIFF,
+                        StartsFrom::Repository { .. } => results::REVIEW_OF_STARTING_FILES,
+                    }
+                    .to_owned(),
+                ),
+                Entry::Implement(_) | Entry::Actions(_) => None,
+            },
             directory: directory
                 .strip_prefix(&self.options.out)
                 .unwrap_or(directory)

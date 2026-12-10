@@ -75,8 +75,9 @@ by hand, and it does not read a crate's Rust tests, which read fixtures as data 
 
 ## What a replay does with a fixture, and what bounds it
 
-`crates/heph/src/eval/replay.rs` makes a scratch copy of the entry's starting files, then runs the
-executor on it (`executor run --workload ... --work-dir ...`), once for each arm and repeat. A
+`crates/heph/src/eval/replay.rs` makes a scratch copy of the entry's starting files (for a review,
+a base commit and a head commit made from them, see `evals/README.md`), then runs the executor on
+it (`executor run --workload ... --work-dir ...`), once for each arm and repeat. A
 malicious or vulnerable fixture can therefore do what the agent, or the gates the executor runs
 after it, do inside that copy. Read from the code, not run for this document:
 

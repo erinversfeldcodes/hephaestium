@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::corpus::{COMPLETED, Category, Defect, EntryKind};
 use super::lens;
-use super::results::{Results, RunResult};
+use super::results::{self, Results, RunResult};
 use super::stats::{self, Agg, Change};
 
 /// How many paired entries a report asks for before it gives a difference.
@@ -531,6 +531,36 @@ fn say_integrity(out: &mut String, results: &Results, c: &Comparison) {
 }
 
 /// What the report says first: the corpus, the suite, and the runs it counts apart.
+/// What the reviews in the suite were of, since a review of a diff and a review of starting files
+/// are different measurements and their figures are not comparable.
+fn say_review_basis(out: &mut String, results: &Results) {
+    let reviews: Vec<&RunResult> = results
+        .runs
+        .iter()
+        .filter(|run| {
+            results
+                .entries
+                .iter()
+                .any(|entry| entry.id == run.entry && entry.kind == EntryKind::Review)
+        })
+        .collect();
+    if reviews.is_empty() {
+        return;
+    }
+    let of_a_diff = reviews
+        .iter()
+        .filter(|run| run.review_of.as_deref() == Some(results::REVIEW_OF_DIFF))
+        .count();
+    let text = if of_a_diff == reviews.len() {
+        "reviews: of a diff (a base commit, a head commit, origin/main at the base)"
+    } else if of_a_diff == 0 {
+        "reviews: of the starting files, not of a diff; figures made so are not comparable with those of a review of a diff"
+    } else {
+        "reviews: some of a diff and some of the starting files; the two are not comparable"
+    };
+    let _ = writeln!(out, "{text}");
+}
+
 fn say_header(out: &mut String, results: &Results) {
     let _ = writeln!(
         out,
@@ -550,6 +580,7 @@ fn say_header(out: &mut String, results: &Results) {
             results.completed_runs, results.spent_usd, results.budget_usd
         );
     }
+    say_review_basis(out, results);
     if results.runs_charged_their_cap > 0 {
         let _ = writeln!(
             out,
