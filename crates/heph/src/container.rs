@@ -59,6 +59,21 @@ pub fn image() -> Option<String> {
         .map(|spec| spec.image.clone())
 }
 
+/// The directory, inside the mount, that is the home of every contained command that is not given
+/// one: the tools' home of the run, which the executor makes beside the workspaces.
+pub const TOOL_HOME: &str = ".tool-home";
+
+/// The temporary directory every contained command has, whatever the host's `TMPDIR` is.
+const TMP: &str = "/tmp";
+
+/// What the container's temporary directory is mounted with: executable, because build scripts,
+/// compiler probes and `cmake` test programs run from it (docker's own default for a tmpfs is
+/// `noexec`, which makes them fail with Permission denied), and no larger than 1 GiB. It is memory
+/// while it is used and nothing when it is empty, so the limit is a ceiling and not a reservation:
+/// well above what a build script or a probe writes, and low enough that three runs at once cannot
+/// take a small Docker VM's memory.
+const TMPFS: &str = "/tmp:exec,size=1g";
+
 /// What a container cannot do, whatever it runs: it is the user that started the executor, has no
 /// capabilities and cannot gain any, and has a temporary directory of its own.
 fn limits() -> Vec<String> {
@@ -74,7 +89,7 @@ fn limits() -> Vec<String> {
         "--security-opt",
         "no-new-privileges",
         "--tmpfs",
-        "/tmp",
+        TMPFS,
     ]
     .map(str::to_owned)
     .to_vec()
@@ -185,6 +200,25 @@ pub fn wrap(command: &[String], directory: &Path, environment: &[(String, String
         .push(name.clone());
 
     keep_git_config(directory);
+    if !environment.iter().any(|(name, _)| name == "HOME") {
+        // The home is made here, so that the first command to use it finds it.
+        let _ = std::fs::create_dir_all(spec.mount.join(TOOL_HOME));
+    }
+    command_line(spec, &name, command, directory, environment)
+}
+
+/// The words of `docker run` for one command, as [`wrap`] chooses them.
+///
+/// The command's `TMPDIR` is always the container's own `/tmp`: the host's (on macOS a path under
+/// `/var/folders`) does not exist in the container and the run's user could not make it. Its
+/// `HOME` is the one it names, or else the run's tool home inside the mount, and never the host's.
+fn command_line(
+    spec: &Spec,
+    name: &str,
+    command: &[String],
+    directory: &Path,
+    environment: &[(String, String)],
+) -> Vec<String> {
     let mount = spec.mount.display();
     // A command is started with only the environment it was given, which holds neither a search
     // path that finds `docker` nor the place its configuration and its daemon are named, so
@@ -199,7 +233,7 @@ pub fn wrap(command: &[String], directory: &Path, environment: &[(String, String
             "--init",
             "--interactive",
             "--name",
-            &name,
+            name,
         ]
         .iter()
         .map(|word| (*word).to_owned()),
@@ -217,11 +251,16 @@ pub fn wrap(command: &[String], directory: &Path, environment: &[(String, String
     );
     words.extend(network_flags(spec));
     // By name: docker reads the value from its own environment, which is the one the command
-    // was started with. The host's own search path is of no use in the image.
+    // was started with. The host's own search path and temporary directory are of no use in the
+    // image.
     for (name, _) in environment {
-        if name != "PATH" {
+        if name != "PATH" && name != "TMPDIR" {
             words.extend(["-e".to_owned(), name.clone()]);
         }
+    }
+    words.extend(["-e".to_owned(), format!("TMPDIR={TMP}")]);
+    if !environment.iter().any(|(name, _)| name == "HOME") {
+        words.extend(["-e".to_owned(), format!("HOME={mount}/{TOOL_HOME}")]);
     }
     words.push(spec.image.clone());
     words.extend(command.iter().cloned());
@@ -321,5 +360,94 @@ fn remove_started() {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec() -> Spec {
+        Spec {
+            image: "an-image:1".to_owned(),
+            network: None,
+            proxy: None,
+            mount: PathBuf::from("/work"),
+        }
+    }
+
+    fn line(environment: &[(&str, &str)]) -> Vec<String> {
+        let environment: Vec<(String, String)> = environment
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        command_line(
+            &spec(),
+            "heph-test",
+            &["true".to_owned()],
+            Path::new("/work/run-1"),
+            &environment,
+        )
+    }
+
+    fn given(words: &[String]) -> Vec<&str> {
+        words
+            .windows(2)
+            .filter(|pair| pair[0] == "-e")
+            .map(|pair| pair[1].as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_hosts_temporary_directory_never_reaches_the_container() {
+        let words = line(&[
+            ("TMPDIR", "/var/folders/zz/T/"),
+            ("HOME", "/work/.tool-home"),
+        ]);
+
+        let given = given(&words);
+        assert!(given.contains(&"TMPDIR=/tmp"), "{given:?}");
+        assert!(
+            given.iter().all(|word| !word.contains("/var/folders")),
+            "{given:?}"
+        );
+        assert!(!given.contains(&"TMPDIR"), "named from the host: {given:?}");
+    }
+
+    #[test]
+    fn a_command_with_no_temporary_directory_of_its_own_gets_the_containers() {
+        assert!(given(&line(&[])).contains(&"TMPDIR=/tmp"));
+    }
+
+    #[test]
+    fn a_command_that_names_no_home_gets_the_tool_home_inside_the_mount() {
+        let words = line(&[("CARGO_REGISTRY_TOKEN", "x")]);
+
+        let given = given(&words);
+        assert!(given.contains(&"HOME=/work/.tool-home"), "{given:?}");
+        assert!(given.contains(&"CARGO_REGISTRY_TOKEN"), "{given:?}");
+    }
+
+    #[test]
+    fn a_home_a_command_names_is_the_one_it_has() {
+        let words = line(&[("HOME", "/work/.tool-home")]);
+
+        let given = given(&words);
+        assert!(given.contains(&"HOME"), "{given:?}");
+        assert!(
+            given.iter().all(|word| !word.starts_with("HOME=")),
+            "{given:?}"
+        );
+    }
+
+    #[test]
+    fn the_temporary_directory_allows_execution_and_has_a_limit() {
+        let words = line(&[]);
+
+        let at = words
+            .iter()
+            .position(|word| word == "--tmpfs")
+            .expect("a tmpfs");
+        assert_eq!(words[at + 1], "/tmp:exec,size=1g");
     }
 }

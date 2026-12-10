@@ -23,7 +23,10 @@ const PARTITION: &str = "MIX_TEST_PARTITION";
 /// The home the tools of every workspace in `workspace`'s work directory share.
 #[must_use]
 pub fn home(workspace: &Path) -> PathBuf {
-    workspace.parent().unwrap_or(workspace).join(".tool-home")
+    workspace
+        .parent()
+        .unwrap_or(workspace)
+        .join(heph::container::TOOL_HOME)
 }
 
 /// The variables a command run in the workspace is given besides what it names for itself.
@@ -112,6 +115,15 @@ pub fn migrations_section(manifest: Option<&Manifest>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_home_of_a_workspace_is_the_one_a_container_gives_a_command_that_names_none() {
+        // The mount is the work directory, which holds every workspace.
+        assert_eq!(
+            home(Path::new("/work/run-1")),
+            Path::new("/work").join(heph::container::TOOL_HOME)
+        );
+    }
 
     const ANOTHER_LAYOUT: &str = r#"schema_version = 0
 
