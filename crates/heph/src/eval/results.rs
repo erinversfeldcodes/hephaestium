@@ -45,9 +45,21 @@ pub struct RunResult {
     /// never made a zero, so that a comparison can leave the run out of that measure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_use: Option<ContextUse>,
+    /// What a review was of: `diff` where the workspace held a base commit, a head commit and
+    /// `origin/main` at the base, so that the pull request's diff was there to read, or
+    /// `starting_files` where it held one commit and no change. Absent for a run that is not a
+    /// review, and for a result made before this was kept, whose reviews were of the starting
+    /// files and are not comparable with a review of a diff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_of: Option<String>,
     /// Where the run's own files are, under the suite's output directory.
     pub directory: String,
 }
+
+/// What a review was of, as `RunResult::review_of` says it.
+pub const REVIEW_OF_DIFF: &str = "diff";
+/// What a review was of when its workspace held no change.
+pub const REVIEW_OF_STARTING_FILES: &str = "starting_files";
 
 impl RunResult {
     /// Whether the run ended because the platform stopped the model, not because of what the model

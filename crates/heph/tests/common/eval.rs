@@ -134,6 +134,41 @@ pub fn stand_in_executor(directory: &Path, cost: f64, seconds: u32, findings: &s
     path
 }
 
+/// A stand-in agent for a review. It works in the workspace as the executor makes it: a clone of
+/// the source with the workload's commit checked out. One that `reads_the_diff` reports a blocking
+/// finding at every line `git diff origin/main...HEAD` adds, as `file:LINE`, and says nothing of
+/// the files themselves; one that does not reads nothing and reports nothing. It keeps the diff it
+/// saw in `diff-N.txt`.
+pub fn review_stand_in(directory: &Path, reads_the_diff: bool) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::create_dir_all(directory).expect("a directory");
+    let reading = if reads_the_diff { "yes" } else { "no" };
+    let script = format!(
+        "#!/bin/sh\n\
+         d={dir}\n\
+         echo \"$*\" >> $d/calls.log\n\
+         prev=''\n\
+         for a in \"$@\"; do case $prev in --record) rec=$a;; --workload) wl=$a;; --source) src=$a;; esac; prev=$a; done\n\
+         n=$(wc -l < $d/calls.log | tr -d ' ')\n\
+         commit=$(grep -o '\"baseCommit\": *\"[0-9a-f]*\"' \"$wl\" | grep -o '[0-9a-f]\\{{40\\}}')\n\
+         findings=''\n\
+         if [ {reading} = yes ]; then\n\
+           w=$(mktemp -d)\n\
+           git clone -q --no-checkout \"$src\" \"$w/c\" && git -C \"$w/c\" checkout -q --detach \"$commit\"\n\
+           git -C \"$w/c\" diff -U0 origin/main...HEAD > $d/diff-$n.txt\n\
+           findings=$(awk '/^\\+\\+\\+ b\\// {{f=substr($0,7)}} /^@@/ {{split($0,a,\"+\"); split(a[2],b,/[, ]/); k=b[1]}} /^\\+/ && !/^\\+\\+\\+ / {{printf \"%s{{\\\"blocking\\\":true,\\\"severity\\\":\\\"P1\\\",\\\"title\\\":\\\"added\\\",\\\"evidence\\\":\\\"%s:%d\\\"}}\", sep, f, k; sep=\",\"; k++}}' $d/diff-$n.txt)\n\
+           rm -rf \"$w\"\n\
+         fi\n\
+         printf '{{\"workloadId\":\"w\",\"outcome\":\"OUTCOME_COMPLETED\",\"startedAt\":\"2026-12-01T10:00:00Z\",\"finishedAt\":\"2026-12-01T10:00:01Z\",\"costs\":[{{\"unit\":\"COST_UNIT_USD\",\"amount\":0.01,\"source\":\"SOURCE_REPORTED_BY_RUNTIME\"}}],\"review\":{{\"lens\":\"python\",\"verdict\":\"needs_revision\",\"findings\":[%s]}}}}' \"$findings\" > \"$rec\"\n\
+         echo '{{\"finished\":{{}}}}'\n",
+        dir = directory.display(),
+    );
+    let path = directory.join("executor");
+    std::fs::write(&path, script).expect("a script");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("to chmod");
+    path
+}
+
 /// How many times a stand-in executor was started.
 pub fn starts(directory: &Path) -> usize {
     std::fs::read_to_string(directory.join("calls.log")).map_or(0, |text| text.lines().count())
