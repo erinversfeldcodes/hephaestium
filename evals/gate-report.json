@@ -1,10 +1,10 @@
 {
   "candidate_arm": "candidate",
-  "candidate_commit": "969fccaf9267b480c414bb3f67429b905e4ead87",
+  "candidate_commit": "abd503b565313982967a7092edce8d89a111b83a",
   "corpus": "synthetic",
   "corpus_sha256": "f6d4c51a9b765b23af4354d5a4ab08053abb85267c4e9a109ba55cd3289a2217",
   "current_arm": "current",
-  "date": "2026-12-08",
+  "date": "2026-12-09",
   "decisions": [
     {
       "baseline": 1.0,
@@ -32,37 +32,37 @@
     },
     {
       "baseline": 1.0,
-      "candidate": 0.8095238095238095,
-      "estimate": -0.19047619047619047,
-      "hi": 0.0,
-      "lo": -0.303030303030303,
+      "candidate": 0.5714285714285714,
+      "estimate": -0.4285714285714286,
+      "hi": -0.06666666666666665,
+      "lo": -0.7777777777777778,
       "metric": "lens_recall",
       "n_entries": 5,
-      "said": "lens recall: not shown worse: change -0.190 with 95% interval [-0.303, +0.000] over 5 entries; the threshold allows a drop of 0.100; the interval includes a drop beyond the threshold as well as none, so this sample cannot tell them apart",
+      "said": "lens recall: not shown worse: change -0.429 with 95% interval [-0.778, -0.067] over 5 entries; the threshold allows a drop of 0.100; the interval includes a drop beyond the threshold as well as none, so this sample cannot tell them apart",
       "status": "not_shown_worse",
       "threshold": 0.1
     },
     {
-      "baseline": 0.06442719230769232,
-      "candidate": 0.06324091794871795,
-      "estimate": -0.018412634735174405,
-      "hi": 0.06286206535817529,
-      "lo": -0.08676694254656347,
+      "baseline": 0.06333994871794872,
+      "candidate": 0.06474607692307693,
+      "estimate": 0.02219970545586758,
+      "hi": 0.08442498213130167,
+      "lo": -0.03562776745709273,
       "metric": "cost_usd",
       "n_entries": 13,
-      "said": "cost per run (USD): within the threshold: change -1.8% with 95% interval [-8.7%, +6.3%] over 13 entries; the threshold allows a rise of 25.0%",
+      "said": "cost per run (USD): within the threshold: change +2.2% with 95% interval [-3.6%, +8.4%] over 13 entries; the threshold allows a rise of 25.0%",
       "status": "within_threshold",
       "threshold": 0.25
     },
     {
-      "baseline": 16.888487179487182,
-      "candidate": 17.233589743589743,
-      "estimate": 0.02043419048934858,
-      "hi": 0.11389252227913427,
-      "lo": -0.06555924729000795,
+      "baseline": 17.010564102564107,
+      "candidate": 17.19282051282051,
+      "estimate": 0.010714307247984278,
+      "hi": 0.11912355168062416,
+      "lo": -0.08810815920203918,
       "metric": "duration_s",
       "n_entries": 13,
-      "said": "duration per run (s): within the threshold: change +2.0% with 95% interval [-6.6%, +11.4%] over 13 entries; the threshold allows a rise of 50.0%",
+      "said": "duration per run (s): within the threshold: change +1.1% with 95% interval [-8.8%, +11.9%] over 13 entries; the threshold allows a rise of 50.0%",
       "status": "within_threshold",
       "threshold": 0.5
     }
@@ -73,11 +73,12 @@
   "passed": true,
   "repeats": 3,
   "schema_version": 0,
+  "shipped_digest": "5dfed61a030557e3bb75e4bd44b22e80f1050cac2ed3b7106f47f93743eb1a37",
   "suite": {
     "budget_usd": 8.0,
     "completed_runs": 78,
     "planned_runs": 78,
-    "spent_usd": 4.979056300000002,
+    "spent_usd": 4.995354999999998,
     "stopped_by_budget": false
   },
   "thresholds_sha256": "aee1cb801110a90fe055875a77a8e111b2c122e1a1db19cac02029685ac92c31"
