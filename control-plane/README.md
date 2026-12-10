@@ -69,7 +69,7 @@ and the design in [the walking skeleton](../docs/design/walking-skeleton.md).
   A re-run GitHub refuses waits and is not counted. The final failure comment says
   the check was re-run. A check whose job reached its own time limit is re-run once (when
   `HEPH_RERUNS` is above zero, however many it allows) before any revision, and a second timeout ends the ticket
-  `heph:blocked` ([ADR 0072](../docs/adr/0072-a-failure-the-change-did-not-cause-is-handed-to-a-person-and-not-revised.md)):
+  `heph:blocked` ([ADR 0073](../docs/adr/0073-a-failure-the-change-did-not-cause-is-handed-to-a-person-and-not-revised.md)):
   one the host cancelled with an annotation that says so, or one it reports as failed whose job
   ran ten minutes or more and whose log ends `##[error]The operation was canceled.`. With
   `HEPH_RERUNS` at zero a timeout is revised as any failure. Also not revised: checks that are
