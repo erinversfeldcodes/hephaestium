@@ -56,17 +56,34 @@ fn ask(command: &str, stdin: &str) -> Answer {
         .stderr(Stdio::piped())
         .spawn()
         .expect("sh");
-    child
+    // A hook that refuses at once, with no deny list or one it cannot start with, exits without
+    // reading its input, so the write races its exit and may find the pipe closed. That is the
+    // hook answering, and the answer is what is read below; any other write error is a failure.
+    match child
         .stdin
         .take()
         .expect("stdin")
         .write_all(stdin.as_bytes())
-        .expect("to write");
+    {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
+        Err(error) => panic!("to write: {error}"),
+    }
     let output = child.wait_with_output().expect("to finish");
     Answer {
         code: output.status.code().expect("an exit code"),
         said: String::from_utf8_lossy(&output.stderr).into_owned(),
     }
+}
+
+/// The helper must not fail a test because a command answered without reading its input: more
+/// than a pipe holds, to a command that has already gone, always meets a closed pipe.
+#[test]
+fn a_command_that_answers_without_reading_its_input_is_its_answer_and_not_a_failed_write() {
+    let answer = ask("echo refused >&2; exit 2", &"x".repeat(1 << 20));
+
+    assert_eq!(answer.code, 2);
+    assert!(answer.said.contains("refused"), "{}", answer.said);
 }
 
 fn call(tool: &str, field: &str, text: &str) -> String {
