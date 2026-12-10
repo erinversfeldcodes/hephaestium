@@ -11,7 +11,7 @@ There are two images, built one on the other:
 
 | Image | Built from | Holds |
 | --- | --- | --- |
-| `heph-worker:<version>` | `worker-image/Dockerfile` | Debian 13 slim, git, procps, Node 24 (from the official image), the Claude Code CLI at one pinned version, `heph-hook` at `/usr/local/bin/heph-hook` (root-owned, mode 0555) |
+| `heph-worker:<version>` | `worker-image/Dockerfile` | Debian 13 slim, git, procps, the GitHub CLI (`gh`, one pinned release), Node 24 (from the official image), the Claude Code CLI at one pinned version, `heph-hook` at `/usr/local/bin/heph-hook` (root-owned, mode 0555) |
 | `heph-worker-gazebolang:<version>` | `worker-image/gazebolang.Dockerfile`, `FROM` the one above | the toolchain that `erinversfeldcodes/gazebolang`'s gates need: Rust 1.99.1 with rustfmt, clippy and `wasm32-unknown-unknown`, `just`, `cargo-nextest`, `cargo-deny`, `cargo-audit`, a C and C++ toolchain (gcc, g++, make, cmake, mold, pkg-config, clang, libclang) |
 
 `<version>` is the version of the executor that will run them. The executor asks the image's
@@ -57,12 +57,28 @@ heph worker --control-plane https://<host> --container heph-worker-gazebolang:<v
 
 The same as `HEPH_CONTAINER=heph-worker-gazebolang:<version>`. The executor runs each command as
 `docker run` with `--user HOSTUID:HOSTGID --cap-drop ALL --security-opt no-new-privileges --tmpfs
-/tmp`, one read-write bind mount of the run's directory at the same path, and the network below
-(`crates/heph/src/container.rs`). The image is written for exactly that:
+/tmp:exec,size=1g`, one read-write bind mount of the run's directory at the same path, `TMPDIR=/tmp`,
+a `HOME`, and the network below (`crates/heph/src/container.rs`). The image is written for exactly
+that:
 
-- **No user, no home.** The run's user has no entry in the image. The executor gives it
-  `HOME=<run directory>/.tool-home`, which is inside the mount, so cargo's registry cache and
-  Claude Code's state are the run's own and are removed with it. Nothing is written to the image.
+- **No user, no home.** The run's user has no entry in the image. Every command, a gate that
+  declares no variable included, is given `HOME=<run directory>/.tool-home`, which is inside the
+  mount and never the host's, so cargo's registry cache (`CARGO_HOME` defaults to `$HOME/.cargo`)
+  and Claude Code's state are the run's own and are removed with it. Nothing is written to the
+  image.
+- **`TMPDIR` is `/tmp`.** Whatever the host's `TMPDIR` is (on macOS a path under `/var/folders`,
+  which the container does not have and the run's user could not make), a contained command gets
+  `TMPDIR=/tmp`.
+- **`/tmp` is executable, and capped at 1 GiB.** Docker mounts a `--tmpfs` `noexec` by default,
+  and build scripts, compiler probes and `cmake` test programs run from `TMPDIR`, so they failed
+  with Permission denied. The cap is a ceiling on memory the container can use for it, not a
+  reservation: far above what a build script or a probe writes, and low enough that three runs at
+  once cannot take a small Docker VM's memory. Why this is safe is in
+  [Guardrails, section 3](guardrails.md#3-filesystem-and-processes).
+- **`gh` is in the image**, at one pinned release checked against a pinned sha256 for arm64 and
+  amd64 (`GH_VERSION` and `GH_SHA256_*` in `worker-image/Dockerfile`), root-owned. The image holds
+  no token and no `gh` configuration: a step that is meant to read GitHub is given the read-only
+  `GH_TOKEN` by the executor, by name.
 - **Tools are root-owned.** `heph-hook`, Claude Code, the Rust toolchain (`/usr/local/rustup`) and
   the cargo tools are not writable by the run's user. `/tmp` is a tmpfs.
 - **No credential in the image.** No token, no git configuration, no credential helper, no login.
@@ -136,12 +152,16 @@ No model call, and no credential: the clone of gazebolang is made on the host (`
 `--gazebolang DIR` for one you made) and copied into the run directory; nothing of the host's home
 or tokens is passed in. It builds both images (`--skip-build` to reuse them), then, in a container
 started with the executor's own flags (`--user`, `--cap-drop ALL`, `no-new-privileges`, the tmpfs
-and the one mount, with `HOME` inside it), checks:
+as `container.rs` states it, `TMPDIR=/tmp` and the one mount, with `HOME` inside it), checks:
 
 - `heph-hook --version` equals the executor's version, the file is `root:root 555`, and the run's
   user cannot write it;
 - `claude --version` is the pinned version, and git and node run;
-- the run's user can write its `HOME`, `/tmp` and the run directory;
+- the run's user can write its `HOME`, `/tmp` and the run directory; `HOME` is not `/`, `TMPDIR` is
+  `/tmp`, and a program written to `TMPDIR` runs;
+- `gh --version` is the pinned release;
+- `cargo build` of a small project whose build script writes a program to `TMPDIR` and runs it
+  works as the user with no passwd entry;
 - the container's environment holds no credential-like variable, and the image has no git
   configuration;
 - in the gazebolang image `just`, `cargo nextest`, `cargo deny`, `cargo audit`, clippy and rustfmt
