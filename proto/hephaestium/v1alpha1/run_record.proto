@@ -145,9 +145,33 @@ message RunRecord {
   // to be checked against a person's labels, never a fact.
   repeated ActionJudgement action_judgements = 40;
 
+  // The tickets the agent proposed through its follow-up file, as the executor read them: at most
+  // five, each field bounded, with the values of secrets taken out. The control plane, with its
+  // own credential, decides what becomes of each; the agent creates nothing itself. A record kept
+  // before the field existed has none, and a reader that does not know it ignores it.
+  repeated FollowUp follow_ups = 41;
+  // Why the follow-up file, or part of it, was not used: it could not be read, an entry lacked a
+  // title or what to do to see the problem, or there were more entries than are taken. Empty when
+  // the file was absent or all of it was used.
+  string follow_ups_note = 42;
+
   // The agent session the run was, so a person can find its history. Absent from a record kept
   // before the executor wrote it, and from a run that started no agent.
   AgentSession agent_session = 50;
+}
+
+// One ticket an agent proposes for a gap it found outside its change.
+message FollowUp {
+  string title = 1;
+  // How to see the problem happen.
+  string reproduce = 2;
+  // What causes it, when the agent knows. Empty when it does not.
+  string cause = 3;
+  // What the agent proposes be done about it. Empty when it proposes nothing.
+  string proposed_fix = 4;
+  // Labels the entry asked for, as written. They are carried so that the ticket can say they were
+  // not applied: a proposed ticket is never given a label by the agent's asking.
+  repeated string requested_labels = 5;
 }
 
 // Which agent session a run was. The runtime's own store of it (for Claude Code, its

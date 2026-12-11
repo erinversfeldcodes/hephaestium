@@ -87,7 +87,17 @@ const wireLabelQueueOf = (queue: Awaited<ReturnType<Client["labelQueue"]>>) => s
 const reads: readonly (readonly [string, () => Promise<unknown>, (value: any) => void])[] = [
   ["session", () => client.session(), (v) => expect(v.login).toBe("octocat")],
   ["tickets", () => client.tickets(), (v) => expect(v.map((t: { number: number }) => t.number)).toContain(12)],
-  ["ticket", () => client.ticket(repository, 12), (v) => expect(v.workloads.length).toBeGreaterThan(0)],
+  [
+    "ticket",
+    () => client.ticket(repository, 12),
+    (v) => {
+      expect(v.workloads.length).toBeGreaterThan(0);
+      // What the agent proposed from this ticket reached the page's shape, with the label it asked for.
+      expect(v.followUps).toEqual([
+        { title: "The retry loop spins on an empty token", number: 501, url: `https://github.com/${repository}/issues/501`, askedFor: ["heph:ready"] },
+      ]);
+    },
+  ],
   ["queue", () => client.queue(), (v) => expect(v[0].id).toBe("00000000-0000-4000-8000-000000000004")],
   ["findings", () => client.findings(repository, 12), (v) => expect(Array.isArray(v)).toBe(true)],
   [

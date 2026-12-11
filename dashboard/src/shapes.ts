@@ -397,6 +397,16 @@ export const runDetail = object({
 });
 export type RunDetail = Type<typeof runDetail>;
 
+/** A ticket an agent proposed from this one, as the runtime filed it: with no label, so nothing runs it until a person approves it. */
+export const followUp = object({
+  title: str("title"),
+  number: num("number"),
+  url: link("url"),
+  /** The labels the agent asked for, which were not applied. */
+  askedFor: manyText("asked_for"),
+});
+export type FollowUp = Type<typeof followUp>;
+
 export const ticketDetail = object({
   repository: str("repository"),
   number: num("number"),
@@ -414,6 +424,8 @@ export const ticketDetail = object({
   paths: field<readonly string[]>("paths", (value) => (value === undefined ? [] : list(value).map(text))),
   /** What the ticket's waiting work waits for, as the board says it, or null when nothing holds it. When a running ticket holds a path, it names that ticket and the two patterns. */
   held: maybeStr("held"),
+  /** The tickets the runtime filed from what the ticket's runs proposed, oldest first: empty when none. */
+  followUps: manyOrNone("follow_ups", followUp),
   workloads: many("workloads", run),
   spend: nested("spend", object({ totals: spent("totals"), byKind: spentBy("by_kind"), workloads: num("workloads") })),
 });

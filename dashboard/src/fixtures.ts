@@ -41,6 +41,7 @@ export const detail: TicketDetail = {
   needs: null,
   paths: [],
   held: null,
+  followUps: [],
   workloads: [
     {
       id: "w-1",

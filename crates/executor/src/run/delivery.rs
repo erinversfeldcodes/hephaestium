@@ -424,6 +424,39 @@ pub(super) fn blocked_reason(workload: &Workload) -> String {
     }
 }
 
+/// What a person is asked when the agent ended `blocked`: its reason as it wrote it, which is
+/// data for the person to read.
+fn blocked_question(reason: &str, account: Option<&str>) -> String {
+    let mut question = String::from(
+        "The agent stopped and says that what stands in the way is not caused by its change and cannot be fixed within this ticket's scope, so nothing was pushed.\n\n",
+    );
+    if reason.is_empty() {
+        question.push_str("The agent gave no reason.");
+    } else {
+        question.push_str("Its reason, as it wrote it:\n\n");
+        question.push_str(reason);
+    }
+    question.push_str(
+        "\n\nA person decides whether to widen the ticket, to fix it in a ticket of its own, or to close this one.",
+    );
+    if let Some(account) = account {
+        question.push_str("\n\nThe agent's account:\n\n");
+        question.push_str(account);
+    }
+    question
+}
+
+/// Why the run ended blocked and not failed, for a run that may have ended on the agent's own word.
+pub(super) fn blocked_reason_for(workload: &Workload, workspace: &Path) -> String {
+    let asked = fs::read_to_string(workspace.join(deliver::QUESTION_FILE))
+        .is_ok_and(|text| !text.trim().is_empty());
+    if !asked && deliver::blocked_by_agent(workspace).is_some() {
+        "the agent says what blocks it is not caused by the change and cannot be fixed within the ticket's scope".to_owned()
+    } else {
+        blocked_reason(workload)
+    }
+}
+
 /// What a person is asked, when the agent's work ended without anything to deliver or with
 /// something it could not decide: its own question; that the base already fixes the ticket,
 /// which a person closes; or, for a first run that is to deliver and changed nothing, what the
@@ -439,6 +472,11 @@ pub(super) fn stops_to_ask<W: Write>(
         && !text.trim().is_empty()
     {
         return Some(text.trim().to_owned());
+    }
+    // What the agent says it cannot mend inside the ticket is put to a person with its reason, as
+    // its own question is, whatever it left in the tree: nothing is pushed.
+    if let Some(reason) = deliver::blocked_by_agent(workspace) {
+        return Some(blocked_question(&reason, account));
     }
     // A revision is judged on what it changed; only a first run is asked about the ticket.
     if workload.revision.is_some() {

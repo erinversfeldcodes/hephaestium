@@ -12,6 +12,7 @@ pub mod completeness;
 pub mod deliver;
 pub mod diagnosis;
 pub mod findings;
+pub mod followups;
 pub mod gap;
 pub(crate) mod git;
 pub mod hook;

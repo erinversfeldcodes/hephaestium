@@ -428,6 +428,7 @@ defmodule ControlPlane.Api.Read.Tickets do
           merged_at: merged_at(pull),
           paths: paths_of(workloads),
           held: held_of([{repository, number}])[{repository, number}],
+          follow_ups: ControlPlane.FollowUps.for_ticket(repository, number),
           spend: ControlPlane.Spend.ticket(repository, number)
         }
     end

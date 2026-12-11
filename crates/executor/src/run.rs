@@ -39,7 +39,7 @@ pub use self::log::{for_the_log, keep_out_of_the_log, say};
 
 use self::before_push::{read_before_push, reads_before_push};
 use self::bootstrap::{Begun, begin, with_own_change};
-use self::delivery::{blocked_reason, deliver_if_asked, draft_for_resolved, stops_to_ask};
+use self::delivery::{blocked_reason_for, deliver_if_asked, draft_for_resolved, stops_to_ask};
 use self::gates::run_gates;
 use self::judging::{
     Diagnosing, Said, diagnose_if_asked, judge_skills_if_asked, judged, keep, snapshot_if_read_only,
@@ -264,6 +264,16 @@ fn work<W: Write>(
 /// bounded helper, and the observations of live systems it ran.
 fn note_what_the_run_left(record: &mut RunRecord, workspace: &Path) {
     record.loads = agent::loads_of(workspace);
+    // What the agent proposed is read once the run has an outcome of its own. A run that failed,
+    // timed out or was stopped may have been cut off in the middle of writing it.
+    if matches!(
+        Outcome::try_from(record.outcome),
+        Ok(Outcome::Completed | Outcome::Blocked | Outcome::PushedWithoutPullRequest)
+    ) {
+        let proposed = crate::followups::read(workspace);
+        record.follow_ups = proposed.entries;
+        record.follow_ups_note = proposed.note;
+    }
     let refusals = crate::observe::refused(workspace)
         .into_iter()
         .map(|(name, why)| (Layer::Observation, format!("observe {name}"), why))
@@ -431,7 +441,7 @@ fn finish_first_run<W: Write>(
             draft_for_resolved(asking, workload, workspace, &mut question, stream)?;
         }
         stream.ask(&question);
-        return Ok((Outcome::Blocked, blocked_reason(workload)));
+        return Ok((Outcome::Blocked, blocked_reason_for(workload, workspace)));
     }
     // A revision whose branch conflicted with the base: what the agent resolved is committed as
     // the merge, and the files are judged against that commit and not the old head.

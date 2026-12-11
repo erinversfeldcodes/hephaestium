@@ -67,6 +67,18 @@ defmodule ControlPlane.SloTest do
       assert delivery.budget.remaining_share == 0.0
     end
 
+    test "a revision that ended blocked is not a run that failed to deliver, nor wasted time" do
+      for n <- 1..8, do: ran(n, 5, 10)
+      for n <- 9..10, do: ran(n, 5, 10, "blocked", kind: "revision", reason: "a person is asked")
+
+      delivery = indicator(report(%{delivery: 0.8}), "delivery")
+      waste = indicator(report(), "waste")
+
+      assert delivery.sample == 8
+      assert delivery.budget.used == 0
+      assert waste.value == 0.0
+    end
+
     test "burns the budget when more runs fail than the objective allows, and says what to look at" do
       for n <- 1..8, do: ran(n, 5, 10)
       for n <- 9..11, do: ran(n, 5, 10, "timed_out", reason: "ran out of time")
