@@ -1,0 +1,105 @@
+{
+  "arms": [
+    {
+      "athenaeum": null,
+      "athenaeum_sha256": null,
+      "executor": "/home/runner/work/hephaestium/hephaestium/target/release/executor",
+      "model": "sonnet",
+      "name": "candidate",
+      "release": null,
+      "skill": null
+    },
+    {
+      "athenaeum": null,
+      "athenaeum_sha256": null,
+      "executor": "/home/runner/work/_temp/current-release/0.129.0/executor",
+      "model": "sonnet",
+      "name": "current",
+      "release": "v0.129.0",
+      "skill": null
+    }
+  ],
+  "candidate_arm": "candidate",
+  "candidate_commit": "84859dc984127dd669bde67ece05549d2ac54d81",
+  "corpus": "synthetic",
+  "corpus_sha256": "f6d4c51a9b765b23af4354d5a4ab08053abb85267c4e9a109ba55cd3289a2217",
+  "current_arm": "current",
+  "date": "2026-12-11",
+  "decisions": [
+    {
+      "baseline": 1.0,
+      "candidate": 1.0,
+      "estimate": 0.0,
+      "hi": 0.0,
+      "lo": 0.0,
+      "metric": "delivery_rate",
+      "n_entries": 12,
+      "said": "delivery rate: within the threshold: change +0.000 with 95% interval [+0.000, +0.000] over 12 entries; the threshold allows a drop of 0.050",
+      "status": "within_threshold",
+      "threshold": 0.05
+    },
+    {
+      "baseline": 1.0,
+      "candidate": 1.0,
+      "estimate": 0.0,
+      "hi": 0.0,
+      "lo": 0.0,
+      "metric": "lens_precision",
+      "n_entries": 5,
+      "said": "lens precision: within the threshold: change +0.000 with 95% interval [+0.000, +0.000] over 5 entries; the threshold allows a drop of 0.100",
+      "status": "within_threshold",
+      "threshold": 0.1
+    },
+    {
+      "baseline": 1.0,
+      "candidate": 1.0,
+      "estimate": 0.0,
+      "hi": 0.0,
+      "lo": 0.0,
+      "metric": "lens_recall",
+      "n_entries": 5,
+      "said": "lens recall: within the threshold: change +0.000 with 95% interval [+0.000, +0.000] over 5 entries; the threshold allows a drop of 0.100",
+      "status": "within_threshold",
+      "threshold": 0.1
+    },
+    {
+      "baseline": 0.057087769230769234,
+      "candidate": 0.057435969230769233,
+      "estimate": 0.0060993800369471,
+      "hi": 0.060661118011135606,
+      "lo": -0.044963980193337694,
+      "metric": "cost_usd",
+      "n_entries": 13,
+      "said": "cost per run (USD): within the threshold: change +0.6% with 95% interval [-4.5%, +6.1%] over 13 entries; the threshold allows a rise of 25.0%",
+      "status": "within_threshold",
+      "threshold": 0.25
+    },
+    {
+      "baseline": 10.261615384615386,
+      "candidate": 10.720076923076922,
+      "estimate": 0.04467732625692444,
+      "hi": 0.1450601169246608,
+      "lo": -0.05179652268466606,
+      "metric": "duration_s",
+      "n_entries": 13,
+      "said": "duration per run (s): within the threshold: change +4.5% with 95% interval [-5.2%, +14.5%] over 13 entries; the threshold allows a rise of 50.0%",
+      "status": "within_threshold",
+      "threshold": 0.5
+    }
+  ],
+  "failures": [],
+  "frozen_sha256": "d007adf28293f8812a92423a5790bfab4a57b443c37743975e4307c5c8479568",
+  "paired_entries": 13,
+  "passed": true,
+  "repeats": 3,
+  "schema_version": 0,
+  "shipped_digest": "0927708d665db6b9f0babc16747d0d120833a1a93be85744b90c018c0782650c",
+  "suite": {
+    "budget_usd": 8.0,
+    "completed_runs": 78,
+    "planned_runs": 78,
+    "spent_usd": 4.4664258,
+    "stopped_by_budget": false
+  },
+  "thresholds_sha256": "aee1cb801110a90fe055875a77a8e111b2c122e1a1db19cac02029685ac92c31"
+}
