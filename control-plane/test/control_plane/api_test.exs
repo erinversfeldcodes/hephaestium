@@ -1396,6 +1396,20 @@ defmodule ControlPlane.ApiTest do
                }
              }) == "Judged the ticket owed: 1 of 2 requirements met."
 
+      # A judge that could not read GitHub wrote not met for what it could not see: that is not
+      # counted as unmet.
+      assert did.(100, %{"completeness" => %{}}, "completed", %{
+               "completeness" => %{
+                 "verdict" => "not_met",
+                 "could_not_check" => ["GitHub"],
+                 "requirements" => [
+                   %{"status" => "met"},
+                   %{"status" => "not_met", "text" => "its checks passed"},
+                   %{"status" => "not_met", "text" => "it closed"}
+                 ]
+               }
+             }) == "Could not judge the ticket: 1 met, 2 not checked."
+
       assert did.(99, %{}, "running", %{}) == nil
     end
 

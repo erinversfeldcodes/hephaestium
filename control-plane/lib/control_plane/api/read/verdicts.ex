@@ -8,7 +8,9 @@ defmodule ControlPlane.Api.Read.Verdicts do
 
   @doc """
   Every completeness verdict a ticket has had, oldest first. Each is the verdict as it passed
-  the contract, with its requirements and the evidence for each, and when it was given. What
+  the contract and read by the runtime's rule for what could not be checked (a verdict kept
+  before that rule is read by it too, with what the model wrote beside it), with its
+  requirements and the evidence for each, and when it was given. What
   an evaluation wrote is agent text, which is why this is read only behind the login.
   """
   @spec verdicts(String.t(), integer()) :: [map()]
@@ -21,7 +23,7 @@ defmodule ControlPlane.Api.Read.Verdicts do
       %{
         workload: now.workload,
         at: now.at,
-        verdict: now.verdict,
+        verdict: ControlPlane.CompletenessVerdict.normalise(now.verdict),
         trigger: now.trigger || %{"kind" => "unknown"},
         changes: before && changes(before.verdict, now.verdict)
       }

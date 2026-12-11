@@ -834,17 +834,28 @@ defmodule ControlPlane.Workloads do
     :ok
   end
 
-  @doc "Keep the run record the executor wrote."
+  @doc """
+  Keep the run record the executor wrote. A completeness verdict in it is kept as the runtime
+  reads it (`ControlPlane.CompletenessVerdict`), with what the model wrote beside it.
+  """
   @spec keep_record(Ecto.UUID.t(), map()) :: :ok
   def keep_record(id, record) do
     Repo.update_all(from(w in Workload, where: w.id == ^id),
-      set: [record: ControlPlane.Clean.deep(record), updated_at: DateTime.utc_now()]
+      set: [
+        record: record |> ControlPlane.Clean.deep() |> read_verdict(),
+        updated_at: DateTime.utc_now()
+      ]
     )
 
     write_ledger(id)
     ControlPlane.Trace.export(id)
     :ok
   end
+
+  defp read_verdict(%{"completeness" => %{} = verdict} = record),
+    do: %{record | "completeness" => ControlPlane.CompletenessVerdict.normalise(verdict)}
+
+  defp read_verdict(record), do: record
 
   # What the run spent goes in the ledger once its record is kept. The record is the source of
   # truth, so a ledger that could not be written does not fail keeping it: the backfill

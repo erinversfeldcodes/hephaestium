@@ -178,6 +178,29 @@ defmodule ControlPlane.CalibrationTest do
                ]
     end
 
+    test "does not offer a requirement the judge could not check as one it said fail" do
+      unchecked = %{
+        "text" => "its checks passed",
+        "status" => "cannot_judge",
+        "written_status" => "not_met",
+        "settled_by" => "evidence",
+        "gap" => "no gh"
+      }
+
+      # One kept as the model wrote it, before the rule was applied, is read by the rule as well.
+      written = %{unchecked | "status" => "not_met"} |> Map.delete("written_status")
+
+      evaluation([met("it waits"), unchecked, unmet("it logs")], verdict: "not_met")
+      evaluation([written], verdict: "not_met")
+
+      assert Labelling.subjects(@repo)
+             |> Enum.map(&{&1.kind, &1.judge_call, &1.shown.summary})
+             |> Enum.sort() == [
+               {"requirement_verdict", "fail", "it logs"},
+               {"requirement_verdict", "pass", "it waits"}
+             ]
+    end
+
     test "offers a lens's approval, with the call pass, so that an approval a person finds wrong is a false pass" do
       review("rust", "approved")
 

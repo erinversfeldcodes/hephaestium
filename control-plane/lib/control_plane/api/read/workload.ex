@@ -4,7 +4,7 @@ defmodule ControlPlane.Api.Read.Workload do
   its steps. The workload's own document and its record are not passed on whole.
   """
 
-  alias ControlPlane.{Text, Workload, WorkloadKind, WorkloadView}
+  alias ControlPlane.{CompletenessVerdict, Text, Workload, WorkloadKind, WorkloadView}
 
   # Where the skills and the releases the executor is built with are kept.
   @athenaeum "https://github.com/erinversfeldcodes/athenaeum"
@@ -115,11 +115,15 @@ defmodule ControlPlane.Api.Read.Workload do
     end
   end
 
+  # A verdict kept before the runtime read what could not be checked is read by the same rule.
   defp did_judged(%{"verdict" => verdict} = judged) when is_binary(verdict) do
-    requirements = List.wrap(judged["requirements"])
-    met = Enum.count(requirements, &(is_map(&1) and &1["status"] == "met"))
+    judged = CompletenessVerdict.normalise(judged)
+    tally = CompletenessVerdict.tally_words(judged)
 
-    "Judged the ticket #{String.replace(verdict, "_", " ")}: #{met} of #{Text.count(length(requirements), "requirement")} met."
+    case judged["verdict"] do
+      "cannot_judge" -> "Could not judge the ticket: #{tally}."
+      read -> "Judged the ticket #{String.replace(read, "_", " ")}: #{tally}."
+    end
   end
 
   defp did_judged(_), do: "Judged the ticket."
