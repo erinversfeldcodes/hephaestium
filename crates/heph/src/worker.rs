@@ -1097,6 +1097,9 @@ fn clean_up_after(id: &str, value: &Value, directory: &Path) {
         say_removed(workspaces::delete_completed(directory));
     }
     discard_build_output_of_an_unfinished_run(&outcome, directory);
+    if let Some(warning) = workspaces::session_store_warning(directory) {
+        eprintln!("heph: warning: {warning}");
+    }
 }
 
 /// Whether the workload in this directory is of a ticket a person had started again.

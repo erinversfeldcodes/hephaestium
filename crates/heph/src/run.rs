@@ -385,6 +385,9 @@ impl Ran<'_> {
         if matches!(ended, Ended::Otherwise) {
             say_removed(workspaces::discard_unfinished(directory));
         }
+        if let Some(warning) = workspaces::session_store_warning(directory) {
+            eprintln!("heph: warning: {warning}");
+        }
         Ok(ended)
     }
 }
