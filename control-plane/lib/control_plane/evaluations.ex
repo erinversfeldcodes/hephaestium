@@ -48,13 +48,15 @@ defmodule ControlPlane.Evaluations do
   agent's word, so it is checked here against what the verdict itself holds: the verdict is
   met, the ticket is not an epic, nothing is owed or left unchecked, and every requirement is
   met, can be settled by evidence, and rests on evidence that was observed or tested, not on
-  the code existing or a claim. Anything short of that is for a person.
+  the code existing or a claim. Anything short of that is for a person, and so is a verdict the
+  runtime had to change (`written_verdict`): what the model wrote is not what it is read as.
   """
   @spec closes?(map()) :: boolean()
   def closes?(%{"verdict" => "met", "decides" => "evidence", "epic" => false} = verdict) do
     requirements = verdict["requirements"]
 
     verdict["owed"] in [nil, []] and verdict["could_not_check"] in [nil, []] and
+      not Map.has_key?(verdict, "written_verdict") and
       is_list(requirements) and requirements != [] and Enum.all?(requirements, &settled?/1)
   end
 

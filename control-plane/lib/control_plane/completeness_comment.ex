@@ -33,6 +33,7 @@ defmodule ControlPlane.CompletenessComment do
 
     [
       headline(verdict),
+      tally(verdict),
       cond do
         closing -> "The evidence supports closing this ticket."
         verdict["decides"] == "evidence" -> "This ticket stays open."
@@ -51,11 +52,13 @@ defmodule ControlPlane.CompletenessComment do
     [
       headline(verdict),
       deciding(verdict, closing, opts),
+      tally(verdict),
       table(verdict["requirements"] || []),
       goal(verdict["goal"]),
       owed(verdict["owed"] || []),
       list("Not filed", verdict["not_filed"] || []),
       list("Could not check", verdict["could_not_check"] || []),
+      written(verdict),
       closing(closing)
     ]
     |> Enum.reject(&(&1 in [nil, ""]))
@@ -188,7 +191,9 @@ defmodule ControlPlane.CompletenessComment do
       end
 
     [
-      if(verdict["verdict"] != "met", do: "the verdict is #{words(verdict["verdict"])}"),
+      if(verdict["verdict"] != "met",
+        do: "the verdict is #{verdict_words(verdict["verdict"])}"
+      ),
       if(Keyword.get(opts, :epic, verdict["epic"] == true),
         do: "it is an epic, which a person judges complete"
       )
@@ -226,9 +231,34 @@ defmodule ControlPlane.CompletenessComment do
 
   defp closing(false), do: ""
 
+  defp headline(%{"verdict" => "cannot_judge"} = verdict) do
+    "**Hephaestium:** tried to judge whether this ticket's goal is met, at `#{short(verdict["commit"])}` of the default branch: **it could not be judged**."
+  end
+
   defp headline(verdict) do
     "**Hephaestium:** judged whether this ticket's goal is met, at `#{short(verdict["commit"])}` of the default branch: **#{words(verdict["verdict"])}**."
   end
+
+  # How many requirements were met, and how many were not checked, where any was not: a
+  # requirement that could not be checked is not counted as unmet.
+  defp tally(verdict) do
+    if ControlPlane.CompletenessVerdict.tally(verdict).not_checked > 0,
+      do: "Requirements: #{ControlPlane.CompletenessVerdict.tally_words(verdict)}.",
+      else: ""
+  end
+
+  # What the model wrote, where the runtime reads the verdict differently.
+  defp written(%{"written_verdict" => written, "verdict" => read}) when written != read,
+    do:
+      "The judge wrote `#{words(written)}`; it is read as `#{words(read)}` because what it could not check is not counted as unmet."
+
+  defp written(_), do: ""
+
+  defp verdict_words("cannot_judge"), do: "that it could not be judged"
+  defp verdict_words(other), do: words(other)
+
+  defp status_words("cannot_judge"), do: "not checked"
+  defp status_words(status), do: words(status)
 
   defp deciding(%{"decides" => "evidence"}, true, _opts),
     do: "The evidence supports closing this ticket."
@@ -262,7 +292,7 @@ defmodule ControlPlane.CompletenessComment do
       |> Enum.map(fn {requirement, number} ->
         evidence = requirement["evidence"] || %{}
 
-        "| #{number} | #{cell(requirement["text"])} | #{cell(requirement["settled_by"])} | #{cell(words(requirement["status"]))} | #{evidence_cell(evidence)} | #{cell(requirement["gap"])} |"
+        "| #{number} | #{cell(requirement["text"])} | #{cell(requirement["settled_by"])} | #{cell(status_words(requirement["status"]))} | #{evidence_cell(evidence)} | #{cell(requirement["gap"])} |"
       end)
 
     Enum.join(

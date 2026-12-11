@@ -13,6 +13,7 @@ const requirement = (text: string, status: string, over: Partial<Requirement> = 
   evidence: `${text.replaceAll(" ", "_")}_passes`,
   gap: null,
   settledBy: "evidence",
+  writtenStatus: null,
   ...over,
 });
 
@@ -22,6 +23,8 @@ const first: Verdict = {
   verdict: "owed",
   trigger: { kind: "merged", pullRequest: "58" },
   owed: [],
+  couldNotCheck: [],
+  writtenVerdict: null,
   changes: null,
   requirements: [
     requirement("A guard can be declared", "met"),
@@ -36,6 +39,8 @@ const second: Verdict = {
   verdict: "owed",
   trigger: { kind: "scheduled" },
   owed: [],
+  couldNotCheck: [],
+  writtenVerdict: null,
   changes: [
     { text: "A guard can be declared", change: "unchanged_met" },
     { text: "A missing guard is reported with its line", change: "unchanged_unmet" },
@@ -119,7 +124,34 @@ describe("the verdict, calmly", () => {
     expect(within(owed!).getByText("Next").nextElementSibling).toHaveTextContent("Run the soak test once the deploy is a day old.");
     expect(within(cannot!).getByText("Waits on").nextElementSibling).toHaveTextContent("time");
     expect(cannot.querySelector(".ev")).toHaveTextContent("test · The_goal_is_a_measurement_passes");
-    expect(within(cannot).getByRole("img", { name: "cannot judge" })).toBeInTheDocument();
+    expect(within(cannot).getByRole("img", { name: "not checked" })).toHaveTextContent("?");
+  });
+
+  it("says a verdict that could not be judged could not be judged, what was out of reach, and counts nothing as not met", () => {
+    show([
+      {
+        ...second,
+        verdict: "cannot_judge",
+        writtenVerdict: "not_met",
+        couldNotCheck: ["GitHub: gh is not installed, so pull request 89 was not read"],
+        changes: null,
+        requirements: [
+          requirement("The pins name the commit", "met", { evidenceKind: "observed", evidence: "git show" }),
+          requirement("Its checks passed", "cannot_judge", { evidenceKind: null, evidence: null, writtenStatus: "not_met", gap: "Read the checks of pull request 89." }),
+          requirement("The ticket closed by itself", "cannot_judge", { evidenceKind: null, evidence: null, writtenStatus: "not_met", gap: "Read the ticket." }),
+          requirement("Only two files changed", "cannot_judge", { evidenceKind: null, evidence: null, writtenStatus: "not_met", gap: "Read the pull request." }),
+        ],
+      },
+    ]);
+    const panel = screen.getByRole("region", { name: "Verdict" });
+
+    expect(panel).toHaveTextContent("1 met, 3 not checked");
+    expect(panel).not.toHaveTextContent("0 of 4");
+    expect(panel).not.toHaveTextContent(/\d not met/);
+    expect(panel).toHaveTextContent("Could not be judged");
+    expect(panel).toHaveTextContent("Out of reach: GitHub: gh is not installed, so pull request 89 was not read");
+    expect(panel).toHaveTextContent("The judge wrote not met; it is read as could not be judged.");
+    expect(screen.getAllByRole("img", { name: "not checked" })).toHaveLength(3);
   });
 
   describe("what is owed", () => {

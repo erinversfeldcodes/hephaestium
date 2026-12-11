@@ -315,8 +315,11 @@ defmodule ControlPlane.Api.ContractTest do
     make(@queued, 40, %{"changePaths" => ["src/a*"]}, "queued", 20)
     make(@holder, 41, %{"changePaths" => ["src/auth/**"]}, "running", 25)
 
+    # The first verdict is written as a judge that could not read GitHub wrote one: not met, with
+    # what it could not check listed and nothing under the requirement. The control plane keeps it
+    # as one that could not be judged, with what was written beside it.
     for {id, trigger, verdict, status} <- [
-          {@merged_verdict, "merged", "owed", "not_met"},
+          {@merged_verdict, "merged", "not_met", "not_met"},
           {@scheduled_verdict, "scheduled", "met", "met"}
         ] do
       id =
@@ -332,7 +335,17 @@ defmodule ControlPlane.Api.ContractTest do
         Workloads.keep_record(id, %{
           "completeness" => %{
             "verdict" => verdict,
-            "requirements" => [%{"text" => "Guards parse", "status" => status}]
+            "could_not_check" =>
+              if(verdict == "not_met",
+                do: ["GitHub: gh is not installed, so the pull request was not read"],
+                else: []
+              ),
+            "requirements" =>
+              [%{"text" => "Guards parse", "status" => status}] ++
+                if(verdict == "met",
+                  do: [%{"text" => "Existing parsers are unchanged", "status" => "met"}],
+                  else: []
+                )
           }
         })
     end

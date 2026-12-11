@@ -206,6 +206,8 @@ export const verdicts: Verdict[] = [
     verdict: "not_met",
     trigger: { kind: "merged", pullRequest: "58" },
     owed: [],
+    couldNotCheck: [],
+    writtenVerdict: null,
     changes: null,
     requirements: [
       {
@@ -215,6 +217,7 @@ export const verdicts: Verdict[] = [
         evidence: "no test covers guards",
         gap: "Nothing tests a guard on a function.",
         settledBy: "evidence",
+        writtenStatus: null,
       },
       {
         status: "met",
@@ -223,6 +226,7 @@ export const verdicts: Verdict[] = [
         evidence: "suite passes on main",
         gap: null,
         settledBy: "evidence",
+        writtenStatus: null,
       },
     ],
   },
@@ -232,6 +236,8 @@ export const verdicts: Verdict[] = [
     verdict: "met",
     trigger: { kind: "scheduled" },
     owed: [],
+    couldNotCheck: [],
+    writtenVerdict: null,
     changes: [
       { text: "Guards parse", change: "newly_met" },
       { text: "Existing parsers are unchanged", change: "unchanged_met" },
@@ -244,6 +250,7 @@ export const verdicts: Verdict[] = [
         evidence: "guards_test passes",
         gap: null,
         settledBy: "evidence",
+        writtenStatus: null,
       },
       {
         status: "met",
@@ -252,6 +259,7 @@ export const verdicts: Verdict[] = [
         evidence: "suite passes on main",
         gap: null,
         settledBy: "evidence",
+        writtenStatus: null,
       },
     ],
   },

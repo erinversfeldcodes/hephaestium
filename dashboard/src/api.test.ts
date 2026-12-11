@@ -987,7 +987,24 @@ describe("what prompted each verdict, and what changed since the one before", ()
       evidence: "a.rs:1",
       gap: "the line",
       settledBy: "evidence",
+      writtenStatus: null,
     });
+  });
+
+  it("reads what could not be checked, and what the judge wrote where the control plane reads it differently", async () => {
+    const [plain] = await read({});
+    expect(plain).toMatchObject({ couldNotCheck: [], writtenVerdict: null });
+
+    const [read_] = await read({
+      verdict: {
+        verdict: "cannot_judge",
+        written_verdict: "not_met",
+        could_not_check: ["GitHub: no gh", 7, ""],
+        requirements: [{ status: "cannot_judge", written_status: "not_met", text: "a", gap: "x", settled_by: "evidence" }],
+      },
+    });
+    expect(read_).toMatchObject({ verdict: "cannot_judge", writtenVerdict: "not_met", couldNotCheck: ["GitHub: no gh"] });
+    expect(read_?.requirements[0]).toMatchObject({ status: "cannot_judge", writtenStatus: "not_met" });
   });
 });
 

@@ -5,7 +5,8 @@ defmodule ControlPlane.Labelling do
   What is offered is what a model judge said that a person can check: each finding a lens
   raised (the judge's call is `fail`: it says something is wrong, and the person says whether it
   is) and each requirement of a completeness verdict (`pass` when it says met, `fail` when it
-  says anything else), and each approval a lens gave (the judge's call is `pass`, and the person
+  says anything else, except that a requirement the judge could not check is not offered: it
+  said nothing about it, so a person has nothing to agree or disagree with), and each approval a lens gave (the judge's call is `pass`, and the person
   says whether the change should have passed, so that an approval that lets a defect through is
   a false pass, which no finding can show). The next one offered is the first, in an order that is fixed by a hash of
   what it is and so looks random and does not change between visits, that nobody has labelled. A
@@ -234,9 +235,13 @@ defmodule ControlPlane.Labelling do
     |> Enum.flat_map(fn evaluation ->
       model = under[evaluation.id] || %{model: nil, version: nil}
 
-      for {requirement, index} <-
-            Enum.with_index(get_in(evaluation.record, ["completeness", "requirements"]) || []),
-          is_map(requirement) do
+      # A record kept before the rule was applied is read by it, as one kept after it is.
+      verdict =
+        ControlPlane.CompletenessVerdict.normalise(evaluation.record["completeness"] || %{})
+
+      for {requirement, index} <- Enum.with_index(verdict["requirements"] || []),
+          is_map(requirement),
+          requirement["status"] != "cannot_judge" do
         %{
           kind: "requirement_verdict",
           id: "#{evaluation.id}:#{index}",

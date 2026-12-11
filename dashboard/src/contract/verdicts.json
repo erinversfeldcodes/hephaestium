@@ -8,19 +8,28 @@
         "pullRequest": "9"
       },
       "verdict": {
+        "could_not_check": [
+          "GitHub: gh is not installed, so the pull request was not read"
+        ],
         "requirements": [
           {
-            "status": "not_met",
-            "text": "Guards parse"
+            "status": "cannot_judge",
+            "text": "Guards parse",
+            "written_status": "not_met"
           }
         ],
-        "verdict": "owed"
+        "verdict": "cannot_judge",
+        "written_verdict": "not_met"
       },
       "workload": "00000000-0000-4000-8000-000000000005"
     },
     {
       "at": "2026-01-01T00:00:00Z",
       "changes": [
+        {
+          "change": "new",
+          "text": "Existing parsers are unchanged"
+        },
         {
           "change": "newly_met",
           "text": "Guards parse"
@@ -31,10 +40,15 @@
         "pullRequest": "9"
       },
       "verdict": {
+        "could_not_check": [],
         "requirements": [
           {
             "status": "met",
             "text": "Guards parse"
+          },
+          {
+            "status": "met",
+            "text": "Existing parsers are unchanged"
           }
         ],
         "verdict": "met"

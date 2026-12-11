@@ -1,6 +1,7 @@
 import type { JudgingVerdict, PullRequest } from "./api";
 import { unsnake } from "./format";
 import { isJudgingKind } from "./runwords";
+import { judgedHeadline } from "./verdict";
 
 export type StepId = "run" | "gates" | "review" | "ci" | "merged" | "judged";
 export type StepState = "done" | "now" | "bad" | "todo";
@@ -91,7 +92,7 @@ export function trackOf({ workloads, pullRequest, settled }: TrackInput): Track 
   const judging = workloads.filter(isJudging).at(-1);
   const verdict = judging?.state === "completed" ? (judging.verdict ?? null) : null;
 
-  if (settled && pullRequest?.state !== "closed") return finished(verdict === null ? "Closed" : `Closed, judged ${unsnake(verdict)}`);
+  if (settled && pullRequest?.state !== "closed") return finished(verdict === null ? "Closed" : verdict === "cannot_judge" ? "Closed, could not be judged" : `Closed, judged ${unsnake(verdict)}`);
   if (pullRequest?.state === "closed") return at("merged", "bad", "Closed without merging");
 
   if (pullRequest?.state === "merged") {
@@ -99,8 +100,7 @@ export function trackOf({ workloads, pullRequest, settled }: TrackInput): Track 
     if (judging === undefined || judging.state === "queued") return at("judged", "now", "Waiting to be judged");
     // A judging that has ended is not still being judged: it says what it found.
     if (verdict === "owed") return at("judged", "now", "Owed to you");
-    if (verdict === "cannot_judge") return at("judged", "now", "Could not be judged");
-    if (verdict !== null) return at("judged", "now", `Judged: ${unsnake(verdict)}`);
+    if (verdict !== null) return at("judged", "now", judgedHeadline(verdict));
     return at("judged", "now", "Being judged");
   }
 

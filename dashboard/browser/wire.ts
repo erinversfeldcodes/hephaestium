@@ -315,6 +315,7 @@ const requirement = (text: string, status: string, over: Partial<Verdict["requir
   evidence: "parses_guard_on_function",
   gap: null,
   settledBy: "evidence",
+  writtenStatus: null,
   ...over,
 });
 
@@ -325,6 +326,8 @@ export const judgedVerdicts: Verdict[] = [
     verdict: "owed",
     trigger: { kind: "merged", pullRequest: "58" },
     owed: [],
+    couldNotCheck: [],
+    writtenVerdict: null,
     changes: null,
     requirements: [
       requirement("A guard can be declared on a function", "met"),
@@ -338,6 +341,8 @@ export const judgedVerdicts: Verdict[] = [
     at: "2026-11-22T10:00:00Z",
     verdict: "owed",
     trigger: { kind: "scheduled" },
+    couldNotCheck: [],
+    writtenVerdict: null,
     owed: [
       {
         what: "A day of soak with no errors",

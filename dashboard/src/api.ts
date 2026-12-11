@@ -118,6 +118,8 @@ export interface Requirement {
   readonly gap: string | null;
   /** Who or what settles it: the evidence, a person, the passing of time. */
   readonly settledBy: string | null;
+  /** What the judge wrote, where the control plane reads the requirement as something else (not met, for one it could not check). */
+  readonly writtenStatus: string | null;
 }
 
 /** One thing a verdict says cannot be settled yet, as the agent wrote it. */
@@ -147,6 +149,10 @@ export interface Verdict {
   readonly requirements: readonly Requirement[];
   /** What the verdict says is owed: empty for a verdict that owes nothing, or was kept without the list. */
   readonly owed: readonly OwedItem[];
+  /** What the judge could not read or run, so that a requirement that rests on it is not checked. */
+  readonly couldNotCheck: readonly string[];
+  /** What the judge wrote as the verdict, where the control plane reads it as something else; null where it read it as written. */
+  readonly writtenVerdict: string | null;
 }
 
 /**
@@ -431,6 +437,8 @@ function parseVerdicts(body: unknown): readonly Verdict[] {
               return { text: text(change["text"]), change: oneOf(change["change"], requirementChanges) };
             }),
       owed: parseOwed(verdict["owed"]),
+      couldNotCheck: Array.isArray(verdict["could_not_check"]) ? verdict["could_not_check"].filter((note): note is string => typeof note === "string" && note !== "") : [],
+      writtenVerdict: typeof verdict["written_verdict"] === "string" ? verdict["written_verdict"] : null,
       requirements: requirements.map((item) => {
         const requirement = fields(item);
         const evidence =
@@ -451,6 +459,7 @@ function parseVerdicts(body: unknown): readonly Verdict[] {
           evidence: typeof place === "string" ? place : null,
           gap: typeof requirement["gap"] === "string" && requirement["gap"] !== "" ? requirement["gap"] : null,
           settledBy: typeof requirement["settled_by"] === "string" && requirement["settled_by"] !== "" ? requirement["settled_by"] : null,
+          writtenStatus: typeof requirement["written_status"] === "string" ? requirement["written_status"] : null,
         };
       }),
     };

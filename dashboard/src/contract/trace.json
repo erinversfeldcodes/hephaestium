@@ -163,7 +163,7 @@
           "heph.repository": "erinversfeldcodes/gazebolang",
           "heph.span.kind": "run",
           "heph.ticket.number": 12,
-          "heph.verdict": "owed",
+          "heph.verdict": "cannot_judge",
           "heph.workload.id": "00000000-0000-4000-8000-000000000005",
           "heph.workload.kind": "completeness",
           "heph.workload.state": "completed"

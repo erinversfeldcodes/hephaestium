@@ -109,8 +109,9 @@ describe("a ticket that was judged and left open", () => {
 
   it("says the verdict in words, and what holds it open", () => {
     expect(needsText({ kind: "verdict", verdict: "cannot_judge", holding: ["owed: a day of soak"] }, 1)).toBe(
-      "Judged: cannot judge. A person decides whether it closes. It stays open: owed: a day of soak.",
+      "Could not be judged. A person decides whether it closes. It stays open: owed: a day of soak.",
     );
+    expect(needsText({ kind: "verdict", verdict: "not_met", holding: [] }, 1)).toBe("Judged: not met. A person decides whether it closes.");
   });
 });
 

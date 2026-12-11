@@ -1,8 +1,9 @@
 import type { Needs, Schedule, TicketSummary } from "./api";
-import { ago, unsnake } from "./format";
+import { ago } from "./format";
 import { assertNever } from "./never";
 import { ticketState } from "./ticketstate";
 import { span } from "./timeline";
+import { judgedHeadline } from "./verdict";
 
 export type GroupId = "needs" | "flight" | "shipped" | "abandoned";
 
@@ -111,7 +112,7 @@ export function needsText(needs: Needs, runs: number): string {
       return "Cancelled: nothing is queued. Run it again, or close it.";
     case "verdict": {
       const why = needs.holding.length === 0 ? "" : ` It stays open: ${needs.holding.join("; ")}.`;
-      return `Judged: ${unsnake(needs.verdict)}. A person decides whether it closes.${why}`;
+      return `${judgedHeadline(needs.verdict)}. A person decides whether it closes.${why}`;
     }
     case "failure": {
       const times =
