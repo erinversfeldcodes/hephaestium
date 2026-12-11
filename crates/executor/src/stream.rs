@@ -837,6 +837,8 @@ impl<'a, W: Write> Stream<'a, W> {
             diagnosis: self.diagnosis,
             skill_judgements: self.skill_judgements,
             action_judgements: self.action_judgements,
+            follow_ups: Vec::new(),
+            follow_ups_note: String::new(),
             ticket_sha256: ticket_sha256(workload),
             context_use: context_use(&self.requests, self.compactions),
             agent_session: self.agent_session,
