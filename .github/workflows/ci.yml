@@ -451,7 +451,8 @@ jobs:
             scripts/check-release-workflow.sh scripts/test-check-release-workflow.sh \
             scripts/pr-gate.sh scripts/store-gate-report.sh scripts/test-pr-gate.sh \
             scripts/check-frozen-inputs.sh scripts/test-check-frozen-inputs.sh \
-            scripts/build-worker-image.sh scripts/test-worker-image.sh
+            scripts/build-worker-image.sh scripts/test-worker-image.sh \
+            scripts/check-worker-images-workflow.sh scripts/test-check-worker-images-workflow.sh
       - name: Tested
         run: scripts/test-deploy-scripts.sh
       # A release is made only on a passing evaluation gate for its commit, or a person's
@@ -465,6 +466,12 @@ jobs:
         run: |
           scripts/check-release-workflow.sh
           scripts/test-check-release-workflow.sh
+      # The worker images are pushed by their own workflow: it tests before it pushes, pushes and
+      # writes only from its push job, and pins its actions. A planted fault in each is refused.
+      - name: The worker images workflow tests before it pushes
+        run: |
+          scripts/check-worker-images-workflow.sh
+          scripts/test-check-worker-images-workflow.sh
       # Which pull requests need the paid gate, and what is stored for the release to reuse.
       - name: The pull request gate decides and stores what it should
         run: scripts/test-pr-gate.sh

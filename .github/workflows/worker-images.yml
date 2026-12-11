@@ -1,0 +1,216 @@
+# Publishes the worker images (heph-worker and heph-worker-gazebolang) for a release, so a worker
+# starts from a published image and nothing is built on a laptop.
+#
+# It is its own workflow, so that a failed image build cannot undo or block the release: the
+# release is already published when this runs, and nothing here touches its tag or its binaries.
+# It only appends the images' digests to the release notes.
+#
+# The trigger is the completion of the `release` workflow, not the `release: published` event.
+# release.yml creates the release with the job's default token, and an event made with that token
+# does not start another workflow, so `release: published` would never fire for a release made
+# there. A completed `release` run does fire, and it finishes also when it released nothing, so the
+# plan job takes the latest release and stops when its notes already hold the section this
+# workflow writes. A run by hand (workflow_dispatch, input `version`) builds that version again
+# and replaces the section; it is also the first run, for a release that already exists.
+#
+# For the version, on each platform's own runner (so nothing is emulated): build both images with
+# scripts/build-worker-image.sh --hook-from release (the hook is the release's own, checked
+# against its SHA256SUMS), prove them with scripts/test-worker-image.sh, and only then, in a
+# separate job with the only write permissions, push one image per architecture, join them into a
+# multi-architecture manifest under the version tag (never `latest`), and write each digest into
+# the release notes. A failing check publishes nothing. The images hold no credential: the registry
+# login is made with the job's token in the one step that pushes, and the test's clone of
+# gazebolang is made on the host with a token that can only read.
+#
+# The sources are those of the commit this workflow runs from; only the hook is the release's.
+# scripts/check-worker-images-workflow.sh keeps this file's shape.
+name: worker-images
+
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version of an existing release to build the images for, as X.Y.Z (no v)
+        required: true
+        type: string
+
+# One run at a time for a version. An automatic run takes the latest release, so it is one group;
+# a run by hand is the group of the version it names. A running one is never cancelled: it may be
+# between a push and the notes.
+concurrency:
+  group: worker-images-${{ inputs.version || 'latest-release' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io/erinversfeldcodes
+  MARKER: "## Worker images"
+
+jobs:
+  plan:
+    name: Work out the release to build for
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ $EVENT == workflow_dispatch ]]; then
+            version=${INPUT_VERSION#v}
+          else
+            tag=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
+            if [[ -z $tag ]]; then
+              echo "there is no release"
+              echo "version=" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            version=${tag#v}
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
+            if grep -qxF "$MARKER" notes.md; then
+              echo "the images of v$version are already published"
+              echo "version=" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "'$version' is not a version (X.Y.Z)" >&2
+            exit 1
+          fi
+          gh release view "v$version" --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName > /dev/null
+          echo "building the images for v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # One leg per architecture, on that architecture's runner. The images are built, then proven,
+  # and only saved as an artifact when the proof passed. Nothing is pushed here and the job has
+  # read access only.
+  build:
+    name: Build and test for ${{ matrix.platform }}
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux/amd64
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            platform: linux/arm64
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      HEPH_WORKER_IMAGE_NAME: ghcr.io/erinversfeldcodes/heph-worker
+      HEPH_WORKER_GAZEBOLANG_IMAGE_NAME: ghcr.io/erinversfeldcodes/heph-worker-gazebolang
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build both images with the release's own hook
+        run: scripts/build-worker-image.sh --version "$VERSION" --hook-from release --platform "${{ matrix.platform }}"
+      # The token reads the public gazebolang repository on the host, to clone it for the gates;
+      # the containers are never given it.
+      - name: Test both images before anything is pushed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/test-worker-image.sh --version "$VERSION" --skip-build
+      - name: Keep the tested images for the push
+        run: |
+          mkdir images
+          tags=()
+          for image in "$HEPH_WORKER_IMAGE_NAME" "$HEPH_WORKER_GAZEBOLANG_IMAGE_NAME"; do
+            docker tag "$image:$VERSION" "$image:$VERSION-${{ matrix.arch }}"
+            tags+=("$image:$VERSION-${{ matrix.arch }}")
+          done
+          docker save "${tags[@]}" | gzip > "images/images-${{ matrix.arch }}.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: worker-images-${{ matrix.arch }}
+          path: images/images-${{ matrix.arch }}.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  # Runs only when both architectures passed their tests. The registry login is made in the push
+  # step alone, with this job's token, and removed when the step ends.
+  push:
+    name: Push the images and write their digests into the release notes
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: worker-images-*
+          path: images
+          merge-multiple: true
+      - name: Load the tested images
+        run: |
+          for archive in images/*.tar.gz; do
+            gunzip -c "$archive" | docker load
+          done
+      - name: Push one image per architecture and the manifest of both
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          trap 'docker logout ghcr.io > /dev/null 2>&1 || true' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          : > digests.txt
+          for name in heph-worker heph-worker-gazebolang; do
+            image="$REGISTRY/$name"
+            for arch in amd64 arm64; do
+              docker push "$image:$VERSION-$arch"
+            done
+            docker buildx imagetools create --tag "$image:$VERSION" "$image:$VERSION-amd64" "$image:$VERSION-arm64"
+            digest=$(docker buildx imagetools inspect "$image:$VERSION" --format '{{.Manifest.Digest}}')
+            [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for $image:$VERSION" >&2; exit 1; }
+            echo "$image:$VERSION@$digest" | tee -a digests.txt
+          done
+      # The section is replaced if an earlier run wrote one, and the rest of the notes is kept.
+      - name: Write the digests into the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
+          awk -v marker="$MARKER" '
+            $0 == marker { skip = 1; next }
+            skip && /^## / { skip = 0 }
+            !skip { print }
+          ' notes.md > kept.md
+          {
+            cat kept.md
+            echo
+            echo "$MARKER"
+            echo
+            echo "Start a worker from the release with \`heph worker --container $REGISTRY/heph-worker-gazebolang:$VERSION\`. Each image is a manifest of linux/amd64 and linux/arm64; the digests:"
+            echo
+            while read -r reference; do
+              echo "- \`$reference\`"
+            done < digests.txt
+          } > release-notes.md
+          gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md

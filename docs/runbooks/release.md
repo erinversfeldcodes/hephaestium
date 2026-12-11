@@ -87,6 +87,38 @@ the run; nothing is stored. Restore the variables, push again, and the next gate
 4. `publish` checks the report with `release.sh gate-check --report`, creates the tag and the release,
    and attaches `gate-report.json` and `gate-results.json`. The notes carry the gate's section.
 
+5. `worker-images` (its own workflow, started when this one finishes, so a failed image build
+   cannot undo the release) publishes the worker images: see
+   [The worker images](#the-worker-images).
+
+## The worker images
+
+`.github/workflows/worker-images.yml` builds `heph-worker` and `heph-worker-gazebolang` for
+linux/amd64 and linux/arm64 for the release's version (on the matching runners, with
+`--hook-from release`), runs `scripts/test-worker-image.sh` against each before anything is pushed,
+and then pushes `ghcr.io/erinversfeldcodes/heph-worker:<version>` and
+`ghcr.io/erinversfeldcodes/heph-worker-gazebolang:<version>` and appends their digests to the
+release notes under "Worker images". Nothing is built locally: a worker starts with
+`heph worker --container ghcr.io/erinversfeldcodes/heph-worker-gazebolang:<version>`
+([the worker image](../worker-image.md)). `scripts/build-worker-image.sh` stays for building a
+candidate.
+
+- **It does not block the release.** A failing check or build fails only this workflow; the release
+  stays. Fix the cause and run it again: Actions, worker-images, Run workflow, `version` set to
+  the release's version without the `v`. A run by hand replaces the notes' section.
+- **Why it follows the release run.** `release.yml` makes the release with the default token, and
+  an event made with that token starts no other workflow, so the `release: published` event would
+  never fire. The workflow starts when `release` completes and takes the latest release, stopping
+  when the notes already hold the section.
+- **The first publication.** A package is private when first created. Once, after the first run, a
+  person makes each package public: on GitHub, the owner's Packages, `heph-worker`, Package
+  settings, Change visibility, Public, and the same for `heph-worker-gazebolang`. Later versions
+  keep it.
+- **First run, before relying on the trigger.** The workflow could not be run where it was written.
+  A person runs it by hand for the existing release: Actions, worker-images, Run workflow, on main,
+  `version` `0.127.1`. Expect both build legs to pass their tests, the push job to push
+  `0.127.1`, and the release notes of v0.127.1 to gain the digests.
+
 ## The credential
 
 - **What:** the secret `HEPH_GATE_AGENT_TOKEN` in the GitHub environment `release-gate`
