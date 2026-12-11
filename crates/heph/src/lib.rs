@@ -12,6 +12,7 @@ pub mod agent;
 pub mod apply;
 pub mod apply_settings;
 pub mod args;
+pub mod attach;
 pub mod baseline;
 pub mod caches;
 pub mod civil;

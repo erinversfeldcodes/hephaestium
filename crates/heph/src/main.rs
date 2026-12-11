@@ -104,6 +104,24 @@ Commands:
                          checkout is on a branch that is not the run's. The
                          earlier record is kept as record.before-resume.json.
 
+  attach RUN [--runs-dir PATH] [--github-login LOGIN]
+                         Talk to the agent of a run that is blocked or has ended,
+                         on the machine that holds it. Starts a container of the
+                         run's own image with the run's own limits (user, no
+                         capabilities, no new privileges, the capped /tmp, the
+                         limited network and proxy), the run's workspace and the
+                         runtime's session store mounted as they were, and
+                         resumes the session (`claude --resume`) with a terminal,
+                         with the run's settings and command check. It has no
+                         token that pushes. The container is removed when you
+                         leave, and what you did is appended to
+                         interactive-sessions.jsonl in the run's directory.
+                         Refuses a live run, a run whose session was not
+                         recorded, a workspace or session store that is gone and
+                         a runtime that is not Claude Code, each saying which.
+                         RUN is the run's workload id or its directory. Exits
+                         with the session's, 2 on a usage error, 3 if refused.
+
   eval corpus build|verify|freeze|check, eval replay, eval report, eval gate, eval judge-actions
                          Evaluate the harness: cut a replay corpus from a git
                          history, run the tests of each entry at its base and
@@ -285,6 +303,7 @@ fn main() -> ExitCode {
         ["run", "--resume", reference, rest @ ..] => resume_run(reference, rest),
         ["run", rest @ ..] => WorkloadRequest::parse(rest, true)
             .map_or_else(run_usage_error, |request| run_ticket(&request)),
+        ["attach", rest @ ..] => heph::attach::main(rest),
         ["load", rest @ ..] => load::run(rest),
         ["eval", rest @ ..] => heph::eval::run(rest),
         ["refine", rest @ ..] => heph::refine::run(rest),

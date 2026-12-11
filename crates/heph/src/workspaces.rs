@@ -336,7 +336,8 @@ fn has_record(run: &Path) -> bool {
 }
 
 /// Whether the run may still be going: its lock is held, or a process works under it.
-fn in_use(run: &Path) -> bool {
+#[must_use]
+pub fn in_use(run: &Path) -> bool {
     crate::run_lock::is_held(run) || !crate::process::processes_under(run).is_empty()
 }
 

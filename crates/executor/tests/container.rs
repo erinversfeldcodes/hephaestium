@@ -181,6 +181,16 @@ fn the_record_names_the_container_the_agent_ran_in_and_a_run_with_none_names_non
     let session = contained.record().agent_session.expect("a session");
     assert_eq!(session.container, agent_call[at + 1]);
     assert!(session.container.starts_with("heph-"), "{session:?}");
+    // What a person who later drops into the run needs to start the same container.
+    let kept: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(contained.scratch.path("container.json"))
+            .expect("the container is kept beside the record"),
+    )
+    .expect("json");
+    assert_eq!(kept["image"], "test-image");
+    assert_eq!(kept["network"], "heph-run");
+    assert_eq!(kept["proxy"], "http://allowlist:3128");
+    assert_eq!(kept["openNetwork"], false);
 
     let bare = run_extra(
         a_rig("container-none", &manifest(&[])),
@@ -194,6 +204,7 @@ fn the_record_names_the_container_the_agent_ran_in_and_a_run_with_none_names_non
         bare.record().agent_session.expect("a session").container,
         ""
     );
+    assert!(!bare.scratch.path("container.json").exists());
 }
 
 #[test]
