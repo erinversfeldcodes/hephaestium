@@ -121,6 +121,40 @@ reads it again after it starts is not known (`docs/guardrails.md`): an agent tha
 file and a runtime that re-read it would loosen the check. The directory that holds it cannot be
 made read-only, because the runtime writes its own state there.
 
+## Dropping into a run that is not live
+
+`heph attach RUN` (the run's workload id or its directory), on the machine that holds the run,
+starts a container of the run's own image and resumes the agent's session in it, with a terminal
+([ADR 0080](adr/0080-a-person-drops-into-a-run-that-is-not-live-in-a-container-with-the-runs-own-limits-and-no-token-that-pushes.md)).
+It opens no port.
+
+- **The same limits.** The container's flags are those of the run's commands, built by the same
+  function with `--tty` added: the run's user, `--cap-drop ALL`, `no-new-privileges`, the
+  executable `/tmp` capped at 1 GiB, the limited network and its proxy. The run's work directory is
+  mounted at the same path and nothing else. The command is `claude --resume <session id>` with the
+  settings file the agent was started with and `--setting-sources user`, so the command check and
+  the deny list are the agent's. The container is named `heph-attach-<run id>-<pid>` and removed
+  when the person leaves (`--rm`).
+- **No credential the agent did not have.** The session is given the agent's credential for the
+  model, by name, and never the token that pushes, so a push the person asks for is made by the
+  runtime's own commands under the same check, with nothing to push with. The person's own
+  environment does not reach the container.
+- **Refusals.** A live run (its lock is held, or a process works under it), a run with no record, a
+  record that names no session, a runtime other than Claude Code (Cortex Code is not supported
+  yet), a workspace that was removed, a session store that is missing, settings with no command
+  check, a run whose container was not recorded (`container.json`, written by the executor) and one
+  whose network was not limited and not said to be open. Each says which.
+- **What is recorded.** `interactive-sessions.jsonl` in the run's directory gets a `started` and an
+  `ended` line: the operating system's user, the GitHub login where `--github-login` is given, the
+  times, the seconds, the exit, and `turnsBy: person`. The worker does not report this file to the
+  control plane yet, so the soak and outcome figures do not yet count the run as an intervention.
+- **What it does not stop.** The session's transcript is the runtime's own, in the run's session
+  store on the worker, and holds what the agent saw, secrets included, and now what the person
+  said. It is kept and removed with the workspace. A person in the session can do what the agent
+  could: read the workspace and reach what the proxy allows. The settings file is read, not
+  regenerated; an agent that rewrote it is met only by the check that it still names the image's
+  command check.
+
 ## Open: an observation from inside a container
 
 A design question, not a decision. It is written down because ADR 0048 said that an observation
