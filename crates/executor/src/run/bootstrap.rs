@@ -332,6 +332,7 @@ pub(super) fn clone(
         completeness::VERDICT_FILE,
         gap::STEP_FILE,
         findings::FILE,
+        crate::followups::FILE,
     ] {
         text.push_str(file);
         text.push('\n');
