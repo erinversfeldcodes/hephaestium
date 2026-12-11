@@ -786,7 +786,6 @@ impl Adapter for ClaudeCode {
             "--output-format".to_owned(),
             "stream-json".to_owned(),
             "--verbose".to_owned(),
-            "--no-session-persistence".to_owned(),
             "--permission-mode".to_owned(),
             "dontAsk".to_owned(),
             "--allowedTools".to_owned(),
@@ -836,6 +835,10 @@ impl Adapter for ClaudeCode {
         context_of(line)
     }
 
+    fn session(&self, line: &str) -> Option<String> {
+        session_of(line)
+    }
+
     fn answer_plan(&self, workload: &Workload, workspace: &Path, prompt: &str) -> LaunchPlan {
         let mut plan = self.plan(workload, workspace);
         // `--tools ""` takes every built-in tool away. Allowing none would not: what only
@@ -854,11 +857,32 @@ impl Adapter for ClaudeCode {
                 "",
                 "--strict-mcp-config",
                 "--disable-slash-commands",
+                // A call that only answers is not the run's agent: it leaves no session in the
+                // run's store, which holds the history of the agents that did the work.
+                "--no-session-persistence",
             ]
             .map(str::to_owned),
         );
         prompt.clone_into(&mut plan.stdin);
         plan
+    }
+}
+
+/// The session id a line of Claude Code's output names: its init message and its result both
+/// carry it. An empty one names none.
+#[must_use]
+pub fn session_of(line: &str) -> Option<String> {
+    // Most lines name none, and are not parsed to learn it.
+    if !line.contains("\"session_id\"") {
+        return None;
+    }
+    let value: Value = serde_json::from_str(line).ok()?;
+    match value["type"].as_str()? {
+        "system" | "result" => value["session_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
+        _ => None,
     }
 }
 

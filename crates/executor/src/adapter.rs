@@ -59,6 +59,12 @@ pub trait Adapter {
         None
     }
 
+    /// The id of the agent's session, where this line says it. Nothing by default, which leaves
+    /// the run's session not recorded.
+    fn session(&self, _line: &str) -> Option<String> {
+        None
+    }
+
     /// What this line says about the size of the agent's context: one model request's input, or
     /// the runtime compacting the conversation. Nothing by default, which leaves the run's
     /// context use unknown.

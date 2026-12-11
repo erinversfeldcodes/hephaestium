@@ -12,8 +12,8 @@ use crate::tool::Tool;
 use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::finished::Outcome;
 use contracts::v1alpha1::{
-    ActionJudgement, Diagnosis, FindingAccount, PrepushFinding, SkillJudgement, TestProof,
-    prepush_finding,
+    ActionJudgement, AgentSession, Diagnosis, FindingAccount, PrepushFinding, SkillJudgement,
+    TestProof, prepush_finding,
 };
 use contracts::v1alpha1::{ContextUse, Reach, Reached, Refused};
 use contracts::v1alpha1::{
@@ -192,6 +192,14 @@ pub struct Stream<'a, W: Write> {
     /// last line gave it.
     requests: HashMap<String, (u64, u64, u64)>,
     compactions: u32,
+    /// The agent session the run is recorded as: the one the implementing agent that ran last
+    /// reported, or a standalone reader's. None until an agent starts.
+    agent_session: Option<AgentSession>,
+    /// Whether an agent that makes or answers the work, and not one that only reads a change the
+    /// run made, has started.
+    worked: bool,
+    /// Whether the agent under way is the one the record names.
+    recording: bool,
 }
 
 /// How many lines of what the run did and said are kept for judging its skills.
@@ -232,6 +240,9 @@ impl<'a, W: Write> Stream<'a, W> {
             subagents_started: 0,
             requests: HashMap::new(),
             compactions: 0,
+            agent_session: None,
+            worked: false,
+            recording: false,
             reached: Vec::new(),
             refused: Vec::new(),
             pushed_branch: None,
@@ -511,6 +522,33 @@ impl<'a, W: Write> Stream<'a, W> {
                     .insert(id, (input, cache_creation, cache_read));
             }
             ContextSample::Compacted => self.compactions += 1,
+        }
+    }
+
+    /// An agent is about to start, in the container of this name where it is contained. The agent
+    /// that works is the one the record names, the last of them: a revision is a new session, and
+    /// is the one a person would ask about. A reader of the run's own change is named only where
+    /// no other agent has worked, so that the record is of the run's work and not of its review.
+    pub fn agent_starting(&mut self, runtime: &str, reader: bool, container: Option<String>) {
+        if reader && self.worked {
+            self.recording = false;
+            return;
+        }
+        self.worked |= !reader;
+        self.recording = true;
+        self.agent_session = Some(AgentSession {
+            runtime: runtime.to_owned(),
+            session_id: String::new(),
+            container: container.unwrap_or_default(),
+        });
+    }
+
+    /// The runtime said the id of the session of the agent under way.
+    pub fn sessioned(&mut self, id: &str) {
+        if self.recording
+            && let Some(session) = self.agent_session.as_mut()
+        {
+            id.clone_into(&mut session.session_id);
         }
     }
 
@@ -801,6 +839,7 @@ impl<'a, W: Write> Stream<'a, W> {
             action_judgements: self.action_judgements,
             ticket_sha256: ticket_sha256(workload),
             context_use: context_use(&self.requests, self.compactions),
+            agent_session: self.agent_session,
         })
     }
 }

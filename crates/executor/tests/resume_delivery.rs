@@ -119,6 +119,8 @@ fn a_pushed_branch_with_no_pull_request_gains_one_and_the_agent_is_not_run() {
             .ends_with("/pull/77")
     );
     assert_eq!(record.resumed_from, record.workload_id);
+    // A delivery of work already done started no agent, so it names no session of its own.
+    assert_eq!(record.agent_session, None);
     assert_eq!(
         times_the_agent_ran(&agent_ran),
         1,

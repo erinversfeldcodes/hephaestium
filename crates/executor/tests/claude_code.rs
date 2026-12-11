@@ -298,7 +298,9 @@ fn the_launch_carries_the_prompt_the_model_the_permissions_and_the_tools() {
     };
     assert_eq!(flag("--output-format"), "stream-json");
     assert!(command.iter().any(|a| a == "--verbose"));
-    assert!(command.iter().any(|a| a == "--no-session-persistence"));
+    // The agent's session is kept in the run's configuration directory, so that its history can
+    // be read after the run.
+    assert!(!command.iter().any(|a| a == "--no-session-persistence"));
     assert_eq!(flag("--model"), "claude-opus-4");
     assert_eq!(flag("--permission-mode"), "dontAsk");
     assert_eq!(
@@ -764,6 +766,11 @@ fn a_call_for_an_answer_alone_is_allowed_no_tool() {
     assert_eq!(after("--allowedTools"), Some(String::new()));
     assert!(plan.command.contains(&"--strict-mcp-config".to_owned()));
     assert!(plan.command.contains(&"dontAsk".to_owned()));
+    // A call that only answers is not the run's agent, and leaves no session in its store.
+    assert!(
+        plan.command
+            .contains(&"--no-session-persistence".to_owned())
+    );
     assert_eq!(plan.stdin, "what stopped it?");
 }
 
