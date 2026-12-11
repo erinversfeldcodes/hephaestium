@@ -1,0 +1,6 @@
+delivery rate: within the threshold: change +0.028 with 95% interval [+0.000, +0.083] over 12 entries; the threshold allows a drop of 0.050
+lens precision: within the threshold: change +0.000 with 95% interval [+0.000, +0.000] over 5 entries; the threshold allows a drop of 0.100
+lens recall: within the threshold: change +0.048 with 95% interval [+0.000, +0.167] over 5 entries; the threshold allows a drop of 0.100
+cost per run (USD): within the threshold: change +4.4% with 95% interval [-4.9%, +14.9%] over 13 entries; the threshold allows a rise of 25.0%
+duration per run (s): not shown worse: change +80.2% with 95% interval [-4.9%, +182.1%] over 13 entries; the threshold allows a rise of 50.0%; the interval includes a rise beyond the threshold as well as none, so this sample cannot tell them apart
+gate passed: candidate against current, 13 entries, 3 repeats; the suite spent $4.44 of its budget of $8.00
