@@ -93,6 +93,11 @@ defmodule ControlPlane.FollowUpsTest do
     assert body =~ "The length is checked late."
     assert body =~ "Check before the loop."
     assert body =~ "nothing runs it until a person approves it"
+    assert body =~ "first draft", "the issue says it is a draft for a person to review"
+
+    assert body =~ "Edit it as needed before you approve it",
+           "and that it is to be edited before it is approved"
+
     assert labelled(gh) == [], "no label is written to a proposed issue"
     assert [text] = Enum.filter(comments(gh), &(&1 =~ "follow-up"))
     assert text =~ "#501"

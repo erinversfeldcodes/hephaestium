@@ -169,7 +169,7 @@ defmodule ControlPlane.FollowUps do
 
     parts = [
       "Proposed by the run of ticket ##{workload.ticket_number} (#{ticket}).#{if run, do: " The run: #{run}", else: ""}",
-      "It was filed by Hephaestium for a person to read. It has no label, and nothing runs it until a person approves it. What follows was written by an agent: a proposal to check, not a fact.",
+      "It was filed by Hephaestium as a first draft for a person to read. Edit it as needed before you approve it: it has no label, and nothing runs it until a person approves it. What follows was written by an agent: a proposal to check, not a fact.",
       "How to reproduce it:\n\n" <> Account.block(entry["reproduce"]),
       section("What causes it, as the agent understood it", entry["cause"]),
       section("What the agent proposes", entry["proposedFix"])
