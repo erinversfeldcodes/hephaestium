@@ -1,0 +1,148 @@
+name: Evaluation gate replay
+description: >-
+  Builds the candidate from the checked-out commit, takes the current release from the previous
+  tag, replays the frozen synthetic corpus through both within a budget, and writes the gate
+  report, the results and the gate's lines to $RUNNER_TEMP/evidence. Used by the pull request's
+  gate in ci.yml and the release's gate in release.yml, so the two cannot drift. The caller
+  checks out the commit with its tags, and uploads the evidence directory whatever happened.
+
+inputs:
+  budget:
+    description: Dollars the whole replay may spend
+    required: true
+  run-budget:
+    description: Dollars one run may spend
+    required: true
+  agent-token:
+    description: The credential the agent runs with; it reaches the replay step and no other
+    required: true
+  claude-code-version:
+    description: The Claude Code CLI version to install, pinned
+    required: true
+  commit:
+    description: The commit being evaluated, recorded in the report
+    required: true
+  tag:
+    description: The tag the report is checked for, as the release's own check reads it
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: The budgets are numbers
+      shell: bash
+      env:
+        BUDGET: ${{ inputs.budget }}
+        RUN_BUDGET: ${{ inputs.run-budget }}
+      run: |
+        for value in "$BUDGET" "$RUN_BUDGET"; do
+          if ! [[ $value =~ ^[0-9]+(\.[0-9]+)?$ ]] || [[ $value =~ ^0+(\.0+)?$ ]]; then
+            echo "a budget must be a positive number of dollars, not '$value'" >&2
+            exit 1
+          fi
+        done
+        echo "the replay may spend \$$BUDGET, and one run \$$RUN_BUDGET"
+    - name: Install the pinned toolchain
+      shell: bash
+      run: rustup toolchain install
+    - name: Build the candidate from this commit
+      shell: bash
+      run: cargo build --release --locked -p heph -p executor
+    # The current release is the previous tag's binaries, checked against its SHA256SUMS, not a
+    # build of the previous commit.
+    - name: Take the current release from the previous tag
+      shell: bash
+      run: |
+        previous=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n1)
+        if [[ -z $previous ]]; then
+          echo "there is no earlier release to compare the candidate with: record an override for the first release (docs/runbooks/release.md)" >&2
+          exit 1
+        fi
+        export HEPH_INSTALL_ROOT="$RUNNER_TEMP/current-release"
+        installed=$(scripts/install-release.sh --print-env "$previous")
+        executor=$(sed -n 's/^export HEPH_EXECUTOR=//p' <<<"$installed")
+        [[ -x $executor ]] || { echo "the previous release $previous has no executor" >&2; exit 1; }
+        {
+          echo "PREVIOUS_TAG=$previous"
+          echo "CURRENT_EXECUTOR=$executor"
+        } >> "$GITHUB_ENV"
+        echo "the current release is $previous"
+    # Pinned, so that the agent a gate measures is not whatever was published last.
+    - name: Install the pinned Claude Code CLI
+      shell: bash
+      env:
+        CLAUDE_CODE_VERSION: ${{ inputs.claude-code-version }}
+      run: |
+        npm install --prefix "$RUNNER_TEMP/claude-code" --no-audit --no-fund "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+        echo "$RUNNER_TEMP/claude-code/node_modules/.bin" >> "$GITHUB_PATH"
+        "$RUNNER_TEMP/claude-code/node_modules/.bin/claude" --version
+    # The only step that holds the credential, and it is never printed. The replay hands it to
+    # the agent process by name and to nothing else. A replay that ends without results is a
+    # failed step; one that stopped on its budget has results, and the gate fails it as incomplete.
+    - name: Replay the corpus through the candidate and the current release
+      shell: bash
+      env:
+        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.agent-token }}
+        BUDGET: ${{ inputs.budget }}
+        RUN_BUDGET: ${{ inputs.run-budget }}
+      run: |
+        if [[ -z $CLAUDE_CODE_OAUTH_TOKEN ]]; then
+          echo "the secret HEPH_GATE_AGENT_TOKEN is not set in the release-gate environment (docs/runbooks/release.md)" >&2
+          exit 1
+        fi
+        out="$RUNNER_TEMP/replay"
+        set +e
+        target/release/heph eval replay --corpus evals/synthetic \
+          --arm "candidate=executor=$PWD/target/release/executor" \
+          --arm "current=executor=$CURRENT_EXECUTOR,release=$PREVIOUS_TAG" \
+          --repeat 3 --budget-usd "$BUDGET" --run-budget-usd "$RUN_BUDGET" \
+          --model sonnet --agent-env CLAUDE_CODE_OAUTH_TOKEN --out "$out"
+        status=$?
+        set -e
+        echo "the replay ended with status $status"
+        if [[ ! -f $out/results.json ]]; then
+          echo "the replay left no results" >&2
+          exit 1
+        fi
+    - name: Report
+      shell: bash
+      run: target/release/heph eval report --results "$RUNNER_TEMP/replay/results.json" --baseline current | tee "$RUNNER_TEMP/replay/report.txt"
+    # The gate's own lines say which figure failed and why; they go in the job summary.
+    - name: Gate the candidate against the thresholds
+      shell: bash
+      env:
+        COMMIT: ${{ inputs.commit }}
+        BUDGET: ${{ inputs.budget }}
+        RUN_BUDGET: ${{ inputs.run-budget }}
+      run: |
+        set +e
+        target/release/heph eval gate --results "$RUNNER_TEMP/replay/results.json" \
+          --candidate candidate --current current --thresholds evals/thresholds.toml \
+          --candidate-commit "$COMMIT" --report-out "$RUNNER_TEMP/gate-report.json" | tee "$RUNNER_TEMP/replay/gate.txt"
+        status=${PIPESTATUS[0]}
+        set -e
+        {
+          echo "## Evaluation gate for $COMMIT"
+          echo
+          echo "Budget \$$BUDGET for the replay, \$$RUN_BUDGET for one run, against $PREVIOUS_TAG."
+          echo
+          echo '```'
+          cat "$RUNNER_TEMP/replay/gate.txt"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+        exit "$status"
+    # The report must be one the release accepts, whatever the gate printed.
+    - name: The report passes the release's own check
+      shell: bash
+      env:
+        COMMIT: ${{ inputs.commit }}
+        TAG: ${{ inputs.tag }}
+      run: scripts/release.sh gate-check --report "$RUNNER_TEMP/gate-report.json" "$TAG" "$COMMIT"
+    - name: Collect the report and the results
+      if: always()
+      shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/evidence"
+        for file in "$RUNNER_TEMP/gate-report.json" "$RUNNER_TEMP/replay/results.json" "$RUNNER_TEMP/replay/report.txt" "$RUNNER_TEMP/replay/gate.txt"; do
+          [[ -f $file ]] && cp "$file" "$RUNNER_TEMP/evidence/" || true
+        done

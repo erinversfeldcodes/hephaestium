@@ -44,6 +44,13 @@ gate = "\n".join(str(step.get("run", "")) for step in ci["jobs"]["ci"]["steps"])
 if "skipped" in gate:
     failures.append("the gate accepts a skipped job")
 
+# The evaluation gate is a condition of the merge: the aggregate waits for it, and a draft that is
+# marked ready starts a run.
+if "gate" not in ci["jobs"]["ci"]["needs"]:
+    failures.append("the `ci` aggregate does not need the gate, so a merge is not blocked while it is red")
+if "ready_for_review" not in triggers(ci):
+    failures.append("marking a draft ready starts no run, so its gate would never run")
+
 if failures:
     print("\n".join(failures), file=sys.stderr)
     sys.exit(1)

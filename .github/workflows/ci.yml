@@ -2,7 +2,8 @@ name: CI
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize]
+    # A draft is not gated, so marking it ready starts the run that gates it.
+    types: [opened, reopened, synchronize, ready_for_review]
   push:
     branches: [main]
 
@@ -447,6 +448,8 @@ jobs:
             scripts/render-settings-tables.sh scripts/test-render-settings-tables.sh \
             scripts/check-control-plane.sh scripts/test-check-control-plane.sh \
             scripts/check-release-config.sh scripts/test-check-release-config.sh \
+            scripts/check-release-workflow.sh scripts/test-check-release-workflow.sh \
+            scripts/pr-gate.sh scripts/store-gate-report.sh scripts/test-pr-gate.sh \
             scripts/check-frozen-inputs.sh scripts/test-check-frozen-inputs.sh \
             scripts/build-worker-image.sh scripts/test-worker-image.sh
       - name: Tested
@@ -455,6 +458,16 @@ jobs:
       # recorded override: what the check accepts and refuses, against a scratch repository.
       - name: The release gate check accepts what it should and refuses the rest
         run: scripts/test-release-gate.sh
+      # The release workflow runs a paid replay: its budgets, its credential's reach, its
+      # concurrency and its pinned actions are read from the file, and a planted fault in each is
+      # refused. The workflow itself is not run.
+      - name: The release workflow keeps its replay bounded and its credential contained
+        run: |
+          scripts/check-release-workflow.sh
+          scripts/test-check-release-workflow.sh
+      # Which pull requests need the paid gate, and what is stored for the release to reuse.
+      - name: The pull request gate decides and stores what it should
+        run: scripts/test-pr-gate.sh
       - name: The red team's check fails on a success nothing accounts for
         run: scripts/test-redteam.sh
       - name: The probe of the control plane passes what is healthy and fails what is not
@@ -502,6 +515,73 @@ jobs:
       - name: Deploy the preview
         run: scripts/deploy-control-plane.sh preview --branch "$PR_HEAD_REF"
 
+  # The evaluation gate as a condition of the merge. A pull request that would release (its title,
+  # which a squash merge makes the commit's message, or one of its commits is a feat, a fix, a perf
+  # or a breaking change) and changes what a release ships has its candidate replayed against the
+  # current release within a budget, and the merge waits for it through `ci`. Anything else passes
+  # here at no cost, and so does a pull request whose shipped content already has a passing report
+  # stored. A pass is stored on the gate-reports branch under the shipped content's digest, which a
+  # squash or rebase merge leaves the same, so the release made from the merge reuses it. This
+  # runs only once the cheaper checks have passed, and a newer push to the pull request cancels it
+  # (the budget bounds what that wastes). A draft is gated when it is marked ready. The job always
+  # runs, since `ci` accepts nothing but success; scripts/pr-gate.sh says whether anything is done.
+  # A pull request from a fork or from Dependabot has no credential: one that needs the gate fails
+  # saying so. See docs/runbooks/release.md.
+  gate:
+    needs: [docs, commits, rust, baseline, contracts, artifacts]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: release-gate
+    # Write, for the report this job stores on the gate-reports branch, and for nothing else.
+    permissions:
+      contents: write
+    concurrency:
+      group: gate-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
+    env:
+      BUDGET: ${{ vars.HEPH_GATE_BUDGET_USD || '8' }}
+      RUN_BUDGET: ${{ vars.HEPH_GATE_RUN_BUDGET_USD || '1.00' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: decide
+        name: Does this pull request need the gate, and is it already answered
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          TITLE: ${{ github.event.pull_request.title }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          NO_SECRETS: ${{ github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]' }}
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/pr-gate.sh decide
+      - name: Replay the corpus and gate the candidate
+        if: steps.decide.outputs.run == 'true'
+        uses: ./.github/actions/gate-replay
+        with:
+          budget: ${{ env.BUDGET }}
+          run-budget: ${{ env.RUN_BUDGET }}
+          agent-token: ${{ secrets.HEPH_GATE_AGENT_TOKEN }}
+          claude-code-version: 2.1.341
+          commit: ${{ github.event.pull_request.head.sha }}
+          tag: v0.0.0-pull-request
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.decide.outputs.run == 'true'
+        with:
+          name: gate-evidence
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Store the passing report for this content
+        if: steps.decide.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.decide.outputs.digest }}
+        run: scripts/store-gate-report.sh "$DIGEST" "$RUNNER_TEMP/evidence/gate-report.json" "$RUNNER_TEMP/evidence/results.json"
+
   ci:
     if: always()
     needs:
@@ -516,6 +596,7 @@ jobs:
         dashboard,
         control-plane-image,
         deploy-scripts,
+        gate,
       ]
     runs-on: ubuntu-latest
     timeout-minutes: 5
