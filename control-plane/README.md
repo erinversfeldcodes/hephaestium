@@ -521,7 +521,7 @@ webhook route, which exists only while webhooks are on.
 | `GET /api/session` | The login of the session. |
 | `GET /api/tickets` | The tickets with workloads: title, how many workloads, the latest and its state (`limit`, `offset`). |
 | `GET /api/tickets/:owner/:name/:number` | A ticket's workloads and what it spent. |
-| `GET /api/workloads/:id`, `/events`, `/steps` | A workload; a page of its events (`after`, `limit`); the steps its record lists. |
+| `GET /api/workloads/:id`, `/events`, `/steps` | A workload; a page of its events (`after`, `limit`); the steps its record lists. The workload, its events and a ticket's page (`GET /api/tickets/:owner/:name/:number`) also answer a device token as a bearer token, for a login still on the allowlist, with what the same login's session reads: `heph watch` reads them so. Every other read ignores a bearer token. |
 | `GET /api/workloads/:id/events/stream` | The events after `after` (or `Last-Event-ID`), then each one as it is kept, as server-sent events, until the event that finishes the workload. |
 | `GET /api/spend/tickets/...`, `/epics/...`, `/branch`, `/days` | The spend roll-ups, with spend by model that answered (`by_model`) and by runtime (`by_runtime`); `unknown` is what a record did not say. |
 | `GET /api/questions` | Workloads that ended blocked with a question, for tickets with no later workload. |

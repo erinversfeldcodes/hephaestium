@@ -500,7 +500,7 @@ defmodule ControlPlane.ApiTest do
             assert {route.method, route.path} in @public,
                    "#{inspect(route.path)} is reachable without a session"
 
-          :session ->
+          access when access in [:session, :session_or_token] ->
             assert route.method == "GET"
 
           # Writes: named in the list of the ones allowed, and each is a person with a CSRF
@@ -514,8 +514,20 @@ defmodule ControlPlane.ApiTest do
       end
     end
 
+    test "a device token is let into exactly three reads" do
+      assert Router.routes()
+             |> Enum.filter(&(&1.access == :session_or_token))
+             |> Enum.map(& &1.path)
+             |> Enum.sort() ==
+               Enum.sort([
+                 ["api", "workloads", ":id"],
+                 ["api", "workloads", ":id", "events"],
+                 ["api", "tickets", ":owner", ":name", ":number"]
+               ])
+    end
+
     test "each route behind the session answers 401 without one" do
-      for route <- Router.routes(), route.access == :session do
+      for route <- Router.routes(), route.access in [:session, :session_or_token] do
         path =
           route.path
           |> Enum.map(&if(String.starts_with?(&1, ":"), do: "1", else: &1))

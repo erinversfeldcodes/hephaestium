@@ -40,6 +40,7 @@ pub mod run_lock;
 pub mod schema;
 pub mod sync;
 pub mod text;
+pub mod watch;
 pub mod worker;
 pub mod workload;
 pub mod workspaces;

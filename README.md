@@ -196,6 +196,12 @@ If the connection drops it tries again with growing waits; a workload the contro
 back is stopped at once; Ctrl-C or a termination signal stops the executor, sends how it ended
 and exits. Plain `http` is accepted only to this machine.
 
+`heph watch TICKET|RUN --control-plane URL` follows a run from the control plane, read-only, with
+the same device token: one line for each event, as the run's page words it (what the agent said, the
+tools it called by name, the gates, the lenses and the state changes), until the run ends. A ticket
+number means its newest run, in `--repo` or the origin of the current directory. It never prints a
+tool's input or output. `--json` prints each event as a line of JSON with only those fields.
+
 A worker runs one workload at a time unless you give `--workloads N` (or `HEPH_WORKER_WORKLOADS`),
 from 1 to 64. Each workload has a workspace and a lease of its own, so one ending or failing does
 not touch another, and Ctrl-C gives every one back. Each holds a workspace on disk and a model
