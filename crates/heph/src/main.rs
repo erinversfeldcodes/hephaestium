@@ -188,6 +188,21 @@ Commands:
                          (run heph sync). Exits 0, 2 on a usage error, 3 if it
                          could not go on.
 
+  watch TICKET|RUN --control-plane URL [--repo OWNER/NAME] [--json]
+                   [--interval-ms N]
+                         Follow a run's events, read-only, until the run ends:
+                         what the agent said, the tools it called, the gates,
+                         the lenses and the state changes, one line each, as
+                         the run's page shows them and no more (never a tool's
+                         input or output). A ticket number means that ticket's
+                         newest run, in --repo or the origin of the current
+                         directory. A run that has ended prints what it has and
+                         exits. --json prints each event as a line of JSON.
+                         The device token is found as `worker` finds it. Exits
+                         0 when the run ended, 1 when there is no such run or
+                         the token is not accepted, 2 on a usage error and 3 if
+                         it could not go on.
+
   workload TICKET [--repo OWNER/NAME] [--root PATH] [--model NAME]
                    [--timeout-seconds N] [--budget-usd X]
                    [--approver LOGIN] [--approved-at TIME] [--base-branch NAME]
@@ -307,6 +322,7 @@ fn main() -> ExitCode {
         ["load", rest @ ..] => load::run(rest),
         ["eval", rest @ ..] => heph::eval::run(rest),
         ["refine", rest @ ..] => heph::refine::run(rest),
+        ["watch", rest @ ..] => heph::watch::run(rest),
         ["redteam", rest @ ..] => heph::redteam::main(rest),
         ["worker", rest @ ..] => {
             Worker::parse(rest).map_or_else(worker_usage_error, |request| run_worker(&request))

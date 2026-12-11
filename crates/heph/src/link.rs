@@ -281,6 +281,35 @@ impl Client {
             })
     }
 
+    /// Read a path with the token, and nothing else sent. The answer is its status and body for
+    /// any status the control plane means as an answer (below 500, and not one it asks to be
+    /// tried again after), so that a caller can tell a refusal from an absence.
+    ///
+    /// # Errors
+    ///
+    /// Returns trouble when no answer settles anything: the connection failed or was cut, it
+    /// took too long, or the control plane had trouble.
+    pub fn get(&self, path: &str) -> Result<(u16, String), Failure> {
+        let mut answer = self
+            .agent
+            .get(format!("{}{path}", self.base))
+            .header("Authorization", &self.bearer.0)
+            .call()
+            .map_err(|error| Failure::Trouble(self.scrub(&error.to_string())))?;
+        let status = answer.status().as_u16();
+        let text = answer
+            .body_mut()
+            .read_to_string()
+            .map_err(|error| Failure::Trouble(self.scrub(&error.to_string())))?;
+        match status {
+            408 | 425 | 429 | 500..=599 => Err(Failure::Trouble(format!(
+                "the control plane answered {status}: {}",
+                self.scrub(&shown(&text))
+            ))),
+            _ => Ok((status, text)),
+        }
+    }
+
     fn post(&self, path: &str, body: Option<&str>) -> Result<(u16, String), Failure> {
         let request = self
             .agent
