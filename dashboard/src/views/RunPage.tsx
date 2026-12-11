@@ -156,6 +156,24 @@ function RunBody({
         </Shown>
       </section>
 
+      <section aria-labelledby="session-heading">
+        <h3 id="session-heading">Agent session</h3>
+        <dl>
+          <dt>Runtime</dt>
+          <dd>{run.agent.runtime ?? "not recorded"}</dd>
+          <dt>Session</dt>
+          <dd>{run.agent.sessionId === null ? "not recorded" : <code>{run.agent.sessionId}</code>}</dd>
+          {run.agent.container !== null && (
+            <>
+              <dt>Container</dt>
+              <dd>
+                <code>{run.agent.container}</code>
+              </dd>
+            </>
+          )}
+        </dl>
+      </section>
+
       <section aria-labelledby="context-heading">
         <h3 id="context-heading">Context</h3>
         {run.contextUse === null ? (

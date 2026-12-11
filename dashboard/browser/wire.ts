@@ -463,6 +463,7 @@ export const failedRunDetail: RunDetail = {
     },
     { index: 2, kind: "fetch", call: "https://docs.rs/serde/latest/serde/", verdict: "unknown", evidence: null, reason: null },
   ],
+  agent: { runtime: "claude_code", sessionId: "5f0c1b9e-2d4a-4c1e-9a77-3b8e6d2f1a40", container: "heph-4242-3" },
   contextUse: { requests: 212, peakInputTokens: 148_000, inputTokens: 1_200, cacheCreationTokens: 40_000, cacheReadTokens: 366_000, cacheReadShare: 0.899, compactions: 2 },
   subagentsStarted: 2,
   reached: [

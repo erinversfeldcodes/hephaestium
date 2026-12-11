@@ -355,6 +355,14 @@ const maybeMany = <T>(wire: string, schema: Schema<T>) =>
     (items) => (items === null ? null : items.map(schema.write)),
   );
 
+/** The agent session a run was: the runtime it asked for, the session id that runtime reported and the container its commands ran in. What was not recorded is null, never made up. */
+export const agentSession = object({
+  runtime: maybeStr("runtime"),
+  sessionId: maybeStr("session_id"),
+  container: maybeStr("container"),
+});
+export type AgentSession = Type<typeof agentSession>;
+
 /** One run, as the run's page shows it. Its `reason` is not here: see the note at the top of `api.ts`. */
 export const runDetail = object({
   id: str("id"),
@@ -370,6 +378,12 @@ export const runDetail = object({
   branch: maybeNested("branch", branch),
   /** The gate the run stopped at, or null when it stopped at none. */
   failedGate: maybeStr("failed_gate"),
+  /** The agent session this run was. An answer that says nothing of it reads as nothing recorded. */
+  agent: field<AgentSession>(
+    "agent",
+    (value) => (value === undefined || value === null ? { runtime: null, sessionId: null, container: null } : agentSession.read(value)),
+    agentSession.write,
+  ),
   /** How large the agent's context grew and how it was served, or null where the run's record has none: unknown, never a run that used none. */
   contextUse: maybeNested("context_use", contextUse),
   /** What was asked of the run and refused it, in order. Empty for a run that had nothing refused. */
