@@ -110,6 +110,9 @@ defmodule ControlPlane.Tickets do
 
   def ended(%Workload{} = workload) do
     result = finish(workload)
+    # What the agent proposed is filed whatever became of the ticket's own labels and comment, and
+    # a proposal that could not be filed never changes how the ending went.
+    :ok = ControlPlane.FollowUps.file(workload)
     ControlPlane.Webhooks.wake_settling(workload)
     result
   end
