@@ -375,10 +375,14 @@ fn prompt(workload: &Workload, workspace: &Path) -> String {
     }
     let _ = write!(
         text,
-        "No person will answer a question in the middle of this run, so do not wait for one. Proceed on what the ticket settles. When it does not settle something you need to decide, stop and write one question to `{question}`, by that absolute path: the question first; then, if it is about one requirement of the ticket, a line `About:` and that requirement's text, as the ticket words it; then a line `Recommended answer:` and the answer you would choose, with why. The run then ends, and a person answers it on the ticket. If you find the problem cannot be reproduced, or that the change is not needed, make no change and say what you found and what to look at next in your last message. If the ticket's problem is already fixed on the base branch, write `resolved-by: ` and the commit that fixed it (its hexadecimal name) to `{resolution}` and make no change: a person is asked to close the ticket.\n\n",
+        "No person will answer a question in the middle of this run, so do not wait for one. Proceed on what the ticket settles. When it does not settle something you need to decide, stop and write one question to `{question}`, by that absolute path: the question first; then, if it is about one requirement of the ticket, a line `About:` and that requirement's text, as the ticket words it; then a line `Recommended answer:` and the answer you would choose, with why. The run then ends, and a person answers it on the ticket. If you find the problem cannot be reproduced, or that the change is not needed, make no change and say what you found and what to look at next in your last message. If the ticket's problem is already fixed on the base branch, write `resolved-by: ` and the commit that fixed it (its hexadecimal name) to `{resolution}` and make no change: a person is asked to close the ticket. If what fails (a check, or the ticket's own done-when) is not caused by your change and cannot be fixed within the ticket's scope, make no further change and write `blocked: ` and why, in words a person can act on (what fails, why your change did not cause it, and what would fix it), to `{resolution}`: nothing is pushed, the ticket is blocked, and a person is asked.\n\n",
         question = crate::deliver::at(workspace, crate::deliver::QUESTION_FILE),
         resolution = crate::deliver::at(workspace, crate::deliver::RESOLUTION_FILE),
     );
+    text.push_str(&crate::followups::instruction(&crate::deliver::at(
+        workspace,
+        crate::followups::FILE,
+    )));
     // What it is told of the repository comes from the repository's manifest, and nothing in this
     // file names a folder or a tool of any one repository.
     let manifest = repository_manifest(workload, workspace);

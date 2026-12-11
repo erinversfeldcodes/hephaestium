@@ -1804,6 +1804,23 @@ pub fn resolved_by(workspace: &Path) -> Option<String> {
         .then(|| commit.to_owned())
 }
 
+/// Why the agent says it cannot go on, when [`RESOLUTION_FILE`] says `blocked`, with a reason after
+/// a colon or without one. `Some` is whether the agent said it; the reason is empty when it gave
+/// none, and is cut to what a question can hold. Anything else the file says is read as it always
+/// was.
+#[must_use]
+pub fn blocked_by_agent(workspace: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(workspace.join(RESOLUTION_FILE)).ok()?;
+    let text = text.trim();
+    let (word, rest) = text.split_once(':').unwrap_or((text, ""));
+    word.trim()
+        .eq_ignore_ascii_case("blocked")
+        .then(|| rest.trim().chars().take(BLOCKED_REASON_LIMIT).collect())
+}
+
+/// The most of the agent's reason for being blocked that is carried: a person reads it on a ticket.
+const BLOCKED_REASON_LIMIT: usize = 4_000;
+
 /// What goes in the pull request's description besides the agent's message.
 struct Description<'a> {
     message: &'a str,
