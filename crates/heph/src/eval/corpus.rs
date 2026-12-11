@@ -1303,6 +1303,219 @@ pub fn with_skill(start: &Start, name: &str, text: &str, scratch: &Path) -> Resu
     })
 }
 
+/// An Athenaeum checkout as a replay reads it: the skills it holds and a hash of what a run
+/// takes from it.
+#[derive(Debug, Clone)]
+pub struct Checkout {
+    pub directory: PathBuf,
+    /// The skills, by name: each a directory under `skills/` with a `SKILL.md`.
+    pub skills: Vec<String>,
+    /// A hash of every file of those skills and of each lens (`packs/<name>/review.md`), by path.
+    pub sha256: String,
+}
+
+/// Where a pack's lens is in a checkout.
+fn lens_file(directory: &Path, lens: &str) -> PathBuf {
+    directory.join("packs").join(lens).join("review.md")
+}
+
+/// Read an Athenaeum checkout: which skills it has and what a run takes from it. Files in
+/// `skills/` that are not a skill's directory (the readme, the notes) are not taken.
+///
+/// # Errors
+///
+/// Returns why the directory is not a checkout a replay can use: it has no skill, a skill's name
+/// is one a lock would refuse, or something in it is a link.
+pub fn read_checkout(directory: &Path) -> Result<Checkout, String> {
+    let skills_directory = directory.join("skills");
+    let listing = std::fs::read_dir(&skills_directory).map_err(|e| {
+        format!(
+            "{} is not an Athenaeum checkout: its skills directory could not be read: {e}",
+            directory.display()
+        )
+    })?;
+    let mut skills = Vec::new();
+    for entry in listing {
+        let entry = entry.map_err(|e| format!("{}: {e}", skills_directory.display()))?;
+        let kind = entry
+            .file_type()
+            .map_err(|e| format!("{}: {e}", entry.path().display()))?;
+        if kind.is_dir() && entry.path().join("SKILL.md").is_file() {
+            skills.push(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    skills.sort();
+    if skills.is_empty() {
+        return Err(format!(
+            "{} holds no skill (a directory under skills/ with a SKILL.md), so it is not an Athenaeum checkout",
+            directory.display()
+        ));
+    }
+    // The names are the lock's, and a lock one name of which is refused is refused whole, so the
+    // agent would be given no skill at all.
+    crate::lock::parse(&lock_text(&skills)).map_err(|e| {
+        format!(
+            "{}: a skill's name is not one a lock may name: {e:?}",
+            directory.display()
+        )
+    })?;
+
+    let mut parts = Vec::new();
+    for skill in &skills {
+        parts.push(format!(
+            "skill {skill} {}",
+            hash::directory(&skills_directory.join(skill))?
+        ));
+    }
+    if let Ok(listing) = std::fs::read_dir(directory.join("packs")) {
+        let mut names: Vec<String> = listing
+            .flatten()
+            .filter(|e| e.path().join("review.md").is_file())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        for name in names {
+            parts.push(format!(
+                "pack {name} {}",
+                hash::file(&lens_file(directory, &name))?
+            ));
+        }
+    }
+    Ok(Checkout {
+        directory: directory.to_path_buf(),
+        skills,
+        sha256: hash::sha256(parts.join("\n").as_bytes()),
+    })
+}
+
+/// The lens text a checkout holds for a lens.
+///
+/// # Errors
+///
+/// Returns that the checkout has no such pack, or why it could not be read.
+pub fn checkout_lens(checkout: &Checkout, lens: &str) -> Result<String, String> {
+    if !crate::text::is_name(lens) {
+        return Err(format!(
+            "the lens name '{lens}' must be letters, digits, - and _"
+        ));
+    }
+    let file = lens_file(&checkout.directory, lens);
+    std::fs::read_to_string(&file).map_err(|e| {
+        format!(
+            "the Athenaeum checkout {} has no lens for `{lens}` ({}): {e}",
+            checkout.directory.display(),
+            file.display()
+        )
+    })
+}
+
+/// The lock a replay writes for a checkout: it names every skill the checkout holds, which is
+/// what the executor installs for the agent. The pin is a placeholder, since the executor reads
+/// only the names and the checkout is not a release.
+fn lock_text(skills: &[String]) -> String {
+    let names: Vec<String> = skills.iter().map(|s| format!("{s:?}")).collect();
+    format!(
+        "schema_version = 0\n\nsource = \"an Athenaeum checkout given to a replay\"\nrev = \"v0.0.0\"\ncommit = \"{}\"\nskills = [{}]\nharnesses = [\"claude-code\"]\n",
+        "0".repeat(40),
+        names.join(", ")
+    )
+}
+
+/// Put an Athenaeum checkout's skills, and a lock that names them, into the repository an entry
+/// starts from, as commits on a copy: `.athenaeum/skills` is replaced by the checkout's skills.
+///
+/// Where the start is a change (a review: `origin/main` is the base and the start is the change
+/// on top of it), the files are put in the base and the change is carried over onto it, so the
+/// diff a review reads is the corpus's change and not the skills. Otherwise they are one commit
+/// on top of the start. The corpus is not written.
+///
+/// # Errors
+///
+/// Returns why the copy could not be made.
+pub fn with_athenaeum(start: &Start, checkout: &Checkout, scratch: &Path) -> Result<Start, String> {
+    let at = scratch.join(format!(
+        "athenaeum-{}",
+        hash::sha256(format!("{}{}", checkout.sha256, start.commit).as_bytes())
+    ));
+    let _ = std::fs::remove_dir_all(&at);
+    crate::git::clone(&start.source, &at, &["--no-checkout"])?;
+    let base = git(&at, &["rev-parse", "--verify", "-q", "origin/main"]).ok();
+    let change_over = match &base {
+        Some(base)
+            if *base != start.commit
+                && git(&at, &["merge-base", "--is-ancestor", base, &start.commit]).is_ok() =>
+        {
+            Some(base.clone())
+        }
+        _ => None,
+    };
+
+    let lay = |at: &Path| -> Result<(), String> {
+        let vendored = at.join(".athenaeum/skills");
+        if vendored.exists() {
+            std::fs::remove_dir_all(&vendored)
+                .map_err(|e| format!("{}: {e}", vendored.display()))?;
+        }
+        for skill in &checkout.skills {
+            copy_tree(
+                &checkout.directory.join("skills").join(skill),
+                &vendored.join(skill),
+            )?;
+        }
+        let lock = at.join(".athenaeum/lock.toml");
+        std::fs::write(&lock, lock_text(&checkout.skills))
+            .map_err(|e| format!("{}: {e}", lock.display()))?;
+        git(at, &["add", "-A"])?;
+        git(
+            at,
+            &[
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "the Athenaeum under test",
+            ],
+        )
+        .map(|_| ())
+    };
+
+    if let Some(base) = change_over {
+        git(&at, &["checkout", "-q", "--detach", &base])?;
+        lay(&at)?;
+        git(&at, &["checkout", "-q", "-B", "main"])?;
+        git(&at, &["checkout", "-q", "-B", "change"])?;
+        git(
+            &at,
+            &[
+                "cherry-pick",
+                "--allow-empty",
+                "--keep-redundant-commits",
+                &format!("{base}..{}", start.commit),
+            ],
+        )
+        .map_err(|why| {
+            format!(
+                "the change an entry makes does not apply on the Athenaeum checkout's files: {why}"
+            )
+        })?;
+        let commit = git(&at, &["rev-parse", "HEAD"])?;
+        git(&at, &["checkout", "-q", "main"])?;
+        Ok(Start {
+            source: at.to_string_lossy().into_owned(),
+            commit,
+        })
+    } else {
+        git(&at, &["checkout", "-q", "--detach", &start.commit])?;
+        lay(&at)?;
+        git(&at, &["checkout", "-q", "-B", "main"])?;
+        let commit = git(&at, &["rev-parse", "HEAD"])?;
+        Ok(Start {
+            source: at.to_string_lossy().into_owned(),
+            commit,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

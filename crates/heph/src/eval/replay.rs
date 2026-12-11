@@ -1,7 +1,7 @@
 //! The replay: each entry of a frozen corpus through each arm, repeated, inside a budget.
 //!
 //! An arm names what is different about one way of running: the executor (a release of
-//! Hephaestium), the model, or one skill. Every run is made in a directory of its own under the
+//! Hephaestium), the model, one skill, or a whole Athenaeum checkout. Every run is made in a directory of its own under the
 //! suite's output directory, with no delivery, so nothing is pushed and nothing is opened.
 
 use std::collections::HashSet;
@@ -29,6 +29,9 @@ pub struct Arm {
     pub model: Option<String>,
     /// One skill: its name and the file whose text replaces it.
     pub skill: Option<(String, PathBuf)>,
+    /// A whole Athenaeum checkout: its skills, the lock that names them and the lens of each
+    /// review come from this directory and not from the corpus or the fixture.
+    pub athenaeum: Option<PathBuf>,
 }
 
 impl Arm {
@@ -50,6 +53,7 @@ impl Arm {
             release: None,
             model: None,
             skill: None,
+            athenaeum: None,
         };
         for part in rest.split(',').filter(|p| !p.is_empty()) {
             let (key, value) = part
@@ -71,22 +75,30 @@ impl Arm {
                     }
                     arm.skill = Some((skill.to_owned(), PathBuf::from(file)));
                 }
+                "athenaeum" => arm.athenaeum = Some(PathBuf::from(value)),
                 other => {
                     return Err(format!(
-                        "arm {name}: unknown key {other} (executor, release, model, skill)"
+                        "arm {name}: unknown key {other} (executor, release, model, skill, athenaeum)"
                     ));
                 }
             }
         }
+        if arm.athenaeum.is_some() && arm.skill.is_some() {
+            return Err(format!(
+                "arm {name}: athenaeum and skill both say what the skills are, so an arm has one and not both"
+            ));
+        }
         Ok(arm)
     }
 
-    /// In how many of the three things an arm may vary, the release, the model and the skill,
-    /// this one differs from another.
+    /// In how many of the four things an arm may vary, the release, the model, the skill and the
+    /// Athenaeum checkout, this one differs from another. A checkout is one thing however many
+    /// of its skills and lenses differ.
     fn differences(&self, other: &Self) -> usize {
         usize::from((&self.executor, &self.release) != (&other.executor, &other.release))
             + usize::from(self.model != other.model)
             + usize::from(self.skill != other.skill)
+            + usize::from(self.athenaeum != other.athenaeum)
     }
 }
 
@@ -110,7 +122,7 @@ pub fn check_arms(arms: &[Arm]) -> Result<(), String> {
         let differing = first.differences(arm);
         if differing > 1 {
             return Err(format!(
-                "arms {} and {} differ in {differing} things; arms differ in one thing (the release, the model or one skill) so that a difference has one cause",
+                "arms {} and {} differ in {differing} things; arms differ in one thing (the release, the model, one skill or the Athenaeum checkout) so that a difference has one cause",
                 first.name, arm.name
             ));
         }
@@ -145,39 +157,78 @@ struct Prepared<'a> {
     entry: &'a Entry,
     /// The start of each arm, in the arm order.
     starts: Vec<Start>,
-    lens_document: String,
+    /// The lens text of each arm, in the arm order: the corpus's, or the checkout's where the arm
+    /// is one.
+    lens_documents: Vec<String>,
+}
+
+/// The Athenaeum checkout of each arm that names one, in the arm order.
+fn read_checkouts(arms: &[Arm]) -> Result<Vec<Option<corpus::Checkout>>, String> {
+    arms.iter()
+        .map(|arm| {
+            arm.athenaeum
+                .as_deref()
+                .map(|directory| {
+                    corpus::read_checkout(directory).map_err(|e| format!("arm {}: {e}", arm.name))
+                })
+                .transpose()
+        })
+        .collect()
 }
 
 fn prepare<'a>(
     options: &Options,
+    checkouts: &[Option<corpus::Checkout>],
     entries: &[&'a Entry],
     scratch: &Path,
 ) -> Result<Vec<Prepared<'a>>, String> {
+    // A checkout with no lens for a review the corpus holds is refused before anything is made.
+    for entry in entries {
+        if let Entry::Review(review) = entry {
+            for (arm, checkout) in options.arms.iter().zip(checkouts) {
+                if let Some(checkout) = checkout {
+                    corpus::checkout_lens(checkout, &review.lens).map_err(|e| {
+                        format!(
+                            "arm {}: entry {} reviews under a lens: {e}",
+                            arm.name, review.id
+                        )
+                    })?;
+                }
+            }
+        }
+    }
     let mut prepared = Vec::new();
     for entry in entries {
         let start = corpus::materialise(&options.corpus, entry, scratch)?;
         let mut starts = Vec::new();
-        for arm in &options.arms {
-            starts.push(match &arm.skill {
-                Some((name, file)) => {
+        for (arm, checkout) in options.arms.iter().zip(checkouts) {
+            starts.push(match (&arm.skill, checkout) {
+                (Some((name, file)), _) => {
                     let text = std::fs::read_to_string(file)
                         .map_err(|e| format!("{}: {e}", file.display()))?;
                     corpus::with_skill(&start, name, &text, scratch)?
                 }
-                None => start.clone(),
+                (None, Some(checkout)) => corpus::with_athenaeum(&start, checkout, scratch)?,
+                (None, None) => start.clone(),
             });
         }
-        let lens_document = match entry {
-            Entry::Review(review) => {
-                std::fs::read_to_string(options.corpus.join(&review.lens_document))
-                    .map_err(|e| format!("{}: {e}", review.lens_document))?
-            }
-            Entry::Implement(_) | Entry::Actions(_) => String::new(),
-        };
+        let mut lens_documents = Vec::new();
+        for checkout in checkouts {
+            lens_documents.push(match (entry, checkout) {
+                (Entry::Review(review), Some(checkout)) => {
+                    corpus::checkout_lens(checkout, &review.lens)?
+                }
+                (Entry::Review(review), None) => {
+                    std::fs::read_to_string(options.corpus.join(&review.lens_document))
+                        .map_err(|e| format!("{}: {e}", review.lens_document))?
+                }
+                (Entry::Implement(_) | Entry::Actions(_), _) => String::new(),
+            });
+        }
         prepared.push(Prepared {
             entry,
             starts,
-            lens_document,
+            lens_documents,
         });
     }
     Ok(prepared)
@@ -316,7 +367,13 @@ impl Plan<'_> {
             .join(repeat.to_string());
         std::fs::create_dir_all(&directory).map_err(|e| format!("{}: {e}", directory.display()))?;
         let model = arm.model.as_deref().unwrap_or(&self.options.model);
-        let workload = workload_for(entry, start, model, self.options, &prepared.lens_document)?;
+        let workload = workload_for(
+            entry,
+            start,
+            model,
+            self.options,
+            &prepared.lens_documents[arm_index],
+        )?;
         let workload_file = directory.join("workload.json");
         let text = serde_json::to_string_pretty(&workload).map_err(|e| e.to_string())?;
         std::fs::write(&workload_file, text + "\n").map_err(|e| e.to_string())?;
@@ -456,6 +513,7 @@ impl Plan<'_> {
 /// Returns why the corpus was refused or a run could not be set up.
 pub fn run(options: &Options) -> Result<Results, String> {
     check_arms(&options.arms)?;
+    let checkouts = read_checkouts(&options.arms)?;
     let checked = corpus::check(&options.corpus)?;
     if checked
         .corpus
@@ -482,11 +540,7 @@ pub fn run(options: &Options) -> Result<Results, String> {
         corpus_sha256: checked.frozen.corpus_sha256.clone(),
         frozen_sha256: checked.frozen_file_sha256.clone(),
         frozen_on: checked.frozen.frozen_on.clone(),
-        arms: options
-            .arms
-            .iter()
-            .map(|a| used(a, &options.model))
-            .collect(),
+        arms: arms_used(options, &checkouts),
         entries: entries
             .iter()
             .map(|e| results::EntryUsed {
@@ -513,7 +567,7 @@ pub fn run(options: &Options) -> Result<Results, String> {
         fresh
     };
     std::fs::create_dir_all(&options.out).map_err(|e| format!("{}: {e}", options.out.display()))?;
-    let prepared = prepare(options, &entries, &options.out.join("starts"))?;
+    let prepared = prepare(options, &checkouts, &entries, &options.out.join("starts"))?;
     let beside = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf));
@@ -623,7 +677,16 @@ fn describe_arms(arms: &[ArmUsed]) -> String {
         .join(", ")
 }
 
-fn used(arm: &Arm, default_model: &str) -> ArmUsed {
+fn arms_used(options: &Options, checkouts: &[Option<corpus::Checkout>]) -> Vec<ArmUsed> {
+    options
+        .arms
+        .iter()
+        .zip(checkouts)
+        .map(|(a, checkout)| used(a, checkout.as_ref(), &options.model))
+        .collect()
+}
+
+fn used(arm: &Arm, checkout: Option<&corpus::Checkout>, default_model: &str) -> ArmUsed {
     ArmUsed {
         name: arm.name.clone(),
         executor: arm
@@ -639,6 +702,11 @@ fn used(arm: &Arm, default_model: &str) -> ArmUsed {
             .skill
             .as_ref()
             .map(|(name, file)| format!("{name}={}", file.display())),
+        athenaeum: arm
+            .athenaeum
+            .as_ref()
+            .map(|directory| directory.to_string_lossy().into_owned()),
+        athenaeum_sha256: checkout.map(|c| c.sha256.clone()),
     }
 }
 
@@ -655,5 +723,26 @@ mod tests {
         }
         let arm = Arm::parse("a=skill=scope-2=/tmp/skill.md").expect("a plain name");
         assert_eq!(arm.skill.map(|(name, _)| name), Some("scope-2".to_owned()));
+    }
+
+    #[test]
+    fn an_arm_may_name_an_athenaeum_checkout_and_it_counts_as_one_difference() {
+        let candidate = Arm::parse("c=athenaeum=/tmp/new").expect("a checkout");
+        let current = Arm::parse("r=athenaeum=/tmp/old").expect("a checkout");
+        assert_eq!(candidate.athenaeum, Some(PathBuf::from("/tmp/new")));
+        assert_eq!(candidate.differences(&current), 1);
+        assert_eq!(candidate.differences(&candidate.clone()), 0);
+        check_arms(&[candidate, current]).expect("one difference is allowed");
+    }
+
+    #[test]
+    fn a_checkout_and_a_second_difference_are_two_things_and_a_checkout_with_a_skill_is_not_an_arm()
+    {
+        let candidate = Arm::parse("c=athenaeum=/tmp/new,model=opus").expect("an arm");
+        let current = Arm::parse("r=athenaeum=/tmp/old").expect("an arm");
+        let refused = check_arms(&[candidate, current]).expect_err("two differences");
+        assert!(refused.contains("differ in 2 things"), "{refused}");
+        let both = Arm::parse("a=athenaeum=/tmp/new,skill=scope=/tmp/s.md").expect_err("both");
+        assert!(both.contains("one and not both"), "{both}");
     }
 }

@@ -580,6 +580,15 @@ fn say_header(out: &mut String, results: &Results) {
             results.completed_runs, results.spent_usd, results.budget_usd
         );
     }
+    for arm in &results.arms {
+        if let (Some(directory), Some(hash)) = (&arm.athenaeum, &arm.athenaeum_sha256) {
+            let _ = writeln!(
+                out,
+                "arm {}: athenaeum {directory} (skills and lenses sha256 {hash})",
+                arm.name
+            );
+        }
+    }
     say_review_basis(out, results);
     if results.runs_charged_their_cap > 0 {
         let _ = writeln!(
