@@ -23,6 +23,8 @@ expect() {
 
 sum() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
+sum_stdin() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
+
 repo=$scratch/repo
 mkdir -p "$repo"
 git -C "$repo" init -q -b main
@@ -43,7 +45,7 @@ report() {
     --arg f "${4:-$(sum "$repo/evals/synthetic/frozen.toml")}" \
     '{schema_version: 0, passed: $p, date: "2026-12-04", candidate_commit: $c, corpus: "synthetic",
       thresholds_sha256: $t, frozen_sha256: $f, paired_entries: 6, repeats: 3,
-      suite: {spent_usd: 4.2, budget_usd: 25}}' >"$repo/evals/gate-report.json"
+      suite: {spent_usd: 4.2, budget_usd: 25, planned_runs: 78, completed_runs: 78, stopped_by_budget: false}}' >"$repo/evals/gate-report.json"
 }
 check() { (cd "$repo" && "$release" gate-check "$1" "${2:-HEAD}" 2>&1); }
 notes() { (cd "$repo" && "$release" gate-notes "$1" "${2:-HEAD}" 2>&1); }
@@ -154,6 +156,126 @@ out=$(check v1.0.0); status=$?
 expect "a report with a digest that is not a sha256 is refused" $([[ $status -ne 0 && $out == *"digest"* ]] && echo 0 || echo 1)
 report "$first" true
 commit "test: the earlier report, with no digest" >/dev/null
+
+# ---- a report the release workflow's gate job produced, at a path of its own ----
+# The gate job writes its report outside the repository's evals/, and the publish job names it.
+here_digest=$(digest)
+mkdir -p "$scratch/generated"
+# generated <passed> <digest> <suite json> [file]: a report as the gate job writes it.
+generated() {
+  jq -n --argjson p "$1" --arg d "$2" --argjson s "$3" \
+    --arg t "$(sum "$repo/evals/thresholds.toml")" --arg f "$(sum "$repo/evals/synthetic/frozen.toml")" \
+    '{schema_version: 0, passed: $p, date: "2026-12-10", candidate_commit: "0123456789abcdef0123456789abcdef01234567",
+      shipped_digest: $d, corpus: "synthetic", thresholds_sha256: $t, frozen_sha256: $f,
+      paired_entries: 6, repeats: 3, suite: $s}' >"${4:-$scratch/generated/gate-report.json}"
+}
+complete='{"spent_usd": 4.2, "budget_usd": 8, "planned_runs": 78, "completed_runs": 78, "stopped_by_budget": false}'
+at() { (cd "$repo" && "$release" gate-check --report "$1" v1.0.0 HEAD 2>&1); }
+
+out=$(check v1.0.0); status=$?
+expect "setup: the committed report at the default path is stale for this commit" $([[ $status -ne 0 ]] && echo 0 || echo 1)
+generated true "$here_digest" "$complete"
+out=$(at "$scratch/generated/gate-report.json"); status=$?
+expect "a report at another path is accepted when it matches the content to release" $status
+out=$(cd "$repo" && GATE_REPORT="$scratch/generated/gate-report.json" "$release" gate-check v1.0.0 HEAD 2>&1); status=$?
+expect "the GATE_REPORT variable names the report as the option does" $status
+named_notes=$(cd "$repo" && "$release" gate-notes --report "$scratch/generated/gate-report.json" v1.0.0 HEAD 2>&1)
+expect "the notes are written from the named report" $([[ $named_notes == *"passed"*"0123456789abcdef0123456789abcdef01234567"*"4.2 of its budget of \$8"* ]] && echo 0 || echo 1)
+
+out=$(at "$scratch/generated/none.json"); status=$?
+expect "a report that is not there is refused, naming the path" $([[ $status -ne 0 && $out == *"none.json"* ]] && echo 0 || echo 1)
+generated true "$(printf 'x' | sum_stdin)" "$complete"
+out=$(at "$scratch/generated/gate-report.json"); status=$?
+expect "a report whose shipped_digest is not that of the content to release is refused" $([[ $status -ne 0 && $out == *"shipped content"* && $out == *"run the evaluation again"* ]] && echo 0 || echo 1)
+generated false "$here_digest" "$complete"
+out=$(at "$scratch/generated/gate-report.json"); status=$?
+expect "a report of a gate that failed is refused at another path too" $([[ $status -ne 0 && $out == *"did not pass"* ]] && echo 0 || echo 1)
+generated true "$here_digest" '{"spent_usd": 1.0, "budget_usd": 8, "planned_runs": 78, "completed_runs": 20, "stopped_by_budget": true}'
+out=$(at "$scratch/generated/gate-report.json"); status=$?
+expect "a report from a suite that stopped on its budget is refused even if it says passed" $([[ $status -ne 0 && $out == *"incomplete"* ]] && echo 0 || echo 1)
+generated true "$here_digest" '{"spent_usd": 1.0, "budget_usd": 8, "planned_runs": 78, "completed_runs": 20, "stopped_by_budget": false}'
+out=$(at "$scratch/generated/gate-report.json"); status=$?
+expect "a report from a suite that did fewer runs than it planned is refused" $([[ $status -ne 0 && $out == *"incomplete"* ]] && echo 0 || echo 1)
+generated true "$here_digest" '{"spent_usd": 4.2, "planned_runs": 78, "completed_runs": 78, "stopped_by_budget": false}'
+out=$(at "$scratch/generated/gate-report.json"); status=$?
+expect "a report from a suite with no budget is refused" $([[ $status -ne 0 && $out == *"budget"* ]] && echo 0 || echo 1)
+generated true "$here_digest" '{"spent_usd": 4.2, "budget_usd": 0, "planned_runs": 78, "completed_runs": 78, "stopped_by_budget": false}'
+out=$(at "$scratch/generated/gate-report.json"); status=$?
+expect "a report from a suite with a budget of nothing is refused" $([[ $status -ne 0 && $out == *"budget"* ]] && echo 0 || echo 1)
+generated true "$here_digest" "$complete"
+jq '.thresholds_sha256 = "0"' "$scratch/generated/gate-report.json" >"$scratch/generated/t.json"
+out=$(at "$scratch/generated/t.json"); status=$?
+expect "a report made under other thresholds is refused at another path too" $([[ $status -ne 0 && $out == *"thresholds"* ]] && echo 0 || echo 1)
+jq '.frozen_sha256 = "0"' "$scratch/generated/gate-report.json" >"$scratch/generated/f.json"
+out=$(at "$scratch/generated/f.json"); status=$?
+expect "a report against another corpus is refused at another path too" $([[ $status -ne 0 && $out == *"frozen"* ]] && echo 0 || echo 1)
+out=$(cd "$repo" && "$release" gate-check --report 2>&1); status=$?
+expect "the report option with no file is a usage error" $([[ $status -eq 2 ]] && echo 0 || echo 1)
+
+# ---- only the tip of main is released ----
+tip=$(git -C "$repo" rev-parse HEAD)
+out=$(cd "$repo" && "$release" is-tip "$tip" "$tip" 2>&1); status=$?
+expect "a commit that is the tip of main is released" $status
+out=$(cd "$repo" && "$release" is-tip "$first" "$tip" 2>&1); status=$?
+expect "a commit that is not the tip is refused, naming both" $([[ $status -ne 0 && $out == *"$first"* && $out == *"$tip"* && $out == *"not the tip"* ]] && echo 0 || echo 1)
+out=$(cd "$repo" && "$release" is-tip "$tip" "" 2>&1); status=$?
+expect "a tip that could not be read refuses the release" $([[ $status -ne 0 ]] && echo 0 || echo 1)
+
+# ---- which subjects would release ----
+would() { (cd "$repo" && "$release" would-release "$@" 2>&1); }
+for subject in "feat: a feature" "feat(scope): a scoped feature" "fix: a fix" "perf(heph): faster" "refactor!: a breaking refactor" "feat(api)!: a breaking feature"; do
+  out=$(would "$subject"); status=$?
+  expect "would-release: '$subject' releases" $status
+done
+out=$(would $'chore: tidy\n\nBREAKING CHANGE: the flag is gone'); status=$?
+expect "would-release: a BREAKING CHANGE footer releases" $status
+for subject in "docs: words" "test: more" "chore: tidy" "ci: a job" "refactor: a rename" "build: a lock" "style: spaces" "revert: a change" "not conventional at all"; do
+  out=$(would "$subject"); status=$?
+  expect "would-release: '$subject' does not release" $([[ $status -eq 1 ]] && echo 0 || echo 1)
+done
+out=$(would "docs: words" "chore: tidy" "fix: one of them fixes"); status=$?
+expect "would-release: one releasing message among several releases" $status
+out=$(would); status=$?
+expect "would-release: no message is a usage error" $([[ $status -eq 2 ]] && echo 0 || echo 1)
+
+# ---- the stored report of a pull request's gate ----
+# The store is a branch of the repository; a directory stands in for a checkout of it here, so this
+# shows what the lookup accepts and refuses, and not that GitHub serves it.
+store=$scratch/store
+mkdir -p "$store/reports"
+stored() { (cd "$repo" && GATE_STORE_DIR="$store" "$release" stored-report "$1" 2>&1); }
+sd=$(digest)
+out=$(stored "$sd"); status=$?
+expect "no stored report for a digest is refused, naming the digest" $([[ $status -ne 0 && $out == *"no stored gate report"* && $out == *"$sd"* ]] && echo 0 || echo 1)
+generated true "$sd" "$complete" "$store/reports/$sd.json"
+out=$(stored "$sd"); status=$?
+expect "a stored passing report for the digest is printed" $([[ $status -eq 0 && $(jq -r .shipped_digest <<<"$out") == "$sd" ]] && echo 0 || echo 1)
+echo '{"arms": []}' >"$store/reports/$sd.results.json"
+out=$(cd "$repo" && GATE_STORE_DIR="$store" "$release" stored-report "$sd" --results 2>&1); status=$?
+expect "the results stored beside a report are printed with --results" $([[ $status -eq 0 && $out == *arms* ]] && echo 0 || echo 1)
+out=$(stored "not-a-digest"); status=$?
+expect "a digest that is not a sha256 is refused, so it cannot name another path" $([[ $status -ne 0 ]] && echo 0 || echo 1)
+other=$(printf 'other' | sum_stdin)
+cp "$store/reports/$sd.json" "$store/reports/$other.json"
+out=$(stored "$other"); status=$?
+expect "a stored report filed under another digest than it measured is refused" $([[ $status -ne 0 && $out == *"shipped content"* ]] && echo 0 || echo 1)
+generated true "$sd" "$complete" "$store/reports/$sd.json"
+jq '.thresholds_sha256 = "0"' "$store/reports/$sd.json" >"$store/t.json" && mv "$store/t.json" "$store/reports/$sd.json"
+out=$(stored "$sd"); status=$?
+expect "a stored report made under other thresholds is refused" $([[ $status -ne 0 && $out == *"thresholds"* ]] && echo 0 || echo 1)
+generated true "$sd" "$complete" "$store/reports/$sd.json"
+jq '.frozen_sha256 = "0"' "$store/reports/$sd.json" >"$store/t.json" && mv "$store/t.json" "$store/reports/$sd.json"
+out=$(stored "$sd"); status=$?
+expect "a stored report made against another corpus is refused" $([[ $status -ne 0 && $out == *"frozen"* ]] && echo 0 || echo 1)
+generated false "$sd" "$complete" "$store/reports/$sd.json"
+out=$(stored "$sd"); status=$?
+expect "a stored report of a gate that failed is refused" $([[ $status -ne 0 && $out == *"did not pass"* ]] && echo 0 || echo 1)
+generated true "$sd" '{"spent_usd": 1.0, "budget_usd": 8, "planned_runs": 78, "completed_runs": 20, "stopped_by_budget": true}' "$store/reports/$sd.json"
+out=$(stored "$sd"); status=$?
+expect "a stored report of an incomplete suite is refused" $([[ $status -ne 0 && $out == *"incomplete"* ]] && echo 0 || echo 1)
+printf 'not json' >"$store/reports/$sd.json"
+out=$(stored "$sd"); status=$?
+expect "a stored file that is not a report is refused" $([[ $status -ne 0 ]] && echo 0 || echo 1)
 
 # ---- overrides ----
 report "$first" false

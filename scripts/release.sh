@@ -10,13 +10,25 @@
 #                        fail if the text on stdin credits an agent
 #   release.sh check-version BINARY VERSION
 #                        fail unless BINARY --version reports VERSION
-#   release.sh gate-check TAG TARGET
+#   release.sh gate-check [--report FILE] TAG TARGET
 #                        fail unless the evaluation gate passed for the commit TARGET, or a
-#                        person recorded an override for TAG
+#                        person recorded an override for TAG. The report is FILE, else the
+#                        GATE_REPORT variable, else evals/gate-report.json: the release workflow's
+#                        gate job writes one of its own, and the job that publishes names it
+#   release.sh would-release MESSAGE...
+#                        exit 0 when any commit message would bump the version (feat, fix, perf or
+#                        a breaking change), 1 when none would
+#   release.sh stored-report DIGEST [--results]
+#                        (with --results, print the replay's results stored beside it) print the gate report stored for the shipped content DIGEST (the
+#                        gate-reports branch) when it passed and fits this repository's
+#                        thresholds and corpus; otherwise fail, saying why
+#   release.sh is-tip TARGET TIP
+#                        fail unless TARGET is TIP, the commit main points at now: only the latest
+#                        main is released
 #   release.sh shipped-digest COMMIT
 #                        print the digest of what a release ships at COMMIT, the content the gate
 #                        report rests on, which a squash merge does not change
-#   release.sh gate-notes TAG TARGET
+#   release.sh gate-notes [--report FILE] TAG TARGET
 #                        print the release notes' section on the gate: how it passed, or who
 #                        overrode it and why
 #
@@ -169,8 +181,9 @@ check_version() {
 
 # The evaluation gate. A release is made only when `heph eval gate` passed for the code being
 # released, or when a person has recorded, in a file named for the tag, that they released
-# without it and why. Either is a file in the repository, so it arrives by pull request.
-REPORT=evals/gate-report.json
+# without it and why. The report is one the release workflow's gate job made, or one committed in
+# the repository; the override is a file in the repository, so it arrives by pull request.
+REPORT=${GATE_REPORT:-evals/gate-report.json}
 OVERRIDES=evals/overrides
 # Paths a change may touch after the report was made without making the report stale: the
 # evaluation's own files and documents. Anything else is code or content that was not evaluated.
@@ -269,15 +282,12 @@ check_override_author() {
 
 # Whether the report on the gate is good for the commit being released, and why not.
 check_report() {
-  local target=$1 tag=$2 candidate digest here frozen path ok=1 thresholds
+  local target=$1 tag=$2 candidate digest here path ok=1
   if [[ ! -f $REPORT ]]; then
-    echo "no gate report: run the evaluation and commit $REPORT, or record an override in $OVERRIDES/$tag.toml (a GitHub login, a reason of at least ten characters and a date: see evals/README.md)" >&2
+    echo "no gate report at $REPORT: the release workflow's gate job makes one, or record an override in $OVERRIDES/$tag.toml (a GitHub login, a reason of at least ten characters and a date: see evals/README.md)" >&2
     return 1
   fi
-  if ! jq -e '.passed == true' "$REPORT" >/dev/null 2>&1; then
-    echo "the gate report $REPORT says the gate did not pass" >&2
-    return 1
-  fi
+  report_standing || return 1
   candidate=$(jq -r '.candidate_commit // ""' "$REPORT")
   digest=$(jq -r '.shipped_digest // ""' "$REPORT")
   if [[ -n $digest ]]; then
@@ -312,13 +322,36 @@ check_report() {
     done < <(git diff --name-only "$candidate" "$target")
     ((ok == 1)) || return 1
   fi
+  report_basis
+}
+
+# Whether the report says the gate passed, and was made by a suite that was bounded and ran in full.
+report_standing() {
+  if ! jq -e '.passed == true' "$REPORT" >/dev/null 2>&1; then
+    echo "the gate report $REPORT says the gate did not pass" >&2
+    return 1
+  fi
+  # A suite with no budget, or one that did not run all it planned, is not a measurement a
+  # release rests on, whatever else the report says.
+  if ! jq -e '(.suite.budget_usd // 0) > 0' "$REPORT" >/dev/null 2>&1; then
+    echo "the gate report $REPORT was made by a suite with no budget: a replay is always bounded, so run the evaluation again" >&2
+    return 1
+  fi
+  if ! jq -e '(.suite.stopped_by_budget == false) and ((.suite.planned_runs // 0) > 0) and (.suite.completed_runs == .suite.planned_runs)' "$REPORT" >/dev/null 2>&1; then
+    echo "the gate report $REPORT was made by an incomplete suite: run the evaluation again" >&2
+    return 1
+  fi
+}
+
+# Whether the report was made under the thresholds and the frozen corpus the repository holds now.
+report_basis() {
+  local thresholds frozen path ok=0
   thresholds=$(jq -r '.thresholds_sha256 // ""' "$REPORT")
   if [[ $thresholds != "$(sha256_of evals/thresholds.toml)" ]]; then
     echo "the gate report was made under thresholds that are not those of evals/thresholds.toml" >&2
     return 1
   fi
   frozen=$(jq -r '.frozen_sha256 // ""' "$REPORT")
-  ok=0
   for path in evals/*/frozen.toml; do
     [[ -f $path && $(sha256_of "$path") == "$frozen" ]] && ok=1
   done
@@ -328,8 +361,103 @@ check_report() {
   fi
 }
 
+# Whether any of the commit messages given would bump the version, the way `version` reads them: a
+# feat, a fix, a perf, or a breaking change. A squash merge's message is the pull request's title.
+would_release() {
+  local message
+  if (($# == 0)); then
+    echo "usage: release.sh would-release MESSAGE..." >&2
+    return 2
+  fi
+  for message in "$@"; do
+    if (($(bump_of "$message") > 0)); then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# The gate report stored for the shipped content DIGEST, printed when it is good for this
+# repository's thresholds and corpus. The store is the `gate-reports` branch, which a pull
+# request's gate writes `reports/<digest>.json` to; GATE_STORE_DIR names a checkout of it instead.
+stored_report() {
+  local digest=${1:-} kind=${2:-} tmp status=0 name
+  if ! [[ $digest =~ ^[0-9a-f]{64}$ ]]; then
+    echo "usage: release.sh stored-report DIGEST (a sha256, as shipped-digest prints it)" >&2
+    return 2
+  fi
+  name=$digest.json
+  [[ $kind == --results ]] && name=$digest.results.json
+  tmp=$(mktemp)
+  if [[ -n ${GATE_STORE_DIR:-} ]]; then
+    cp "$GATE_STORE_DIR/reports/$name" "$tmp" 2>/dev/null || status=1
+  else
+    gh api -H "Accept: application/vnd.github.raw" \
+      "repos/${GITHUB_REPOSITORY:?GITHUB_REPOSITORY names the repository}/contents/reports/$name?ref=gate-reports" >"$tmp" 2>/dev/null || status=1
+  fi
+  if ((status != 0)); then
+    rm -f "$tmp"
+    echo "no stored gate report for shipped content $digest" >&2
+    return 1
+  fi
+  # The replay's results sit beside the report, which is what vouches for them.
+  if [[ $kind == --results ]]; then
+    cat "$tmp"
+    rm -f "$tmp"
+    return 0
+  fi
+  REPORT=$tmp
+  if ! jq -e . "$REPORT" >/dev/null 2>&1; then
+    rm -f "$tmp"
+    echo "the stored file for $digest is not a gate report" >&2
+    return 1
+  fi
+  if [[ $(jq -r '.shipped_digest // ""' "$REPORT") != "$digest" ]]; then
+    rm -f "$tmp"
+    echo "the stored report for $digest measured other shipped content than that: run the evaluation again" >&2
+    return 1
+  fi
+  if ! { report_standing && report_basis; }; then
+    rm -f "$tmp"
+    return 1
+  fi
+  cat "$tmp"
+  rm -f "$tmp"
+}
+
+# Reads `--report FILE` off the front of the arguments into REPORT, and leaves the rest in ARGS.
+ARGS=()
+take_report_option() {
+  ARGS=()
+  if [[ ${1:-} == --report ]]; then
+    if [[ -z ${2:-} ]]; then
+      echo "--report needs the file of the gate report" >&2
+      exit 2
+    fi
+    REPORT=$2
+    shift 2
+  fi
+  ARGS=("$@")
+}
+
+# Whether TARGET is the commit main points at (TIP). The workflow reads TIP from GitHub, and a
+# release made from an older commit is refused: it would tag content main has already moved past.
+is_tip() {
+  local target=${1:?usage: release.sh is-tip TARGET TIP} tip=${2:-}
+  if [[ -z $tip ]]; then
+    echo "the tip of main could not be read, so $target is not released" >&2
+    return 1
+  fi
+  if [[ $target != "$tip" ]]; then
+    echo "$target is not the tip of main, which is $tip: only the latest main is released, and the run for $tip makes the release" >&2
+    return 1
+  fi
+}
+
 gate_check() {
-  local tag=${1:?usage: release.sh gate-check TAG TARGET} target=${2:?usage: release.sh gate-check TAG TARGET}
+  take_report_option "$@"
+  set -- "${ARGS[@]}"
+  local tag=${1:?usage: release.sh gate-check [--report FILE] TAG TARGET} target=${2:?usage: release.sh gate-check [--report FILE] TAG TARGET}
   local file=$OVERRIDES/$tag.toml
   # An override that is there is held to its rules whether or not the gate passed, so that a
   # half-written one is not quietly ignored.
@@ -344,7 +472,9 @@ gate_check() {
 }
 
 gate_notes() {
-  local tag=${1:?usage: release.sh gate-notes TAG TARGET} file
+  take_report_option "$@"
+  set -- "${ARGS[@]}"
+  local tag=${1:?usage: release.sh gate-notes [--report FILE] TAG TARGET} file
   file=$OVERRIDES/$tag.toml
   printf '## Evaluation gate\n\n'
   if [[ -f $file ]]; then
@@ -362,11 +492,14 @@ case ${1:-} in
   lint) lint ;;
   attribution) attribution ;;
   check-version) check_version "${2:-}" "${3:-}" ;;
-  gate-check) gate_check "${2:-}" "${3:-}" ;;
+  gate-check) gate_check "${@:2}" ;;
+  is-tip) is_tip "${2:-}" "${3:-}" ;;
+  would-release) would_release "${@:2}" ;;
+  stored-report) stored_report "${2:-}" "${3:-}" ;;
   shipped-digest) shipped_digest "${2:-}" ;;
-  gate-notes) gate_notes "${2:-}" "${3:-}" ;;
+  gate-notes) gate_notes "${@:2}" ;;
   *)
-    echo "usage: release.sh version|notes|lint|attribution|check-version BINARY VERSION|gate-check TAG TARGET|gate-notes TAG TARGET|shipped-digest COMMIT" >&2
+    echo "usage: release.sh version|notes|lint|attribution|check-version BINARY VERSION|gate-check [--report FILE] TAG TARGET|is-tip TARGET TIP|would-release MESSAGE...|stored-report DIGEST [--results]|gate-notes [--report FILE] TAG TARGET|shipped-digest COMMIT" >&2
     exit 2
     ;;
 esac
