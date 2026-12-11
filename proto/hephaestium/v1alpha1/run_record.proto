@@ -158,6 +158,36 @@ message RunRecord {
   // The agent session the run was, so a person can find its history. Absent from a record kept
   // before the executor wrote it, and from a run that started no agent.
   AgentSession agent_session = 50;
+
+  // The sittings a person had in the run's container after it was blocked or ended, one for each
+  // `heph attach`. Reported by the machine that holds the run, after the run's record was sent,
+  // so a record as the executor wrote it has none. A record kept before the field existed has
+  // none, and a reader that does not know it ignores it.
+  repeated InteractiveSession interactive_sessions = 51;
+}
+
+// One sitting of a person in a run's container: who, when and for how long. It holds no words:
+// what the person typed, and what the agent answered, stay in the runtime's own store on the
+// worker, and no field here can carry them.
+message InteractiveSession {
+  // The operating system's user of whoever ran `heph attach`.
+  string os_user = 1;
+  // The GitHub login the person gave, when they gave one. Empty when they did not.
+  string github_login = 2;
+  // When the person went in and when they left.
+  google.protobuf.Timestamp started_at = 3;
+  google.protobuf.Timestamp ended_at = 4;
+  // How long the sitting lasted, in whole seconds.
+  uint64 seconds = 5;
+  // The exit status of the runtime in the container. Absent when it left no status, as when it
+  // was ended by a signal.
+  optional int32 exit_code = 6;
+  // Whose turns the session holds. Always `person`: the agent's own turns are in the run's
+  // events, and a person's are marked so that they are never read as the agent's.
+  string turns_by = 7;
+  // The process of `heph attach`, which with the start time names the sitting, so that a
+  // sitting reported twice is one.
+  uint32 process = 8;
 }
 
 // One ticket an agent proposes for a gap it found outside its change.

@@ -303,3 +303,63 @@ fn context_use_survives_a_round_trip_and_an_absent_share_stays_absent() {
     let back: RunRecord = serde_json::from_str(&text).unwrap();
     assert_eq!(back.context_use, record.context_use);
 }
+
+#[test]
+fn an_interactive_session_survives_a_round_trip_and_an_absent_exit_stays_absent() {
+    let text = fs::read_to_string(
+        cases_root().join("RunRecord/valid/completed-with-an-interactive-session.json"),
+    )
+    .unwrap();
+    let record: RunRecord = serde_json::from_str(&text).unwrap();
+    assert_eq!(record.interactive_sessions.len(), 2);
+    let first = &record.interactive_sessions[0];
+    assert_eq!(first.os_user, "erin");
+    assert_eq!(first.github_login, "erinversfeldcodes");
+    assert_eq!(first.seconds, 450);
+    assert_eq!(first.exit_code, Some(0));
+    assert_eq!(first.turns_by, "person");
+    assert_eq!(first.process, 4242);
+    assert_eq!(record.interactive_sessions[1].exit_code, None);
+
+    let again = serde_json::to_string(&record).unwrap();
+    assert!(again.contains("\"interactiveSessions\""), "{again}");
+    let back: RunRecord = serde_json::from_str(&again).unwrap();
+    assert_eq!(back.interactive_sessions, record.interactive_sessions);
+}
+
+/// The words of a sitting are never in the record. The message has the fields that say who,
+/// when and for how long, and nothing that could hold what was typed, what was answered or a
+/// credential: a field added to it must be added here, in sight of whoever reviews that.
+#[test]
+fn an_interactive_session_has_no_field_that_could_carry_the_transcript_or_a_token() {
+    let proto = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../proto/hephaestium/v1alpha1/run_record.proto"),
+    )
+    .unwrap();
+    let body = proto
+        .split("message InteractiveSession {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+        .expect("the message");
+    let mut names: Vec<&str> = body
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("//") && line.contains(" = "))
+        .filter_map(|line| line.split(" = ").next()?.split_whitespace().last())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "ended_at",
+            "exit_code",
+            "github_login",
+            "os_user",
+            "process",
+            "seconds",
+            "started_at",
+            "turns_by"
+        ]
+    );
+}
