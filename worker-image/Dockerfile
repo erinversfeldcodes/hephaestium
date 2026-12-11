@@ -137,5 +137,8 @@ RUN test "$(/usr/local/bin/heph-hook --version)" = "heph-hook ${HEPHAESTIUM_VERS
 # of the run's uid in this image and no home for one. The agent updates itself nowhere: the
 # version above is the version.
 ENV DISABLE_AUTOUPDATER=1
+# The source label ties the package to this repository. A workflow's token may create a package
+# in the registry only through it: without it the first push is refused as "denied".
 LABEL org.opencontainers.image.title="hephaestium worker image" \
-      org.opencontainers.image.version="${HEPHAESTIUM_VERSION}"
+      org.opencontainers.image.version="${HEPHAESTIUM_VERSION}" \
+      org.opencontainers.image.source="https://github.com/erinversfeldcodes/hephaestium"
