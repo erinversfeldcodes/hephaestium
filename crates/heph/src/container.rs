@@ -215,7 +215,7 @@ pub fn wrap_named(
         let _ = std::fs::create_dir_all(spec.mount.join(TOOL_HOME));
     }
     (
-        command_line(spec, &name, command, directory, environment),
+        command_line(spec, &name, command, directory, environment, false),
         Some(name),
     )
 }
@@ -231,6 +231,7 @@ fn command_line(
     command: &[String],
     directory: &Path,
     environment: &[(String, String)],
+    terminal: bool,
 ) -> Vec<String> {
     let mount = spec.mount.display();
     // A command is started with only the environment it was given, which holds neither a search
@@ -251,6 +252,9 @@ fn command_line(
         .iter()
         .map(|word| (*word).to_owned()),
     );
+    if terminal {
+        words.push("--tty".to_owned());
+    }
     words.extend(limits());
     words.extend(
         [
@@ -278,6 +282,56 @@ fn command_line(
     words.push(spec.image.clone());
     words.extend(command.iter().cloned());
     words
+}
+
+/// The words of `docker run` for a person's session in `spec`'s container: exactly what
+/// [`wrap`] chooses for a command of the run, with a terminal attached. The container is named
+/// `name`, and is removed when the person leaves.
+#[must_use]
+pub fn attached_line(
+    spec: &Spec,
+    name: &str,
+    command: &[String],
+    directory: &Path,
+    environment: &[(String, String)],
+) -> Vec<String> {
+    command_line(spec, name, command, directory, environment, true)
+}
+
+/// Why a `docker run` line is not one that holds a container to the limits every run has: it must
+/// be removed when it ends, run as a user and not root, have no capabilities and be unable to gain
+/// any, and be on a limited network unless the operator said the network is open.
+///
+/// # Errors
+///
+/// What the line lacks.
+pub fn holds_limits(words: &[String], network_open: bool) -> Result<(), String> {
+    let has = |pair: &[&str]| {
+        words
+            .windows(pair.len())
+            .any(|window| window.iter().zip(pair).all(|(a, b)| a == b))
+    };
+    for (pair, lack) in [
+        (&["--rm"][..], "is not removed when it ends"),
+        (&["--cap-drop", "ALL"][..], "does not drop its capabilities"),
+        (
+            &["--security-opt", "no-new-privileges"][..],
+            "can gain privileges",
+        ),
+    ] {
+        if !has(pair) {
+            return Err(format!("the container {lack}"));
+        }
+    }
+    if !words.iter().any(|word| word == "--user") {
+        return Err("the container does not run as the run's user".to_owned());
+    }
+    let limited = words.iter().any(|word| word == "--network")
+        && has(&["-e", "NO_PROXY=localhost,127.0.0.1"]);
+    if !network_open && !limited {
+        return Err("the container's network is not limited".to_owned());
+    }
+    Ok(())
 }
 
 /// What the `docker` client needs that a command's own environment lacks: where to find the
@@ -400,7 +454,92 @@ mod tests {
             &["true".to_owned()],
             Path::new("/work/run-1"),
             &environment,
+            false,
         )
+    }
+
+    fn limited_spec() -> Spec {
+        Spec {
+            network: Some("heph-run".to_owned()),
+            proxy: Some("http://allowlist:3128".to_owned()),
+            ..spec()
+        }
+    }
+
+    fn attached(spec: &Spec) -> Vec<String> {
+        attached_line(
+            spec,
+            "heph-attach-1",
+            &["claude".to_owned()],
+            Path::new("/work/run-1"),
+            &[],
+        )
+    }
+
+    #[test]
+    fn a_persons_session_has_the_runs_own_flags_and_a_terminal_and_nothing_else() {
+        let spec = limited_spec();
+        let run = command_line(
+            &spec,
+            "heph-attach-1",
+            &["claude".to_owned()],
+            Path::new("/work/run-1"),
+            &[],
+            false,
+        );
+        let mut person = attached(&spec);
+
+        let at = person
+            .iter()
+            .position(|word| word == "--tty")
+            .expect("a terminal");
+        person.remove(at);
+
+        assert_eq!(person, run);
+    }
+
+    #[test]
+    fn a_line_that_holds_the_runs_limits_is_accepted() {
+        assert_eq!(holds_limits(&attached(&limited_spec()), false), Ok(()));
+    }
+
+    #[test]
+    fn a_line_without_a_limit_is_refused() {
+        let words = attached(&limited_spec());
+        let user = format!(
+            "{}:{}",
+            rustix::process::getuid().as_raw(),
+            rustix::process::getgid().as_raw()
+        );
+        let without = |pair: &[&str]| {
+            let at = words
+                .windows(pair.len())
+                .position(|w| w.iter().zip(pair).all(|(a, b)| a == b))
+                .expect("the pair is there");
+            let mut words = words.clone();
+            words.drain(at..at + pair.len());
+            words
+        };
+
+        for (pair, lack) in [
+            (&["--rm"][..], "removed"),
+            (&["--cap-drop", "ALL"][..], "capabilities"),
+            (&["--security-opt", "no-new-privileges"][..], "privileges"),
+            (&["--user", user.as_str()][..], "user"),
+            (&["--network", "heph-run"][..], "network"),
+        ] {
+            let error = holds_limits(&without(pair), false).expect_err("a violation");
+            assert!(error.contains(lack), "{pair:?}: {error}");
+        }
+        assert!(
+            holds_limits(&attached(&spec()), false).is_err(),
+            "no network"
+        );
+        assert_eq!(
+            holds_limits(&attached(&spec()), true),
+            Ok(()),
+            "said to be open"
+        );
     }
 
     fn given(words: &[String]) -> Vec<&str> {

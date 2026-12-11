@@ -362,8 +362,10 @@ fn run_first_agent<W: Write>(
 /// A container whose network is not limited is not started unless the operator said so.
 fn contain(options: &Options) -> Result<(), Refused> {
     let container = &options.container;
+    let kept = options.record.with_file_name(heph::attach::CONTAINER_FILE);
     let Some(image) = &container.image else {
         heph::container::set(None);
+        let _ = std::fs::remove_file(&kept);
         return Ok(());
     };
     let limited = container.network.is_some() && container.proxy.is_some();
@@ -378,6 +380,18 @@ fn contain(options: &Options) -> Result<(), Refused> {
         proxy: container.proxy.clone(),
         mount: options.work_dir.clone(),
     }));
+    // What a person who later drops into the run needs to start the same container. Without it,
+    // `heph attach` refuses the run, and never guesses at one.
+    let _ = std::fs::write(
+        &kept,
+        serde_json::json!({
+            "image": image,
+            "network": container.network,
+            "proxy": container.proxy,
+            "openNetwork": container.open,
+        })
+        .to_string(),
+    );
     Ok(())
 }
 

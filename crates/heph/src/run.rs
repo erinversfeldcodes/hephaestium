@@ -270,7 +270,7 @@ pub fn resume(
 
 /// The directory of the run a reference names: a workload id, a run's directory or the
 /// checkout in one.
-fn run_named(reference: &str, runs: &Path) -> Option<PathBuf> {
+pub(crate) fn run_named(reference: &str, runs: &Path) -> Option<PathBuf> {
     let path = Path::new(reference);
     if path.is_dir() {
         return std::iter::successors(Some(path), |p| p.parent())
