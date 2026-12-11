@@ -966,6 +966,48 @@ defmodule ControlPlane.ApiTest do
       assert Map.fetch!(body, "reached") == nil
     end
 
+    test "a run says the agent session its record names, and the container its commands ran in" do
+      id = seed_kind(63_330, %{}, "completed")
+
+      :ok =
+        Workloads.keep_record(id, %{
+          "outcome" => "OUTCOME_COMPLETED",
+          "agentSession" => %{
+            "runtime" => "claude_code",
+            "sessionId" => "5f0c1b9e-2d4a-4c1e-9a77-3b8e6d2f1a40",
+            "container" => "heph-4242-3"
+          }
+        })
+
+      agent = json(get_as("/api/workloads/#{id}"))["agent"]
+
+      assert agent["session_id"] == "5f0c1b9e-2d4a-4c1e-9a77-3b8e6d2f1a40"
+      assert agent["container"] == "heph-4242-3"
+      assert agent["runtime"] == "claude_code"
+    end
+
+    test "a run whose runtime reported no session says none, and a record from before the field still reads" do
+      reported_none = seed_kind(63_331, %{}, "completed")
+
+      :ok =
+        Workloads.keep_record(reported_none, %{
+          "outcome" => "OUTCOME_COMPLETED",
+          "agentSession" => %{"runtime" => "claude_code"}
+        })
+
+      old = seed_kind(63_332, %{}, "completed")
+      :ok = Workloads.keep_record(old, %{"outcome" => "OUTCOME_COMPLETED"})
+
+      for id <- [reported_none, old] do
+        agent = json(get_as("/api/workloads/#{id}"))["agent"]
+
+        assert Map.fetch!(agent, "session_id") == nil
+        assert Map.fetch!(agent, "container") == nil
+        # What the run was asked to use is still said, as it was.
+        assert agent["runtime"] == "claude_code"
+      end
+    end
+
     test "what a run reached is cleaned of terminal escapes, as the other text of the agent is" do
       id = seed_kind(63_324, %{}, "completed")
 
