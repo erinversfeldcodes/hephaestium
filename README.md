@@ -302,6 +302,21 @@ the ticket, naming the commit. When it is to deliver and changed nothing else, i
 pull request that changes nothing, on a branch ending `-already-fixed`, naming what landed the fix. A revision that changes nothing is judged as
 before, and stays failed when it says what the head already says.
 
+An agent that finds what stands in the way is not caused by its change and cannot be fixed within the
+ticket's scope writes `blocked: <why>` to `.heph-resolution`: the run ends `blocked` with the reason
+as its `question`, nothing is pushed (a diff it left is not delivered), and no further revision is
+made; the ticket ends `heph:blocked` with the reason quoted as data. A question file the agent also
+wrote is asked in its place. `complete`, `partial` and `resolved-by` mean what they did.
+
+An agent may leave `.heph-followups`, a JSON array of at most five objects (`title`, `reproduce`,
+`cause`, `fix`), for gaps outside its change. The executor reads it once the run has an outcome of its
+own, bounds each field and takes out text that looks like a secret, and carries the entries, and a
+note when a file or entry was not used, in the run record's `follow_ups` and `follow_ups_note`; a bad
+file is a note and never a failure. The control plane files each entry as an issue with no label at
+all, never `heph:ready`, once for each title on a ticket, and names them on the ticket and on its page
+of the dashboard ([ADR 0077](./docs/adr/0077-an-agent-proposes-tickets-and-the-runtime-files-them-and-an-agent-can-end-blocked.md)).
+The agent creates nothing itself.
+
 A workload that carries `lenses` (every lens of the pinned Athenaeum release, with its text) and
 `prepush_rounds` is read before it is pushed
 ([ADR 0035](./docs/adr/0035-a-change-is-reviewed-locally-under-every-lens-and-pushed-only-when-each-has-approved-it.md)).
