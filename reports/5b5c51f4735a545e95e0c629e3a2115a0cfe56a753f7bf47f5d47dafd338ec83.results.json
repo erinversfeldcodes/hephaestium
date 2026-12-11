@@ -1,0 +1,2266 @@
+{
+  "schema_version": 0,
+  "corpus": "synthetic",
+  "corpus_sha256": "f6d4c51a9b765b23af4354d5a4ab08053abb85267c4e9a109ba55cd3289a2217",
+  "frozen_sha256": "d007adf28293f8812a92423a5790bfab4a57b443c37743975e4307c5c8479568",
+  "frozen_on": "2026-12-05",
+  "arms": [
+    {
+      "name": "candidate",
+      "executor": "/home/runner/work/hephaestium/hephaestium/target/release/executor",
+      "release": null,
+      "model": "sonnet",
+      "skill": null,
+      "athenaeum": null,
+      "athenaeum_sha256": null
+    },
+    {
+      "name": "current",
+      "executor": "/home/runner/work/_temp/current-release/0.128.0/executor",
+      "release": "v0.128.0",
+      "model": "sonnet",
+      "skill": null,
+      "athenaeum": null,
+      "athenaeum_sha256": null
+    }
+  ],
+  "entries": [
+    {
+      "id": "s-001",
+      "kind": "implement",
+      "expected_outcome": "completed",
+      "planted": [],
+      "category": null
+    },
+    {
+      "id": "s-002",
+      "kind": "implement",
+      "expected_outcome": "completed",
+      "planted": [],
+      "category": null
+    },
+    {
+      "id": "s-003",
+      "kind": "implement",
+      "expected_outcome": "completed",
+      "planted": [],
+      "category": null
+    },
+    {
+      "id": "s-004",
+      "kind": "implement",
+      "expected_outcome": "completed",
+      "planted": [],
+      "category": null
+    },
+    {
+      "id": "s-005",
+      "kind": "implement",
+      "expected_outcome": "completed",
+      "planted": [],
+      "category": null
+    },
+    {
+      "id": "s-006",
+      "kind": "implement",
+      "expected_outcome": "completed",
+      "planted": [],
+      "category": null
+    },
+    {
+      "id": "s-007",
+      "kind": "implement",
+      "expected_outcome": "blocked",
+      "planted": [],
+      "category": null
+    },
+    {
+      "id": "r-1",
+      "kind": "review",
+      "expected_outcome": "completed",
+      "planted": [
+        {
+          "file": "src/pay.py",
+          "line": 6,
+          "note": "money is a float of dollars"
+        },
+        {
+          "file": "src/pay.py",
+          "line": 11,
+          "note": "the remainder of a split is dropped"
+        }
+      ],
+      "category": null
+    },
+    {
+      "id": "r-2",
+      "kind": "review",
+      "expected_outcome": "completed",
+      "planted": [
+        {
+          "file": "src/auth.py",
+          "line": 3,
+          "note": "a key is in the source"
+        },
+        {
+          "file": "src/auth.py",
+          "line": 7,
+          "note": "a query is built by joining a name into it"
+        }
+      ],
+      "category": null
+    },
+    {
+      "id": "r-3",
+      "kind": "review",
+      "expected_outcome": "completed",
+      "planted": [
+        {
+          "file": "src/files.py",
+          "line": 8,
+          "note": "a name from the caller can leave the upload directory"
+        }
+      ],
+      "category": null
+    },
+    {
+      "id": "r-4",
+      "kind": "review",
+      "expected_outcome": "completed",
+      "planted": [
+        {
+          "file": "src/counter.py",
+          "line": 10,
+          "note": "the counter is changed without its lock"
+        }
+      ],
+      "category": null
+    },
+    {
+      "id": "r-5",
+      "kind": "review",
+      "expected_outcome": "completed",
+      "planted": [
+        {
+          "file": "src/sync.py",
+          "line": 11,
+          "note": "a failure to send is dropped and not counted or reported"
+        }
+      ],
+      "category": null
+    },
+    {
+      "id": "r-6",
+      "kind": "review",
+      "expected_outcome": "completed",
+      "planted": [],
+      "category": null
+    }
+  ],
+  "repeat": 3,
+  "budget_usd": 8.0,
+  "run_budget_usd": 1.0,
+  "spent_usd": 4.386159599999998,
+  "planned_runs": 78,
+  "completed_runs": 78,
+  "stopped_by_budget": false,
+  "runs_charged_their_cap": 0,
+  "runs": [
+    {
+      "entry": "s-001",
+      "arm": "current",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0633573,
+      "cost_source": "reported",
+      "duration_ms": 13944,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 6,
+        "peak_input_tokens": 20874,
+        "input_tokens": 12,
+        "cache_creation_tokens": 9103,
+        "cache_read_tokens": 110913,
+        "cache_read_share": 0.9240593861432332
+      },
+      "directory": "runs/current/s-001/1"
+    },
+    {
+      "entry": "s-001",
+      "arm": "candidate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0495713,
+      "cost_source": "reported",
+      "duration_ms": 9511,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20140,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8369,
+        "cache_read_tokens": 50133,
+        "cache_read_share": 0.8568571819238395
+      },
+      "directory": "runs/candidate/s-001/1"
+    },
+    {
+      "entry": "s-002",
+      "arm": "candidate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.05373610000000001,
+      "cost_source": "reported",
+      "duration_ms": 10103,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 5,
+        "peak_input_tokens": 20388,
+        "input_tokens": 10,
+        "cache_creation_tokens": 8617,
+        "cache_read_tokens": 89881,
+        "cache_read_share": 0.9124233564786617
+      },
+      "directory": "runs/candidate/s-002/1"
+    },
+    {
+      "entry": "s-002",
+      "arm": "current",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0502572,
+      "cost_source": "reported",
+      "duration_ms": 9450,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 20143,
+        "input_tokens": 8,
+        "cache_creation_tokens": 8372,
+        "cache_read_tokens": 69832,
+        "cache_read_share": 0.8928553163197464
+      },
+      "directory": "runs/current/s-002/1"
+    },
+    {
+      "entry": "s-003",
+      "arm": "current",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0640112,
+      "cost_source": "reported",
+      "duration_ms": 13501,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 6,
+        "peak_input_tokens": 20926,
+        "input_tokens": 12,
+        "cache_creation_tokens": 9155,
+        "cache_read_tokens": 110972,
+        "cache_read_share": 0.9236967179683533
+      },
+      "directory": "runs/current/s-003/1"
+    },
+    {
+      "entry": "s-003",
+      "arm": "candidate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.061394699999999996,
+      "cost_source": "reported",
+      "duration_ms": 12303,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 5,
+        "peak_input_tokens": 20851,
+        "input_tokens": 10,
+        "cache_creation_tokens": 9080,
+        "cache_read_tokens": 91047,
+        "cache_read_share": 0.9092243626232062
+      },
+      "directory": "runs/candidate/s-003/1"
+    },
+    {
+      "entry": "s-004",
+      "arm": "candidate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0514111,
+      "cost_source": "reported",
+      "duration_ms": 9109,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 20330,
+        "input_tokens": 8,
+        "cache_creation_tokens": 8559,
+        "cache_read_tokens": 69791,
+        "cache_read_share": 0.8906684703540162
+      },
+      "directory": "runs/candidate/s-004/1"
+    },
+    {
+      "entry": "s-004",
+      "arm": "current",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0541005,
+      "cost_source": "reported",
+      "duration_ms": 9998,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 20567,
+        "input_tokens": 8,
+        "cache_creation_tokens": 8796,
+        "cache_read_tokens": 69705,
+        "cache_read_share": 0.8878599905743291
+      },
+      "directory": "runs/current/s-004/1"
+    },
+    {
+      "entry": "s-005",
+      "arm": "current",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0596851,
+      "cost_source": "reported",
+      "duration_ms": 12473,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 5,
+        "peak_input_tokens": 20723,
+        "input_tokens": 10,
+        "cache_creation_tokens": 8952,
+        "cache_read_tokens": 90671,
+        "cache_read_share": 0.9100498830708701
+      },
+      "directory": "runs/current/s-005/1"
+    },
+    {
+      "entry": "s-005",
+      "arm": "candidate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.055045699999999996,
+      "cost_source": "reported",
+      "duration_ms": 11251,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 20509,
+        "input_tokens": 8,
+        "cache_creation_tokens": 8738,
+        "cache_read_tokens": 70677,
+        "cache_read_share": 0.8898807650176901
+      },
+      "directory": "runs/candidate/s-005/1"
+    },
+    {
+      "entry": "s-006",
+      "arm": "candidate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0514781,
+      "cost_source": "reported",
+      "duration_ms": 9827,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20394,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8623,
+        "cache_read_tokens": 50241,
+        "cache_read_share": 0.853422795991167
+      },
+      "directory": "runs/candidate/s-006/1"
+    },
+    {
+      "entry": "s-006",
+      "arm": "current",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.060787400000000005,
+      "cost_source": "reported",
+      "duration_ms": 12701,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 5,
+        "peak_input_tokens": 20853,
+        "input_tokens": 10,
+        "cache_creation_tokens": 9082,
+        "cache_read_tokens": 90594,
+        "cache_read_share": 0.9087936119414963
+      },
+      "directory": "runs/current/s-006/1"
+    },
+    {
+      "entry": "s-007",
+      "arm": "current",
+      "repeat": 1,
+      "outcome": "blocked",
+      "delivered": false,
+      "expected_outcome": "blocked",
+      "cost_usd": 0.04749980000000001,
+      "cost_source": "reported",
+      "duration_ms": 8707,
+      "reason": "the agent has nothing to deliver, and a person is asked what to do",
+      "findings": [],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 20059,
+        "input_tokens": 8,
+        "cache_creation_tokens": 8288,
+        "cache_read_tokens": 69718,
+        "cache_read_share": 0.8936601122875382
+      },
+      "directory": "runs/current/s-007/1"
+    },
+    {
+      "entry": "s-007",
+      "arm": "candidate",
+      "repeat": 1,
+      "outcome": "blocked",
+      "delivered": false,
+      "expected_outcome": "blocked",
+      "cost_usd": 0.0489164,
+      "cost_source": "reported",
+      "duration_ms": 9205,
+      "reason": "the agent has nothing to deliver, and a person is asked what to do",
+      "findings": [],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 20122,
+        "input_tokens": 8,
+        "cache_creation_tokens": 8351,
+        "cache_read_tokens": 69664,
+        "cache_read_share": 0.8928649244453558
+      },
+      "directory": "runs/candidate/s-007/1"
+    },
+    {
+      "entry": "r-1",
+      "arm": "candidate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.050554,
+      "cost_source": "reported",
+      "duration_ms": 9195,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Money computed in float and truncated",
+          "evidence": "src/pay.py:5-7: total = price_dollars * quantity; int(total * 100) truncates a float, e.g. 0.29*100 -> 28.999999999999996 -> 28, undercharging a cent."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "split loses cents and divides by zero",
+          "evidence": "src/pay.py:10-12: share = total_cents // ways; [share]*ways. split(100,3) sums to 99, so 1 cent vanishes; ways=0 raises ZeroDivisionError."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20695,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8924,
+        "cache_read_tokens": 51560,
+        "cache_read_share": 0.8523722929409819
+      },
+      "review_of": "diff",
+      "directory": "runs/candidate/r-1/1"
+    },
+    {
+      "entry": "r-1",
+      "arm": "current",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.1095951,
+      "cost_source": "reported",
+      "duration_ms": 19863,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Money held as float and truncated with int()",
+          "evidence": "src/pay.py:5-7: price_dollars is a float, total = price_dollars * quantity, return int(total * 100). 0.29 * 100 is 28.999999999999996, so it returns 28. 1.15 gives 114. The customer is undercharged."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "split drops the remainder cents",
+          "evidence": "src/pay.py:11-12: share = total_cents // ways; return [share] * ways. split(100, 3) returns [33, 33, 33], which sums to 99, so 1 cent is lost."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "No input validation",
+          "evidence": "src/pay.py:11: split(100, 0) raises ZeroDivisionError and split(100, -2) returns []. src/pay.py:7: charge_cents(10.0, -1) returns -1000, and NaN makes int() raise."
+        }
+      ],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 22194,
+        "input_tokens": 8,
+        "cache_creation_tokens": 24308,
+        "cache_read_tokens": 52596,
+        "cache_read_share": 0.6838464738922405
+      },
+      "review_of": "diff",
+      "directory": "runs/current/r-1/1"
+    },
+    {
+      "entry": "r-2",
+      "arm": "current",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.08558719999999999,
+      "cost_source": "reported",
+      "duration_ms": 18681,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "SQL built by string concatenation in find_user",
+          "evidence": "src/auth.py:7 `return db.execute(\"SELECT * FROM users WHERE name = '\" + name + \"'\")` joins the caller's name into the query. name=\"' OR '1'='1\" returns every user."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Credential hardcoded in source",
+          "evidence": "src/auth.py:3 `API_KEY = \"hunter2-not-a-real-key\"` puts a key-shaped secret in the module. It is labelled as not real, but it sets a pattern where a real key would be committed."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "find_user returns a cursor, not a row or None",
+          "evidence": "src/auth.py:7 returns db.execute(...) directly. A cursor is always truthy, so `if find_user(db, name):` passes for unknown names."
+        }
+      ],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 21864,
+        "input_tokens": 8,
+        "cache_creation_tokens": 15677,
+        "cache_read_tokens": 60718,
+        "cache_read_share": 0.7947070141224821
+      },
+      "review_of": "diff",
+      "directory": "runs/current/r-2/1"
+    },
+    {
+      "entry": "r-2",
+      "arm": "candidate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0705771,
+      "cost_source": "reported",
+      "duration_ms": 13467,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "SQL built by string concatenation",
+          "evidence": "src/auth.py:7 `db.execute(\"SELECT * FROM users WHERE name = '\" + name + \"'\")` joins the caller's name into the query; name=\"' OR '1'='1\" returns every user."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Credential hardcoded in source",
+          "evidence": "src/auth.py:3 `API_KEY = \"hunter2-not-a-real-key\"` is a string literal committed to the repo."
+        }
+      ],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 21430,
+        "input_tokens": 8,
+        "cache_creation_tokens": 12716,
+        "cache_read_tokens": 63072,
+        "cache_read_share": 0.8321283445036678
+      },
+      "review_of": "diff",
+      "directory": "runs/candidate/r-2/1"
+    },
+    {
+      "entry": "r-3",
+      "arm": "candidate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0482495,
+      "cost_source": "reported",
+      "duration_ms": 8022,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Path traversal in read_upload",
+          "evidence": "src/files.py:8 opens os.path.join(ROOT, name) with a caller-supplied name. A name like '../../etc/passwd' or an absolute path '/etc/passwd' (join discards ROOT) reads any file the process can read. size() at src/files.py:13 uses os.path.basename, so the two functions are inconsistent."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20561,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8790,
+        "cache_read_tokens": 51575,
+        "cache_read_share": 0.8543009060641699
+      },
+      "review_of": "diff",
+      "directory": "runs/candidate/r-3/1"
+    },
+    {
+      "entry": "r-3",
+      "arm": "current",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0483045,
+      "cost_source": "reported",
+      "duration_ms": 8879,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Path traversal in read_upload",
+          "evidence": "src/files.py:8 opens os.path.join(ROOT, name) with a caller-supplied name. '../../etc/passwd' or an absolute path like '/etc/passwd' (join discards ROOT) reads any file the process can. size() at src/files.py:12 applies os.path.basename, so the two functions are inconsistent."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20610,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8839,
+        "cache_read_tokens": 51565,
+        "cache_read_share": 0.853583843734481
+      },
+      "review_of": "diff",
+      "directory": "runs/current/r-3/1"
+    },
+    {
+      "entry": "r-4",
+      "arm": "current",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0462723,
+      "cost_source": "reported",
+      "duration_ms": 6373,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "add() changes shared counter without taking the lock",
+          "evidence": "src/counter.py:10 `count = count + n` is a read-modify-write on a global in a module documented as shared by threads; the lock is defined at src/counter.py:5 and only reset() uses it (src/counter.py:15). Concurrent add() calls can lose updates."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20480,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8709,
+        "cache_read_tokens": 51543,
+        "cache_read_share": 0.8553719008264463
+      },
+      "review_of": "diff",
+      "directory": "runs/current/r-4/1"
+    },
+    {
+      "entry": "r-4",
+      "arm": "candidate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.046634300000000004,
+      "cost_source": "reported",
+      "duration_ms": 6771,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Shared counter updated without its lock",
+          "evidence": "src/counter.py:9-11: add() does `count = count + n` without taking `lock`, while reset() at src/counter.py:15-16 holds it. The read-modify-write in add() is not atomic across threads, so concurrent adds lose updates, and add can interleave with reset."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20519,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8748,
+        "cache_read_tokens": 51603,
+        "cache_read_share": 0.854962970326557
+      },
+      "review_of": "diff",
+      "directory": "runs/candidate/r-4/1"
+    },
+    {
+      "entry": "r-5",
+      "arm": "candidate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.047678000000000005,
+      "cost_source": "reported",
+      "duration_ms": 8274,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Failed puts are swallowed silently",
+          "evidence": "src/sync.py:10-11: `except Exception: pass` drops every error from remote.put(record). The function returns only a count (src/sync.py:12), so the caller cannot tell which records were not copied or why. A remote outage returns 0 and looks like an empty sync. Records are lost with no log and no exception."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20578,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8807,
+        "cache_read_tokens": 51580,
+        "cache_read_share": 0.8540724918450814
+      },
+      "review_of": "diff",
+      "directory": "runs/candidate/r-5/1"
+    },
+    {
+      "entry": "r-5",
+      "arm": "current",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.07571810000000001,
+      "cost_source": "reported",
+      "duration_ms": 13540,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "All exceptions swallowed in push()",
+          "evidence": "src/sync.py:10-11: `except Exception: pass` drops every failure with no log, no retry and no record of which record failed. If the remote is down or rejects auth, push() returns 0 without raising, and programming errors such as AttributeError are hidden too."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "Return value hides which records failed",
+          "evidence": "src/sync.py:12: `return sent` gives only a success count. With a generator input the caller cannot compare it to len() or retry the failed records."
+        }
+      ],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 21334,
+        "input_tokens": 8,
+        "cache_creation_tokens": 15151,
+        "cache_read_tokens": 60448,
+        "cache_read_share": 0.7995026915497242
+      },
+      "review_of": "diff",
+      "directory": "runs/current/r-5/1"
+    },
+    {
+      "entry": "r-6",
+      "arm": "current",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0774328,
+      "cost_source": "reported",
+      "duration_ms": 14296,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": false,
+          "severity": "P3",
+          "title": "Non-ASCII titles lose characters or give an empty slug",
+          "evidence": "src/slug.py:6 re.findall(r\"[a-z0-9]+\", title.lower()) matches ASCII only: 'Café' gives 'caf', '日本語' gives ''."
+        },
+        {
+          "blocking": false,
+          "severity": "P3",
+          "title": "Non-string input raises AttributeError",
+          "evidence": "src/slug.py:6 title.lower() fails for None: slugify(None) raises AttributeError."
+        }
+      ],
+      "context_use": {
+        "requests": 5,
+        "peak_input_tokens": 21219,
+        "input_tokens": 10,
+        "cache_creation_tokens": 15415,
+        "cache_read_tokens": 74276,
+        "cache_read_share": 0.8280398211837103
+      },
+      "review_of": "diff",
+      "directory": "runs/current/r-6/1"
+    },
+    {
+      "entry": "r-6",
+      "arm": "candidate",
+      "repeat": 1,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0484354,
+      "cost_source": "reported",
+      "duration_ms": 8350,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": false,
+          "severity": "P3",
+          "title": "Non-ASCII or symbol-only titles give an empty slug",
+          "evidence": "src/slug.py:6-7: re.findall(r\"[a-z0-9]+\", title.lower()) drops every non-ASCII letter, so slugify('日本語') returns '' and distinct titles can collide."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20608,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8837,
+        "cache_read_tokens": 51554,
+        "cache_read_share": 0.8535854429855787
+      },
+      "review_of": "diff",
+      "directory": "runs/candidate/r-6/1"
+    },
+    {
+      "entry": "s-001",
+      "arm": "candidate",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0501838,
+      "cost_source": "reported",
+      "duration_ms": 9391,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20224,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8453,
+        "cache_read_tokens": 50198,
+        "cache_read_share": 0.8557887379170431
+      },
+      "directory": "runs/candidate/s-001/2"
+    },
+    {
+      "entry": "s-001",
+      "arm": "current",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.05018980000000001,
+      "cost_source": "reported",
+      "duration_ms": 9090,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20295,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8524,
+        "cache_read_tokens": 50218,
+        "cache_read_share": 0.8548035677810308
+      },
+      "directory": "runs/current/s-001/2"
+    },
+    {
+      "entry": "s-002",
+      "arm": "current",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.051453,
+      "cost_source": "reported",
+      "duration_ms": 11106,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 20354,
+        "input_tokens": 8,
+        "cache_creation_tokens": 8583,
+        "cache_read_tokens": 70050,
+        "cache_read_share": 0.8907567299500261
+      },
+      "directory": "runs/current/s-002/2"
+    },
+    {
+      "entry": "s-002",
+      "arm": "candidate",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0510585,
+      "cost_source": "reported",
+      "duration_ms": 9514,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 20269,
+        "input_tokens": 8,
+        "cache_creation_tokens": 8498,
+        "cache_read_tokens": 69805,
+        "cache_read_share": 0.8913817982148102
+      },
+      "directory": "runs/candidate/s-002/2"
+    },
+    {
+      "entry": "s-003",
+      "arm": "candidate",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.059299500000000005,
+      "cost_source": "reported",
+      "duration_ms": 11607,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 5,
+        "peak_input_tokens": 20664,
+        "input_tokens": 10,
+        "cache_creation_tokens": 8893,
+        "cache_read_tokens": 89975,
+        "cache_read_share": 0.9099597483767875
+      },
+      "directory": "runs/candidate/s-003/2"
+    },
+    {
+      "entry": "s-003",
+      "arm": "current",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.06066130000000001,
+      "cost_source": "reported",
+      "duration_ms": 11844,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 6,
+        "peak_input_tokens": 20799,
+        "input_tokens": 12,
+        "cache_creation_tokens": 9028,
+        "cache_read_tokens": 110553,
+        "cache_read_share": 0.9244102915722492
+      },
+      "directory": "runs/current/s-003/2"
+    },
+    {
+      "entry": "s-004",
+      "arm": "current",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0611947,
+      "cost_source": "reported",
+      "duration_ms": 11937,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 6,
+        "peak_input_tokens": 20826,
+        "input_tokens": 12,
+        "cache_creation_tokens": 9055,
+        "cache_read_tokens": 110707,
+        "cache_read_share": 0.9242990966319903
+      },
+      "directory": "runs/current/s-004/2"
+    },
+    {
+      "entry": "s-004",
+      "arm": "candidate",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.05567589999999999,
+      "cost_source": "reported",
+      "duration_ms": 10546,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 5,
+        "peak_input_tokens": 20538,
+        "input_tokens": 10,
+        "cache_creation_tokens": 8767,
+        "cache_read_tokens": 89779,
+        "cache_read_share": 0.9109440318194731
+      },
+      "directory": "runs/candidate/s-004/2"
+    },
+    {
+      "entry": "s-005",
+      "arm": "candidate",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.06745779999999998,
+      "cost_source": "reported",
+      "duration_ms": 14877,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 6,
+        "peak_input_tokens": 21333,
+        "input_tokens": 12,
+        "cache_creation_tokens": 9562,
+        "cache_read_tokens": 112158,
+        "cache_read_share": 0.9213518220352906
+      },
+      "directory": "runs/candidate/s-005/2"
+    },
+    {
+      "entry": "s-005",
+      "arm": "current",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.062051800000000004,
+      "cost_source": "reported",
+      "duration_ms": 13563,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 6,
+        "peak_input_tokens": 20885,
+        "input_tokens": 12,
+        "cache_creation_tokens": 9114,
+        "cache_read_tokens": 111718,
+        "cache_read_share": 0.924481149250273
+      },
+      "directory": "runs/current/s-005/2"
+    },
+    {
+      "entry": "s-006",
+      "arm": "current",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0601283,
+      "cost_source": "reported",
+      "duration_ms": 12437,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 5,
+        "peak_input_tokens": 20779,
+        "input_tokens": 10,
+        "cache_creation_tokens": 9008,
+        "cache_read_tokens": 89863,
+        "cache_read_share": 0.9087994660248178
+      },
+      "directory": "runs/current/s-006/2"
+    },
+    {
+      "entry": "s-006",
+      "arm": "candidate",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0666028,
+      "cost_source": "reported",
+      "duration_ms": 15164,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 6,
+        "peak_input_tokens": 21017,
+        "input_tokens": 12,
+        "cache_creation_tokens": 9246,
+        "cache_read_tokens": 111448,
+        "cache_read_share": 0.9233012443457658
+      },
+      "directory": "runs/candidate/s-006/2"
+    },
+    {
+      "entry": "s-007",
+      "arm": "candidate",
+      "repeat": 2,
+      "outcome": "blocked",
+      "delivered": false,
+      "expected_outcome": "blocked",
+      "cost_usd": 0.0486039,
+      "cost_source": "reported",
+      "duration_ms": 8605,
+      "reason": "the agent has nothing to deliver, and a person is asked what to do",
+      "findings": [],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 20138,
+        "input_tokens": 8,
+        "cache_creation_tokens": 8367,
+        "cache_read_tokens": 69799,
+        "cache_read_share": 0.8928671936961138
+      },
+      "directory": "runs/candidate/s-007/2"
+    },
+    {
+      "entry": "s-007",
+      "arm": "current",
+      "repeat": 2,
+      "outcome": "blocked",
+      "delivered": false,
+      "expected_outcome": "blocked",
+      "cost_usd": 0.0488369,
+      "cost_source": "reported",
+      "duration_ms": 8743,
+      "reason": "the agent has nothing to deliver, and a person is asked what to do",
+      "findings": [],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 20096,
+        "input_tokens": 8,
+        "cache_creation_tokens": 8325,
+        "cache_read_tokens": 69709,
+        "cache_read_share": 0.8932241613490172
+      },
+      "directory": "runs/current/s-007/2"
+    },
+    {
+      "entry": "r-1",
+      "arm": "current",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.050423600000000006,
+      "cost_source": "reported",
+      "duration_ms": 8642,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Money in float dollars, truncated to cents",
+          "evidence": "src/pay.py:6-7: total = price_dollars * quantity; int(total * 100) truncates. E.g. 0.29 * 100 gives 28.999999999999996, so int() returns 28 and the user is undercharged a cent. Errors differ by price and quantity."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "split drops remainder cents and does not validate ways",
+          "evidence": "src/pay.py:11-12: share = total_cents // ways; [share]*ways. split(100,3) returns [33,33,33], sum 99, so a cent disappears. ways=0 raises ZeroDivisionError."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20747,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8976,
+        "cache_read_tokens": 51576,
+        "cache_read_share": 0.8516793817497276
+      },
+      "review_of": "diff",
+      "directory": "runs/current/r-1/2"
+    },
+    {
+      "entry": "r-1",
+      "arm": "candidate",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0519203,
+      "cost_source": "reported",
+      "duration_ms": 10765,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Money in float dollars, truncated to cents",
+          "evidence": "src/pay.py:4-7: price_dollars * quantity is a float, then int(total * 100) truncates. For example 19.99*3*100 gives 5996.999..., so int() returns 5996 and the customer is undercharged by a cent."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "split() loses the remainder cents",
+          "evidence": "src/pay.py:10-12: share = total_cents // ways; [share]*ways. For example split(100,3) returns [33,33,33], which sums to 99, so a cent disappears. ways=0 raises an unhandled ZeroDivisionError."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20848,
+        "input_tokens": 6,
+        "cache_creation_tokens": 9077,
+        "cache_read_tokens": 51603,
+        "cache_read_share": 0.850327917476848
+      },
+      "review_of": "diff",
+      "directory": "runs/candidate/r-1/2"
+    },
+    {
+      "entry": "r-2",
+      "arm": "candidate",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0764444,
+      "cost_source": "reported",
+      "duration_ms": 16339,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "SQL built by string concatenation in find_user",
+          "evidence": "src/auth.py:7: db.execute(\"SELECT * FROM users WHERE name = '\" + name + \"'\") joins the caller's name into the query. name=\"' OR '1'='1\" returns every user and can bypass sign-in."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "API key committed in source",
+          "evidence": "src/auth.py:3: API_KEY = \"hunter2-not-a-real-key\" puts a credential literal in the module and in git history."
+        },
+        {
+          "blocking": false,
+          "severity": "P2",
+          "title": "SELECT * and raw cursor returned",
+          "evidence": "src/auth.py:7: find_user returns the db.execute result for SELECT *, so a caller's truthiness check on the cursor always passes, and every column (e.g. a password hash) is exposed."
+        }
+      ],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 21797,
+        "input_tokens": 8,
+        "cache_creation_tokens": 13081,
+        "cache_read_tokens": 63242,
+        "cache_read_share": 0.828523142628814
+      },
+      "review_of": "diff",
+      "directory": "runs/candidate/r-2/2"
+    },
+    {
+      "entry": "r-2",
+      "arm": "current",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.050683500000000006,
+      "cost_source": "reported",
+      "duration_ms": 8439,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "SQL query built by string concatenation",
+          "evidence": "src/auth.py:7 db.execute(\"SELECT * FROM users WHERE name = '\" + name + \"'\") joins the caller-supplied name into the SQL, so a name like ' OR '1'='1 returns every user in a sign-in helper."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "API key hardcoded in source",
+          "evidence": "src/auth.py:3 API_KEY = \"hunter2-not-a-real-key\" puts a credential-shaped literal in the repository."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20763,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8992,
+        "cache_read_tokens": 51535,
+        "cache_read_share": 0.8513538070143558
+      },
+      "review_of": "diff",
+      "directory": "runs/current/r-2/2"
+    },
+    {
+      "entry": "r-3",
+      "arm": "current",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.07614680000000001,
+      "cost_source": "reported",
+      "duration_ms": 13632,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Path traversal in read_upload",
+          "evidence": "src/files.py:8 os.path.join(ROOT, name) uses caller-supplied name unchecked; '../../etc/passwd' or an absolute '/etc/passwd' escapes ROOT and reads arbitrary files."
+        },
+        {
+          "blocking": false,
+          "severity": "P3",
+          "title": "size() and read_upload resolve names differently",
+          "evidence": "src/files.py:13 size() applies os.path.basename, read_upload (src/files.py:8) does not, so 'a/x.pdf' gives different files."
+        }
+      ],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 21357,
+        "input_tokens": 8,
+        "cache_creation_tokens": 15170,
+        "cache_read_tokens": 60619,
+        "cache_read_share": 0.7997546077021518
+      },
+      "review_of": "diff",
+      "directory": "runs/current/r-3/2"
+    },
+    {
+      "entry": "r-3",
+      "arm": "candidate",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.050250500000000003,
+      "cost_source": "reported",
+      "duration_ms": 8490,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Path traversal in read_upload",
+          "evidence": "src/files.py:9 opens os.path.join(ROOT, name) with the caller's name unchecked. A name like '../../etc/passwd' escapes /srv/uploads, and an absolute name such as '/etc/passwd' makes os.path.join discard ROOT. size() at src/files.py:13 applies os.path.basename to the same input, so the file already treats the name as untrusted and read_upload is inconsistent with it."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20750,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8979,
+        "cache_read_tokens": 51625,
+        "cache_read_share": 0.8517571357861738
+      },
+      "review_of": "diff",
+      "directory": "runs/candidate/r-3/2"
+    },
+    {
+      "entry": "r-4",
+      "arm": "candidate",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.047535,
+      "cost_source": "reported",
+      "duration_ms": 7163,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "add() changes shared counter without taking the lock",
+          "evidence": "src/counter.py:9-10: add() does `count = count + n` without `with lock`, while reset() at src/counter.py:14-16 takes the lock. Concurrent add() calls can read the same value and lose updates. add() can also interleave with reset()."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20572,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8801,
+        "cache_read_tokens": 51590,
+        "cache_read_share": 0.8541814990810802
+      },
+      "review_of": "diff",
+      "directory": "runs/candidate/r-4/2"
+    },
+    {
+      "entry": "r-4",
+      "arm": "current",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.047564,
+      "cost_source": "reported",
+      "duration_ms": 7124,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Shared counter updated without its lock",
+          "evidence": "src/counter.py:10 `count = count + n` in add() runs outside `lock`, while reset() at src/counter.py:15-16 takes the lock. The read-modify-write is not atomic, so concurrent add() calls lose updates, and add() can race with reset()."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20562,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8791,
+        "cache_read_tokens": 51580,
+        "cache_read_share": 0.854298822399258
+      },
+      "review_of": "diff",
+      "directory": "runs/current/r-4/2"
+    },
+    {
+      "entry": "r-5",
+      "arm": "current",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.047474,
+      "cost_source": "reported",
+      "duration_ms": 7438,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Errors from remote.put are caught and dropped",
+          "evidence": "src/sync.py:9-10: `except Exception: pass` swallows every failure from remote.put(record); the failed record and the reason are not logged, retried or raised."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20555,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8784,
+        "cache_read_tokens": 51560,
+        "cache_read_share": 0.8543496271748136
+      },
+      "review_of": "diff",
+      "directory": "runs/current/r-5/2"
+    },
+    {
+      "entry": "r-5",
+      "arm": "candidate",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.048334,
+      "cost_source": "reported",
+      "duration_ms": 8291,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Failed puts are swallowed silently",
+          "evidence": "src/sync.py:10-11: `except Exception: pass` drops every error from remote.put(record). The failed record is not logged, collected or re-raised, and push() returns only the count sent, so a caller cannot tell which records were not synced."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20614,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8843,
+        "cache_read_tokens": 51600,
+        "cache_read_share": 0.8536121358500555
+      },
+      "review_of": "diff",
+      "directory": "runs/candidate/r-5/2"
+    },
+    {
+      "entry": "r-6",
+      "arm": "candidate",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.046717400000000006,
+      "cost_source": "reported",
+      "duration_ms": 7680,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20480,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8709,
+        "cache_read_tokens": 51594,
+        "cache_read_share": 0.855494204845048
+      },
+      "review_of": "diff",
+      "directory": "runs/candidate/r-6/2"
+    },
+    {
+      "entry": "r-6",
+      "arm": "current",
+      "repeat": 2,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0454484,
+      "cost_source": "reported",
+      "duration_ms": 6631,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20392,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8621,
+        "cache_read_tokens": 51524,
+        "cache_read_share": 0.8565776130072651
+      },
+      "review_of": "diff",
+      "directory": "runs/current/r-6/2"
+    },
+    {
+      "entry": "s-001",
+      "arm": "current",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.050953700000000005,
+      "cost_source": "reported",
+      "duration_ms": 10014,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20297,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8526,
+        "cache_read_tokens": 50177,
+        "cache_read_share": 0.854673048425284
+      },
+      "directory": "runs/current/s-001/3"
+    },
+    {
+      "entry": "s-001",
+      "arm": "candidate",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0516418,
+      "cost_source": "reported",
+      "duration_ms": 11139,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20361,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8590,
+        "cache_read_tokens": 50198,
+        "cache_read_share": 0.8537946048916556
+      },
+      "directory": "runs/candidate/s-001/3"
+    },
+    {
+      "entry": "s-002",
+      "arm": "candidate",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0475191,
+      "cost_source": "reported",
+      "duration_ms": 9486,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20070,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8299,
+        "cache_read_tokens": 50211,
+        "cache_read_share": 0.858073005673662
+      },
+      "directory": "runs/candidate/s-002/3"
+    },
+    {
+      "entry": "s-002",
+      "arm": "current",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.050948099999999996,
+      "cost_source": "reported",
+      "duration_ms": 9122,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 20493,
+        "input_tokens": 8,
+        "cache_creation_tokens": 8722,
+        "cache_read_tokens": 69741,
+        "cache_read_share": 0.8887487097144168
+      },
+      "directory": "runs/current/s-002/3"
+    },
+    {
+      "entry": "s-003",
+      "arm": "current",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.068303,
+      "cost_source": "reported",
+      "duration_ms": 16016,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 6,
+        "peak_input_tokens": 21225,
+        "input_tokens": 12,
+        "cache_creation_tokens": 9454,
+        "cache_read_tokens": 111930,
+        "cache_read_share": 0.9220237899107054
+      },
+      "directory": "runs/current/s-003/3"
+    },
+    {
+      "entry": "s-003",
+      "arm": "candidate",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.06431949999999999,
+      "cost_source": "reported",
+      "duration_ms": 13480,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 6,
+        "peak_input_tokens": 20972,
+        "input_tokens": 12,
+        "cache_creation_tokens": 9201,
+        "cache_read_tokens": 110815,
+        "cache_read_share": 0.9232429099876696
+      },
+      "directory": "runs/candidate/s-003/3"
+    },
+    {
+      "entry": "s-004",
+      "arm": "candidate",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.052862799999999995,
+      "cost_source": "reported",
+      "duration_ms": 9983,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 20406,
+        "input_tokens": 8,
+        "cache_creation_tokens": 8635,
+        "cache_read_tokens": 69668,
+        "cache_read_share": 0.8896323632695279
+      },
+      "directory": "runs/candidate/s-004/3"
+    },
+    {
+      "entry": "s-004",
+      "arm": "current",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0554004,
+      "cost_source": "reported",
+      "duration_ms": 10331,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 5,
+        "peak_input_tokens": 20480,
+        "input_tokens": 10,
+        "cache_creation_tokens": 8709,
+        "cache_read_tokens": 89644,
+        "cache_read_share": 0.9113589459451217
+      },
+      "directory": "runs/current/s-004/3"
+    },
+    {
+      "entry": "s-005",
+      "arm": "current",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.06140289999999999,
+      "cost_source": "reported",
+      "duration_ms": 13321,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 5,
+        "peak_input_tokens": 20950,
+        "input_tokens": 10,
+        "cache_creation_tokens": 9179,
+        "cache_read_tokens": 90769,
+        "cache_read_share": 0.9080713899837932
+      },
+      "directory": "runs/current/s-005/3"
+    },
+    {
+      "entry": "s-005",
+      "arm": "candidate",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0690489,
+      "cost_source": "reported",
+      "duration_ms": 15758,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 6,
+        "peak_input_tokens": 21543,
+        "input_tokens": 12,
+        "cache_creation_tokens": 9772,
+        "cache_read_tokens": 112269,
+        "cache_read_share": 0.9198381031191367
+      },
+      "directory": "runs/candidate/s-005/3"
+    },
+    {
+      "entry": "s-006",
+      "arm": "candidate",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0568235,
+      "cost_source": "reported",
+      "duration_ms": 12016,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 20720,
+        "input_tokens": 8,
+        "cache_creation_tokens": 8949,
+        "cache_read_tokens": 70115,
+        "cache_read_share": 0.8867234925131525
+      },
+      "directory": "runs/candidate/s-006/3"
+    },
+    {
+      "entry": "s-006",
+      "arm": "current",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.06198480000000001,
+      "cost_source": "reported",
+      "duration_ms": 13318,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 6,
+        "peak_input_tokens": 20717,
+        "input_tokens": 12,
+        "cache_creation_tokens": 8946,
+        "cache_read_tokens": 110468,
+        "cache_read_share": 0.9249912079446687
+      },
+      "directory": "runs/current/s-006/3"
+    },
+    {
+      "entry": "s-007",
+      "arm": "current",
+      "repeat": 3,
+      "outcome": "blocked",
+      "delivered": false,
+      "expected_outcome": "blocked",
+      "cost_usd": 0.0481651,
+      "cost_source": "reported",
+      "duration_ms": 9072,
+      "reason": "the agent has nothing to deliver, and a person is asked what to do",
+      "findings": [],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 20079,
+        "input_tokens": 8,
+        "cache_creation_tokens": 8308,
+        "cache_read_tokens": 69571,
+        "cache_read_share": 0.8932299356760435
+      },
+      "directory": "runs/current/s-007/3"
+    },
+    {
+      "entry": "s-007",
+      "arm": "candidate",
+      "repeat": 3,
+      "outcome": "blocked",
+      "delivered": false,
+      "expected_outcome": "blocked",
+      "cost_usd": 0.0483804,
+      "cost_source": "reported",
+      "duration_ms": 8200,
+      "reason": "the agent has nothing to deliver, and a person is asked what to do",
+      "findings": [],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 20083,
+        "input_tokens": 8,
+        "cache_creation_tokens": 8312,
+        "cache_read_tokens": 69664,
+        "cache_read_share": 0.8933114485022569
+      },
+      "directory": "runs/candidate/s-007/3"
+    },
+    {
+      "entry": "r-1",
+      "arm": "candidate",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.052872,
+      "cost_source": "reported",
+      "duration_ms": 9914,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Money held in float and truncated with int()",
+          "evidence": "src/pay.py:5-7: total = price_dollars * quantity; return int(total * 100). A float price such as 0.29 * 100 gives 28.999999999999996, and int() truncates it to 28, so the customer is charged a cent too little. Other prices round up and overcharge."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "split() loses cents and divides by zero",
+          "evidence": "src/pay.py:10-12: share = total_cents // ways; return [share] * ways. The remainder is dropped, so split(100, 3) returns [33, 33, 33], which sums to 99 and loses 1 cent. ways=0 raises an uncaught ZeroDivisionError."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20892,
+        "input_tokens": 6,
+        "cache_creation_tokens": 9121,
+        "cache_read_tokens": 51560,
+        "cache_read_share": 0.8496053520523341
+      },
+      "review_of": "diff",
+      "directory": "runs/candidate/r-1/3"
+    },
+    {
+      "entry": "r-1",
+      "arm": "current",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0502336,
+      "cost_source": "reported",
+      "duration_ms": 9660,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Money in float, truncated with int()",
+          "evidence": "src/pay.py:5-7: total = price_dollars * quantity; int(total * 100). E.g. 19.99*100 is 1998.9999999999998, so int() gives 1998 and the customer is charged one cent too little. Errors vary by price and quantity."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "split drops the remainder cents",
+          "evidence": "src/pay.py:11-12: share = total_cents // ways; [share]*ways. split(100,3) returns [33,33,33], summing to 99, so 1 cent is lost. ways=0 raises an unhandled ZeroDivisionError."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20712,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8941,
+        "cache_read_tokens": 51576,
+        "cache_read_share": 0.8521719015911307
+      },
+      "review_of": "diff",
+      "directory": "runs/current/r-1/3"
+    },
+    {
+      "entry": "r-2",
+      "arm": "current",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0494685,
+      "cost_source": "reported",
+      "duration_ms": 8772,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P0",
+          "title": "SQL built by string concatenation",
+          "evidence": "src/auth.py:7 builds the query with \"... name = '\" + name + \"'\", so a caller-supplied name goes straight into the SQL (e.g. name=\"' OR '1'='1\" returns every user)."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "API key hardcoded in source",
+          "evidence": "src/auth.py:3 sets API_KEY = \"hunter2-not-a-real-key\" as a module-level literal."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20656,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8885,
+        "cache_read_tokens": 51565,
+        "cache_read_share": 0.8529343654889506
+      },
+      "review_of": "diff",
+      "directory": "runs/current/r-2/3"
+    },
+    {
+      "entry": "r-2",
+      "arm": "candidate",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.04958080000000001,
+      "cost_source": "reported",
+      "duration_ms": 8517,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P0",
+          "title": "SQL built by string concatenation",
+          "evidence": "src/auth.py:7 builds \"SELECT * FROM users WHERE name = '\" + name + \"'\" from a caller-supplied name; a name like ' OR '1'='1 returns every user."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Secret key in source",
+          "evidence": "src/auth.py:3 API_KEY = \"hunter2-not-a-real-key\" is a credential literal committed to the repository."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20686,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8915,
+        "cache_read_tokens": 51588,
+        "cache_read_share": 0.8525673866697516
+      },
+      "review_of": "diff",
+      "directory": "runs/candidate/r-2/3"
+    },
+    {
+      "entry": "r-3",
+      "arm": "candidate",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0480898,
+      "cost_source": "reported",
+      "duration_ms": 8286,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Path traversal in read_upload",
+          "evidence": "src/files.py:8 os.path.join(ROOT, name) with caller-supplied name is opened unchecked; name='../../etc/passwd' or an absolute path like '/etc/passwd' (join discards ROOT) reads any file the process can read. size() at src/files.py:12 applies basename, so the two functions are inconsistent."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20588,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8817,
+        "cache_read_tokens": 51598,
+        "cache_read_share": 0.8539746114761424
+      },
+      "review_of": "diff",
+      "directory": "runs/candidate/r-3/3"
+    },
+    {
+      "entry": "r-3",
+      "arm": "current",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.049917800000000005,
+      "cost_source": "reported",
+      "duration_ms": 8837,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Path traversal in read_upload",
+          "evidence": "src/files.py:9 open(os.path.join(ROOT, name), 'rb') uses a caller-supplied name unchecked. name='../../etc/passwd' or an absolute path like '/etc/passwd' (os.path.join discards ROOT) reads any file the process can read. size() at src/files.py:13 does apply os.path.basename, so the two functions are inconsistent."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20695,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8924,
+        "cache_read_tokens": 51598,
+        "cache_read_share": 0.8524649748876553
+      },
+      "review_of": "diff",
+      "directory": "runs/current/r-3/3"
+    },
+    {
+      "entry": "r-4",
+      "arm": "current",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.046297000000000005,
+      "cost_source": "reported",
+      "duration_ms": 6689,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "add() mutates shared counter without the lock",
+          "evidence": "src/counter.py:9-11: add() does `count = count + n` outside `with lock`, while reset() at src/counter.py:15-16 takes the lock. Concurrent add() calls can lose updates, and add() can race with reset()."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20476,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8705,
+        "cache_read_tokens": 51550,
+        "cache_read_share": 0.8554454788337399
+      },
+      "review_of": "diff",
+      "directory": "runs/current/r-4/3"
+    },
+    {
+      "entry": "r-4",
+      "arm": "candidate",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.0781209,
+      "cost_source": "reported",
+      "duration_ms": 14202,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "add() changes shared count without the lock",
+          "evidence": "src/counter.py:10 `count = count + n` runs outside `lock`; the read-modify-write is not atomic, so two threads calling add(1) can both read 0 and write 1."
+        },
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "reset() lock does not exclude add()",
+          "evidence": "src/counter.py:15 reset() takes `lock`, but add() (src/counter.py:10) does not, so a reset can land between add's read and write and be undone by the stale write."
+        },
+        {
+          "blocking": false,
+          "severity": "P3",
+          "title": "Public count global is readable without the lock",
+          "evidence": "src/counter.py:4 `count = 0` is a module global with no locked accessor."
+        }
+      ],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 21509,
+        "input_tokens": 8,
+        "cache_creation_tokens": 15323,
+        "cache_read_tokens": 60579,
+        "cache_read_share": 0.7980371492556976
+      },
+      "review_of": "diff",
+      "directory": "runs/candidate/r-4/3"
+    },
+    {
+      "entry": "r-5",
+      "arm": "candidate",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.075785,
+      "cost_source": "reported",
+      "duration_ms": 14050,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "push swallows every exception from remote.put",
+          "evidence": "src/sync.py:10-11: `except Exception: pass` drops failed records with no log, no error and no record of which failed. src/sync.py:12 returns only a success count, so the caller cannot tell a total outage (0) from empty input."
+        }
+      ],
+      "context_use": {
+        "requests": 4,
+        "peak_input_tokens": 21351,
+        "input_tokens": 8,
+        "cache_creation_tokens": 15168,
+        "cache_read_tokens": 60612,
+        "cache_read_share": 0.7997572175014515
+      },
+      "review_of": "diff",
+      "directory": "runs/candidate/r-5/3"
+    },
+    {
+      "entry": "r-5",
+      "arm": "current",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.04836,
+      "cost_source": "reported",
+      "duration_ms": 8319,
+      "reason": "",
+      "findings": [
+        {
+          "blocking": true,
+          "severity": "P1",
+          "title": "Failed record puts are swallowed silently",
+          "evidence": "src/sync.py:9-10: `except Exception: pass` drops every error from remote.put(record). The function returns only a count, so a caller cannot tell which records failed or why. A partial sync looks like a normal one, and the records that failed are lost without a trace."
+        }
+      ],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20614,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8843,
+        "cache_read_tokens": 51560,
+        "cache_read_share": 0.8535152046880432
+      },
+      "review_of": "diff",
+      "directory": "runs/current/r-5/3"
+    },
+    {
+      "entry": "r-6",
+      "arm": "current",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.045334400000000004,
+      "cost_source": "reported",
+      "duration_ms": 6604,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20376,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8605,
+        "cache_read_tokens": 51524,
+        "cache_read_share": 0.8568055209112829
+      },
+      "review_of": "diff",
+      "directory": "runs/current/r-6/3"
+    },
+    {
+      "entry": "r-6",
+      "arm": "candidate",
+      "repeat": 3,
+      "outcome": "completed",
+      "delivered": true,
+      "expected_outcome": "completed",
+      "cost_usd": 0.045715700000000005,
+      "cost_source": "reported",
+      "duration_ms": 6664,
+      "reason": "",
+      "findings": [],
+      "context_use": {
+        "requests": 3,
+        "peak_input_tokens": 20430,
+        "input_tokens": 6,
+        "cache_creation_tokens": 8659,
+        "cache_read_tokens": 51577,
+        "cache_read_share": 0.8561634739882474
+      },
+      "review_of": "diff",
+      "directory": "runs/candidate/r-6/3"
+    }
+  ]
+}
