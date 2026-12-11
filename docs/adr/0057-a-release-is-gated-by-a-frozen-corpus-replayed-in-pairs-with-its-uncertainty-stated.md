@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. Superseded in part by [0074](0074-a-release-generates-its-own-gate-report-from-the-latest-main-within-a-budget.md): the release workflow makes the gate report itself, and a person no longer runs the replay and commits it. The rest stands.
 
 ## Context
 
