@@ -177,6 +177,17 @@ else
 fi
 
 expect "gh is the pinned version" "$base" "gh version $gh_pin " gh --version
+# The registry creates a package from a workflow's token only when the image says which repository
+# it comes from; the derived image takes the label from the base.
+for image in "$base" "$gazebolang"; do
+  source_label=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.source" }}' "$image")
+  if [[ $source_label == "https://github.com/erinversfeldcodes/hephaestium" ]]; then
+    pass "$image names its source repository"
+  else
+    bad "$image has no org.opencontainers.image.source label ('$source_label'): the registry refuses a first push without it"
+  fi
+done
+
 # shellcheck disable=SC2016 # the shell in the container expands them
 if contained "$base" sh -c 'test "$HOME" != / && test -w "$HOME" && touch "$HOME/probe"' >/dev/null 2>&1; then
   pass "HOME is writable and is not /"
