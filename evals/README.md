@@ -207,15 +207,35 @@ change, and its 95% interval (a bootstrap over entries, 10,000 resamples, a fixe
 
 ## The gate and the release
 
-`evals/thresholds.toml` holds what a candidate has to show. `heph eval gate --report-out
-evals/gate-report.json` writes the report a release rests on. A figure fails only when the whole
+`evals/thresholds.toml` holds what a candidate has to show. `heph eval gate --report-out FILE`
+writes the report a release rests on. A figure fails only when the whole
 interval is beyond its threshold; a difference the interval cannot tell from none is "not shown
 worse" and passes, and says so. Too few entries, no data for a figure that has a threshold, an
 incomplete suite or one that overspent all fail.
 
-A release is tagged only when `scripts/release.sh gate-check` passes, which wants one of:
+The gate is a condition of the merge. The `gate` job of `ci.yml`, which the required `ci` check waits
+for, replays a pull request that would release (a `feat`, `fix`, `perf` or breaking change in its
+title or commits) and changes shipped content, unless a passing report is already stored for the
+head's `shipped_digest`; it stores a pass on the `gate-reports` branch as `reports/<digest>.json` and
+`reports/<digest>.results.json`, and `scripts/release.sh stored-report DIGEST` reads it back. A merge
+by squash or rebase lands the same shipped content, so the release finds that report and runs
+nothing. The release workflow's own `gate` job is the backstop for a commit with none.
 
-- `evals/gate-report.json` with `passed` true, made under the thresholds and the frozen corpus in
+The release workflow makes the report itself where there is none stored: its `gate` job builds the candidate, takes the
+previous release's binaries, replays `evals/synthetic` three times through each with a budget for
+the suite and one for each run, and writes `gate-report.json`, which the job that tags checks with
+`scripts/release.sh gate-check --report FILE` and attaches to the release with the replay's
+`results.json`. No person commits a report, and none is required in the repository. The job runs
+only where nothing already answers the gate (the two cases below), a run that stopped on its budget
+is a failed gate, only the latest main is gated, and the credential, its limit, the cost and what to
+do when the gate fails are in [`docs/runbooks/release.md`](../docs/runbooks/release.md). The decision
+is `docs/adr/0074-*.md`.
+
+A release is tagged only when `scripts/release.sh gate-check` passes. The report it reads is the one
+named with `--report FILE` or in `GATE_REPORT`, else `evals/gate-report.json`. It also refuses a
+report whose suite had no budget or did not run all it planned. It wants one of:
+
+- a report (the one the gate job made, or a committed `evals/gate-report.json`) with `passed` true, made under the thresholds and the frozen corpus in
   the repository now, for the content being released: the report's `shipped_digest` is a hash of
   every file's mode, blob and path at the measured commit, leaving out `evals/`, `docs/` and the
   markdown files at the top, and the release computes the same hash at the commit it releases.

@@ -10,10 +10,24 @@
 # It runs after CI finishes on main, not on the push itself, so nothing is
 # tagged at a commit whose checks did not pass. And nothing is tagged unless
 # every artifact built and reported the version being released: the tag is
-# created by the last job, which needs all the builds and the evaluation gate:
-# a release is made only when the evaluation passed for the commit being
-# released, or when a person recorded in the repository that they overrode it
-# and why (see scripts/release.sh gate-check).
+# created by the last job, which needs all the builds and the evaluation gate.
+#
+# The evaluation gate makes its own report. A release is made only when the
+# evaluation passed for the commit being released, or when a person recorded in
+# the repository that they overrode it and why (see scripts/release.sh
+# gate-check). The gate is first a condition of the merge (the `gate` job of
+# ci.yml, which stores its passing report on the gate-reports branch), so the
+# `answer` job asks whether it is already answered: an override for the tag, a
+# stored report for the same shipped content, or a committed one. Only when none
+# is does the `gate` job below build the candidate, replay it against the previous
+# release with a bounded budget and write the report that the publish job
+# checks, as a backstop for a commit that reached main without one. No person
+# commits a report. See docs/runbooks/release.md.
+#
+# Only the latest main is released: the concurrency group runs one release at a
+# time and keeps at most one waiting, a newer run replacing an older waiting
+# one, and a commit that is no longer the tip of main is refused before any
+# money is spent and again before the tag is made.
 #
 # Adding a buildable component: build it in scripts/build-artifact.sh, or add
 # a script like it and a matching leg below and in ci.yml. Everything a build
@@ -25,9 +39,23 @@ on:
     workflows: [CI]
     types: [completed]
     branches: [main]
+  # A dispatch may name smaller budgets than the repository variables, for a dry run of the gate
+  # that spends almost nothing: a suite that stops on its budget is a failed gate, so nothing is
+  # released by it.
   workflow_dispatch:
+    inputs:
+      budget_usd:
+        description: Budget of the whole replay in dollars (default, the variable HEPH_GATE_BUDGET_USD, else 8)
+        required: false
+        type: string
+      run_budget_usd:
+        description: Cap of one run in dollars (default, the variable HEPH_GATE_RUN_BUDGET_USD, else 1.00)
+        required: false
+        type: string
 
-# Serialised, so a second run waits for the first's tag to exist.
+# One release at a time. A run that starts while another is running waits, and a third replaces
+# the one that waits, so only the latest main is gated and released. A running one is never
+# cancelled: it may have spent money or made a tag.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -66,14 +94,18 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  # The evaluation gate. A release whose gate did not pass is not tagged, because the job that
-  # tags needs this one. An override is a file a person committed, and the notes record it.
-  gate:
-    name: Check the evaluation gate
+  # Whether the gate is already answered, so that nothing is spent: an override a person
+  # committed for the tag, or a committed report whose shipped_digest is that of the content to
+  # release. An override is held to its rules and a bad one fails here, so it is never replaced by
+  # a paid run. Where neither answers it, the `gate` job runs.
+  answer:
+    name: Check whether the evaluation gate is answered
     needs: plan
     if: needs.plan.outputs.version != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      answered: ${{ steps.answer.outputs.answered }}
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
@@ -82,9 +114,14 @@ jobs:
           ref: ${{ env.TARGET }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Only the tip of main is released
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release.sh is-tip "$TARGET" "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
       # An override names the person who made it. Git's author address may be one that names no
       # login, so the login is read from GitHub for the commit that last changed the file.
-      - name: A passing gate report for this commit, or a person's recorded override
+      - id: answer
+        name: A person's recorded override, or a passing report for this content
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -93,8 +130,68 @@ jobs:
             sha=$(git log -1 --format=%H -- "$file")
             RELEASE_OVERRIDE_AUTHOR=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha" --jq '.author.login // empty')
             export RELEASE_OVERRIDE_AUTHOR
+            scripts/release.sh gate-check "v$VERSION" "$TARGET"
+            echo "answered=true" >> "$GITHUB_OUTPUT"
+          elif digest=$(scripts/release.sh shipped-digest "$TARGET") &&
+            scripts/release.sh stored-report "$digest" > "$RUNNER_TEMP/stored-report.json" &&
+            scripts/release.sh gate-check --report "$RUNNER_TEMP/stored-report.json" "v$VERSION" "$TARGET"; then
+            echo "the gate passed at the pull request: its report is stored for $digest"
+            echo "answered=true" >> "$GITHUB_OUTPUT"
+          elif scripts/release.sh gate-check "v$VERSION" "$TARGET"; then
+            echo "answered=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "no stored or committed report answers the gate: the gate job runs the evaluation"
+            echo "answered=false" >> "$GITHUB_OUTPUT"
           fi
-          scripts/release.sh gate-check "v$VERSION" "$TARGET"
+
+  # The backstop: the evaluation gate for a commit that reached main with no passing report stored
+  # by its pull request's gate (a change pushed past the rules, or content that changed since).
+  # The steps are those of the pull request's gate, in one composite action: it builds the
+  # candidate from the commit, takes the current release from the previous tag (checked against its
+  # SHA256SUMS), replays the frozen synthetic corpus through both within the budgets below, and
+  # writes the report the publish job checks. The credential is the secret HEPH_GATE_AGENT_TOKEN
+  # of the release-gate environment, given to the replay step alone and passed on only to the agent
+  # process (--agent-env). A failed gate fails this job, so nothing is published, and the report
+  # and the replay's results are kept as an artifact either way.
+  gate:
+    name: Run the evaluation gate
+    needs: [plan, answer]
+    if: needs.plan.outputs.version != '' && needs.answer.outputs.answered != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: release-gate
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      BUDGET: ${{ inputs.budget_usd || vars.HEPH_GATE_BUDGET_USD || '8' }}
+      RUN_BUDGET: ${{ inputs.run_budget_usd || vars.HEPH_GATE_RUN_BUDGET_USD || '1.00' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TARGET }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Only the tip of main is gated
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release.sh is-tip "$TARGET" "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+      - name: Replay the corpus and gate the candidate
+        uses: ./.github/actions/gate-replay
+        with:
+          budget: ${{ env.BUDGET }}
+          run-budget: ${{ env.RUN_BUDGET }}
+          agent-token: ${{ secrets.HEPH_GATE_AGENT_TOKEN }}
+          claude-code-version: 2.1.341
+          commit: ${{ env.TARGET }}
+          tag: v${{ needs.plan.outputs.version }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gate-evidence
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: warn
+          retention-days: 30
 
   build:
     name: Build for ${{ matrix.platform }}
@@ -132,37 +229,88 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Runs when every build succeeded and the gate was either answered already or passed. A gate that
+  # was skipped because it was answered is the only skip that lets it through.
   publish:
     name: Tag and publish
-    needs: [plan, build, gate]
+    needs: [plan, build, answer, gate]
+    if: >-
+      ${{ !cancelled() &&
+      needs.plan.result == 'success' &&
+      needs.build.result == 'success' &&
+      needs.answer.result == 'success' &&
+      (needs.gate.result == 'success' ||
+       (needs.gate.result == 'skipped' && needs.answer.outputs.answered == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     env:
       VERSION: ${{ needs.plan.outputs.version }}
+      GATE_RESULT: ${{ needs.gate.result }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.TARGET }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Only the tip of main is released
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release.sh is-tip "$TARGET" "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: heph-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.gate.result == 'success'
+        with:
+          name: gate-evidence
+          path: gate-evidence
       # One line per tarball, in the form `sha256sum -c` and `shasum -a 256 -c` read, so a
       # download can be checked before it is run.
       - name: Write the checksums
         working-directory: dist
         run: sha256sum -- *.tar.gz | tee SHA256SUMS
-      # The notes cover the commits since the previous tag, so they are
-      # written before this release's tag exists.
+      # The gate is checked again here, against the report the gate job made when it ran, or the
+      # committed one or the override when it did not. Nothing is tagged unless it holds.
+      # The notes cover the commits since the previous tag, so they are written before this
+      # release's tag exists. The report and the replay's results are attached to the release.
       - name: Create the tag and the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          { scripts/release.sh notes; scripts/release.sh gate-notes "v$VERSION" "$TARGET"; } > notes.md
-          gh release create "v$VERSION" dist/*.tar.gz dist/SHA256SUMS \
+          file="evals/overrides/v$VERSION.toml"
+          if [[ -f $file ]]; then
+            sha=$(git log -1 --format=%H -- "$file")
+            RELEASE_OVERRIDE_AUTHOR=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha" --jq '.author.login // empty')
+            export RELEASE_OVERRIDE_AUTHOR
+          fi
+          # The report this release rests on: the one the gate job just made; else, with no
+          # override, the one stored by the pull request's gate for this content; else the
+          # committed one.
+          report=(--report evals/gate-report.json)
+          if [[ $GATE_RESULT == success ]]; then
+            report=(--report gate-evidence/gate-report.json)
+          elif [[ ! -f $file ]] &&
+            digest=$(scripts/release.sh shipped-digest "$TARGET") &&
+            scripts/release.sh stored-report "$digest" > stored-report.json; then
+            report=(--report stored-report.json)
+            mkdir -p gate-evidence
+            scripts/release.sh stored-report "$digest" --results > gate-evidence/results.json || rm -f gate-evidence/results.json
+          fi
+          scripts/release.sh gate-check "${report[@]}" "v$VERSION" "$TARGET"
+          assets=(dist/*.tar.gz dist/SHA256SUMS)
+          { scripts/release.sh notes; scripts/release.sh gate-notes "${report[@]}" "v$VERSION" "$TARGET"; } > notes.md
+          if [[ ! -f $file && -f ${report[1]} ]]; then
+            cp "${report[1]}" gate-report.json
+            assets+=(gate-report.json)
+            if [[ -f gate-evidence/results.json ]]; then
+              cp gate-evidence/results.json gate-results.json
+              assets+=(gate-results.json)
+              echo "- The gate report and the replay's results are attached to this release as gate-report.json and gate-results.json." >> notes.md
+            fi
+          fi
+          gh release create "v$VERSION" "${assets[@]}" \
             --target "$TARGET" --title "v$VERSION" --notes-file notes.md
