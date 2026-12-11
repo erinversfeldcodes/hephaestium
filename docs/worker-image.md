@@ -20,7 +20,35 @@ version is not a default anywhere: `scripts/build-worker-image.sh` reads it from
 (`executor --version` prints `executor X.Y.Z`) and gives it to the build as `HEPHAESTIUM_VERSION`
 and to Docker as the tag.
 
-## Build it
+## Get it: a release publishes it
+
+A release publishes both images, so a worker starts from a published image and **nothing is built
+locally**. The workflow `worker-images` (`.github/workflows/worker-images.yml`) runs when the
+release workflow finishes. For the release's version it builds each image on a linux/amd64 and a
+linux/arm64 runner with `--hook-from release` (so the hook is the release's own and its version
+equals the executor's), runs `scripts/test-worker-image.sh` against each image, and only when every
+check passed pushes `ghcr.io/erinversfeldcodes/heph-worker:<version>` and
+`ghcr.io/erinversfeldcodes/heph-worker-gazebolang:<version>`, each a manifest of both
+architectures, and writes each digest into the release notes. There is no `latest` tag. (Each
+architecture's image is also pushed as `<version>-amd64` and `<version>-arm64`, which the manifest
+is made from; start a worker from `<version>`.) The images hold no credential and no configuration.
+It is a workflow of its own, so a failed image build never affects the release: the release stays
+published, the run fails, and a person runs it again (Actions, worker-images, Run workflow, `version`).
+
+```sh
+heph worker --control-plane https://<host> --container ghcr.io/erinversfeldcodes/heph-worker-gazebolang:<version> --workloads 3
+```
+
+A package on the registry is private when it is first created. After the first publication a
+person makes each of the two packages public once: on GitHub open the repository owner's
+Packages, open `heph-worker`, Package settings, Danger Zone, Change visibility, Public, and confirm
+by typing the package name; then the same for `heph-worker-gazebolang`. Until then a worker must
+`docker login ghcr.io` with a token that can read packages. Later versions keep the visibility.
+
+## Build a candidate
+
+`scripts/build-worker-image.sh` stays for building a candidate: an image of a version no release
+holds yet, or a change to a Dockerfile before it is released. It is not how a worker gets its image.
 
 ```sh
 # from this repository's root, with the executor the worker will run
@@ -47,15 +75,16 @@ How the version and the source of `heph-hook` are chosen:
 
 Every base image and tool is pinned (images by digest; `just`, `cargo-nextest`, `cargo-deny` and
 `cargo-audit` by version and by sha256, for arm64 and amd64), so the same source builds the same
-image. They are raised by hand. Nothing is built in CI: see "Not built in CI".
+image. They are raised by hand, and the release builds them: see "Get it".
 
 ## Use it
 
 ```sh
-heph worker --control-plane https://<host> --container heph-worker-gazebolang:<version> --workloads 3
+heph worker --control-plane https://<host> --container ghcr.io/erinversfeldcodes/heph-worker-gazebolang:<version> --workloads 3
 ```
 
-The same as `HEPH_CONTAINER=heph-worker-gazebolang:<version>`. The executor runs each command as
+The same as `HEPH_CONTAINER=ghcr.io/erinversfeldcodes/heph-worker-gazebolang:<version>`; for a
+candidate built here, the name is `heph-worker-gazebolang:<version>` without the registry. The executor runs each command as
 `docker run` with `--user HOSTUID:HOSTGID --cap-drop ALL --security-opt no-new-privileges --tmpfs
 /tmp:exec,size=1g`, one read-write bind mount of the run's directory at the same path, `TMPDIR=/tmp`,
 a `HOME`, and the network below (`crates/heph/src/container.rs`). The image is written for exactly
@@ -204,15 +233,13 @@ so a second `lint` in the same run directory is much faster). Gazebolang's `lint
 quick on a small VM: give the Docker VM 6 GB or more before a soak with three workloads, and then
 the default parallelism is usable. `just test` was not run; see below.
 
-## Not built in CI
+## The workflow's checks
 
-The images are not built by CI, on purpose: the build pulls about 1.2 GB of base images and
-downloads a Rust toolchain, compiles the command check on every change to the Rust sources, and
-takes tens of minutes on a cold cache, for an image that no check in this repository's tests
-depends on. A change that breaks the Dockerfile is found by `scripts/test-worker-image.sh` run by
-hand before a soak, and by the executor's own version check at the first run. A follow-up can build
-the base image on release (where `--hook-from release` is the natural path) and push it to a
-registry, which also makes a worker's start a pull and not a build.
+The images are built and tested by the release's own workflow, so a change to a Dockerfile is found
+at the next release (a failed `worker-images` run, with nothing pushed), as well as by
+`scripts/test-worker-image.sh` run by hand before. The workflow's shape (it tests before it pushes,
+only its push job writes, every action is pinned, no `latest`) is read from the file by
+`scripts/check-worker-images-workflow.sh`, which CI runs.
 
 ## What this does not settle
 
