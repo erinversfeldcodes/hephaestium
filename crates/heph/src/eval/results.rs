@@ -119,6 +119,13 @@ pub struct ArmUsed {
     pub release: Option<String>,
     pub model: String,
     pub skill: Option<String>,
+    /// The Athenaeum checkout the arm took its skills, lock and lenses from, as it was given.
+    #[serde(default)]
+    pub athenaeum: Option<String>,
+    /// A hash of the skills and the lenses of that checkout that the replay used, so that what
+    /// was measured is named by its content and not by where it was.
+    #[serde(default)]
+    pub athenaeum_sha256: Option<String>,
 }
 
 /// An entry, as the suite saw it: what is known of how it ends and what was planted in it.

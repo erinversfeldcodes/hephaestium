@@ -114,6 +114,7 @@ pub fn stand_in_executor(directory: &Path, cost: f64, seconds: u32, findings: &s
          cp \"$wl\" $d/workload-$n.json\n\
          echo \"$src\" > $d/source-$n.txt\n\
          [ -n \"$src\" ] && git -C \"$src\" show HEAD:.athenaeum/skills/scope/SKILL.md > $d/skill-$n.txt 2>/dev/null\n\
+         [ -n \"$src\" ] && git -C \"$src\" show HEAD:.athenaeum/lock.toml > $d/lock-$n.txt 2>/dev/null\n\
          title=$(grep -o '\"title\": *\"[^\"]*\"' \"$wl\" | head -1)\n\
          case \"$title\" in\n\
            *explode*) echo boom >&2; exit 1;;\n\

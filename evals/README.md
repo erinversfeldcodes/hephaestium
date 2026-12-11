@@ -158,8 +158,10 @@ why.
 - `executor=PATH`: the executor binary, which is the release. `release=TAG` labels it.
 - `model=NAME`: the model the workload asks for.
 - `skill=NAME=FILE`: replace the skill `.athenaeum/skills/NAME/SKILL.md` with the file's text.
+- `athenaeum=DIR`: a whole Athenaeum checkout (a directory with `skills/` and `packs/`). See "An arm
+  that is an Athenaeum checkout". It is not given with `skill=`.
 
-Arms in one comparison differ in one thing. Two that differ in nothing measure the run-to-run
+Arms in one comparison differ in one thing (the release, the model, one skill or the checkout). Two that differ in nothing measure the run-to-run
 variation. Every run goes in its own directory under `--out`, without delivery.
 
 `--budget-usd` bounds the suite. Each run is held to `--run-budget-usd` (1.00), and the suite
@@ -177,6 +179,28 @@ so a suite that is killed can be resumed.
 A run that ends because the platform stopped the model while it was answering (the agent's last
 tool result says a safety classifier stopped it) is recorded as failed with a reason that begins
 `model-stopped`, and the executor's own reason after it.
+
+### An arm that is an Athenaeum checkout
+
+`athenaeum=DIR` makes the run's skills, the lock that names them and the lens of each review come
+from `DIR` and not from the corpus or the fixture, so that a change to many skills and lenses is one
+arm (`--arm candidate=athenaeum=PR_CHECKOUT --arm current=athenaeum=RELEASE_CHECKOUT`, with the same
+`executor=`):
+
+- every `skills/NAME/` that holds a `SKILL.md` is copied whole to `.athenaeum/skills/NAME/` of the
+  starting repository, with a `.athenaeum/lock.toml` naming them, since the executor installs for
+  the agent only the skills a lock names. The fixture's own `.athenaeum/skills` is replaced, its
+  manifest kept;
+- a review is given `DIR/packs/LENS/review.md` as its lens in place of the entry's `lens_document`.
+  A checkout with no pack for a lens the corpus asks for, or no skill, is refused before anything
+  runs;
+- for a review the files are in the base commit as well as the head, so the diff the lens reads is
+  the corpus's change alone;
+- `athenaeum` and `athenaeum_sha256` (a hash of the skills and packs used) are in the results'
+  arms, the printed report, `heph eval report --json` and the gate report. The corpus on disk is
+  never written.
+
+The decision, and why it is the smallest mechanism, is `docs/adr/0076-*.md`.
 
 ## Reading a report
 
@@ -257,6 +281,15 @@ An override with no person, no reason or no date is refused. The person must be 
 committed the file: the check compares the login with the author of the commit that last changed
 it (read from GitHub by the release workflow, or from a noreply address), and refuses a file that
 names someone else. The release notes say how the gate was passed, or who overrode it and why.
+
+### Gating an Athenaeum change
+
+Athenaeum's own `ci.yml` and `release.yml` gate its pull requests and releases on the same replay, with
+arms that are Athenaeum checkouts, the corpora `lenses-v2`, `synthetic` and `integrity-v2` of this
+repository and this file's `evals/thresholds.toml`, both taken at a commit Athenaeum pins and run by
+the latest published heph. Its `RELEASING.md` has the secret, the cost, the dry run and what a failed
+gate means; the report holds one gate report of each corpus and is stored on Athenaeum's
+`gate-reports` branch by its own shipped digest. Nothing here changes for this repository's gate.
 
 ## The corpora here
 

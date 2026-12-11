@@ -39,7 +39,7 @@ heph eval gate --results FILE --candidate ARM --current ARM --thresholds FILE
                [--report-out FILE] [--candidate-commit SHA]
 heph eval judge-actions --corpus DIR --agent-command JSON [--agent-env NAME]...
                         [--min-entries N] [--timeout-seconds N] [--json FILE]
-heph eval replay --corpus DIR --arm NAME=executor=PATH,release=TAG,model=NAME,skill=NAME=FILE
+heph eval replay --corpus DIR --arm NAME=executor=PATH,release=TAG,model=NAME,skill=NAME=FILE,athenaeum=DIR
                  [--arm ...] --budget-usd X --out DIR [--repeat N] [--run-budget-usd X]
                  [--model NAME] [--timeout-seconds N] [--grace-seconds N] [--only ID]...
                  [--agent-command JSON] [--agent-env NAME]...
@@ -476,6 +476,7 @@ fn report_from(parsed: &Parsed) -> Result<(), String> {
                 "min_entries": min_entries,
                 "arm": arm,
                 "comparisons": [],
+                "arms": results.arms,
                 "model_stopped": report::model_stopped(&results),
             });
             let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
@@ -506,6 +507,7 @@ fn report_from(parsed: &Parsed) -> Result<(), String> {
             "min_entries": min_entries,
             "baseline": baseline,
             "comparisons": comparisons,
+            "arms": results.arms,
             "model_stopped": report::model_stopped(&results),
         });
         let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
@@ -585,6 +587,7 @@ fn gate_from(parsed: &Parsed) -> Result<bool, String> {
             "paired_entries": outcome.paired_entries,
             "repeats": outcome.repeats,
             "suite": results.summary(),
+            "arms": results.arms,
             "decisions": outcome.decisions,
             "failures": outcome.failures,
         });
