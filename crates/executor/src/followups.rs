@@ -138,7 +138,7 @@ fn bounded(text: &str, limit: usize) -> String {
 #[must_use]
 pub fn instruction(file: &str) -> String {
     format!(
-        "If you find a gap outside this change that deserves its own ticket and that you do not fix here, you may propose it: write a JSON array to `{file}`, by that absolute path, of at most {MAX_ENTRIES} objects, each with `title`, `reproduce` (how to see the problem happen), `cause` (what causes it, if you know) and `fix` (what you would do about it). You create no ticket yourself: the runtime files each as a ticket nobody has approved, and a person decides whether it is worked. Asking for a label there has no effect. A gap that blocks this ticket's own done-when is not a follow-up: fix it here, or ask.\n\n"
+        "A gap outside this change may be proposed as a ticket: write a JSON array of at most {MAX_ENTRIES} objects (`title`, `reproduce`, `cause`, `fix`) to `{file}`. The runtime files each with no label; you create none.\n\n"
     )
 }
 
