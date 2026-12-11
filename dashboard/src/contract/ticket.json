@@ -5,6 +5,7 @@
   "needs": {
     "holding": [
       "requirement 1 (Guards parse) rests on no evidence, not on something observed or tested",
+      "requirement 2 (Existing parsers are unchanged) rests on no evidence, not on something observed or tested",
       "closing on evidence is not switched on for this repository"
     ],
     "kind": "verdict",
@@ -211,7 +212,7 @@
       "branch": null,
       "context_use": null,
       "created_at": "2026-01-01T00:00:00Z",
-      "did": "Judged the ticket owed: 0 of 1 requirement met.",
+      "did": "Could not judge the ticket: 0 met, 1 not checked.",
       "failed_gate": null,
       "finished_at": null,
       "id": "00000000-0000-4000-8000-000000000005",
@@ -257,7 +258,7 @@
       "ticket_number": 12,
       "ticket_sha256": null,
       "trigger": null,
-      "verdict": "owed",
+      "verdict": "cannot_judge",
       "worker": null
     },
     {
@@ -272,7 +273,7 @@
       "branch": null,
       "context_use": null,
       "created_at": "2026-01-01T00:00:00Z",
-      "did": "Judged the ticket met: 1 of 1 requirement met.",
+      "did": "Judged the ticket met: 2 of 2 requirements met.",
       "failed_gate": null,
       "finished_at": null,
       "id": "00000000-0000-4000-8000-000000000006",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Requirement, RequirementChange, Verdict, VerdictTrigger } from "./api";
-import { currentTag, deltaWords, earlierTag, evidenceWords, metWords, sinceThen, triggerWords } from "./verdict";
+import { currentTag, deltaWords, earlierTag, evidenceWords, judgedHeadline, metWords, sinceThen, statusWords, triggerWords } from "./verdict";
 
 const requirement = (text: string, status: string, over: Partial<Requirement> = {}): Requirement => ({
   status,
@@ -9,6 +9,7 @@ const requirement = (text: string, status: string, over: Partial<Requirement> = 
   evidence: "a_test",
   gap: null,
   settledBy: "evidence",
+  writtenStatus: null,
   ...over,
 });
 const verdict = (requirements: Requirement[], over: Partial<Verdict> = {}): Verdict => ({
@@ -17,6 +18,8 @@ const verdict = (requirements: Requirement[], over: Partial<Verdict> = {}): Verd
   verdict: "owed",
   trigger: { kind: "scheduled" },
   owed: [],
+  couldNotCheck: [],
+  writtenVerdict: null,
   changes: null,
   requirements,
   ...over,
@@ -32,8 +35,28 @@ describe("the verdict in words", () => {
     expect(metWords(verdict([requirement("one", "met")]))).toBe("1 of 1 requirement met");
   });
 
-  it("counts owed and cannot-judge requirements as not met, since they are open", () => {
-    expect(metWords(verdict([requirement("a", "owed"), requirement("b", "cannot_judge"), requirement("c", "met")]))).toBe("1 of 3 requirements met");
+  it("counts an owed requirement as open, and says so", () => {
+    expect(metWords(verdict([requirement("a", "owed"), requirement("c", "met")]))).toBe("1 of 2 requirements met");
+  });
+
+  it("says a requirement that could not be checked is not checked, never not met: '1 met, 3 not checked'", () => {
+    const checked = verdict([
+      requirement("a", "met"),
+      requirement("b", "cannot_judge", { evidenceKind: null, evidence: null }),
+      requirement("c", "cannot_judge", { evidenceKind: null, evidence: null }),
+      requirement("d", "cannot_judge", { evidenceKind: null, evidence: null }),
+    ]);
+    expect(metWords(checked)).toBe("1 met, 3 not checked");
+    expect(metWords(checked)).not.toContain("not met");
+    expect(metWords(verdict([requirement("a", "met"), requirement("b", "not_met"), requirement("c", "cannot_judge"), requirement("d", "owed")]))).toBe(
+      "1 met, 1 not met, 1 owed, 1 not checked",
+    );
+  });
+
+  it("headlines a verdict that could not be judged as that, and any other as judged", () => {
+    expect(judgedHeadline("cannot_judge")).toBe("Could not be judged");
+    expect(judgedHeadline("not_met")).toBe("Judged: not met");
+    expect(statusWords(requirement("b", "cannot_judge"))).toBe("not checked");
   });
 
   it.each<[VerdictTrigger, string | null]>([

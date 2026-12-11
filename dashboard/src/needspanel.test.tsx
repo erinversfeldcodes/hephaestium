@@ -232,6 +232,23 @@ describe("the panel for a ticket that needs a person", () => {
     const judged = await screen.findByRole("region", { name: "Judged: owed" });
     expect(judged).toHaveTextContent("a day of soak");
   });
+
+  it("says a verdict that could not be judged could not be judged, not that it was judged", async () => {
+    render(
+      <TicketDetailPage
+        client={fakeClient({
+          verdicts: async () => verdicts,
+          ticket: async () => ({ ...detail, needs: { kind: "verdict", verdict: "cannot_judge", holding: ["not checked: GitHub could not be read"] } }),
+        })}
+        repository={repository}
+        number={12}
+        now={now}
+      />,
+    );
+    const panel = await screen.findByRole("region", { name: "Could not be judged" });
+    expect(panel).toHaveTextContent("not checked: GitHub could not be read");
+    expect(screen.queryByRole("region", { name: /Judged: cannot judge/ })).toBeNull();
+  });
 });
 
 // A check is trusted once it is seen to fail on a planted violation: the panel left out, the

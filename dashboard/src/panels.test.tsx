@@ -114,6 +114,7 @@ describe("the client's reads of the three panels", () => {
       evidence: "a_test",
       gap: null,
       settledBy: "evidence",
+      writtenStatus: null,
     });
     const [detail] = await createClient(respond({ verdicts: [verdict({ kind: "test", detail: "d" })] })).verdicts("o/r", 1);
     expect(detail?.requirements[0]).toMatchObject({ evidenceKind: "test", evidence: "d" });

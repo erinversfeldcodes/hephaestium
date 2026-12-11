@@ -3,6 +3,7 @@ import { ago, amount, unsnake } from "./format";
 import { isJudgingKind, runWord } from "./runwords";
 import { span } from "./timeline";
 import type { StepId, Track } from "./track";
+import { judgedHeadline } from "./verdict";
 
 /** What a step's marker says: it went well, it went wrong, or it is happening or still to be read. */
 export type Mark = "ok" | "bad" | "run";
@@ -149,7 +150,7 @@ function titleOf(run: Run, revision: number, word: string): string {
     case "revision":
       return `Revision ${revision}`;
     case "completeness":
-      return run.state === "completed" && run.verdict ? `Judged: ${unsnake(run.verdict)}` : word === "finished" ? "Judged" : "Judging";
+      return run.state === "completed" && run.verdict ? judgedHeadline(run.verdict) : word === "finished" ? "Judged" : "Judging";
     case "gap":
       return "Question";
     default:

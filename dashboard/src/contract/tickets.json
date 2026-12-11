@@ -13,6 +13,7 @@
       "needs": {
         "holding": [
           "requirement 1 (Guards parse) rests on no evidence, not on something observed or tested",
+          "requirement 2 (Existing parsers are unchanged) rests on no evidence, not on something observed or tested",
           "closing on evidence is not switched on for this repository"
         ],
         "kind": "verdict",
@@ -50,7 +51,7 @@
           "kind": "completeness",
           "lens": null,
           "state": "completed",
-          "verdict": "owed"
+          "verdict": "cannot_judge"
         },
         {
           "at": "2026-01-01T00:00:00Z",

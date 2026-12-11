@@ -1,6 +1,6 @@
 {
   "item": {
-    "id": "00000000-0000-4000-8000-000000000006:0",
+    "id": "00000000-0000-4000-8000-000000000006:1",
     "judge": "completeness",
     "judge_call": "pass",
     "kind": "requirement_verdict",
@@ -13,7 +13,7 @@
           "text": "met"
         }
       ],
-      "summary": "Guards parse"
+      "summary": "Existing parsers are unchanged"
     },
     "ticket": 12,
     "version": null,

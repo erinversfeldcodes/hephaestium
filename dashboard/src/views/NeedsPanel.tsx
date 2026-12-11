@@ -1,10 +1,10 @@
 import { useRef, useState, type ReactNode } from "react";
 import type { Branch, Client, Gate, Needs, Question, ReplyResult, TicketDetail, Verdict } from "../api";
 import { Copyable } from "../Copyable";
-import { ago, unsnake } from "../format";
+import { ago } from "../format";
 import { isJudgingKind } from "../runwords";
 import { Shown, useRemote, type Remote } from "../useRemote";
-import { metWords, statusWords } from "../verdict";
+import { judgedHeadline, metWords, statusWords } from "../verdict";
 
 /**
  * What a ticket needs from a person, above everything else on its page: the question a run
@@ -46,7 +46,7 @@ export function NeedsPanel({
       );
     case "verdict":
       return (
-        <Shell title={`Judged: ${unsnake(needs.verdict)}`} why="A person decides whether the ticket closes.">
+        <Shell title={judgedHeadline(needs.verdict)} why="A person decides whether the ticket closes.">
           {needs.holding.length > 0 && (
             <ul className="steps">
               {needs.holding.map((reason) => (

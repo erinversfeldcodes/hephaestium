@@ -1,8 +1,8 @@
 {
   "item": {
-    "id": "00000000-0000-4000-8000-000000000005:0",
+    "id": "00000000-0000-4000-8000-000000000006:0",
     "judge": "completeness",
-    "judge_call": "fail",
+    "judge_call": "pass",
     "kind": "requirement_verdict",
     "model": "asked:claude-opus-4",
     "repository": "erinversfeldcodes/gazebolang",
@@ -10,14 +10,14 @@
       "details": [
         {
           "label": "The verdict says",
-          "text": "not_met"
+          "text": "met"
         }
       ],
       "summary": "Guards parse"
     },
     "ticket": 12,
     "version": null,
-    "workload": "00000000-0000-4000-8000-000000000005"
+    "workload": "00000000-0000-4000-8000-000000000006"
   },
   "labelled": 0,
   "remaining": 2

@@ -4,15 +4,41 @@ import { unsnake } from "./format";
 /** A requirement is met only when the verdict says so; owed, not met and cannot-judge are all still open. */
 export const isMet = (requirement: Requirement): boolean => requirement.status === "met";
 
-/** How many of a verdict's requirements are met, and how many it has. */
-export function counts(verdict: Verdict): { readonly met: number; readonly total: number } {
-  return { met: verdict.requirements.filter(isMet).length, total: verdict.requirements.length };
+/** A requirement the judge could not check: not met is the one thing it must never be called. */
+export const isNotChecked = (requirement: Requirement): boolean => requirement.status === "cannot_judge";
+
+/** How many of a verdict's requirements are met, not met, not checked and owed, and how many it has. */
+export function counts(verdict: Verdict): {
+  readonly met: number;
+  readonly notMet: number;
+  readonly notChecked: number;
+  readonly owed: number;
+  readonly total: number;
+} {
+  const some = (status: string) => verdict.requirements.filter((r) => r.status === status).length;
+  return { met: some("met"), notMet: some("not_met"), notChecked: some("cannot_judge"), owed: some("owed"), total: verdict.requirements.length };
 }
 
-/** How many of a verdict's requirements are met, in words: "3 of 4 requirements met". */
+/**
+ * How many of a verdict's requirements are met, in words: "3 of 4 requirements met". Where any
+ * was not checked it says so and does not count it as unmet: "1 met, 3 not checked".
+ */
 export function metWords(verdict: Verdict): string {
-  const { met, total } = counts(verdict);
-  return `${met} of ${total} ${total === 1 ? "requirement" : "requirements"} met`;
+  const { met, notMet, notChecked, owed, total } = counts(verdict);
+  if (notChecked === 0) return `${met} of ${total} ${total === 1 ? "requirement" : "requirements"} met`;
+  return [`${met} met`, notMet > 0 ? `${notMet} not met` : null, owed > 0 ? `${owed} owed` : null, `${notChecked} not checked`]
+    .filter((part) => part !== null)
+    .join(", ");
+}
+
+/** What a verdict's word is, as a headline: "Judged: not met", and "Could not be judged" where it could not be. */
+export function judgedHeadline(verdict: string): string {
+  return verdict === "cannot_judge" ? "Could not be judged" : `Judged: ${unsnake(verdict)}`;
+}
+
+/** What was out of reach, in a line, for a verdict that lists anything. */
+export function outOfReachWords(verdict: Verdict): string | null {
+  return verdict.couldNotCheck.length === 0 ? null : `Out of reach: ${verdict.couldNotCheck.join("; ")}`;
 }
 
 /** What prompted a verdict, in words, or null when the control plane did not record it. */
@@ -37,8 +63,9 @@ export function evidenceWords(requirement: Requirement): string {
   return [requirement.evidenceKind, requirement.evidence].filter((part) => part !== null).join(" · ");
 }
 
-/** A status the control plane writes in snake case, as words: "not_met" is "not met". */
-export const statusWords = (requirement: Requirement): string => unsnake(requirement.status);
+/** A status the control plane writes in snake case, as words: "not_met" is "not met", and "cannot_judge" is "not checked". */
+export const statusWords = (requirement: Requirement): string =>
+  isNotChecked(requirement) ? "not checked" : unsnake(requirement.status);
 
 /** The small tag a requirement of the verdict now current carries for what changed since the one before. */
 export function currentTag(change: RequirementChange | undefined): string | null {

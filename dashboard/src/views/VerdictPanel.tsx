@@ -1,7 +1,7 @@
 import type { OwedItem, Requirement, RequirementChange, Verdict } from "../api";
 import { ago, unsnake, when } from "../format";
 import { keyed } from "../keys";
-import { counts, currentTag, deltaWords, earlierTag, evidenceWords, isMet, sinceThen, statusWords, triggerWords } from "../verdict";
+import { counts, currentTag, deltaWords, earlierTag, evidenceWords, isMet, isNotChecked, metWords, outOfReachWords, sinceThen, statusWords, triggerWords } from "../verdict";
 
 /** What names a requirement among the others of its verdict: its words, which a verdict that lacks them says so of. */
 const requirementName = (requirement: Requirement): string => requirement.text ?? "";
@@ -70,14 +70,30 @@ function Bar({ verdict }: { readonly verdict: Verdict }) {
 }
 
 function Summary({ verdict }: { readonly verdict: Verdict }) {
+  const { notChecked } = counts(verdict);
+  const outOfReach = outOfReachWords(verdict);
+  return (
+    <>
+      <div className="vsum">
+        <Bar verdict={verdict} />
+        <span>{notChecked === 0 ? <Tally verdict={verdict} /> : <b>{metWords(verdict)}</b>}</span>
+      </div>
+      {verdict.verdict === "cannot_judge" && <p className="small">Could not be judged: a requirement the judge could not check is not counted as not met.</p>}
+      {outOfReach !== null && <p className="small">{outOfReach}</p>}
+      {verdict.writtenVerdict !== null && verdict.writtenVerdict !== verdict.verdict && (
+        <p className="small">{`The judge wrote ${unsnake(verdict.writtenVerdict)}; it is read as ${verdict.verdict === "cannot_judge" ? "could not be judged" : unsnake(verdict.verdict)}.`}</p>
+      )}
+    </>
+  );
+}
+
+/** "3 of 4 requirements met", with the figure in bold. */
+function Tally({ verdict }: { readonly verdict: Verdict }) {
   const { met, total } = counts(verdict);
   return (
-    <div className="vsum">
-      <Bar verdict={verdict} />
-      <span>
-        <b>{`${met} of ${total}`}</b> {total === 1 ? "requirement" : "requirements"} met
-      </span>
-    </div>
+    <>
+      <b>{`${met} of ${total}`}</b> {total === 1 ? "requirement" : "requirements"} met
+    </>
   );
 }
 
@@ -96,7 +112,7 @@ function Row({
   return (
     <div className="vrow" id={address} data-met={met}>
       <span className="mark" role="img" aria-label={met ? "met" : statusWords(requirement)}>
-        {met ? "✓" : "✕"}
+        {met ? "✓" : isNotChecked(requirement) ? "?" : "✕"}
       </span>
       <span className="req">{requirement.text ?? "A requirement with no text"}</span>
       <span className="ev">
@@ -198,7 +214,13 @@ function Past({ verdict, latest }: { readonly verdict: Verdict; readonly latest:
         <span className="when">{when(verdict.at)}</span>
         {why !== null && <span className="trig">{why}</span>}
         <span>
-          <b>{`${counts(verdict).met} of ${counts(verdict).total}`}</b> met
+          {counts(verdict).notChecked === 0 ? (
+            <>
+              <b>{`${counts(verdict).met} of ${counts(verdict).total}`}</b> met
+            </>
+          ) : (
+            <b>{metWords(verdict)}</b>
+          )}
         </span>
         <Bar verdict={verdict} />
       </summary>
