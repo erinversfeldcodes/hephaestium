@@ -1193,6 +1193,94 @@ defmodule ControlPlane.ExecutorLinkTest do
     end
   end
 
+  describe "the three reads a device token may make" do
+    defp reading(path, opts) do
+      conn(:get, path)
+      |> then(fn conn ->
+        if c = opts[:cookie], do: put_req_header(conn, "cookie", c), else: conn
+      end)
+      |> then(fn conn ->
+        if t = opts[:bearer],
+          do: put_req_header(conn, "authorization", "Bearer " <> t),
+          else: conn
+      end)
+      |> Router.call(Router.init(settings: settings()))
+    end
+
+    defp ended_run do
+      id = queued()
+      {:ok, _} = Events.append(id, event(id, 1, started()))
+      {:ok, _} = Events.append(id, event(id, 2, finished()))
+      id
+    end
+
+    test "a token reads a run, its events after a cursor, and its ticket, as its person would",
+         ctx do
+      id = ended_run()
+
+      for path <- ["/api/workloads/#{id}", "/api/workloads/#{id}/events?after=1"] do
+        assert reading(path, bearer: ctx.mine).status == 200, path
+      end
+
+      events = reading("/api/workloads/#{id}/events?after=1", bearer: ctx.mine)
+
+      assert [%{"sequence" => 2, "kind" => "finished"}] =
+               Jason.decode!(events.resp_body)["events"]
+
+      ticket = reading("/api/tickets/erinversfeldcodes/gazebolang/12", bearer: ctx.mine)
+      assert ticket.status == 200
+      assert [%{"id" => ^id}] = Jason.decode!(ticket.resp_body)["workloads"]
+    end
+
+    test "a token reads the same as the session of its person does", ctx do
+      id = ended_run()
+      path = "/api/workloads/#{id}/events"
+
+      assert reading(path, bearer: ctx.mine).resp_body ==
+               reading(path, cookie: as(@person)).resp_body
+    end
+
+    test "a token reads nothing else, and no route is made for it to write", ctx do
+      id = ended_run()
+
+      for path <- [
+            "/api/tickets",
+            "/api/workloads/#{id}/steps",
+            "/api/workloads/#{id}/gates",
+            "/api/workloads/#{id}/account",
+            "/api/workloads/#{id}/events/stream",
+            "/api/device-tokens",
+            "/api/session"
+          ] do
+        assert reading(path, bearer: ctx.mine).status == 401, "#{path} let a token in"
+      end
+    end
+
+    test "no token, a token that is not one, a revoked one and one whose login left are refused",
+         ctx do
+      id = ended_run()
+      path = "/api/workloads/#{id}/events"
+
+      assert reading(path, []).status == 401
+      assert reading(path, bearer: "hdt_nonsense").status == 401
+      assert reading(path, bearer: "not-a-token").status == 401
+
+      DeviceTokens.revoke(@person, ctx.mine_record.id)
+      assert reading(path, bearer: ctx.mine).status == 401
+
+      {:ok, %{token: stranger}} = DeviceTokens.issue("mallory", "a laptop")
+      assert reading(path, bearer: stranger).status == 401
+    end
+
+    test "a run that is not there is 404 for a token, and a cookie is not needed", ctx do
+      assert reading("/api/workloads/#{Ecto.UUID.generate()}/events", bearer: ctx.mine).status ==
+               404
+
+      assert reading("/api/tickets/erinversfeldcodes/gazebolang/999", bearer: ctx.mine).status ==
+               404
+    end
+  end
+
   describe "the routes a worker writes with" do
     test "refuse a browser session cookie, with or without a CSRF token" do
       id = queued()

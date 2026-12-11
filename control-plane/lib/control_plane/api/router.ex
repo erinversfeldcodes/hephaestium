@@ -7,6 +7,11 @@ defmodule ControlPlane.Api.Router do
   allowlist, and any other request, including one for a path that does not exist, is 401. A
   route cannot be reached around the session because there is no other way to dispatch to it.
 
+  Three reads, a run, its events and its ticket, are `:session_or_token`: they answer a session
+  as every read does, and also a device token of a login still on the allowlist, so that
+  `heph watch` can read what the person could read on the run's page without a browser. The
+  token reads exactly what the same login's session reads, from these routes and no others.
+
   The API reads: only GET and HEAD are answered, and every other method is 405 before
   anything else is looked at, which is also what makes cross-site request forgery nothing to
   forge. The exceptions are the routes below whose method is `POST`, and nothing else. They
@@ -65,19 +70,19 @@ defmodule ControlPlane.Api.Router do
     %{
       method: "GET",
       path: ~w(api tickets :owner :name :number),
-      access: :session,
+      access: :session_or_token,
       handler: {Endpoints, :ticket}
     },
     %{
       method: "GET",
       path: ~w(api workloads :id),
-      access: :session,
+      access: :session_or_token,
       handler: {Endpoints, :workload}
     },
     %{
       method: "GET",
       path: ~w(api workloads :id events),
-      access: :session,
+      access: :session_or_token,
       handler: {Endpoints, :events}
     },
     %{
@@ -377,6 +382,28 @@ defmodule ControlPlane.Api.Router do
         else
           {:csrf, false} -> json(conn, 403, %{error: "the CSRF token is missing or not valid"})
           :error -> json(conn, 401, %{error: "not signed in"})
+        end
+
+      %{access: :session_or_token} = route ->
+        # A person's own session, or else a device token of a login still allowed: the same
+        # login, the same answer, and only for the few reads that name this access.
+        case Session.login(conn, settings) do
+          {:ok, login} ->
+            dispatch(conn, route.handler, route_params(method, conn.path_info), settings, login)
+
+          :error ->
+            with {:ok, presented} <- bearer(conn),
+                 {:ok, token} <- ControlPlane.DeviceTokens.authenticate(presented, settings) do
+              dispatch(
+                conn,
+                route.handler,
+                route_params(method, conn.path_info),
+                settings,
+                token.login
+              )
+            else
+              _ -> json(conn, 401, %{error: "not signed in"})
+            end
         end
 
       route ->
