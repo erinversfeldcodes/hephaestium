@@ -198,3 +198,16 @@ the failed run was going to make (the job's name says it).
 - `is not the tip of main`: a newer commit exists. The run for it makes the release; nothing to do.
 - `no earlier release to compare`: there is no tag to take the current release from. The first release
   needs an override.
+
+## The Athenaeum release
+
+The release of Athenaeum is gated by the same replay with arms that are Athenaeum checkouts
+([ADR 0076](../adr/0076-an-arm-can-be-a-whole-athenaeum-checkout-and-an-athenaeum-change-is-gated-by-the-same-replay.md)).
+Its workflows and its runbook (`RELEASING.md`) live in the Athenaeum repository, with its own
+`release-gate` environment and its own `HEPH_GATE_AGENT_TOKEN`. What this repository owes it: the
+corpora `evals/lenses-v2`, `evals/synthetic` and `evals/integrity-v2` and `evals/thresholds.toml` stay
+as they are at the commit Athenaeum pins (a change to them is a copy under a new name, and Athenaeum
+moves its pin by a pull request); `scripts/install-release.sh` and `scripts/store-gate-report.sh` keep
+their interfaces; and a release of heph that has the `athenaeum=` arm exists before Athenaeum's first
+gated pull request, since the gate installs the latest release and fails before spending when it does
+not know the arm.
