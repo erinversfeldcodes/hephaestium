@@ -213,6 +213,19 @@ leased, whose pull request is open, or that the usage limit stopped and whose qu
 ended, and removes nothing if it cannot ask. Every removal is logged with the space it freed.
 `--keep-runs-for` and `HEPH_WORKER_KEEP_RUNS` were numbers of days and are refused.
 
+A run's agent session is kept for as long as its workspace is, and no longer. The run's record names
+the session the runtime reported (for Claude Code, its `session_id`), and the runtime keeps the
+session in its own configuration directory, `work/<workload id>.claude-config`, beside the workspace
+`work/<workload id>`, with the transcript under `projects/`. Because that directory is inside
+`work/`, the rules above apply to it as they do to the checkout: a run that completed loses both as it
+ends; a run that failed, timed out, was blocked or ended any other way keeps both for the same
+window (`--keep-runs-hours` or `HEPH_WORKER_KEEP_RUNS_HOURS` on a worker, `--keep-hours` or
+`HEPH_WORKSPACE_KEEP_HOURS` under `heph run`; one hour if neither is set), and loses both together;
+only the build output goes sooner, and never from the session store. After each clean-up the worker
+and `heph run` warn if a run's session store is gone while its workspace stays, or stays when the
+workspace is gone. The record itself, which holds the session id, is kept after the transcript is
+gone.
+
 `executor run` runs one workload, which is a message the contracts under
 [`proto/`](./proto) define: it clones the repository at the workload's base commit,
 runs the manifest's `bootstrap` steps in it, plays what the agent did, and says all of

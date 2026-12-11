@@ -218,15 +218,20 @@ defmodule ControlPlane.Api.Read.Workload do
   defp whole(_), do: 0
 
   # What ran a workload's agent: what it was asked to use, apart from what answered it. What a
-  # record does not say is nil, not what was asked for.
+  # record does not say is nil, not what was asked for. The session is the one the runtime
+  # reported, and the container the one the agent's commands ran in; a record kept before the
+  # executor wrote them, or a runtime that reported none, says nil for each.
   defp agent(%Workload{} = w) do
     record = w.record || %{}
+    session = if is_map(record["agentSession"]), do: record["agentSession"], else: %{}
 
     %{
       runtime: ControlPlane.Ledger.runtime(w.workload),
       model_given: Text.blank(WorkloadView.model_asked(w)),
       models_answered: answered(record["modelsAnswered"]),
-      configuration_sha256: Text.blank(record["configurationSha256"])
+      configuration_sha256: Text.blank(record["configurationSha256"]),
+      session_id: Text.blank(session["sessionId"]),
+      container: Text.blank(session["container"])
     }
   end
 

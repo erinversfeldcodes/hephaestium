@@ -135,7 +135,9 @@ defmodule ControlPlane.LedgerTest do
                runtime: "claude_code",
                model_given: "sonnet",
                models_answered: ["claude-x-9"],
-               configuration_sha256: String.duplicate("a", 64)
+               configuration_sha256: String.duplicate("a", 64),
+               session_id: nil,
+               container: nil
              }
     end
 

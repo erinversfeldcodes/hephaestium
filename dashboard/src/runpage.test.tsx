@@ -101,6 +101,36 @@ describe("a run's page", () => {
     expect(within(panel).queryByText(/side effect/)).not.toBeInTheDocument();
   });
 
+  it("shows the runtime, the session id and the container the run's agent was", async () => {
+    const agent = { runtime: "claude_code", sessionId: "5f0c1b9e-2d4a-4c1e-9a77-3b8e6d2f1a40", container: "heph-4242-3" };
+    const client = fakeClient({ workload: async () => ({ ...runDetail, agent }) });
+    render(<RunPage client={client} id="w-2" follow={driven().follow} />);
+
+    const panel = await screen.findByRole("region", { name: "Agent session" });
+    expect(within(panel).getByText("claude_code")).toBeInTheDocument();
+    expect(within(panel).getByText("5f0c1b9e-2d4a-4c1e-9a77-3b8e6d2f1a40")).toBeInTheDocument();
+    expect(within(panel).getByText("heph-4242-3")).toBeInTheDocument();
+    expect(within(panel).queryByText(/not recorded/)).toBeNull();
+  });
+
+  it("says the session is not recorded for a run whose runtime reported none, and names no container it did not run in", async () => {
+    const client = fakeClient({ workload: async () => ({ ...runDetail, agent: { runtime: "claude_code", sessionId: null, container: null } }) });
+    render(<RunPage client={client} id="w-2" follow={driven().follow} />);
+
+    const panel = await screen.findByRole("region", { name: "Agent session" });
+    expect(within(panel).getByText("claude_code")).toBeInTheDocument();
+    expect(within(panel).getByText("not recorded")).toBeInTheDocument();
+    expect(within(panel).queryByText("Container")).toBeNull();
+  });
+
+  it("says nothing was recorded of the agent where the run has no runtime either", async () => {
+    const client = fakeClient({ workload: async () => ({ ...runDetail, agent: { runtime: null, sessionId: null, container: null } }) });
+    render(<RunPage client={client} id="w-2" follow={driven().follow} />);
+
+    const panel = await screen.findByRole("region", { name: "Agent session" });
+    expect(within(panel).getAllByText("not recorded")).toHaveLength(2);
+  });
+
   it("says how large the context grew, how often it was compacted and how the cache served it", async () => {
     const client = fakeClient({ workload: async () => ({ ...runDetail, contextUse: usedContext }) });
     render(<RunPage client={client} id="w-2" follow={driven().follow} />);

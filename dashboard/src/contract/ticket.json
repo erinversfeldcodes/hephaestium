@@ -73,9 +73,11 @@
       "action_judgements": [],
       "agent": {
         "configuration_sha256": null,
+        "container": "heph-4242-3",
         "model_given": "claude-opus-4",
         "models_answered": null,
-        "runtime": "claude_code"
+        "runtime": "claude_code",
+        "session_id": "00000000-0000-4000-8000-0000000000ff"
       },
       "approved_by": "erinversfeldcodes",
       "branch": null,
@@ -143,9 +145,11 @@
       "action_judgements": [],
       "agent": {
         "configuration_sha256": null,
+        "container": null,
         "model_given": "claude-opus-4",
         "models_answered": null,
-        "runtime": "claude_code"
+        "runtime": "claude_code",
+        "session_id": null
       },
       "approved_by": "erinversfeldcodes",
       "branch": null,
@@ -204,9 +208,11 @@
       "action_judgements": [],
       "agent": {
         "configuration_sha256": null,
+        "container": null,
         "model_given": "claude-opus-4",
         "models_answered": null,
-        "runtime": "claude_code"
+        "runtime": "claude_code",
+        "session_id": null
       },
       "approved_by": "erinversfeldcodes",
       "branch": null,
@@ -265,9 +271,11 @@
       "action_judgements": [],
       "agent": {
         "configuration_sha256": null,
+        "container": null,
         "model_given": "claude-opus-4",
         "models_answered": null,
-        "runtime": "claude_code"
+        "runtime": "claude_code",
+        "session_id": null
       },
       "approved_by": "erinversfeldcodes",
       "branch": null,

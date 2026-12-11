@@ -183,11 +183,21 @@ pub fn image_architecture() -> Option<String> {
 /// started with, not in the command). The command itself when nothing is contained.
 #[must_use]
 pub fn wrap(command: &[String], directory: &Path, environment: &[(String, String)]) -> Vec<String> {
+    wrap_named(command, directory, environment).0
+}
+
+/// As [`wrap`], and the name the container is given, which is none when nothing is contained.
+#[must_use]
+pub fn wrap_named(
+    command: &[String],
+    directory: &Path,
+    environment: &[(String, String)],
+) -> (Vec<String>, Option<String>) {
     let guard = SPEC
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(spec) = guard.as_ref() else {
-        return command.to_vec();
+        return (command.to_vec(), None);
     };
     let name = format!(
         "heph-{}-{}",
@@ -204,7 +214,10 @@ pub fn wrap(command: &[String], directory: &Path, environment: &[(String, String
         // The home is made here, so that the first command to use it finds it.
         let _ = std::fs::create_dir_all(spec.mount.join(TOOL_HOME));
     }
-    command_line(spec, &name, command, directory, environment)
+    (
+        command_line(spec, &name, command, directory, environment),
+        Some(name),
+    )
 }
 
 /// The words of `docker run` for one command, as [`wrap`] chooses them.

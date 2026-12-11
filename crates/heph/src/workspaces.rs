@@ -132,11 +132,49 @@ fn discard_in(directory: &Path, top: bool, repo: Option<&Path>) -> Result<usize,
             fs::remove_dir_all(&path)
                 .map_err(|error| format!("could not remove {}: {error}", path.display()))?;
             removed += 1;
-        } else if kind.is_dir() && name != ".git" {
+        } else if kind.is_dir() && name != ".git" && !name.ends_with(SESSION_STORE_SUFFIX) {
+            // A session store is kept whole for as long as its workspace is, whatever it holds.
             removed += discard_in(&path, false, repo)?;
         }
     }
     Ok(removed)
+}
+
+/// What a runtime's own store of the run's session is named beside the workspace, after it:
+/// `<workspace>.claude-config`. It is inside `work/`, so whatever removes the checkout removes
+/// it, and whatever keeps the checkout keeps it.
+const SESSION_STORE_SUFFIX: &str = ".claude-config";
+
+/// Where the run's session is not kept as its record says it is: the store of a runtime that
+/// keeps one is gone while the workspace stays, or stays when the workspace is gone. A run whose
+/// record names no such runtime, or that has no record, has nothing to check.
+#[must_use]
+pub fn session_store_problem(run: &Path) -> Option<String> {
+    let record: Value =
+        serde_json::from_str(&fs::read_to_string(run.join("record.json")).ok()?).ok()?;
+    if record["agentSession"]["runtime"] != "claude_code" {
+        return None;
+    }
+    let id = layout::parts(run.file_name()?.to_str()?)?.1;
+    let work = run.join("work");
+    let workspace = fs::symlink_metadata(work.join(id)).is_ok();
+    let store = fs::symlink_metadata(work.join(format!("{id}{SESSION_STORE_SUFFIX}"))).is_ok();
+    match (workspace, store) {
+        (true, false) => Some(format!(
+            "the session store of {id} is gone while its workspace is kept"
+        )),
+        (false, true) => Some(format!(
+            "the session store of {id} is kept while its workspace is gone"
+        )),
+        _ => None,
+    }
+}
+
+/// What to say, as a warning, once a run's workspace has been cleaned up, when its session store
+/// was not kept or removed with it.
+#[must_use]
+pub fn session_store_warning(run: &Path) -> Option<String> {
+    session_store_problem(run).map(|problem| format!("{}: {problem}", run.display()))
 }
 
 /// A checkout a sweep would remove.
@@ -814,6 +852,129 @@ pub(crate) mod tests {
 
         assert_eq!(swept.deleted, 0);
         assert!(run.join("work/repo/file").exists());
+    }
+
+    /// A run that ended as `outcome` says, whose record names a Claude Code session, with its
+    /// workspace and the store the runtime kept the session in beside it.
+    fn run_with_a_session(dir: &Scratch, outcome: &str) -> std::path::PathBuf {
+        let run = dir.path().join("owner-name").join(RUN);
+        let id = &RUN[4..];
+        write(&run.join(format!("work/{id}/src/main.rs")), "source");
+        write(
+            &run.join(format!("work/{id}.claude-config/projects/-work/abc.jsonl")),
+            "{}",
+        );
+        write(
+            &run.join("record.json"),
+            &format!(
+                r#"{{"outcome":"{outcome}","agentSession":{{"runtime":"claude_code","sessionId":"abc"}}}}"#
+            ),
+        );
+        run
+    }
+
+    fn store_of(run: &Path) -> std::path::PathBuf {
+        run.join(format!("work/{}.claude-config", &RUN[4..]))
+    }
+
+    fn two_hours_on() -> SystemTime {
+        SystemTime::now() + Duration::from_hours(2)
+    }
+
+    #[test]
+    fn a_failed_runs_session_store_is_kept_with_its_workspace_in_the_window_and_after_its_build_output_goes()
+     {
+        let dir = Scratch::new("store-kept");
+        let run = run_with_a_session(&dir, "OUTCOME_FAILED");
+        let workspace = run.join(format!("work/{}", &RUN[4..]));
+        write(&workspace.join("target/big"), "built");
+        // Build output goes only where git tracks nothing of it, and a workspace is a checkout.
+        let status = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(&workspace)
+            .status()
+            .expect("git");
+        assert!(status.success(), "git init");
+
+        let swept = sweep_now(&dir);
+        discard_unfinished(&run).expect("to discard");
+
+        assert_eq!(swept.deleted, 0, "inside the window");
+        assert!(workspace.join("src/main.rs").exists());
+        assert!(!workspace.join("target").exists());
+        assert!(store_of(&run).join("projects/-work/abc.jsonl").exists());
+        assert_eq!(session_store_problem(&run), None);
+    }
+
+    #[test]
+    fn the_discard_of_build_output_does_not_enter_a_session_store() {
+        let dir = Scratch::new("store-whole");
+        let run = run_with_a_session(&dir, "OUTCOME_FAILED");
+        // A skill the run was given may hold a directory named like build output.
+        write(&store_of(&run).join("skills/a/node_modules/x.js"), "x");
+
+        discard_build_output(&run).expect("to discard");
+
+        assert!(store_of(&run).join("skills/a/node_modules/x.js").exists());
+    }
+
+    #[test]
+    fn a_failed_runs_session_store_goes_with_its_workspace_when_the_window_ends() {
+        let dir = Scratch::new("store-window");
+        let run = run_with_a_session(&dir, "OUTCOME_FAILED");
+
+        let swept = sweep(dir.path(), Duration::from_secs(3600), two_hours_on());
+
+        assert_eq!(swept.deleted, 1);
+        assert!(!run.join("work").exists());
+        assert!(!store_of(&run).exists());
+        assert!(run.join("record.json").exists(), "the record is kept");
+        assert_eq!(session_store_problem(&run), None);
+    }
+
+    #[test]
+    fn a_completed_runs_session_store_goes_with_its_workspace() {
+        let dir = Scratch::new("store-completed");
+        let run = run_with_a_session(&dir, "OUTCOME_COMPLETED");
+
+        delete_completed(&run).expect("to delete");
+
+        assert!(!store_of(&run).exists());
+        assert_eq!(session_store_problem(&run), None);
+    }
+
+    #[test]
+    fn removing_the_session_store_while_the_workspace_stays_is_said() {
+        let dir = Scratch::new("store-planted");
+        let run = run_with_a_session(&dir, "OUTCOME_FAILED");
+        fs::remove_dir_all(store_of(&run)).expect("to plant the violation");
+
+        let problem = session_store_problem(&run).expect("the violation to be found");
+
+        assert!(
+            problem.contains("workspace is kept") && problem.contains(&RUN[4..]),
+            "{problem}"
+        );
+    }
+
+    #[test]
+    fn a_session_store_left_when_its_workspace_is_gone_is_said() {
+        let dir = Scratch::new("store-left");
+        let run = run_with_a_session(&dir, "OUTCOME_FAILED");
+        fs::remove_dir_all(run.join(format!("work/{}", &RUN[4..]))).expect("to plant it");
+
+        let problem = session_store_problem(&run).expect("the violation to be found");
+
+        assert!(problem.contains("workspace is gone"), "{problem}");
+    }
+
+    #[test]
+    fn a_run_whose_record_names_no_session_has_no_store_to_check() {
+        let dir = Scratch::new("store-none");
+        let run = runs_with_checkout(&dir);
+        write(&run.join("record.json"), r#"{"outcome":"OUTCOME_FAILED"}"#);
+
+        assert_eq!(session_store_problem(&run), None);
     }
 
     #[test]

@@ -157,6 +157,46 @@ fn the_setup_the_agent_and_the_gates_each_run_in_a_container_with_only_the_work_
 }
 
 #[test]
+fn the_record_names_the_container_the_agent_ran_in_and_a_run_with_none_names_none() {
+    let rig = a_rig("container-named", &with_a_step_and_a_gate());
+    let (bin, _) = stand_in_docker(&rig.scratch);
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").expect("a PATH")
+    );
+    let contained = run_extra(rig, &agent_script(""), true, &FLAGS, &[("PATH", &path)]);
+    assert_eq!(contained.code(), 0, "{}", contained.stderr());
+
+    // The agent's is the one container of the three that ran its agent's command.
+    let calls = calls_of(&contained.scratch.path("docker-calls.log"));
+    let agent_call = calls
+        .iter()
+        .find(|call| call.iter().any(|word| word.contains("heph-commit-message")))
+        .expect("the agent's docker call");
+    let at = agent_call
+        .iter()
+        .position(|word| word == "--name")
+        .expect("a name");
+    let session = contained.record().agent_session.expect("a session");
+    assert_eq!(session.container, agent_call[at + 1]);
+    assert!(session.container.starts_with("heph-"), "{session:?}");
+
+    let bare = run_extra(
+        a_rig("container-none", &manifest(&[])),
+        &agent_script(""),
+        true,
+        &[],
+        &[],
+    );
+    assert_eq!(bare.code(), 0, "{}", bare.stderr());
+    assert_eq!(
+        bare.record().agent_session.expect("a session").container,
+        ""
+    );
+}
+
+#[test]
 fn what_the_run_holds_is_named_to_docker_and_never_put_in_a_command_line() {
     let rig = a_rig("container-secrets", &manifest(&[]));
     let (bin, _) = stand_in_docker(&rig.scratch);

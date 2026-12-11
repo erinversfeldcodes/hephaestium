@@ -144,6 +144,26 @@ message RunRecord {
   // short call of the runtime judged it before anything was pushed. A model's reading: a finding
   // to be checked against a person's labels, never a fact.
   repeated ActionJudgement action_judgements = 40;
+
+  // The agent session the run was, so a person can find its history. Absent from a record kept
+  // before the executor wrote it, and from a run that started no agent.
+  AgentSession agent_session = 50;
+}
+
+// Which agent session a run was. The runtime's own store of it (for Claude Code, its
+// configuration directory beside the workspace, with the transcript) is kept for as long as the
+// run's workspace is, and is removed with it.
+message AgentSession {
+  // The runtime that ran the agent, as the workload names it: `claude_code`, `pi` or
+  // `cortex_code`.
+  string runtime = 1;
+  // The session id the runtime reported. Empty where the runtime reported none, which is not
+  // recorded and never made up.
+  string session_id = 2;
+  // The name of the container the agent's commands ran in. Empty where the run was not
+  // contained. The container is removed when its command ends; the name is for finding the run
+  // in the host's logs.
+  string container = 3;
 }
 
 // One action that was refused, and the layer of the guardrails that refused it.

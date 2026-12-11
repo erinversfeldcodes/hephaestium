@@ -569,6 +569,8 @@ describe("the API client", () => {
         did: null,
         branch: null,
         failedGate: null,
+        // An answer that says nothing of the agent reads as nothing recorded.
+        agent: { runtime: null, sessionId: null, container: null },
         contextUse: null,
         refused: [],
         actionJudgements: [],

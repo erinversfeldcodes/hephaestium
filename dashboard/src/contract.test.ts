@@ -108,7 +108,17 @@ const reads: readonly (readonly [string, () => Promise<unknown>, (value: any) =>
   ["trace", () => client.trace(repository, 12), (v) => expect(v.diagnosis).toBeDefined()],
   ["attempt_diff", () => client.attemptDiff(repository, 12, implementation, review), (v) => expect(v.a.id).toBe(implementation)],
   ["fleet", () => client.fleet(null), (v) => expect(v).toBeDefined()],
-  ["run", () => client.workload(implementation), (v) => expect(v.id).toBe(implementation)],
+  [
+    "run",
+    () => client.workload(implementation),
+    (v) => {
+      expect(v.id).toBe(implementation);
+      // The session the control plane really sends is read by the dashboard's own parser.
+      expect(v.agent.runtime).toBe("claude_code");
+      expect(v.agent.sessionId).toMatch(/^[0-9a-f-]{36}$/);
+      expect(v.agent.container).toBe("heph-4242-3");
+    },
+  ],
   ["spend_days", () => client.spendDays(repository, 14), (v) => expect(Array.isArray(v)).toBe(true)],
   ["spend_overview", () => client.spendOverview(28), (v) => expect(Array.isArray(v.days)).toBe(true)],
   [

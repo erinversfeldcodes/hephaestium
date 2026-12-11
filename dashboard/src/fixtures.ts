@@ -114,6 +114,7 @@ export const runDetail: RunDetail = {
   did: null,
   branch: null,
   failedGate: null,
+  agent: { runtime: "claude_code", sessionId: null, container: null },
   contextUse: null,
   refused: [],
   actionJudgements: [],

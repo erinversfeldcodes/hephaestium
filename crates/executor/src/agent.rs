@@ -6,6 +6,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use contracts::v1alpha1::agent_runtime::Kind as AgentRuntimeKind;
 use contracts::v1alpha1::event::Kind;
 use contracts::v1alpha1::finished::Outcome;
 use contracts::v1alpha1::skill_loaded;
@@ -371,11 +372,65 @@ pub fn given_skills(workload: &Workload) -> Vec<SkillLoaded> {
 
 /// The command that starts the agent, in the run's container when it has one.
 fn contained(plan: &LaunchPlan, environment: &[(String, String)]) -> Vec<String> {
-    heph::container::wrap(
+    contained_named(plan, environment).0
+}
+
+/// As [`contained`], and the name of the container, which is none when the run has none.
+fn contained_named(
+    plan: &LaunchPlan,
+    environment: &[(String, String)],
+) -> (Vec<String>, Option<String>) {
+    heph::container::wrap_named(
         &plan.command,
         Path::new(&plan.working_directory),
         environment,
     )
+}
+
+/// What a line of the agent's output says that is not an event: the session it is, a usage limit
+/// that refused it and the size of its context.
+fn note_line<W: Write>(adapter: &dyn Adapter, line: &str, stream: &mut Stream<'_, W>) {
+    if let Some(id) = adapter.session(line) {
+        stream.sessioned(&id);
+    }
+    if let Some(limit) = adapter.limit(line) {
+        stream.limited(limit);
+    }
+    if let Some(sample) = adapter.context(line) {
+        stream.sampled(sample);
+    }
+}
+
+/// The command that starts the agent, with the agent noted on the stream as the one under way.
+/// A container is named once, here, as it is started: the record keeps the name beside the
+/// session the agent reports.
+fn start_noted<W: Write>(
+    workload: &Workload,
+    plan: &LaunchPlan,
+    environment: &[(String, String)],
+    stream: &mut Stream<'_, W>,
+) -> Vec<String> {
+    let (command, container) = contained_named(plan, environment);
+    stream.agent_starting(
+        &runtime_name(workload),
+        workload.review.is_some(),
+        container,
+    );
+    command
+}
+
+/// The runtime a workload asks for, as the record names it: `claude_code`, `pi` or
+/// `cortex_code`, and nothing where the workload names none.
+fn runtime_name(workload: &Workload) -> String {
+    workload
+        .runtime
+        .as_ref()
+        .and_then(|runtime| AgentRuntimeKind::try_from(runtime.kind).ok())
+        .map(|kind| kind.as_str_name())
+        .and_then(|name| name.strip_prefix("KIND_"))
+        .filter(|name| *name != "UNSPECIFIED")
+        .map(str::to_lowercase)
+        .unwrap_or_default()
 }
 
 /// The skill a call of the `Skill` tool loads, as an event with its hash, when it is one of those
@@ -441,6 +496,8 @@ fn run_untimed<W: Write>(
         std::env::var(name).ok()
     }));
 
+    let command = start_noted(workload, &plan, &environment, stream_out);
+
     let budget = limits.budget.as_ref().expect("checked when read");
     let out = RefCell::new(stream_out);
     let line_number = Cell::new(0_usize);
@@ -459,7 +516,7 @@ fn run_untimed<W: Write>(
 
     let ended = heph::container::contained(|| {
         stream_with_input(
-            &contained(&plan, &environment),
+            &command,
             Path::new(&plan.working_directory),
             &environment,
             &plan.stdin,
@@ -467,12 +524,7 @@ fn run_untimed<W: Write>(
             heartbeat,
             |line| {
                 line_number.set(line_number.get() + 1);
-                if let Some(limit) = adapter.limit(line) {
-                    out.borrow_mut().limited(limit);
-                }
-                if let Some(sample) = adapter.context(line) {
-                    out.borrow_mut().sampled(sample);
-                }
+                note_line(adapter, line, &mut out.borrow_mut());
                 let kinds = match adapter.translate(line) {
                     Ok(kinds) => kinds,
                     Err(error) => {

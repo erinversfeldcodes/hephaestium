@@ -272,6 +272,11 @@ defmodule ControlPlane.Api.ContractTest do
         ],
         "pullRequest" => %{"number" => "52", "url" => "https://github.com/#{@repository}/pull/52"},
         "subagentsStarted" => 2,
+        "agentSession" => %{
+          "runtime" => "claude_code",
+          "sessionId" => "5f0c1b9e-2d4a-4c1e-9a77-3b8e6d2f1a40",
+          "container" => "heph-4242-3"
+        },
         "reached" => [
           %{"kind" => "search", "target" => "tokio spawn_blocking docs"},
           %{
