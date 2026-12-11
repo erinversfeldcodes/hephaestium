@@ -372,6 +372,7 @@ describe("the API client", () => {
         needs: null,
         paths: [],
         held: null,
+        followUps: [],
         spend: { totals: { usd: 2 }, byKind: { implementation: { usd: 2 } }, workloads: 1 },
       });
       expect(JSON.stringify(ticket)).not.toContain("something an agent said");

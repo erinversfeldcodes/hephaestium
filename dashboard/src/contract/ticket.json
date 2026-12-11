@@ -1,5 +1,15 @@
 {
   "approved_at": "2026-01-01T00:00:00Z",
+  "follow_ups": [
+    {
+      "asked_for": [
+        "heph:ready"
+      ],
+      "number": 501,
+      "title": "The retry loop spins on an empty token",
+      "url": "https://github.com/erinversfeldcodes/gazebolang/issues/501"
+    }
+  ],
   "held": null,
   "merged_at": "2026-01-01T00:00:00Z",
   "needs": {

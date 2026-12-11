@@ -299,6 +299,19 @@ defmodule ControlPlane.Api.ContractTest do
       refreshed_at: DateTime.utc_now()
     })
 
+    # A ticket the agent proposed from this one, filed without the label it asked for.
+    Repo.insert_all("follow_ups", [
+      %{
+        repository: @repository,
+        ticket_number: 12,
+        title_key: "the retry loop spins on an empty token",
+        title: "The retry loop spins on an empty token",
+        issue_number: 501,
+        requested_labels: ["heph:ready"],
+        proposed_at: DateTime.utc_now()
+      }
+    ])
+
     make(
       @review,
       12,
