@@ -6,6 +6,8 @@ defmodule ControlPlane.SettleAimTest do
   """
   use ControlPlane.DataCase
 
+  import Ecto.Query, only: [from: 2]
+
   import ControlPlane.Fixtures
 
   alias ControlPlane.{Events, Settle, StandInGitHub, Workloads}
@@ -315,6 +317,69 @@ defmodule ControlPlane.SettleAimTest do
       assert result(id) == {:revising, 1}
       revision = Enum.find(Workloads.for_ticket(@repo, 12), &(&1.parent_id == id))
       assert [%{"name" => "ci"}] = revision.workload["revision"]["failures"]
+    end
+  end
+
+  describe "how many heads the figure has not moved on" do
+    # A chain of workloads on one pull request, the first and then one revision of each, each
+    # with the heads on which the aim did not move.
+    defp chain_with(gh, heads) do
+      first = start(gh, @aim)
+      original = Workloads.get(first)
+
+      Enum.reduce(Enum.with_index(heads), {first, nil}, fn {head, index}, {parent, _} ->
+        id =
+          if index == 0 do
+            first
+          else
+            {:ok, child} =
+              original.workload
+              |> Map.put("id", Ecto.UUID.generate())
+              |> Workloads.create(parent: parent)
+
+            child.id
+          end
+
+        ControlPlane.Repo.update_all(
+          from(w in ControlPlane.Workload, where: w.id == ^id),
+          set: [aims: %{head => %{"state" => "did_not_move", "text" => "The aim is not met."}}]
+        )
+
+        {id, head}
+      end)
+    end
+
+    test "the first head is told to measure and change approach, not to stop", %{gh: gh} do
+      {id, head} = chain_with(gh, ["aaa1"])
+
+      [finding] = ControlPlane.AimCheck.findings(id, head)
+
+      assert finding["excerpt"] =~ "change the approach"
+      refute finding["excerpt"] =~ "Make no further change"
+    end
+
+    test "after two changes of approach with the figure still not moved, the run is told to end blocked",
+         %{gh: gh} do
+      {id, head} = chain_with(gh, ["aaa1", "bbb2", "ccc3"])
+
+      [finding] = ControlPlane.AimCheck.findings(id, head)
+
+      assert finding["excerpt"] =~ "has not moved on 3 heads"
+      assert finding["excerpt"] =~ "end blocked"
+      assert finding["excerpt"] =~ "the figures before and after"
+    end
+
+    test "a head where it did move is not counted", %{gh: gh} do
+      {id, head} = chain_with(gh, ["aaa1", "bbb2"])
+
+      ControlPlane.Repo.update_all(
+        from(w in ControlPlane.Workload, where: w.id == ^Workloads.get(id).parent_id),
+        set: [aims: %{"aaa1" => %{"state" => "moved", "text" => "moved"}}]
+      )
+
+      [finding] = ControlPlane.AimCheck.findings(id, head)
+
+      refute finding["excerpt"] =~ "has not moved on"
     end
   end
 end
