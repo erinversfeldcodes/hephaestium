@@ -363,6 +363,19 @@ export const agentSession = object({
 });
 export type AgentSession = Type<typeof agentSession>;
 
+/** One sitting of a person in a run's container after it ended: who, when and for how long. It has no field for what was said, and the turns in it are a person's. */
+export const interactiveSession = object({
+  osUser: maybeStr("os_user"),
+  githubLogin: maybeStr("github_login"),
+  startedAt: str("started_at"),
+  endedAt: str("ended_at"),
+  seconds: num("seconds"),
+  exitCode: maybeNum("exit_code"),
+  turnsBy: str("turns_by"),
+  process: num("process"),
+});
+export type InteractiveSession = Type<typeof interactiveSession>;
+
 /** One run, as the run's page shows it. Its `reason` is not here: see the note at the top of `api.ts`. */
 export const runDetail = object({
   id: str("id"),
@@ -384,6 +397,8 @@ export const runDetail = object({
     (value) => (value === undefined || value === null ? { runtime: null, sessionId: null, container: null } : agentSession.read(value)),
     agentSession.write,
   ),
+  /** What a person did in the run's container after it ended, oldest first: empty for a run nobody sat in. */
+  interactiveSessions: manyOrNone("interactive_sessions", interactiveSession),
   /** How large the agent's context grew and how it was served, or null where the run's record has none: unknown, never a run that used none. */
   contextUse: maybeNested("context_use", contextUse),
   /** What was asked of the run and refused it, in order. Empty for a run that had nothing refused. */

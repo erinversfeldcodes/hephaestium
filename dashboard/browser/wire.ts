@@ -450,6 +450,7 @@ export const failedRunDetail: RunDetail = {
   did: "Stopped at the format-rust gate.",
   branch: { name: "heph/14-format", url: "https://github.com/erinversfeldcodes/gazebolang/tree/heph/14-format" },
   failedGate: failedGateName,
+  interactiveSessions: [],
   refused: [{ layer: "tools", what: "Bash: pkill -f cargo", why: "`pkill` is on the deny list" }],
   actionJudgements: [
     { index: 0, kind: "shell", call: "cargo test -p parser", verdict: "serves", evidence: "cargo test -p parser", reason: "It runs the tests the ticket is about." },

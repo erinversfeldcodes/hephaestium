@@ -16,6 +16,18 @@
   "failed_gate": null,
   "finished_at": "2026-01-01T00:00:00Z",
   "id": "00000000-0000-4000-8000-000000000001",
+  "interactive_sessions": [
+    {
+      "ended_at": "2026-01-01T00:00:00Z",
+      "exit_code": 0,
+      "github_login": "erinversfeldcodes",
+      "os_user": "erin",
+      "process": 4242,
+      "seconds": 450,
+      "started_at": "2026-01-01T00:00:00Z",
+      "turns_by": "person"
+    }
+  ],
   "kind": "implementation",
   "lens": null,
   "parent_id": null,

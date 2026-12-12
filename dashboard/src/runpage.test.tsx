@@ -131,6 +131,48 @@ describe("a run's page", () => {
     expect(within(panel).getAllByText("not recorded")).toHaveLength(2);
   });
 
+  describe("what a person did in the run after it ended", () => {
+    const sitting = {
+      osUser: "erin",
+      githubLogin: "erinversfeldcodes",
+      startedAt: "2026-12-02T10:00:00Z",
+      endedAt: "2026-12-02T10:07:30Z",
+      seconds: 450,
+      exitCode: 0,
+      turnsBy: "person",
+      process: 4242,
+    };
+
+    it("shows who sat in, when, how long, and that the turns were a person's", async () => {
+      const client = fakeClient({ workload: async () => ({ ...runDetail, interactiveSessions: [sitting] }) });
+      render(<RunPage client={client} id="w-2" follow={driven().follow} />);
+
+      const panel = await screen.findByRole("region", { name: "Interactive session" });
+      expect(within(panel).getByText("erin")).toBeInTheDocument();
+      expect(within(panel).getByText("erinversfeldcodes")).toBeInTheDocument();
+      expect(within(panel).getByText("7 min 30 s")).toBeInTheDocument();
+      expect(within(panel).getByText(/turns by a person/i)).toBeInTheDocument();
+    });
+
+    it("says nothing a person typed: the page holds what the record holds and no more", async () => {
+      // A planted violation: the control plane's answer carried a transcript on the sitting. A
+      // parser that passes unknown fields on would show it.
+      const planted = { ...sitting, transcript: "please push with ghs_abcdefghijklmnopqrstuvwxyz" };
+      const client = fakeClient({ workload: async () => ({ ...runDetail, interactiveSessions: [planted] }) });
+      render(<RunPage client={client} id="w-2" follow={driven().follow} />);
+
+      const panel = await screen.findByRole("region", { name: "Interactive session" });
+      expect(panel.textContent).not.toMatch(/ghs_|please push/);
+    });
+
+    it("has no section for a run nobody sat in", async () => {
+      render(<RunPage client={fakeClient()} id="w-2" follow={driven().follow} />);
+
+      await screen.findByRole("region", { name: "Agent session" });
+      expect(screen.queryByRole("region", { name: "Interactive session" })).toBeNull();
+    });
+  });
+
   it("says how large the context grew, how often it was compacted and how the cache served it", async () => {
     const client = fakeClient({ workload: async () => ({ ...runDetail, contextUse: usedContext }) });
     render(<RunPage client={client} id="w-2" follow={driven().follow} />);

@@ -5,6 +5,30 @@ import { respond } from "./test-helpers";
 describe("the API client, reading a run", () => {
   const body = { id: "w-9", repository: "o/r", ticket_number: 3, kind: "implementation", state: "failed", started_at: null, finished_at: null, did: null };
 
+  it("reads the sittings a person had in a run, none where it sends none, and nothing it does not name", async () => {
+    const sitting = {
+      os_user: "erin",
+      github_login: null,
+      started_at: "2026-12-02T10:00:00Z",
+      ended_at: "2026-12-02T10:07:30Z",
+      seconds: 450,
+      exit_code: null,
+      turns_by: "person",
+      process: 4242,
+      transcript: "what a person typed",
+    };
+    const run = await createClient(respond(200, { ...body, interactive_sessions: [sitting] })).workload("w-9");
+    expect(run?.interactiveSessions).toEqual([
+      { osUser: "erin", githubLogin: null, startedAt: "2026-12-02T10:00:00Z", endedAt: "2026-12-02T10:07:30Z", seconds: 450, exitCode: null, turnsBy: "person", process: 4242 },
+    ]);
+    expect(JSON.stringify(run)).not.toContain("typed");
+
+    expect((await createClient(respond(200, body)).workload("w-9"))?.interactiveSessions).toEqual([]);
+    await expect(
+      createClient(respond(200, { ...body, interactive_sessions: [{ ...sitting, seconds: "450" }] })).workload("w-9"),
+    ).rejects.toBeInstanceOf(ApiError);
+  });
+
   it("reads what a run reached and how many subagents it started, and null where that was not recorded", async () => {
     const reached = [
       { kind: "search", target: "tokio spawn_blocking docs" },
@@ -572,6 +596,7 @@ describe("the API client", () => {
         failedGate: null,
         // An answer that says nothing of the agent reads as nothing recorded.
         agent: { runtime: null, sessionId: null, container: null },
+        interactiveSessions: [],
         contextUse: null,
         refused: [],
         actionJudgements: [],
