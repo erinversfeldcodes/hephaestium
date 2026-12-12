@@ -127,6 +127,9 @@ const reads: readonly (readonly [string, () => Promise<unknown>, (value: any) =>
       expect(v.agent.runtime).toBe("claude_code");
       expect(v.agent.sessionId).toMatch(/^[0-9a-f-]{36}$/);
       expect(v.agent.container).toBe("heph-4242-3");
+      // The sitting the control plane really sends is read by the dashboard's own parser, as a person's.
+      expect(v.interactiveSessions).toHaveLength(1);
+      expect(v.interactiveSessions[0]).toMatchObject({ osUser: "erin", githubLogin: "erinversfeldcodes", seconds: 450, turnsBy: "person" });
     },
   ],
   ["spend_days", () => client.spendDays(repository, 14), (v) => expect(Array.isArray(v)).toBe(true)],

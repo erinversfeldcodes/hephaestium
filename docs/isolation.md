@@ -146,8 +146,12 @@ It opens no port.
   whose network was not limited and not said to be open. Each says which.
 - **What is recorded.** `interactive-sessions.jsonl` in the run's directory gets a `started` and an
   `ended` line: the operating system's user, the GitHub login where `--github-login` is given, the
-  times, the seconds, the exit, and `turnsBy: person`. The worker does not report this file to the
-  control plane yet, so the soak and outcome figures do not yet count the run as an intervention.
+  times, the seconds, the exit, the process, and `turnsBy: person`. With `--control-plane` (and the
+  device token the worker uses) `heph attach` reports it when the person leaves, and a worker on the
+  machine reports what was not reported, so a control plane that was down is caught up
+  ([ADR 0081](adr/0081-a-sitting-in-a-run-after-it-ended-is-reported-on-its-own-route-and-kept-once-by-when-it-started-and-its-process.md)).
+  The control plane keeps each sitting once, shows it on the run's page (who, when, how long, turns
+  by a person, and no words), and counts the run as one intervention in the soak.
 - **What it does not stop.** The session's transcript is the runtime's own, in the run's session
   store on the worker, and holds what the agent saw, secrets included, and now what the person
   said. It is kept and removed with the workspace. A person in the session can do what the agent

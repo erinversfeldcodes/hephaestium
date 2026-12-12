@@ -38,6 +38,7 @@ pub mod run;
 pub mod run_database;
 pub mod run_lock;
 pub mod schema;
+pub mod session_report;
 pub mod sync;
 pub mod text;
 pub mod watch;

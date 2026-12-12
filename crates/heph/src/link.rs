@@ -226,6 +226,28 @@ impl Client {
             .map(|_| ())
     }
 
+    /// Report the sittings a person had in a run that is no longer live, as the contract's
+    /// `InteractiveSession` messages in its JSON mapping. The control plane keeps each once,
+    /// however often it is sent, so a request that was cut may be made again.
+    ///
+    /// # Errors
+    ///
+    /// As for any request. `Lost` here means the token is not the one that ran the workload.
+    pub fn interactive_sessions(&self, id: &str, sessions: &[Value]) -> Result<(), Failure> {
+        let body = serde_json::json!({ "interactiveSessions": sessions }).to_string();
+        self.post(
+            &format!("/worker/workloads/{id}/interactive-sessions"),
+            Some(&body),
+        )
+        .map(|_| ())
+    }
+
+    /// Whether `text` holds this client's token.
+    #[must_use]
+    pub fn holds_token_in(&self, text: &str) -> bool {
+        self.token.is_in(text)
+    }
+
     /// Give the workload back: its operator stopped this machine's executor, so the run did not
     /// end and nothing about the ticket changed.
     ///

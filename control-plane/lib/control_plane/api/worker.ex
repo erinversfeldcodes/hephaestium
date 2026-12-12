@@ -15,6 +15,7 @@ defmodule ControlPlane.Api.Worker do
   | `POST /worker/workloads/:id/events` | `{"events": [...]}`: kept in order by the stream's rules. |
   | `POST /worker/workloads/:id/heartbeat` | Keeps the lease while nothing else is sent. The answer says `cancel: true` when a person asked for the workload to be cancelled: the executor stops what it runs and sends how it ended (cancelled) and its record. Events are answered the same way. |
   | `POST /worker/workloads/:id/record` | The run record, at the end. |
+  | `POST /worker/workloads/:id/interactive-sessions` | `{"interactiveSessions": [...]}`: what a person did in the run's container after it ended, as the contract's `InteractiveSession`. Accepted from the token that ran the workload, though its lease is let go, and kept once however often it is sent. It holds no words, and a name that could be a credential is dropped. |
   | `POST /worker/workloads/held` | `{"ids": [...]}`: which of those workloads still need the workspace the executor made for them, as `{"held": [...]}`. Those not ended, and those that completed with a pull request not yet settled. The executor clears the others' workspaces after its retention period. |
   | `POST /worker/disk` | `{"refusing": bool, "freeBytes": n, "floorBytes": n}`: the worker starts or stops refusing claims because its free disk space is under its floor. Kept on its token, and the disk alert names it while it refuses. |
   | `POST /worker/workloads/:id/release` | The operator stopped the executor: the workload is given back, to be queued again or failed as a lapse would decide. |
@@ -25,7 +26,14 @@ defmodule ControlPlane.Api.Worker do
 
   import Plug.Conn
 
-  alias ControlPlane.{Backpressure, DeviceTokens, ExecutorLink, Leases, Workloads}
+  alias ControlPlane.{
+    Backpressure,
+    DeviceTokens,
+    ExecutorLink,
+    InteractiveSessions,
+    Leases,
+    Workloads
+  }
 
   @max_body 32_000_000
 
@@ -147,6 +155,28 @@ defmodule ControlPlane.Api.Worker do
       _ -> json(conn, 400, %{error: "the record must be a JSON object"})
     end
   end
+
+  def interactive_sessions(conn, %{"id" => id}, _settings, token) do
+    DeviceTokens.seen(token)
+
+    with {:ok, id} <- cast(id),
+         {:ok, %{"interactiveSessions" => sessions}, conn} <- body(conn) do
+      case InteractiveSessions.report(token, id, sessions) do
+        {:ok, kept} -> json(conn, 200, %{kept: kept})
+        {:error, :not_held} -> not_held(conn)
+        {:error, :invalid} -> bad_sittings(conn)
+      end
+    else
+      _ -> bad_sittings(conn)
+    end
+  end
+
+  defp bad_sittings(conn),
+    do:
+      json(conn, 400, %{
+        error:
+          ~s(a body of {"interactiveSessions": [...]} of at most 100 sittings, each with startedAt and endedAt as times, is needed)
+      })
 
   def disk(conn, _params, _settings, token) do
     DeviceTokens.seen(token)

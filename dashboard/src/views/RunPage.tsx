@@ -174,6 +174,26 @@ function RunBody({
         </dl>
       </section>
 
+      {run.interactiveSessions.length > 0 && (
+        <section aria-labelledby="interactive-heading">
+          <h3 id="interactive-heading">Interactive session</h3>
+          <p>
+            {run.interactiveSessions.length === 1
+              ? "A person sat in this run's container after it ended. It counts as an intervention."
+              : `A person sat in this run's container ${run.interactiveSessions.length} times after it ended. It counts as one intervention.`}
+          </p>
+          <ul aria-label="Sittings">
+            {keyed(run.interactiveSessions, (sitting) => `${sitting.startedAt} ${sitting.process}`).map(([key, sitting]) => (
+              <li key={key}>
+                <span>{sitting.osUser ?? "unknown user"}</span>
+                {sitting.githubLogin !== null && <> (<span>{sitting.githubLogin}</span>)</>}, from {when(sitting.startedAt)} to {when(sitting.endedAt)},{" "}
+                <span>{sittingLength(sitting.seconds)}</span>; turns by a {sitting.turnsBy}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section aria-labelledby="context-heading">
         <h3 id="context-heading">Context</h3>
         {run.contextUse === null ? (
@@ -265,6 +285,14 @@ function RunBody({
       </section>
     </>
   );
+}
+
+/** How long a sitting lasted, as a person says it: "45 s", "7 min 30 s", "1 h 2 min". */
+function sittingLength(seconds: number): string {
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return seconds % 60 === 0 ? `${minutes} min` : `${minutes} min ${seconds % 60} s`;
+  return minutes % 60 === 0 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
 /** Whether there is anything to say of what a run reached: it is not recorded, or it reached something. Nothing is shown for a run that reached nothing. */

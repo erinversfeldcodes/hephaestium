@@ -8,7 +8,7 @@ defmodule ControlPlane.Soak do
   another (a branch that moved, a database or a workspace that already existed, a disk that was
   full); a **loss**, a run that was lost (its executor, or the control plane, stopped) or had to be
   put back; and an **intervention**, a person who had to step in (a cancel, a move in the queue,
-  a ticket started again). Parallelism is raised only after a window of a day, in which the
+  a ticket started again, a sitting in a run's container after it ended). Parallelism is raised only after a window of a day, in which the
   configured number of slots were really in use at once, passes with none of them.
   """
 
@@ -145,7 +145,19 @@ defmodule ControlPlane.Soak do
           select: %{kind: "moved", workload: m.workload_id, by: m.login}
       )
 
-    cancelled ++ resumed ++ moved
+    # A person who sat in a run's container after it ended stepped in on that run: once, however
+    # many times they sat.
+    sat_in =
+      Repo.all(
+        from w in Workloads.started_between(from, to),
+          where:
+            w.id in subquery(
+              from(s in ControlPlane.InteractiveSession, select: s.workload_id, distinct: true)
+            ),
+          select: %{kind: "interactive", workload: w.id, ticket: w.ticket_number}
+      )
+
+    cancelled ++ resumed ++ moved ++ sat_in
   end
 
   # The most runs that were under way at one moment: how many were really at once.
