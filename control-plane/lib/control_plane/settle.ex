@@ -28,6 +28,7 @@ defmodule ControlPlane.Settle do
 
   alias ControlPlane.{
     Account,
+    AppMemory,
     Backpressure,
     Check,
     CodeHost,
@@ -1061,20 +1062,34 @@ defmodule ControlPlane.Settle do
     unreadable = for {name, run, {:unreadable, why}} <- read, do: {name, run, why}
 
     if unreadable == [] do
-      all = for({name, run, {:ok, text, why}} <- read, do: {name, run, text, why})
+      all = for({name, run, {:ok, text, why, app}} <- read, do: {name, run, text, why, app})
 
       # A check whose own output blames the machine it ran on is not revised: the agent would
       # change code to answer a fault that is not in it. When every failing check does so, a
-      # person is asked to confirm the explanation.
+      # person is asked to confirm the explanation, unless a person has said it is wrong, when
+      # every failing check is revised. The machine that runs the deployed app is the change's,
+      # not the environment: it is revised for, with the report the check printed.
       {environmental, mine} =
         if HandOver.wrong?(workload),
           do: {[], all},
-          else: Enum.split_with(all, fn {_name, _run, _text, why} -> why != [] end)
+          else: Enum.split_with(all, fn {_name, _run, _text, why, _app} -> why != [] end)
 
-      runs = for {name, run, text, _why} <- mine, do: {name, run, text}
+      environmental =
+        for {name, run, text, why, _app} <- environmental, do: {name, run, text, why}
+
+      apps = for {name, _run, _text, _why, %{} = app} <- mine, into: %{}, do: {name, app}
+      stuck = app_not_lowered(workload, apps)
+
+      runs =
+        for {name, run, text, _why, app} <- mine,
+            do: {name, run, with_app_evidence(workload, pull, name, app, text)}
+
       failures = for {name, _run, text} <- runs, do: {name, text}
 
       cond do
+        stuck != [] ->
+          {:ok, app_memory_blocked(workload, stuck, :not_lowered)}
+
         runs == [] ->
           {:ok, environment_blocked(environmental)}
 
@@ -1107,25 +1122,8 @@ defmodule ControlPlane.Settle do
 
   defp read_logs(_workload, verdict), do: {:ok, verdict}
 
-  # What a job's own output says of the machine it ran on, read narrowly: the kernel's own report
-  # that it killed a process for want of memory, a sampler's finding that the machine rebooted,
-  # and the runner's own notice that it was shut down or lost. A test that merely mentions memory
-  # in its name is no such report.
-  @environment [
-    {~r/Out of memory: Killed process/,
-     "the machine ran out of memory and the kernel killed a process"},
-    {~r/The machine rebooted during this run/, "the machine rebooted during the run"},
-    {~r/The runner has received a shutdown signal|The hosted runner lost communication with the server/,
-     "the runner was shut down or lost"}
-  ]
-
-  defp environment_of(log) do
-    lines = String.split(log, "\n")
-
-    for {pattern, why} <- @environment, line = Enum.find(lines, &(&1 =~ pattern)) do
-      {why, line |> String.trim() |> String.slice(0, 200)}
-    end
-  end
+  # What the deployed app's machine did is told from what the runner's did by what the check
+  # printed and which job ran it: see ControlPlane.AppMemory.
 
   defp environment_blocked(environmental) do
     names = environmental |> Enum.map(&elem(&1, 0)) |> Enum.sort()
@@ -1140,6 +1138,107 @@ defmodule ControlPlane.Settle do
      "What these checks printed attributes their failure to the environment they ran in, not to the change, so no revision was made for them:\n" <>
        Enum.join(lines, "\n") <>
        "\n\nA person confirms this explanation, for example by giving the job more memory or running it again on a larger machine, or says it is wrong and the checks are revised."}
+  end
+
+  # What the run is told when the deployed app under test ran out of memory: that it is the
+  # change's to mend, the report the check printed, the base's last figures where they can be
+  # read, and the figures of the revision before where there was one.
+  defp with_app_evidence(_workload, _pull, _name, nil, text), do: text
+
+  defp with_app_evidence(workload, pull, name, app, text) do
+    earlier =
+      case earlier_figures(workload, name) do
+        before when before == %{} -> ""
+        before -> "\n\nBefore the last revision the figures were: #{show(before)}."
+      end
+
+    [
+      AppMemory.marker(),
+      " ran out of memory or rebooted while the suite ran against it. That is a defect of the change and its product, not of the environment: lower what the app uses under its own suite. ",
+      "If the aim cannot be met in the memory the machine has, say what you tried and why in your result. The check printed this report:\n",
+      app.report,
+      base_memory(workload, pull, name),
+      earlier,
+      "\n\n--- the check's own log ---\n",
+      text
+    ]
+    |> IO.iodata_to_binary()
+  end
+
+  defp base_memory(workload, pull, name) do
+    base = pull.base_ref || "main"
+
+    with {:ok, runs} <- CodeHost.checks(workload.repository, base),
+         %Check{state: :completed, id: id} <- newest(runs)[name],
+         {:ok, log} <- CodeHost.check_log(workload.repository, id),
+         figures when figures != %{} <- AppMemory.figures(log) do
+      "\n\nOn the base (`#{base}`) the last figures were: #{show(figures)}."
+    else
+      _ -> ""
+    end
+  end
+
+  defp show(figures) do
+    [rss: "peak VmRSS", hwm: "peak VmHWM", avail: "lowest MemAvailable"]
+    |> Enum.filter(fn {key, _} -> Map.has_key?(figures, key) end)
+    |> Enum.map_join(", ", fn {key, label} -> "#{label} #{figures[key]} kB" end)
+  end
+
+  # The figures of an earlier revision's excerpt for the same check, when it was for the deployed
+  # app, unless a person has re-approved the ticket since (a fresh try).
+  defp earlier_figures(workload, name) do
+    with %{"failures" => [_ | _] = earlier} <- workload.workload["revision"],
+         false <- resumed_since?(workload),
+         %{"excerpt" => excerpt} when is_binary(excerpt) <-
+           Enum.find(earlier, &(&1["name"] == name)),
+         true <- String.starts_with?(excerpt, AppMemory.marker()) do
+      AppMemory.figures(excerpt)
+    else
+      _ -> %{}
+    end
+  end
+
+  defp app_before(workload, real) do
+    for {name, _run} <- real,
+        figures = earlier_figures(workload, name),
+        figures != %{},
+        do: {name, figures, figures}
+  end
+
+  # The deployed app ran out of memory again after a revision for it, no lower than before.
+  defp app_not_lowered(workload, apps) do
+    for {name, app} <- apps,
+        before = earlier_figures(workload, name),
+        before != %{},
+        now = AppMemory.figures(app.report),
+        not AppMemory.lowered?(before, now),
+        do: {name, before, now}
+  end
+
+  defp app_memory_blocked(workload, stuck, why) do
+    names = stuck |> Enum.map(&elem(&1, 0)) |> Enum.sort()
+
+    lines =
+      for {name, before, now} <- Enum.sort(stuck) do
+        if before == now,
+          do: "- #{name}: the last figures were #{show(before)}",
+          else: "- #{name}: before the last revision #{show(before)}; now #{show(now)}"
+      end
+
+    reason =
+      case why do
+        :not_lowered -> "the last revision did not lower the figure"
+        :exhausted -> "revisions are used up (#{used(workload)} of #{revisions()})"
+        {:no, text} -> "no further revision can be made: #{text}"
+        :off -> "revisions are off"
+      end
+
+    {:blocked, names,
+     "The deployed app under test ran out of memory (or its machine rebooted) while the suite ran against it, and #{reason}.\n" <>
+       Enum.join(lines, "\n") <>
+       "\n\nWhat was tried: #{used(workload)} revision(s) to lower what the app uses under its own suite. " <>
+       "The evidence says the machine may be too small for what the ticket's aim needs, or the aim needs more memory than the app can be given as built. " <>
+       "A person decides: a larger machine for the app, a smaller aim, or a different approach, and approves the ticket again."}
   end
 
   defp note_unread(workload, lines, passes) do
@@ -1173,9 +1272,12 @@ defmodule ControlPlane.Settle do
           |> LogExcerpt.cut(@excerpt_bytes - byte_size(summary) - byte_size(@separator))
 
         cond do
-          log == "" -> {:unreadable, "the log was empty"}
-          summary == "" -> {:ok, log, environment_of(text)}
-          true -> {:ok, summary <> @separator <> log, environment_of(text)}
+          log == "" ->
+            {:unreadable, "the log was empty"}
+
+          true ->
+            %{runner: why, app: app} = AppMemory.read(text, run.name)
+            {:ok, if(summary == "", do: log, else: summary <> @separator <> log), why, app}
         end
 
       {:error, message} ->
@@ -1358,6 +1460,11 @@ defmodule ControlPlane.Settle do
       real != [] and revisable == :yes ->
         {pull, number} = pull_and_number
         {:ok, {:revise, real, pull, number}}
+
+      # Revisions are over, or none may be made, and the deployed app under test was already
+      # revised for running out of memory: that ends blocked with the figures, not failed.
+      real != [] and app_before(workload, real) != [] ->
+        {:ok, app_memory_blocked(workload, app_before(workload, real), revisable)}
 
       failed != [] ->
         {:ok, failed(workload, Enum.sort(failed), real != [], revisable)}
