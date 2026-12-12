@@ -290,6 +290,35 @@ defmodule ControlPlane.Workloads do
     end
   end
 
+  @doc "The login a request says approved it, or nil where it carries no approval."
+  @spec approver(map() | nil) :: String.t() | nil
+  def approver(%{"approval" => %{"approvedBy" => login}}) when is_binary(login) and login != "",
+    do: login
+
+  def approver(_request), do: nil
+
+  @doc """
+  The approver of the ticket's implementing workload as it stood when `workload` was made: the
+  last run of the ticket made before it that is neither a revision, a review, an evaluation nor
+  a gap and carries an approval. Nil where there is none.
+  """
+  @spec implementing_approver(%Workload{}) :: String.t() | nil
+  def implementing_approver(%Workload{} = workload) do
+    kinds = ControlPlane.WorkloadKind.fields()
+
+    from(w in Workload,
+      where:
+        w.repository == ^workload.repository and w.ticket_number == ^workload.ticket_number and
+          w.id != ^workload.id and w.inserted_at <= ^workload.inserted_at,
+      where: fragment("NOT jsonb_exists_any(?, ?)", w.workload, ^kinds),
+      where: fragment("?->'approval'->>'approvedBy' IS NOT NULL", w.workload),
+      order_by: [desc: w.inserted_at, desc: w.id],
+      limit: 1,
+      select: fragment("?->'approval'->>'approvedBy'", w.workload)
+    )
+    |> Repo.one()
+  end
+
   @doc """
   The runs of a repository that made findings, before a push or in a review, oldest first, with
   the parts of their documents asked for.

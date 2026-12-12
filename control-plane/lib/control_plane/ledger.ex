@@ -95,9 +95,22 @@ defmodule ControlPlane.Ledger do
           integer(review["pullRequestNumber"]),
       branch: pull["headBranch"] || revision["branch"],
       runtime: runtime(record["workload"]) || runtime(request),
+      approver: approver(workload),
       occurred_at: microseconds(time(record["finishedAt"]) || workload.finished_at || now),
       recorded_at: now
     }
+  end
+
+  # Who approved the work: the login on the workload's own approval. A review, an evaluation,
+  # a gap or a revision that carries none is the approver of the ticket's implementing workload
+  # as it stood when this one was made; where there is none, nobody, and never a guess.
+  defp approver(workload) do
+    login =
+      Workloads.approver(workload.workload) ||
+        if ControlPlane.WorkloadKind.of(workload.workload) != "implementation",
+          do: Workloads.implementing_approver(workload)
+
+    login && String.downcase(login)
   end
 
   @doc """

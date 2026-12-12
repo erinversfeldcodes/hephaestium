@@ -501,6 +501,15 @@ defmodule ControlPlane.LedgerTest do
       assert Enum.map(entries(review.id), & &1.approver) == ["maintainer", "maintainer"]
     end
 
+    test "spend by approver over time has an index to read" do
+      %{rows: [[definition]]} =
+        Repo.query!(
+          "select indexdef from pg_indexes where tablename = 'spend_entries' and indexname = 'spend_entries_approver_occurred_at_index'"
+        )
+
+      assert definition =~ "(approver, occurred_at)"
+    end
+
     test "work with no implementing approver to look up is attributed to nobody" do
       created =
         kept(
