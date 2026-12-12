@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. Superseded in part by [0082](0082-a-deployed-app-that-runs-out-of-memory-under-its-own-suite-is-revised-for-not-handed-over.md): the last decision, on a failure the job's own output attributes to the environment, no longer holds for the machine that runs the deployed app under test. A runner's own failure is still handed to a person.
 
 ## Context
 
