@@ -427,6 +427,133 @@ defmodule ControlPlane.LedgerTest do
     end
   end
 
+  describe "who approved the work" do
+    defp approved_by(workload, login),
+      do:
+        put_in(workload, ["approval"], %{
+          "approvedBy" => login,
+          "approvedAt" => "2026-11-17T12:00:00Z"
+        })
+
+    defp unapproved(workload), do: Map.delete(workload, "approval")
+
+    defp approvers(id), do: id |> entries() |> Enum.map(& &1.approver) |> Enum.uniq()
+
+    defp spent, do: record(%{"costs" => [usd(0.3)]})
+
+    test "a row carries the approver of its workload, in lower case" do
+      created = kept(spent(), &approved_by(&1, "ErinVersfeldCodes"))
+
+      assert approvers(created.id) == ["erinversfeldcodes"]
+    end
+
+    test "a workload with no approval writes nil and nobody is guessed" do
+      created = kept(spent(), &unapproved/1)
+
+      assert [_] = entries(created.id)
+      assert approvers(created.id) == [nil]
+    end
+
+    test "a review, a completeness evaluation, a gap and a revision that carry an approval keep it" do
+      for {kind, extra} <- [
+            {"review", %{"pullRequestNumber" => "52", "lens" => "rust", "lensDocument" => "x"}},
+            {"completeness", %{"skill" => "x"}},
+            {"gap", %{"skill" => "x", "because" => "y"}},
+            {"revision", %{"pullRequestNumber" => "52", "branch" => "heph/12-a-fix"}}
+          ] do
+        created = kept(spent(), &(&1 |> approved_by("Maintainer") |> Map.put(kind, extra)))
+
+        assert approvers(created.id) == ["maintainer"], kind
+      end
+    end
+
+    test "a review, an evaluation, a gap and a revision without one take the implementing workload's" do
+      %{id: implementing} = kept(spent(), &approved_by(&1, "Maintainer"))
+      assert approvers(implementing) == ["maintainer"]
+
+      for {kind, extra} <- [
+            {"review", %{"pullRequestNumber" => "52", "lens" => "rust", "lensDocument" => "x"}},
+            {"completeness", %{"skill" => "x"}},
+            {"gap", %{"skill" => "x", "because" => "y"}},
+            {"revision", %{"pullRequestNumber" => "52", "branch" => "heph/12-a-fix"}}
+          ] do
+        created = kept(spent(), &(&1 |> unapproved() |> Map.put(kind, extra)))
+
+        assert approvers(created.id) == ["maintainer"], kind
+      end
+    end
+
+    test "a diagnosis step is the approver's, whether its workload carries the approval or not" do
+      record =
+        record(%{
+          "steps" => [
+            %{"kind" => "KIND_IMPLEMENTATION", "costs" => [usd(0.2)]},
+            %{"kind" => "KIND_DIAGNOSIS", "costs" => [usd(0.1)]}
+          ]
+        })
+
+      own = kept(record, &approved_by(&1, "Maintainer"))
+
+      assert Enum.map(entries(own.id), &{&1.kind, &1.approver}) ==
+               [{"implementation", "maintainer"}, {"diagnosis", "maintainer"}]
+
+      review = kept(record, &(&1 |> unapproved() |> Map.put("review", %{"lens" => "rust"})))
+      assert Enum.map(entries(review.id), & &1.approver) == ["maintainer", "maintainer"]
+    end
+
+    test "spend by approver over time has an index to read" do
+      %{rows: [[definition]]} =
+        Repo.query!(
+          "select indexdef from pg_indexes where tablename = 'spend_entries' and indexname = 'spend_entries_approver_occurred_at_index'"
+        )
+
+      assert definition =~ "(approver, occurred_at)"
+    end
+
+    test "work with no implementing approver to look up is attributed to nobody" do
+      created =
+        kept(
+          spent(),
+          &(&1 |> unapproved() |> Map.put("gap", %{"skill" => "x", "because" => "y"}))
+        )
+
+      assert approvers(created.id) == [nil]
+    end
+
+    test "an implementing workload with no approval gives nothing to look up, and it is the implementing one that counts" do
+      %{id: gap_without} =
+        kept(
+          spent(),
+          &(&1 |> unapproved() |> Map.put("gap", %{"skill" => "x", "because" => "y"}))
+        )
+
+      assert approvers(gap_without) == [nil]
+
+      # Another kind's approval is not the implementing workload's.
+      %{id: _} =
+        kept(spent(), &(&1 |> approved_by("Other") |> Map.put("completeness", %{"skill" => "x"})))
+
+      later = kept(spent(), &(&1 |> unapproved() |> Map.put("review", %{"lens" => "rust"})))
+
+      assert approvers(later.id) == [nil]
+    end
+
+    test "the approver of another ticket is not looked up" do
+      kept(spent(), &approved_by(&1, "Maintainer"))
+
+      other =
+        kept(
+          spent(),
+          &(&1
+            |> unapproved()
+            |> put_in(["ticket", "number"], "99")
+            |> Map.put("review", %{"lens" => "rust"}))
+        )
+
+      assert approvers(other.id) == [nil]
+    end
+  end
+
   describe "the ledger only grows" do
     test "an update or a delete of a row is refused by the database itself" do
       created = kept(record(%{"costs" => [usd(0.3)]}))

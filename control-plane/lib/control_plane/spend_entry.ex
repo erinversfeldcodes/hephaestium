@@ -29,6 +29,8 @@ defmodule ControlPlane.SpendEntry do
     # The runtime that ran, and the model or models that answered: nil where not known.
     field :runtime, :string
     field :model, :string
+    # Who approved the work, as a login in lower case: nil where nobody is known to have.
+    field :approver, :string
     field :occurred_at, :utc_datetime_usec
     field :recorded_at, :utc_datetime_usec
   end
