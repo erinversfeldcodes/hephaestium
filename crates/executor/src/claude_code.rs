@@ -166,6 +166,10 @@ const REFUSED_COMMANDS: [&str; 8] = [
 const PROOF: &str = "For each new or changed test, paste in a fenced block the command and the failing lines without the change, and the passing lines with it; a sentence saying it failed is not proof. A test that can only pass is shown failing against a deliberately broken version of what it guards. Do the same for tests added while fixing a reviewer's finding.";
 
 /// Why a command is refused, said where the agent reads its instructions.
+/// What a run is told of a ticket whose stated cause the evidence does not bear out. The method
+/// is the skill's; this is the part that holds when the repository has not taken the skill.
+const EVIDENCE: &str = "A ticket's description is a hypothesis written before anyone looked, and it is not obeyed against the evidence. When it states a cause that was not measured, or what you measure contradicts it, measure first (the figure the ticket is about, and the part it blames, in the same units). Then either change your approach to the same outcome and say so in the pull request's description with the figures, or write `blocked: ` to the resolution file with the finding, the figures and exactly what you would need: a run that cannot do the task says so and does not end having changed something near it. Do not carry a bound or a limit over from an earlier attempt without a measurement that says it helps. If you have changed your approach twice and the figure the ticket is about did not move, stop and end blocked with the figures. A measurement you cannot make in this container may be proposed as a follow-up in the file above. If the `pivot-or-push-back` skill is available, load it: it is the method.";
+
 const REFUSED_BECAUSE: &str = "Never run `pkill`, `killall` or `kill` by name or pattern; stop only a process id you started. Other runs share this machine, and a pattern that matches your processes matches theirs, and stops their work. `pkill` and `killall` are refused here for that reason.";
 
 /// How an agent shows a change under load, and what is refused, said where it reads.
@@ -398,6 +402,8 @@ fn prompt(workload: &Workload, workspace: &Path) -> String {
     );
     text.push_str(&testing_section(workload, workspace));
     text.push_str(REFUSED_BECAUSE);
+    text.push_str("\n\n");
+    text.push_str(EVIDENCE);
     text.push_str("\n\n");
     let _ = write!(
         text,
