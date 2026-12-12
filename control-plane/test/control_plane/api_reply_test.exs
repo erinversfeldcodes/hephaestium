@@ -369,6 +369,147 @@ defmodule ControlPlane.ApiReplyTest do
     end
   end
 
+  describe "a person answers what a pull request was handed over for" do
+    @handed_path "/api/tickets/#{@repo}/30/reply"
+
+    setup do
+      id = Ecto.UUID.generate()
+
+      {:ok, _} =
+        Fixtures.workload(id)
+        |> put_in(["ticket", "number"], "30")
+        |> Workloads.create()
+
+      {:ok, _} = ControlPlane.Events.append(id, Fixtures.event(id, 1, Fixtures.started()))
+
+      {:ok, _} =
+        ControlPlane.Events.append(
+          id,
+          Fixtures.event(id, 2, Fixtures.finished("OUTCOME_COMPLETED", ""))
+        )
+
+      :ok =
+        Workloads.keep_record(id, %{
+          "outcome" => "OUTCOME_COMPLETED",
+          "pullRequest" => %{"url" => "https://github.com/#{@repo}/pull/60"}
+        })
+
+      :ok = Workloads.keep_hand_over(id, ["preview"], "It was not revised.")
+      :ok = Workloads.settle(id)
+      pull_request("open")
+      %{handed: id}
+    end
+
+    defp pull_request(state) do
+      now = DateTime.utc_now()
+      ControlPlane.Repo.query!("DELETE FROM pull_requests WHERE repository = $1", [@repo])
+
+      ControlPlane.Repo.query!(
+        """
+        INSERT INTO pull_requests (repository, number, url, state, checks, head_sha, changed_at, refreshed_at)
+        VALUES ($1, 60, $2, $3, 'failing', 'abc', $4, $4)
+        """,
+        [@repo, "https://github.com/#{@repo}/pull/60", state, now]
+      )
+    end
+
+    defp answer(given, reason \\ "", opts \\ []) do
+      reply(
+        Keyword.merge(
+          [path: @handed_path, body: Jason.encode!(%{hand_over: given, body: reason})],
+          opts
+        )
+      )
+    end
+
+    test "confirm is kept with who gave it and when, and changes nothing on the pull request", %{
+      gh: gh,
+      handed: id
+    } do
+      conn = answer("confirm")
+
+      assert conn.status == 200
+      assert json(conn) == %{"answered" => true}
+
+      assert %{"answer" => "confirm", "by" => "octocat", "at" => at} =
+               Workloads.get(id).hand_over
+
+      assert {:ok, _, 0} = DateTime.from_iso8601(at)
+      assert %{settled_at: %DateTime{}} = Workloads.get(id)
+      assert [{"POST", "repos/#{@repo}/issues/30/comments", [body]}] = StandInGitHub.writes(gh)
+      assert body =~ "octocat confirmed"
+      assert %{answer: %{answer: "confirm", by: "octocat"}} = needs_of(30)
+    end
+
+    test "wrong is kept with its reason, and the workload awaits settlement again", %{
+      gh: gh,
+      handed: id
+    } do
+      conn = answer("wrong", "The job is small.")
+
+      assert conn.status == 200
+
+      assert %{"answer" => "wrong", "reason" => "The job is small.", "by" => "octocat"} =
+               Workloads.get(id).hand_over
+
+      assert Workloads.get(id).settled_at == nil
+      assert needs_of(30) == nil
+
+      writes = StandInGitHub.writes(gh)
+      assert {"POST", "repos/#{@repo}/issues/30/labels", ["labels[]=heph:running"]} in writes
+      assert Enum.any?(writes, &match?({"POST", "repos/#{@repo}/issues/30/comments", _}, &1))
+    end
+
+    test "is refused when the ticket was not handed over", %{gh: gh} do
+      conn =
+        reply(
+          path: "/api/tickets/#{@repo}/99/reply",
+          body: Jason.encode!(%{hand_over: "confirm"})
+        )
+
+      assert conn.status == 409
+      assert StandInGitHub.writes(gh) == []
+    end
+
+    test "is refused when the pull request has ended", %{gh: gh, handed: id} do
+      pull_request("merged")
+
+      assert answer("confirm").status == 409
+      assert Workloads.get(id).hand_over["answer"] == nil
+      assert StandInGitHub.writes(gh) == []
+    end
+
+    test "is refused once a later run has begun", %{gh: gh, handed: id} do
+      ask_again(30, "A new question?")
+
+      assert answer("confirm").status == 409
+      assert Workloads.get(id).hand_over["answer"] == nil
+      assert StandInGitHub.writes(gh) == []
+    end
+
+    test "is refused for a person without write access, and for a session without the CSRF token",
+         %{gh: gh, handed: id} do
+      assert answer("confirm", "", login: "mallory").status == 403
+      assert answer("confirm", "", csrf: nil).status == 403
+      assert answer("confirm", "", cookie: nil).status == 401
+      assert Workloads.get(id).hand_over["answer"] == nil
+      assert StandInGitHub.writes(gh) == []
+    end
+
+    test "is refused for a wrong with no reason, and for an answer that is neither", %{handed: id} do
+      assert answer("wrong", "  ").status == 400
+      assert answer("maybe").status == 400
+      assert Workloads.get(id).hand_over["answer"] == nil
+    end
+
+    test "an answer to a question still asks for its text and a waiting question" do
+      assert reply(body: Jason.encode!(%{body: ""})).status == 400
+      assert reply(path: @handed_path).status == 409
+    end
+  end
+
+  defp needs_of(number), do: ControlPlane.Api.Read.Tickets.ticket(@repo, number).needs
+
   describe "when GitHub refuses" do
     test "the comment, nothing is changed and the page says so", %{gh: gh} do
       StandInGitHub.fail_write(gh, "POST", "repos/#{@repo}/issues/12/comments", "HTTP 403")

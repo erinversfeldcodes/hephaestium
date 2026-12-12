@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import type { Branch, Client, Gate, Needs, Question, ReplyResult, TicketDetail, Verdict } from "../api";
+import type { Branch, Client, Gate, HandOverResult, Needs, Question, ReplyResult, TicketDetail, Verdict } from "../api";
 import { Copyable } from "../Copyable";
 import { ago } from "../format";
 import { isJudgingKind } from "../runwords";
@@ -59,9 +59,122 @@ export function NeedsPanel({
           </p>
         </Shell>
       );
+    case "hand_over":
+      return <HandedOver client={client} detail={detail} needs={needs} now={now} />;
     case "question":
       return null;
   }
+}
+
+type Answering =
+  | { readonly kind: "writing" }
+  | { readonly kind: "sending" }
+  | { readonly kind: "refused"; readonly error: string }
+  | { readonly kind: "sent"; readonly answer: "confirm" | "wrong" };
+
+/**
+ * A pull request settle handed to a person instead of revising: what it says, which checks, and the
+ * two answers. Confirming says the explanation is right and the pull request is theirs to act on;
+ * saying it is wrong needs a reason, which the run that revises the checks is given.
+ */
+function HandedOver({
+  client,
+  detail,
+  needs,
+  now,
+}: {
+  readonly client: Client;
+  readonly detail: TicketDetail;
+  readonly needs: Extract<Needs, { kind: "hand_over" }>;
+  readonly now: number;
+}) {
+  const [reason, setReason] = useState("");
+  const [state, setState] = useState<Answering>({ kind: "writing" });
+  const sending = state.kind === "sending";
+
+  async function answer(given: "confirm" | "wrong") {
+    if (sending) return;
+    setState({ kind: "sending" });
+    let result: HandOverResult;
+    try {
+      result = await client.answerHandOver(detail.repository, detail.number, given, given === "wrong" ? reason.trim() : "");
+    } catch {
+      result = { answered: false, error: "The control plane could not be reached, and nothing was changed." };
+    }
+    setState(result.answered ? { kind: "sent", answer: given } : { kind: "refused", error: result.error ?? "The answer could not be sent." });
+  }
+
+  const earlier = needs.answer;
+  return (
+    <section className="needs-panel" aria-labelledby="needs-heading">
+      <h3 id="needs-heading">Handed over to you</h3>
+      <p className="why">The pull request was not revised, because a revision could not mend what is wrong with it. Confirm the explanation, or say it is wrong.</p>
+      <div className="lbl">What the checks said and why they were not revised</div>
+      <blockquote style={{ whiteSpace: "pre-wrap" }}>{needs.text}</blockquote>
+      <div className="lbl">The checks</div>
+      <ul className="steps">
+        {needs.checks.map((check) => (
+          <li key={check}>
+            <code className="cmd">{check}</code>
+          </li>
+        ))}
+      </ul>
+      {detail.pullRequest?.url != null && (
+        <p className="small">
+          <a href={detail.pullRequest.url} rel="noreferrer noopener">
+            Open the pull request ↗
+          </a>
+        </p>
+      )}
+      {earlier !== null && (
+        <p className="in-response">
+          {earlier.by ?? "A person"} {earlier.answer === "confirm" ? "confirmed this" : "said it is wrong"}
+          {earlier.at !== null && !Number.isNaN(Date.parse(earlier.at)) ? ` ${ago(Date.parse(earlier.at), now)}` : ""}
+          {earlier.reason !== null && earlier.reason !== "" ? `: ${earlier.reason}` : ""}.
+        </p>
+      )}
+
+      {state.kind === "sent" ? (
+        <p role="status">
+          {state.answer === "confirm"
+            ? "Confirmed. The pull request is yours to act on."
+            : "The failing checks will be revised, with your reason in the run's instructions."}
+        </p>
+      ) : (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (reason.trim() !== "") void answer("wrong");
+          }}
+        >
+          <div className="btns">
+            <button type="button" className="primary" disabled={sending} onClick={() => void answer("confirm")}>
+              Confirm the explanation
+            </button>
+            <span className="small">The explanation is right; the pull request stays here for you to merge or close.</span>
+          </div>
+          <label htmlFor="hand-over-reason" className="lbl">
+            Why it is wrong
+          </label>
+          <textarea
+            id="hand-over-reason"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            rows={4}
+            maxLength={8000}
+            disabled={sending}
+          />
+          <div className="btns">
+            <button type="submit" disabled={sending || reason.trim() === ""}>
+              Say it is wrong
+            </button>
+            <span className="small">The failing checks are revised, with your reason in the run's instructions.</span>
+          </div>
+          {state.kind === "refused" && <p role="alert">{state.error}</p>}
+        </form>
+      )}
+    </section>
+  );
 }
 
 function Shell({ title, why, children }: { readonly title: string; readonly why: string; readonly children: ReactNode }) {

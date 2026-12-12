@@ -1826,6 +1826,51 @@ defmodule ControlPlane.Workloads do
     )
   end
 
+  @doc """
+  Keep what settle handed to a person on the workload (`nil` clears it), with no answer yet. A
+  hand-over written again starts again: whoever answered before is asked once more.
+  """
+  @spec keep_hand_over(Ecto.UUID.t(), [String.t()] | nil, String.t() | nil) :: :ok
+  def keep_hand_over(workload_id, nil, _text), do: set_hand_over(workload_id, nil)
+
+  def keep_hand_over(workload_id, names, text),
+    do: set_hand_over(workload_id, %{"names" => names, "text" => text, "answer" => nil})
+
+  defp set_hand_over(workload_id, value) do
+    Repo.update_all(from(w in Workload, where: w.id == ^workload_id),
+      set: [hand_over: value, updated_at: DateTime.utc_now()]
+    )
+
+    :ok
+  end
+
+  @doc """
+  Keep a person's answer to what a workload's pull request was handed over for: `answer` is
+  `"confirm"` or `"wrong"`, with `reason`, who (`by`) and when (`at`). A wrong one also makes the
+  workload awaiting settlement again, so the next pass revises what was handed over. One answer
+  is kept at a time, the latest; a workload that handed nothing over is left as it is.
+  """
+  @spec answer_hand_over(Ecto.UUID.t(), map()) :: :ok | {:error, :not_handed_over}
+  def answer_hand_over(workload_id, %{"answer" => answer} = given) do
+    settled = if answer == "wrong", do: nil, else: :keep
+
+    {count, _} =
+      Repo.update_all(
+        from(w in Workload, where: w.id == ^workload_id and not is_nil(w.hand_over)),
+        set:
+          [
+            hand_over:
+              dynamic(
+                [w],
+                fragment("? || ?", w.hand_over, type(^given, :map))
+              ),
+            updated_at: DateTime.utc_now()
+          ] ++ if(settled == :keep, do: [], else: [settled_at: nil])
+      )
+
+    if count == 1, do: :ok, else: {:error, :not_handed_over}
+  end
+
   @doc "Keep a person's answer on the run that asked the question."
   @spec keep_answer(Ecto.UUID.t(), String.t()) :: :ok
   def keep_answer(workload_id, answer) do

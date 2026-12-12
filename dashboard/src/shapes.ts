@@ -129,9 +129,22 @@ export const trackRun = object({
 });
 export type TrackRun = Type<typeof trackRun>;
 
-/** What a ticket needs from a person: its question, or the step its runs failed at. */
+export const handOverAnswers = ["confirm", "wrong"] as const;
+export type HandOverAnswerWord = (typeof handOverAnswers)[number];
+
+/** A person's answer to what a pull request was handed over for: which, why, who gave it and when. */
+export const handOverAnswer = object({
+  answer: word("answer", handOverAnswers),
+  reason: maybeStr("reason"),
+  by: maybeStr("by"),
+  at: maybeStr("at"),
+});
+export type HandOverAnswer = Type<typeof handOverAnswer>;
+
+/** What a ticket needs from a person: its question, what settle handed over, or the step its runs failed at. */
 export const needs = variants("kind", {
   question: object({ text: str("text") }),
+  hand_over: object({ text: str("text"), checks: manyText("checks"), answer: maybeNested("answer", handOverAnswer) }),
   failure: object({ step: str("step"), runs: num("runs"), reason: maybeStr("reason") }),
   verdict: object({ verdict: word("verdict", verdictWords), holding: manyText("holding") }),
   cancelled: object({}),

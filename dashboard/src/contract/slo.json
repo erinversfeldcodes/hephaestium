@@ -17,19 +17,44 @@
       "value": null
     },
     {
-      "budget": null,
+      "budget": {
+        "allowed": 1.0,
+        "remaining": -4.0,
+        "remaining_share": -4.0,
+        "unit": "tickets",
+        "used": 5
+      },
       "cannot_know": "Approval is read from the first run queued, which follows the label by the time intake takes to see it. A pull request that merges an epic's integration branch is not tied to the tickets under it, so those tickets are never counted as merged.",
       "key": "merge",
-      "look_at": [],
+      "look_at": [
+        "4 tickets still unmerged after 24 hours: look at what each waits for on the board",
+        "1 ticket merged, but later than 24 hours after approval"
+      ],
       "measures": "The share of tickets approved in the window that were merged within 24 hours of approval. Approval is when the first run of the ticket was queued; merge is when its pull request merged. A ticket still unmerged after those hours counts as missed; one closed without a merge, or not yet old enough, is left out.",
       "name": "Approval to merge",
       "objective": "At least 80% of those tickets merge within 24 hours.",
-      "sample": 4,
+      "sample": 5,
       "sample_unit": "tickets",
-      "status": "unknown",
-      "tickets": [],
-      "unknown": "4 tickets approved in it are merged or overdue in the window, and at least 5 are needed to say",
-      "value": null
+      "status": "burnt",
+      "tickets": [
+        {
+          "number": 12,
+          "repository": "erinversfeldcodes/gazebolang",
+          "why": "merged 0.0 hours after it was approved"
+        },
+        {
+          "number": 20,
+          "repository": "erinversfeldcodes/gazebolang",
+          "why": "approved 0.0 hours before the end of the window and not merged"
+        },
+        {
+          "number": 42,
+          "repository": "erinversfeldcodes/gazebolang",
+          "why": "approved 0.0 hours before the end of the window and not merged"
+        }
+      ],
+      "unknown": null,
+      "value": 0.0
     },
     {
       "budget": null,

@@ -137,6 +137,49 @@
       "held": null,
       "latest": {
         "at": "2026-01-01T00:00:00Z",
+        "id": "00000000-0000-4000-8000-000000000008",
+        "kind": "implementation",
+        "state": "completed"
+      },
+      "merged_at": null,
+      "needs": {
+        "answer": null,
+        "checks": [
+          "preview"
+        ],
+        "kind": "hand_over",
+        "text": "No revision was made for it."
+      },
+      "number": 42,
+      "pull_request": {
+        "checks": "failing",
+        "merged_at": null,
+        "number": 62,
+        "state": "open",
+        "url": "https://github.com/erinversfeldcodes/gazebolang/pull/62"
+      },
+      "repository": "erinversfeldcodes/gazebolang",
+      "runs": [
+        {
+          "at": "2026-01-01T00:00:00Z",
+          "failed_gate": null,
+          "kind": "implementation",
+          "lens": null,
+          "state": "completed",
+          "verdict": null
+        }
+      ],
+      "settled_at": "2026-01-01T00:00:00Z",
+      "spend_usd": 0.0,
+      "title": "Make the reset spec wait for hydration",
+      "waiting": null,
+      "workloads": 1
+    },
+    {
+      "approved_at": "2026-01-01T00:00:00Z",
+      "held": null,
+      "latest": {
+        "at": "2026-01-01T00:00:00Z",
         "id": "00000000-0000-4000-8000-000000000003",
         "kind": "implementation",
         "state": "blocked"

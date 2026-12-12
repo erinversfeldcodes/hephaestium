@@ -308,3 +308,81 @@ describe("the checks on the panel fail when it is planted wrong", () => {
     expect(await sentWhenPressed(question, "Edit it first")).toBeNull();
   });
 });
+
+describe("the panel for a pull request handed to a person", () => {
+  const handedNeeds: Needs = {
+    kind: "hand_over",
+    text: "It was not revised: the checks print that the machine ran out of memory.",
+    checks: ["preview"],
+    answer: null,
+  };
+  const handedDetail: TicketDetail = {
+    ...detail,
+    pullRequest: { number: 14, url: "https://github.com/erinversfeldcodes/gazebolang/pull/14", state: "open" as const, checks: "failing" as const },
+    needs: handedNeeds,
+  };
+  const handedClient = { ticket: async () => handedDetail };
+
+  it("says what was handed over and why, which checks, and how to answer", async () => {
+    page(handedClient);
+
+    const panel = await screen.findByRole("region", { name: "Handed over to you" });
+    expect(panel).toHaveTextContent("the checks print that the machine ran out of memory");
+    expect(within(panel).getByText("preview")).toBeInTheDocument();
+    expect(panel).toHaveTextContent("Confirm the explanation, or say it is wrong");
+    expect(within(panel).getByRole("button", { name: "Confirm the explanation" })).toBeEnabled();
+    // The pull request is open: it is one click away.
+    expect(within(panel).getByRole("link", { name: /Open the pull request/ })).toHaveAttribute("href", expect.stringMatching(/\/pull\/14$/));
+  });
+
+  it("sends a confirmation with no reason, and says the pull request stays with the person", async () => {
+    const answerHandOver = vi.fn<Client["answerHandOver"]>(async () => ({ answered: true, error: null }));
+    const user = userEvent.setup();
+    page({ ...handedClient, answerHandOver });
+
+    await user.click(await screen.findByRole("button", { name: "Confirm the explanation" }));
+
+    expect(answerHandOver).toHaveBeenCalledExactlyOnceWith(repository, 12, "confirm", "");
+    expect(await screen.findByRole("status")).toHaveTextContent("Confirmed. The pull request is yours to act on.");
+  });
+
+  it("asks for a reason before it says the explanation is wrong, and sends it with the answer", async () => {
+    const answerHandOver = vi.fn<Client["answerHandOver"]>(async () => ({ answered: true, error: null }));
+    const user = userEvent.setup();
+    page({ ...handedClient, answerHandOver });
+
+    const wrong = await screen.findByRole("button", { name: "Say it is wrong" });
+    expect(wrong).toBeDisabled();
+    await user.type(screen.getByRole("textbox", { name: "Why it is wrong" }), "The job is small.");
+    await user.click(wrong);
+
+    expect(answerHandOver).toHaveBeenCalledExactlyOnceWith(repository, 12, "wrong", "The job is small.");
+    expect(await screen.findByRole("status")).toHaveTextContent("The failing checks will be revised, with your reason in the run's instructions.");
+  });
+
+  it("shows the API's refusal and keeps the form for another try", async () => {
+    const answerHandOver = vi.fn<Client["answerHandOver"]>(async () => ({ answered: false, error: "nothing was handed over on this ticket" }));
+    const user = userEvent.setup();
+    page({ ...handedClient, answerHandOver });
+
+    await user.click(await screen.findByRole("button", { name: "Confirm the explanation" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("nothing was handed over on this ticket");
+    expect(screen.getByRole("button", { name: "Confirm the explanation" })).toBeEnabled();
+  });
+
+  it("says who confirmed it, and still lets the person say it is wrong", async () => {
+    const confirmed: Needs = { ...handedNeeds, answer: { answer: "confirm", reason: null, by: "octocat", at: "2026-11-20T11:00:00Z" } };
+    page({ ticket: async () => ({ ...handedDetail, needs: confirmed }) });
+
+    const panel = await screen.findByRole("region", { name: "Handed over to you" });
+    expect(panel).toHaveTextContent("octocat confirmed this 40 min ago");
+    expect(within(panel).getByRole("textbox", { name: "Why it is wrong" })).toBeInTheDocument();
+  });
+
+  it("is not shown for a ticket that needs nothing", async () => {
+    page({ ticket: async () => ({ ...handedDetail, needs: null }) });
+    await screen.findByRole("region", { name: "Runs" });
+    expect(screen.queryByRole("region", { name: "Handed over to you" })).toBeNull();
+  });
+});

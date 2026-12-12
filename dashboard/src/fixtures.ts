@@ -628,6 +628,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     questions: async () => [],
     workload: async () => runDetail,
     reply: async () => replied,
+    answerHandOver: async () => ({ answered: true, error: null }),
     agentText: async () => ({ account: null, question: null, diagnosis: null, findings: [] }),
     gates: async () => gates,
     verdicts: async () => verdicts,

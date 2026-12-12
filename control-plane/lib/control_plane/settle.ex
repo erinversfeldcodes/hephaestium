@@ -35,6 +35,7 @@ defmodule ControlPlane.Settle do
     EarlierAttempts,
     Evaluations,
     Finding,
+    HandOver,
     Leases,
     LogExcerpt,
     PullRequests,
@@ -439,7 +440,18 @@ defmodule ControlPlane.Settle do
   defp outcome(workload, {:failed, names, extra, :review}),
     do: finish(workload, {:failed, names, extra})
 
-  defp outcome(workload, verdict), do: finish(workload, verdict)
+  # What is handed to a person is kept on the workload for them to answer on the dashboard,
+  # also when the same head was announced before, so that a ticket settled with a hand-over is
+  # never one that needs nobody. Anything else settled clears what an earlier pass handed over.
+  defp outcome(workload, {:blocked, names, text} = verdict) do
+    :ok = Workloads.keep_hand_over(workload.id, names, text)
+    finish(workload, verdict)
+  end
+
+  defp outcome(workload, verdict) do
+    if workload.hand_over, do: :ok = Workloads.keep_hand_over(workload.id, nil, nil)
+    finish(workload, verdict)
+  end
 
   # A pull request whose checks are all green, or that is handed to a person (see
   # `brought_in_first?/3`), but whose branch is behind its base has the base
@@ -871,7 +883,11 @@ defmodule ControlPlane.Settle do
   defp act(workload, {:revise, runs, pull, number}, _notes) do
     failures =
       for {name, run, excerpt} <- runs do
-        %{"name" => name, "result" => run.conclusion, "excerpt" => excerpt}
+        %{
+          "name" => name,
+          "result" => run.conclusion,
+          "excerpt" => HandOver.instructed(workload, excerpt)
+        }
       end
 
     revise(
@@ -1050,7 +1066,11 @@ defmodule ControlPlane.Settle do
       # A check whose own output blames the machine it ran on is not revised: the agent would
       # change code to answer a fault that is not in it. When every failing check does so, a
       # person is asked to confirm the explanation.
-      {environmental, mine} = Enum.split_with(all, fn {_name, _run, _text, why} -> why != [] end)
+      {environmental, mine} =
+        if HandOver.wrong?(workload),
+          do: {[], all},
+          else: Enum.split_with(all, fn {_name, _run, _text, why} -> why != [] end)
+
       runs = for {name, run, text, _why} <- mine, do: {name, run, text}
       failures = for {name, _run, text} <- runs, do: {name, text}
 
@@ -1261,7 +1281,9 @@ defmodule ControlPlane.Settle do
     # failing check is investigated whether or not it blocks a merge (ADR 0024). The
     # required ones must also have appeared.
     deferred = deferred(workload)
-    timeout_rule? = reruns() > 0
+
+    # A person who has said the explanation for handing these over was wrong is not handed it again.
+    timeout_rule? = reruns() > 0 and not HandOver.wrong?(workload)
     left_to = Enum.map(deferred, & &1.check)
     names = Enum.uniq(required ++ left_to ++ Map.keys(runs))
     looked_at = Enum.map(names, &{&1, runs[&1]})
@@ -1315,7 +1337,10 @@ defmodule ControlPlane.Settle do
       |> without_a_further_revision(workload, pull_and_number)
 
     # What a revision could not mend: the same checks are red at the base already.
-    red_at_base = if real != [], do: also_red_at_base(workload, real, pull_and_number), else: []
+    red_at_base =
+      if real != [] and not HandOver.wrong?(workload),
+        do: also_red_at_base(workload, real, pull_and_number),
+        else: []
 
     # The checks a gate was left to that no run of has appeared for.
     absent = for check <- Enum.uniq(left_to), runs[check] == nil, do: check

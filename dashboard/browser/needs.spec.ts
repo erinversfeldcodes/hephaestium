@@ -68,3 +68,52 @@ eachThemeAndSize("a ticket with a question", (theme) => {
     expect(shown.answers.unanswered).toEqual([]);
   });
 });
+
+// A pull request settle handed to a person is on the board under "Needs you", and its page says what
+// was asked and answers it, from the keyboard, in each theme and at each width.
+const handed = "/tickets/erinversfeldcodes/gazebolang/22";
+
+eachThemeAndSize("a ticket whose pull request was handed to a person", (theme) => {
+  test("is under Needs you on the board, and not among what shipped", async ({ page }) => {
+    const shown = await prepare(page, origin, theme);
+    await shown.open("/board", "Board");
+
+    const row = page.getByRole("row").filter({ hasText: "A ticket whose pull request was handed to a person" });
+    await expect(row).toHaveAttribute("data-needs", "hand_over");
+    await expect(row).toContainText("Handed over: preview was not revised");
+    const section = page.getByRole("region", { name: /Needs you/ });
+    await expect(section.getByRole("row").filter({ hasText: "A ticket whose pull request was handed to a person" })).toHaveCount(1);
+    expect(shown.answers.unanswered).toEqual([]);
+  });
+
+  test("says what is asked, is readable, and is answered from the keyboard", async ({ page }) => {
+    const shown = await prepare(page, origin, theme);
+    await shown.open(handed, "A ticket whose pull request was handed to a person");
+
+    const panel = page.getByRole("region", { name: "Handed over to you" });
+    await expect(panel).toContainText("the machine ran out of memory");
+    await expect(panel).toContainText("preview");
+    await checkTheme(page, theme.shows);
+    await checkNoSideScroll(page);
+    await checkAccessible(page);
+
+    await tabTo(page, "Confirm the explanation");
+    const sent = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/reply"));
+    await page.keyboard.press("Enter");
+    expect((await sent).postDataJSON()).toEqual({ hand_over: "confirm", body: "" });
+    await expect(page.getByRole("status")).toContainText("Confirmed.");
+    expect(shown.answers.unanswered).toEqual([]);
+  });
+
+  test("sends the reason with a wrong answer", async ({ page }) => {
+    const shown = await prepare(page, origin, theme);
+    await shown.open(handed, "A ticket whose pull request was handed to a person");
+
+    await page.getByRole("textbox", { name: "Why it is wrong" }).fill("The job is small.");
+    const sent = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/reply"));
+    await page.getByRole("button", { name: "Say it is wrong" }).click();
+    expect((await sent).postDataJSON()).toEqual({ hand_over: "wrong", body: "The job is small." });
+    await expect(page.getByRole("status")).toContainText("will be revised");
+    expect(shown.answers.unanswered).toEqual([]);
+  });
+});

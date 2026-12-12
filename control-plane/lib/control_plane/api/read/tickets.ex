@@ -40,7 +40,9 @@ defmodule ControlPlane.Api.Read.Tickets do
   Each carries `runs` (its workloads, oldest first, with kind, state, lens and time: what the
   board draws a track from), `spend_usd`, and `needs`: `%{kind: "question", text: ...}` for a
   question waiting, `%{kind: "cancelled"}` for one whose newest run was cancelled with nothing
-  else queued or going, `%{kind: "failure", step: ..., runs: n}` for a ticket whose latest run
+  else queued or going, `%{kind: "hand_over", text: ..., checks: [...], answer: ...}` for a pull
+  request settle handed to a person and left open (with who answered it, once someone has),
+  `%{kind: "failure", step: ..., runs: n}` for a ticket whose latest run
   failed and nothing has restarted (the gate it stopped at, or the run's kind, and how many runs
   in a row stopped there), or nil when it needs no person.
   """
@@ -82,7 +84,7 @@ defmodule ControlPlane.Api.Read.Tickets do
       |> Map.put(:pull_request, pulls[key])
       |> Map.put(:approved_at, approved[key])
       |> Map.put(:merged_at, merged_at(pulls[key]))
-      |> Map.put(:runs, Enum.map(row_runs, &Map.drop(&1, [:settled, :reason])))
+      |> Map.put(:runs, Enum.map(row_runs, &Map.drop(&1, [:settled, :reason, :hand_over])))
       |> Map.put(:spend_usd, Map.get(spent, key, 0.0))
       |> Map.put(:needs, needs(row, asked[key], row_runs, pulls[key]))
       |> Map.put(:held, held[key])
@@ -213,7 +215,27 @@ defmodule ControlPlane.Api.Read.Tickets do
         %{kind: "verdict", verdict: verdict, holding: holding(row)}
 
       _ ->
-        unjudged_needs(row, question, runs, pull)
+        handed_over(runs, pull) || unjudged_needs(row, question, runs, pull)
+    end
+  end
+
+  # A pull request settle handed to a person is settled, and open, and is theirs to answer: it is
+  # never read as shipped. Only the ticket's newest run of its own says so, so a later run, a
+  # re-approval or a revision answers it.
+  defp handed_over(runs, pull) do
+    case runs |> Enum.reverse() |> Enum.find(&(&1.kind != "review")) do
+      %{hand_over: %{} = handed} = latest ->
+        if ControlPlane.HandOver.open?(latest, pull) do
+          %{
+            kind: "hand_over",
+            text: handed["text"],
+            checks: List.wrap(handed["names"]),
+            answer: ControlPlane.HandOver.answered(handed)
+          }
+        end
+
+      _ ->
+        nil
     end
   end
 
@@ -316,6 +338,7 @@ defmodule ControlPlane.Api.Read.Tickets do
           lens: fragment("?->'review'->>'lens'", w.workload),
           verdict: fragment("?->'completeness'->>'verdict'", w.record),
           settled: not is_nil(w.settled_at),
+          hand_over: w.hand_over,
           reason: w.reason,
           failed_gate:
             fragment(
@@ -340,6 +363,7 @@ defmodule ControlPlane.Api.Read.Tickets do
         at: Clock.utc(w.at),
         verdict: w.verdict,
         settled: w.settled,
+        hand_over: w.hand_over,
         reason: w.reason,
         failed_gate: w.failed_gate
       }

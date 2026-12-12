@@ -25,6 +25,7 @@ import {
 } from "../browser/wire";
 import { createClient, type Client } from "./api";
 import * as shapes from "./shapes";
+import { ticketState } from "./ticketstate";
 
 // What the control plane really sends, kept by its own test in `contract/` (the Elixir test
 // `ControlPlane.Api.ContractTest`), read here with the client's own parsers. The rest of this suite
@@ -86,7 +87,17 @@ const wireLabelQueueOf = (queue: Awaited<ReturnType<Client["labelQueue"]>>) => s
 /** Each file, the read of the client that parses it, and what must have come through that read from the seeded data. */
 const reads: readonly (readonly [string, () => Promise<unknown>, (value: any) => void])[] = [
   ["session", () => client.session(), (v) => expect(v.login).toBe("octocat")],
-  ["tickets", () => client.tickets(), (v) => expect(v.map((t: { number: number }) => t.number)).toContain(12)],
+  [
+    "tickets",
+    () => client.tickets(),
+    (v) => {
+      expect(v.map((t: { number: number }) => t.number)).toContain(12);
+      // A pull request settle handed to a person is on the board as something that needs them, and is not read as shipped.
+      const handed = v.find((t: { number: number }) => t.number === 42);
+      expect(handed.needs).toEqual({ kind: "hand_over", text: "No revision was made for it.", checks: ["preview"], answer: null });
+      expect(ticketState(handed)).toBe("needs you");
+    },
+  ],
   [
     "ticket",
     () => client.ticket(repository, 12),
@@ -188,6 +199,12 @@ const writes: readonly (readonly [string, (client: Client) => Promise<unknown>, 
     "write_reply_signed_in_again",
     (c) => c.reply(repository, 20, "Postgres."),
     { commented: false, approved: false, error: "sign in again to reply: this session cannot act as you" },
+  ],
+  ["write_hand_over", (c) => c.answerHandOver(repository, 42, "confirm", "Right."), { answered: true, error: null }],
+  [
+    "write_hand_over_not_handed",
+    (c) => c.answerHandOver(repository, 99, "confirm", "Right."),
+    { answered: false, error: "nothing was handed over on this ticket" },
   ],
   [
     "write_device_token",

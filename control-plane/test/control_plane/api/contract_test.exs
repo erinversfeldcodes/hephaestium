@@ -36,6 +36,7 @@ defmodule ControlPlane.Api.ContractTest do
   @merged_verdict "00000000-0000-4000-8000-000000000005"
   @scheduled_verdict "00000000-0000-4000-8000-000000000006"
   @holder "00000000-0000-4000-8000-000000000007"
+  @handed "00000000-0000-4000-8000-000000000008"
   @fixed_ids [
     @implementation,
     @review,
@@ -43,7 +44,8 @@ defmodule ControlPlane.Api.ContractTest do
     @queued,
     @merged_verdict,
     @scheduled_verdict,
-    @holder
+    @holder,
+    @handed
   ]
 
   # Each file, the path the dashboard asks for it by, and what is checked of it besides its shape:
@@ -97,6 +99,8 @@ defmodule ControlPlane.Api.ContractTest do
     {"write_reply_not_waiting", 409},
     {"write_reply_unsupported", 501},
     {"write_reply_signed_in_again", 401},
+    {"write_hand_over", 200},
+    {"write_hand_over_not_handed", 409},
     {"write_device_token", 201},
     {"write_device_token_revoke", 200},
     {"write_device_token_revoke_unknown", 404}
@@ -345,6 +349,29 @@ defmodule ControlPlane.Api.ContractTest do
           "Which database should the guards be stored in?\nAbout: Guards survive a restart\nRecommended answer: Postgres."
       })
 
+    # A ticket whose pull request settle handed to a person: open, and waiting for their answer.
+    make(@handed, 42, %{}, "completed", 15)
+
+    :ok =
+      Workloads.keep_record(@handed, %{
+        "outcome" => "OUTCOME_COMPLETED",
+        "pullRequest" => %{"number" => "62", "url" => "https://github.com/#{@repository}/pull/62"}
+      })
+
+    :ok = Workloads.keep_hand_over(@handed, ["preview"], "No revision was made for it.")
+    :ok = Workloads.settle(@handed)
+
+    Repo.insert!(%ControlPlane.PullRequest{
+      repository: @repository,
+      number: 62,
+      url: "https://github.com/#{@repository}/pull/62",
+      state: "open",
+      checks: "failing",
+      head_sha: String.duplicate("b", 40),
+      changed_at: DateTime.utc_now(),
+      refreshed_at: DateTime.utc_now()
+    })
+
     # A ticket that waits on the paths of one that is running, as the board and the queue say.
     make(@queued, 40, %{"changePaths" => ["src/a*"]}, "queued", 20)
     make(@holder, 41, %{"changePaths" => ["src/auth/**"]}, "running", 25)
@@ -488,6 +515,16 @@ defmodule ControlPlane.Api.ContractTest do
   defp write("write_reply_signed_in_again"),
     do: post("/api/tickets/#{@repository}/20/reply", %{body: "Postgres."}, user_token: nil)
 
+  # Answered on the same route as a question, by a person who may write to the repository.
+  defp write("write_hand_over") do
+    StandInSystems.answer(:code_host, :permission, {:ok, :write})
+    StandInSystems.answer(:tracker, :comment_on_ticket, :ok)
+    post("/api/tickets/#{@repository}/42/reply", %{hand_over: "confirm", body: "Right."})
+  end
+
+  defp write("write_hand_over_not_handed"),
+    do: post("/api/tickets/#{@repository}/99/reply", %{hand_over: "confirm", body: "Right."})
+
   defp write("write_device_token"), do: post("/api/device-tokens", %{name: "desktop"})
 
   defp write("write_device_token_revoke") do
@@ -608,7 +645,18 @@ defmodule ControlPlane.Api.ContractTest do
   # The hours a ticket took to merge are counted from the day its pull request merged, which here
   # is the day the test runs, so the means and medians of the outcomes change with the clock.
   defp clock_free(body, "outcomes"), do: clock_free(body)
+
+  # How many hours ago a ticket was approved is what the time of day makes it.
+  defp clock_free(body, "slo"), do: hours_free(body)
   defp clock_free(body, _name), do: body
+
+  defp hours_free(%{} = map), do: Map.new(map, fn {k, v} -> {k, hours_free(v)} end)
+  defp hours_free(list) when is_list(list), do: Enum.map(list, &hours_free/1)
+
+  defp hours_free(text) when is_binary(text),
+    do: Regex.replace(~r/\d+\.\d+ hours/, text, "0.0 hours")
+
+  defp hours_free(value), do: value
 
   defp clock_free(%{} = map),
     do:

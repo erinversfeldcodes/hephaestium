@@ -511,7 +511,8 @@ With `HEPH_API_PORT` set, a listener of its own serves a login and the endpoints
 except the three login routes and `GET /api/health` is behind a session, and any other request is
 `401`, a path that does not exist included. A route answers only the method it is listed with:
 every other method is `405`. What writes is a person's own writes, each with a session and a CSRF
-token (cancel, move, reply, mark a finding, label a judge's call, make or revoke a device token),
+token (cancel, move, reply, answer what a pull request was handed over for (the same route as a
+reply, which the body tells apart), mark a finding, label a judge's call, make or revoke a device token),
 the `POST` routes of the executor link below, which exist only while the link is on, and the
 webhook route, which exists only while webhooks are on.
 

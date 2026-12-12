@@ -1,5 +1,6 @@
-// The dashboard reads the control plane's API, and writes two things: a person's reply to an
-// agent's question, and their own device tokens (making one, revoking one). Every request is a
+// The dashboard reads the control plane's API, and writes a few things: a person's reply to an
+// agent's question, their answer to what a pull request was handed over for (the same address as
+// a reply), and their own device tokens (making one, revoking one). Every request is a
 // GET (through `get`) except those POSTs, which are made through `write` alone, each to the one
 // address it has, with the CSRF token the API gave for the session. A person's session is the cookie the browser already holds.
 //
@@ -56,6 +57,7 @@ import {
   type Finding,
   type FleetReport,
   type Gate,
+  type HandOverAnswerWord,
   type LabelKind,
   type LabelQueue,
   type MergedTickets,
@@ -165,6 +167,12 @@ export interface ReplyResult {
   readonly error: string | null;
 }
 
+/** What an answer to a hand-over did: `answered` is whether it was kept, `error` the API's own wording for why not. */
+export interface HandOverResult {
+  readonly answered: boolean;
+  readonly error: string | null;
+}
+
 /** What cancelling a run did: it ended at once (it had not been taken), or its worker was asked to stop it and it ends cancelled when the worker says so. */
 export interface Cancelled {
   readonly state: "cancelled" | "cancelling";
@@ -218,6 +226,12 @@ export interface Client {
   questions(): Promise<readonly Question[]>;
   /** Answer a ticket's question as the signed-in person. Never raises for a refusal. */
   reply(repository: string, number: number, body: string): Promise<ReplyResult>;
+  /**
+   * Answer what a pull request was handed over for, as the signed-in person: `confirm` (the
+   * explanation is right) or `wrong` (it is not; the reason is what the run is told). Never
+   * raises for a refusal.
+   */
+  answerHandOver(repository: string, number: number, answer: HandOverAnswerWord, reason: string): Promise<HandOverResult>;
   /** What the agent said in one run. It is asked for only when a person asks to read it. */
   agentText(workloadId: string): Promise<AgentText>;
   /** The gates a run ran, in the order the run kept them. */
@@ -327,6 +341,19 @@ export function createClient(fetcher: Fetcher = (...args) => fetch(...args)): Cl
       return parseReply(response);
     },
 
+    // The same address and the same session as an answer to a question: the body says which it is.
+    async answerHandOver(repository, number, answer, reason) {
+      const token = await csrfToken();
+      if (token === null) return handOverNotSent("Your session cannot make this answer: sign in again.");
+      const response = await fetcher(`/api/tickets/${repository}/${number}/reply`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json", "x-csrf-token": token },
+        body: JSON.stringify({ hand_over: answer, body: reason }),
+      });
+      return parseHandOver(response);
+    },
+
     agentText: (workloadId) =>
       read(`/api/workloads/${encodeURIComponent(workloadId)}/account`, parseAgentText),
 
@@ -414,6 +441,23 @@ async function parseReply(response: Response): Promise<ReplyResult> {
   const approved = body["approved"] === true;
   if (response.ok) return commented && approved ? { commented, approved, error: null } : unsent(NOT_SENT);
   return { commented, approved, error: error ?? NOT_SENT };
+}
+
+function handOverNotSent(error: string): HandOverResult {
+  return { answered: false, error };
+}
+
+// What the API says of an answer to a hand-over, whatever the status: a body that is not its own is "not sent".
+async function parseHandOver(response: Response): Promise<HandOverResult> {
+  const unreadable = handOverNotSent("The answer could not be sent, and nothing was changed.");
+  let body: Fields;
+  try {
+    body = fields(await response.json());
+  } catch {
+    return unreadable;
+  }
+  if (response.ok) return body["answered"] === true ? { answered: true, error: null } : unreadable;
+  return handOverNotSent(errorOf(body) ?? unreadable.error!);
 }
 
 // A verdict's requirements are the agent's, and a verdict that lacks a field is still shown.
