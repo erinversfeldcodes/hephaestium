@@ -13,3 +13,6 @@ dashboard/dist/
 control-plane/tmp/
 
 erl_crash.dump
+
+# Working papers for the harness extraction: kept on a person's machine, not in the repository.
+/docs/harness-extraction/
