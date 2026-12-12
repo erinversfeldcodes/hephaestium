@@ -842,6 +842,8 @@ impl<'a, W: Write> Stream<'a, W> {
             ticket_sha256: ticket_sha256(workload),
             context_use: context_use(&self.requests, self.compactions),
             agent_session: self.agent_session,
+            // A person's sittings come after the run, from the machine that holds it.
+            interactive_sessions: Vec::new(),
         })
     }
 }

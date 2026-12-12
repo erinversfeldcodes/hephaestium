@@ -633,6 +633,12 @@ pub fn run(
         let clearing = scope.spawn(|| {
             loop {
                 clear_checkouts(&client, &runs, options.keep_runs_for);
+                // What a person did in a run after it ended is told to the control plane here
+                // if `heph attach` could not, so a control plane that was down is caught up.
+                let told = crate::session_report::report_pending(&client, &runs);
+                if told > 0 {
+                    println!("heph: worker: reported {told} interactive session(s)");
+                }
                 if !pause(CLEAR_EVERY, &stopping) {
                     break;
                 }

@@ -3,14 +3,20 @@
 //! and the runtime's own resume, with a terminal. These tests use a stand-in `docker` that records
 //! how it was called, which shows what is asked for, and a run's directory made as a run leaves it.
 
+mod common;
+
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
+use common::link::{Answer, Server};
+use heph::link::{Client, Token};
 use serde_json::{Value, json};
 
 const ID: &str = "0b0e8f5e-5b8a-4c53-9a0e-3f1f2f0d9a11";
 const SESSION: &str = "5c1d7a3e-session";
+const DEVICE_TOKEN: &str = "hdt_the-device-token-0123456789";
+const ROUTE: &str = "/worker/workloads/0b0e8f5e-5b8a-4c53-9a0e-3f1f2f0d9a11/interactive-sessions";
 
 struct Rig {
     root: PathBuf,
@@ -131,6 +137,7 @@ impl Rig {
             .env("USER", "erin")
             .env("CLAUDE_CODE_OAUTH_TOKEN", "claude-token-value")
             .env("HEPH_GITHUB_TOKEN", "github-write-token-value")
+            .env("HEPH_WORKER_TOKEN", DEVICE_TOKEN)
             .env_remove("CLAUDE_CODE_OAUTH_TOKEN_FILE")
             .env_remove("XDG_CONFIG_HOME")
             .output()
@@ -416,4 +423,174 @@ fn settings_without_the_command_check_are_refused() {
     });
 
     rig.assert_refused(&rig.attach(&[]), "no command check");
+}
+
+fn kept_ok() -> Server {
+    Server::start(|_| Answer::Json(200, r#"{"kept":1}"#.to_owned()))
+}
+
+fn client(server: &Server) -> Client {
+    Client::new(&server.address, Token::new(DEVICE_TOKEN.to_owned())).expect("a client")
+}
+
+/// The sittings a request reported.
+fn reported(server: &Server) -> Vec<Value> {
+    server
+        .to(ROUTE)
+        .iter()
+        .flat_map(|request| {
+            let body: Value = serde_json::from_str(&request.body).expect("a body");
+            body["interactiveSessions"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+#[test]
+fn a_session_is_reported_to_the_control_plane_as_a_persons_with_who_when_and_how_long() {
+    let rig = Rig::new("reported");
+    let server = kept_ok();
+
+    let output = rig.attach(&[
+        "--github-login",
+        "erinversfeldcodes",
+        "--control-plane",
+        &server.address,
+    ]);
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let requests = server.to(ROUTE);
+    assert_eq!(requests.len(), 1, "{:?}", server.requests());
+    assert_eq!(
+        requests[0].authorization.as_deref(),
+        Some(format!("Bearer {DEVICE_TOKEN}").as_str())
+    );
+    let sessions = reported(&server);
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
+    let session = &sessions[0];
+    assert_eq!(session["osUser"], "erin");
+    assert_eq!(session["githubLogin"], "erinversfeldcodes");
+    assert_eq!(session["turnsBy"], "person");
+    assert_eq!(session["exitCode"], 0);
+    assert!(
+        session["startedAt"]
+            .as_str()
+            .expect("a time")
+            .ends_with('Z')
+    );
+    assert!(session["endedAt"].as_str().expect("a time").ends_with('Z'));
+    assert!(
+        session["seconds"].is_string(),
+        "a 64-bit number is a string: {session}"
+    );
+    assert!(session["process"].as_u64().expect("a process") > 0);
+}
+
+#[test]
+fn nothing_is_reported_where_no_control_plane_is_given_and_the_file_is_kept_for_later() {
+    let rig = Rig::new("not-given");
+
+    let output = rig.attach(&[]);
+
+    assert!(output.status.success());
+    assert_eq!(rig.records().len(), 2);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("not reported"), "{said}");
+}
+
+#[test]
+fn a_session_the_control_plane_has_kept_is_not_sent_again_by_the_sweep() {
+    let rig = Rig::new("once");
+    let server = kept_ok();
+    rig.attach(&["--control-plane", &server.address]);
+    assert_eq!(reported(&server).len(), 1);
+
+    let sent = heph::session_report::report_pending(&client(&server), &rig.runs());
+
+    assert_eq!(sent, 0);
+    assert_eq!(reported(&server).len(), 1, "a sitting was sent twice");
+}
+
+#[test]
+fn a_control_plane_that_is_down_leaves_the_session_to_be_reported_by_the_sweep_once() {
+    let rig = Rig::new("down");
+    let down = Server::start(|_| Answer::Json(503, "{}".to_owned()));
+
+    let output = rig.attach(&["--control-plane", &down.address]);
+
+    assert!(
+        output.status.success(),
+        "attach itself does not fail for a report"
+    );
+    assert_eq!(rig.records().len(), 2, "the file is kept");
+    let up = kept_ok();
+    assert_eq!(
+        heph::session_report::report_pending(&client(&up), &rig.runs()),
+        1
+    );
+    assert_eq!(
+        heph::session_report::report_pending(&client(&up), &rig.runs()),
+        0
+    );
+    assert_eq!(reported(&up).len(), 1);
+}
+
+#[test]
+fn a_token_or_a_transcript_in_the_file_is_not_sent() {
+    // A planted violation: the file holds what a person typed and a token as the user.
+    let rig = Rig::new("redaction");
+    rig.attach(&[]);
+    let lines: Vec<Value> = rig
+        .records()
+        .into_iter()
+        .map(|mut line| {
+            line["transcript"] = json!("please push with ghs_a-github-secret-aaaaaaaa");
+            line["user"] = json!(DEVICE_TOKEN);
+            line["githubLogin"] = json!("login with spaces and a ghs_secret");
+            line
+        })
+        .collect();
+    let text: Vec<String> = lines.iter().map(Value::to_string).collect();
+    std::fs::write(
+        rig.run().join("interactive-sessions.jsonl"),
+        text.join("\n") + "\n",
+    )
+    .expect("a file");
+    let server = kept_ok();
+
+    let _ = heph::session_report::report_pending(&client(&server), &rig.runs());
+
+    let traffic = String::from_utf8_lossy(&server.traffic()).into_owned();
+    for planted in [
+        "transcript",
+        "please push",
+        "ghs_",
+        DEVICE_TOKEN.trim_start_matches("Bearer "),
+    ] {
+        assert!(
+            !traffic
+                .replace(&format!("Bearer {DEVICE_TOKEN}"), "")
+                .contains(planted),
+            "{planted} was sent: {traffic}"
+        );
+    }
+    assert_eq!(reported(&server).len(), 1);
+}
+
+#[test]
+fn the_device_token_never_reaches_the_container() {
+    let rig = Rig::new("device-token");
+    let server = kept_ok();
+
+    rig.attach(&["--control-plane", &server.address]);
+
+    let seen = std::fs::read_to_string(rig.environment_seen()).expect("an environment");
+    assert!(!seen.contains(DEVICE_TOKEN), "{seen}");
+    assert!(!rig.docker_calls()[0].join(" ").contains(DEVICE_TOKEN));
 }

@@ -21,8 +21,11 @@ use serde_json::{Value, json};
 
 use crate::container::{self, Spec};
 use crate::layout;
+use crate::link::Client;
 use crate::run;
 use crate::run_lock::{self, Held};
+use crate::session_report;
+use crate::worker;
 use crate::workspaces;
 
 /// The file in a run's directory that says what person sat in the run, and when.
@@ -40,8 +43,10 @@ const CHECK_IN_IMAGE: &str = "/usr/local/bin/heph-hook";
 /// The variable the model credential the agent had is read from.
 const TOKEN: &str = "CLAUDE_CODE_OAUTH_TOKEN";
 
-const USAGE: &str = "heph: attach RUN [--runs-dir PATH] [--github-login LOGIN]
-  RUN is the run's workload id, or its directory.
+const USAGE: &str =
+    "heph: attach RUN [--runs-dir PATH] [--github-login LOGIN] [--control-plane URL]
+  RUN is the run's workload id, or its directory. With --control-plane (and the device token the
+  worker uses) the session is reported to it when you leave; without, the worker reports it later.
 ";
 
 /// What `attach` was asked to do.
@@ -49,6 +54,7 @@ struct Request {
     reference: String,
     runs_dir: Option<PathBuf>,
     github_login: Option<String>,
+    control_plane: Option<String>,
 }
 
 impl Request {
@@ -56,11 +62,13 @@ impl Request {
         let mut reference = None;
         let mut runs_dir = None;
         let mut github_login = None;
+        let mut control_plane = None;
         let mut rest = arguments.iter();
         while let Some(argument) = rest.next() {
             match *argument {
                 "--runs-dir" => runs_dir = Some(PathBuf::from(*rest.next()?)),
                 "--github-login" => github_login = Some((*rest.next()?).to_owned()),
+                "--control-plane" => control_plane = Some((*rest.next()?).to_owned()),
                 flag if flag.starts_with("--") => return None,
                 positional if reference.is_none() => reference = Some(positional.to_owned()),
                 _ => return None,
@@ -70,6 +78,7 @@ impl Request {
             reference: reference?,
             runs_dir,
             github_login,
+            control_plane,
         })
     }
 }
@@ -103,13 +112,41 @@ pub fn main(arguments: &[&str]) -> ExitCode {
             return ExitCode::from(3);
         }
     };
-    match sit_in(&session, &request) {
+    let sat = sit_in(&session, &request);
+    // Told whether or not the session ended well: the person was in either way. A report that
+    // cannot be made leaves the file for the worker's sweep, and never changes how this ends.
+    tell_the_control_plane(&session, &request);
+    match sat {
         Ok(Some(code)) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
         Ok(None) => ExitCode::from(1),
         Err(why) => {
             eprintln!("heph: attach: {why}");
             ExitCode::from(3)
         }
+    }
+}
+
+/// Report the session to the control plane, if one was named, or say where it is kept.
+fn tell_the_control_plane(session: &Sitting, request: &Request) {
+    let kept = session.directory.join(SESSIONS_FILE);
+    let Some(address) = request.control_plane.as_deref() else {
+        eprintln!(
+            "heph: attach: not reported to a control plane (none was named with --control-plane): it is in {}, and a worker on this machine reports it",
+            kept.display()
+        );
+        return;
+    };
+    let told = worker::token()
+        .and_then(|token| Client::new(address, token))
+        .and_then(|client| {
+            session_report::report_run_with_tries(&client, &session.id, &session.directory)
+                .map_err(|failure| failure.to_string())
+        });
+    if let Err(why) = told {
+        eprintln!(
+            "heph: attach: not reported to the control plane ({why}): it is kept in {}, and a worker on this machine reports it later",
+            kept.display()
+        );
     }
 }
 
@@ -299,6 +336,7 @@ fn sit_in(session: &Sitting, request: &Request) -> Result<Option<i32>, String> {
         "runtime": session.runtime,
         "sessionId": session.session_id,
         "container": session.name,
+        "process": std::process::id(),
     });
     let mut started = who.clone();
     started["event"] = json!("started");
@@ -324,6 +362,7 @@ fn sit_in(session: &Sitting, request: &Request) -> Result<Option<i32>, String> {
 
     let mut ended = who;
     ended["event"] = json!("ended");
+    ended["startedAt"] = started["at"].clone();
     ended["at"] = json!(rfc3339(SystemTime::now()));
     ended["seconds"] = json!(began.elapsed().as_secs());
     ended["exitCode"] = json!(code);
