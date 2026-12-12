@@ -2192,6 +2192,184 @@ defmodule ControlPlane.SettleTest do
     end
   end
 
+  describe "a deployed app that fails its own suite for want of memory" do
+    @job "E2E suite against preview"
+    @app_logs "repos/#{@repo}/actions/jobs/31/logs"
+    @base_runs_for_app "repos/#{@repo}/commits/main/check-runs?per_page=100"
+
+    # What the repository's own "Report preview memory" step prints on the job's log, after a
+    # suite that did not finish.
+    defp preview_report(rss, avail, verdict, oom \\ "(none)") do
+      Enum.map_join(1..60, "", &"2026-12-12T01:4#{rem(&1, 10)}:00.0000000Z test #{&1} ok\n") <>
+        "2026-12-12T01:55:16.7556Z ##[error]Process completed with exit code 1.\n" <>
+        "2026-12-12T01:55:19.2784Z ### Preview `web` memory during the E2E run\n" <>
+        "2026-12-12T01:55:19.2784Z \n" <>
+        "2026-12-12T01:55:19.2805Z - Lines read: 17\n" <>
+        "2026-12-12T01:55:19.2806Z - Peak VmRSS: #{rss} kB (x MB)\n" <>
+        "2026-12-12T01:55:19.2806Z - Peak VmHWM: #{rss + 2000} kB (x MB)\n" <>
+        "2026-12-12T01:55:19.2806Z - Lowest MemAvailable: #{avail} kB (x MB)\n" <>
+        "2026-12-12T01:55:19.2808Z - #{verdict}\n" <>
+        "2026-12-12T01:55:19.2809Z Out of memory lines in `flyctl logs --no-tail`:\n" <>
+        "2026-12-12T01:55:19.2809Z ```\n2026-12-12T01:55:19.2809Z #{oom}\n```\n"
+    end
+
+    @reboot "**The machine rebooted during this run** (0 uptime reset(s), 2 gap(s) over 20 s, samples ended 234 s before the suite did, 0 Out of memory line(s) in the logs). Samples taken after a reboot are lost."
+    @quiet "No reboot seen: uptime never went backwards, no gaps, samples ran up to the end of the suite and no Out of memory lines."
+
+    setup %{gh: gh} do
+      previous = Application.get_env(:control_plane, :settle)
+      on_exit(fn -> Application.put_env(:control_plane, :settle, previous) end)
+      Application.put_env(:control_plane, :settle, revisions: 2, reruns: 2)
+
+      StandInGitHub.respond(gh, @pull, pull_on(@branch))
+      StandInGitHub.respond(gh, @rules, [required(["ci"])])
+
+      StandInGitHub.respond(
+        gh,
+        @runs,
+        runs([run(1, "ci", "completed", "success"), run(31, @job, "completed", "failure")])
+      )
+
+      :ok
+    end
+
+    defp excerpt_of(id),
+      do: hd(revision_of(id).workload["revision"]["failures"])["excerpt"]
+
+    test "a preview app's reboot is the change's, so it is revised for, with the report", %{
+      gh: gh,
+      id: id
+    } do
+      StandInGitHub.respond_text(gh, @app_logs, preview_report(413_172, 3020, @reboot))
+
+      assert result(id) == {:revising, 1}
+      assert labels(gh) == []
+
+      excerpt = excerpt_of(id)
+      assert excerpt =~ "deployed app"
+      assert excerpt =~ "Peak VmRSS: 413172 kB"
+      assert excerpt =~ "Lowest MemAvailable: 3020 kB"
+      assert excerpt =~ "rebooted during this run"
+    end
+
+    test "planted: a preview reboot read as the environment is not blocked", %{gh: gh, id: id} do
+      StandInGitHub.respond_text(gh, @app_logs, preview_report(413_172, 3020, @reboot))
+
+      refute match?({:blocked, _, _}, result(id))
+      assert revision_of(id) != nil
+      refute Enum.any?(comments(gh), &(&1 =~ "environment"))
+    end
+
+    test "a preview app's out-of-memory line is revised for", %{gh: gh, id: id} do
+      oom =
+        "app[abc] [ 812.5] Out of memory: Killed process 311 (beam.smp) total-vm:1982512kB"
+
+      StandInGitHub.respond_text(gh, @app_logs, preview_report(500_000, 2000, @quiet, oom))
+
+      assert result(id) == {:revising, 1}
+      assert excerpt_of(id) =~ "Out of memory: Killed process 311"
+    end
+
+    test "the base's last figures are handed to the run where they are known", %{gh: gh, id: id} do
+      StandInGitHub.respond(
+        gh,
+        @base_runs_for_app,
+        runs([run(1, "ci", "completed", "success"), run(90, @job, "completed", "success")])
+      )
+
+      StandInGitHub.respond_text(
+        gh,
+        "repos/#{@repo}/actions/jobs/90/logs",
+        preview_report(300_000, 90_000, @quiet)
+      )
+
+      StandInGitHub.respond_text(gh, @app_logs, preview_report(413_172, 3020, @reboot))
+
+      assert result(id) == {:revising, 1}
+      excerpt = excerpt_of(id)
+      assert excerpt =~ "On the base"
+      assert excerpt =~ "peak VmRSS 300000 kB"
+    end
+
+    test "a base that cannot be read changes nothing", %{gh: gh, id: id} do
+      StandInGitHub.fail(gh, @base_runs_for_app, "gh: HTTP 500")
+      StandInGitHub.respond_text(gh, @app_logs, preview_report(413_172, 3020, @reboot))
+
+      assert result(id) == {:revising, 1}
+      refute excerpt_of(id) =~ "On the base"
+    end
+
+    test "a runner's out of memory in a job of the same name is handed to a person", %{
+      gh: gh,
+      id: id
+    } do
+      StandInGitHub.respond_text(
+        gh,
+        @app_logs,
+        "building\n[ 99.1] Out of memory: Killed process 77 (rustc) total-vm:9982512kB\n"
+      )
+
+      assert {:blocked, [@job], _} = result(id)
+      assert revision_of(id) == nil
+      assert hd(comments(gh)) =~ "environment"
+    end
+
+    test "a runner's time limit is re-run once and then handed to a person, as before", %{
+      gh: gh,
+      id: id
+    } do
+      started = DateTime.utc_now() |> DateTime.add(-32 * 60) |> DateTime.to_iso8601()
+      ended = DateTime.utc_now() |> DateTime.add(-120) |> DateTime.to_iso8601()
+
+      timed_out =
+        Map.merge(run(31, @job, "completed", "failure"), %{
+          "started_at" => started,
+          "completed_at" => ended
+        })
+
+      StandInGitHub.respond(gh, @runs, runs([run(1, "ci", "completed", "success"), timed_out]))
+
+      StandInGitHub.respond_text(
+        gh,
+        @app_logs,
+        "2026-12-10T11:00:00.0000000Z build\n##[error]The operation was canceled.\n"
+      )
+
+      assert {:waiting, _} = result(id)
+      assert {:blocked, [@job], text} = result(id)
+      assert text =~ "time limit"
+      assert revision_of(id) == nil
+    end
+
+    test "a revision that did not lower the figure ends blocked with the figures and what was tried",
+         %{gh: gh, id: id} do
+      StandInGitHub.respond_text(gh, @app_logs, preview_report(413_172, 3020, @reboot))
+      assert result(id) == {:revising, 1}
+
+      # The revision pushed, ran, and the preview ran out of memory again, no lower.
+      revision = revision_of(id)
+      pushed(revision)
+
+      Workloads.keep_record(revision.id, %{
+        "outcome" => "OUTCOME_COMPLETED",
+        "pullRequest" => %{"url" => @pr_url}
+      })
+
+      complete(revision.id)
+
+      StandInGitHub.respond_text(gh, @app_logs, preview_report(420_000, 2800, @reboot))
+
+      assert {:blocked, [@job], text} =
+               Enum.find(Settle.run(), &(&1.workload_id == revision.id)).result
+
+      assert text =~ "413172"
+      assert text =~ "420000"
+      assert text =~ "too small"
+      refute text =~ "environment they ran in"
+      assert "labels[]=heph:blocked" in labels(gh)
+    end
+  end
+
   describe "judging a ticket once its pull request has merged" do
     @athenaeum_ref "v0.26.0"
     @completeness_skill "repos/erinversfeldcodes/athenaeum/contents/skills/ticket-completeness/SKILL.md?ref=#{@athenaeum_ref}"
