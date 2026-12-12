@@ -30,6 +30,7 @@ defmodule ControlPlane.Api.Read.Workload do
       verdict: WorkloadView.completeness_verdict(w),
       provenance: provenance(w),
       agent: agent(w),
+      interactive_sessions: ControlPlane.InteractiveSessions.of(w.id),
       tests: tests(w),
       context_use: context_use(w),
       refused: refused(w),

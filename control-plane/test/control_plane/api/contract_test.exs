@@ -286,6 +286,22 @@ defmodule ControlPlane.Api.ContractTest do
         ]
       })
 
+    # A person sat in the run's container after it ended.
+    Repo.insert_all("interactive_sessions", [
+      %{
+        workload_id: Ecto.UUID.dump!(@implementation),
+        started_at: DateTime.utc_now(),
+        process: 4242,
+        os_user: "erin",
+        github_login: "erinversfeldcodes",
+        ended_at: DateTime.utc_now(),
+        seconds: 450,
+        exit_code: 0,
+        turns_by: "person",
+        reported_at: DateTime.utc_now()
+      }
+    ])
+
     # The pull request merged, so that what its ticket spent is in what the merged tickets cost.
     Repo.insert!(%ControlPlane.PullRequest{
       repository: @repository,
