@@ -645,7 +645,18 @@ defmodule ControlPlane.Api.ContractTest do
   # The hours a ticket took to merge are counted from the day its pull request merged, which here
   # is the day the test runs, so the means and medians of the outcomes change with the clock.
   defp clock_free(body, "outcomes"), do: clock_free(body)
+
+  # How many hours ago a ticket was approved is what the time of day makes it.
+  defp clock_free(body, "slo"), do: hours_free(body)
   defp clock_free(body, _name), do: body
+
+  defp hours_free(%{} = map), do: Map.new(map, fn {k, v} -> {k, hours_free(v)} end)
+  defp hours_free(list) when is_list(list), do: Enum.map(list, &hours_free/1)
+
+  defp hours_free(text) when is_binary(text),
+    do: Regex.replace(~r/\d+\.\d+ hours/, text, "0.0 hours")
+
+  defp hours_free(value), do: value
 
   defp clock_free(%{} = map),
     do:
