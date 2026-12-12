@@ -33,6 +33,8 @@ defmodule ControlPlane.Workload do
     # What settle handed to a person instead of revising, and their answer: names, text, and
     # once answered `answer` ("confirm" or "wrong"), `reason`, `by` and `at`.
     field :hand_over, :map
+    # What settle found of the ticket's aim for each head of the pull request, by commit.
+    field :aims, :map, default: %{}
     # The branch an epic's delivery workload carries to the default branch; nil for every other.
     field :assembly_branch, :string
 

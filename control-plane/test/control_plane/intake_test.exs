@@ -244,6 +244,34 @@ defmodule ControlPlane.IntakeTest do
            ]
   end
 
+  describe "a ticket's aim" do
+    test "one that cannot be used is not started, and says what is wrong", %{gh: gh} do
+      body =
+        "## Aim\n- Direction: sideways\n- Read from: check `e2e`\n- Pattern: `(?<figure>1)`\n"
+
+      StandInGitHub.heph_prints(
+        gh,
+        put_in(built(12, "maint", @approved_at), ["ticket", "body"], body)
+      )
+
+      assert [%{ticket: 12, result: {:skipped, {:could_not_build, message}}}] = results()
+      assert message =~ "aim cannot be used"
+      assert message =~ "is not down, up"
+      assert Repo.all(ControlPlane.Workload) == []
+    end
+
+    test "one that can be used starts the ticket, and a ticket with none is as it was", %{gh: gh} do
+      body = "## Aim\n- Direction: down\n- Read from: check `e2e`\n- Pattern: `(?<figure>1)`\n"
+
+      StandInGitHub.heph_prints(
+        gh,
+        put_in(built(12, "maint", @approved_at), ["ticket", "body"], body)
+      )
+
+      assert [%{ticket: 12, result: :started}] = results()
+    end
+  end
+
   describe "the waiting tickets" do
     defp waiting, do: Repo.all(ControlPlane.WaitingTicket)
 

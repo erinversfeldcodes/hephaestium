@@ -181,6 +181,10 @@ file outside it is refused, and a ticket whose list could share a file with a
 running ticket's waits for it. A ticket with no list is not limited.
 _Avoid_: "allowlist", "scope" for the list
 
+**Aim**:
+A figure a ticket may state under the heading "Aim" in its text: a direction (down, up, at most or at least a value), where the figure is read from (a named check's printed output, or a file of the repository) and the pattern that picks it out. Settle reads it before (the base's last run of the check) and after (the pull request's) and says on the pull request whether it moved as intended, did not move, or could not be read. A figure that could not be read is never taken for a move. A ticket with no aim is not looked at.
+_Avoid_: "goal" (a ticket's goal is what the completeness judgement reads), "metric"
+
 **Delivery**:
 Getting a ticket's change to its repository's default branch: the push and the
 pull request (the executor's step of that name), and, for an epic, per child or
