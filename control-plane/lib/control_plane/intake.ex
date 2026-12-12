@@ -15,6 +15,7 @@ defmodule ControlPlane.Intake do
   """
 
   alias ControlPlane.{
+    Aim,
     Answers,
     Backpressure,
     CodeHost,
@@ -159,6 +160,7 @@ defmodule ControlPlane.Intake do
     with {:ok, workload} <- build(repo, number, approval),
          :ok <- note_blocks(repo, number, workload),
          :ok <- unblocked(workload),
+         :ok <- aim_readable(workload),
          {:ok, workload} <- prepared(Map.put(workload, "restart", again), repo, number),
          :ok <- close_earlier(repo, number, approval.login),
          :ok <- Workloads.end_for_restart(repo, number),
@@ -316,6 +318,7 @@ defmodule ControlPlane.Intake do
          :ok <- WaitingTickets.put(repo, number, approval.login, approval.at, title(workload)),
          :ok <- note_blocks(repo, number, workload),
          :ok <- unblocked(workload),
+         :ok <- aim_readable(workload),
          {:ok, workload} <- prepared(carrying_restart(workload, repo, number), repo, number),
          {:ok, record} <- create(workload),
          :ok <- Workloads.replace_queued(record),
@@ -399,6 +402,15 @@ defmodule ControlPlane.Intake do
     case get_in(workload, ["ticket", "blockedBy"]) do
       [_ | _] = blockers -> {:blocked, Enum.map(blockers, &blocker_number/1)}
       _ -> :ok
+    end
+  end
+
+  # A ticket whose aim cannot be used is not started: what it wants measured would be judged
+  # against nothing. It stays approved, so it starts once the aim is put right.
+  defp aim_readable(workload) do
+    case Aim.parse(get_in(workload, ["ticket", "body"])) do
+      {:ok, _} -> :ok
+      {:error, message} -> {:could_not_build, "the ticket's aim cannot be used: #{message}"}
     end
   end
 

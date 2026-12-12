@@ -28,6 +28,7 @@ defmodule ControlPlane.Settle do
 
   alias ControlPlane.{
     Account,
+    AimCheck,
     AppMemory,
     Backpressure,
     Check,
@@ -322,6 +323,7 @@ defmodule ControlPlane.Settle do
          {:ok, pull} <- CodeHost.change(workload.repository, number),
          {:ok, verdict} <- conflicted(workload, pull, number),
          {:ok, verdict} <- read_logs(workload, verdict),
+         :ok <- AimCheck.look(workload, pull, number),
          {:ok, verdict} <- behind(workload, pull, number, verdict),
          {:ok, verdict, notes} <- reviews(workload, pull, number, verdict),
          {:ok, verdict} <- merge(workload, pull, number, verdict),
@@ -953,6 +955,11 @@ defmodule ControlPlane.Settle do
 
   defp revise(workload, failures, pull, number, tell, extra) do
     attempt = attempt(workload) + 1
+
+    # A revision made for a failure is also told when the ticket's aim was not met. One made only
+    # because the base moved has no failure to answer, and stays as it is.
+    failures =
+      if failures == [], do: [], else: failures ++ AimCheck.findings(workload.id, pull.head_sha)
 
     revision =
       workload.workload

@@ -1416,6 +1416,75 @@ defmodule ControlPlane.Workloads do
   end
 
   @doc """
+  Take the right to record the ticket's aim for this head of the pull request. `:ok` for the one
+  caller that got it, `:already` for any other, so a head is recorded once.
+  """
+  @spec claim_aim(Ecto.UUID.t(), String.t()) :: :ok | :already
+  def claim_aim(id, head) do
+    {count, _} =
+      Repo.update_all(
+        from(w in Workload,
+          where: w.id == ^id and not fragment("coalesce(?, '{}'::jsonb) \\? ?", w.aims, ^head),
+          update: [
+            set: [
+              aims:
+                fragment(
+                  "jsonb_set(coalesce(?, '{}'::jsonb), ARRAY[?::text], '{\"state\":\"pending\"}'::jsonb)",
+                  w.aims,
+                  ^head
+                ),
+              updated_at: ^DateTime.utc_now()
+            ]
+          ]
+        ),
+        []
+      )
+
+    if count == 1, do: :ok, else: :already
+  end
+
+  @doc "Keep what was found of the aim for a head: its state and the sentence recorded."
+  @spec keep_aim(Ecto.UUID.t(), String.t(), String.t(), String.t()) :: :ok
+  def keep_aim(id, head, state, text) do
+    value = %{"state" => state, "text" => text}
+
+    Repo.update_all(
+      from(w in Workload,
+        where: w.id == ^id,
+        update: [
+          set: [
+            aims:
+              fragment(
+                "jsonb_set(coalesce(?, '{}'::jsonb), ARRAY[?::text], ?::jsonb)",
+                w.aims,
+                ^head,
+                ^value
+              ),
+            updated_at: ^DateTime.utc_now()
+          ]
+        ]
+      ),
+      []
+    )
+
+    :ok
+  end
+
+  @doc "Give the right to record the aim for this head back, when the comment could not be written."
+  @spec release_aim(Ecto.UUID.t(), String.t()) :: :ok
+  def release_aim(id, head) do
+    Repo.update_all(
+      from(w in Workload,
+        where: w.id == ^id,
+        update: [set: [aims: fragment("coalesce(?, '{}'::jsonb) - ?::text", w.aims, ^head)]]
+      ),
+      []
+    )
+
+    :ok
+  end
+
+  @doc """
   The workloads a workload was revised from, oldest first, ending with it: the
   original, then each revision of its pull request.
   """
