@@ -26,6 +26,27 @@ describe("a ticket whose run was cancelled", () => {
   });
 });
 
+describe("a ticket whose pull request was handed to a person", () => {
+  const handed = ticket(
+    { settledAt: "2026-11-24T11:00:00Z", pullRequest: pull("open"), needs: { kind: "hand_over", text: "It was not revised.", checks: ["preview", "audit"], answer: null } },
+    "completed",
+  );
+
+  it("is in Needs you, and not among what shipped", () => {
+    expect(groupOf(handed, now)).toBe("needs");
+  });
+
+  it("says which checks were handed over and what to do, and when", () => {
+    expect(needsText(handed.needs!, 1)).toBe("Handed over: preview, audit were not revised. Confirm the explanation, or say it is wrong.");
+    expect(lastEvent(handed, now)).toMatch(/^handed over /);
+  });
+
+  it("says who answered, once someone has", () => {
+    const answered = { kind: "hand_over" as const, text: "t", checks: ["preview"], answer: { answer: "confirm" as const, reason: null, by: "octocat", at: "2026-11-24T11:30:00Z" } };
+    expect(needsText(answered, 1)).toBe("Handed over: preview was not revised. octocat confirmed the explanation; the pull request is yours to act on.");
+  });
+});
+
 describe("which group a ticket is in", () => {
   it("puts a ticket with a question, or a failure nothing has restarted, in Needs you", () => {
     expect(groupOf(asking, now)).toBe("needs");

@@ -11,6 +11,8 @@ import {
   queuedRun,
   eventStream,
   failedDetail,
+  handedDetail,
+  handedTicket,
   failedRunDetail,
   failedGates,
   failedRun,
@@ -211,7 +213,9 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
         const shown =
           Number(c) === closedTicket
             ? { ...world.detail, number: closedTicket, title: "A ticket whose pull request was closed", pullRequest: closedPullRequest }
-            : Number(c) === failedTicket
+            : Number(c) === handedTicket
+              ? handedDetail
+              : Number(c) === failedTicket
               ? failedDetail
               : Number(c) === revisedTicket
                 ? revisedDetail
@@ -239,7 +243,14 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
       if (d === "findings") {
         return route.fulfill(json(wireFindings(world.findings.map((f) => (marks.has(f.key) ? { ...f, wrong: marks.get(f.key) ?? null } : f)))));
       }
-      if (d === "reply" && post) return route.fulfill(json({ commented: true, approved: true }));
+      if (d === "reply" && post) {
+        // An answer to a hand-over says which it is; the control plane keeps it only for a ticket it handed over.
+        const given = request.postDataJSON() as { hand_over?: string };
+        if (given.hand_over !== undefined) {
+          return Number(c) === handedTicket ? route.fulfill(json({ answered: true })) : route.fulfill(json({ error: "nothing was handed over on this ticket" }, 409));
+        }
+        return route.fulfill(json({ commented: true, approved: true }));
+      }
     }
     if (head === "questions") return route.fulfill(json(wireQuestions(world.questions)));
     if (head === "outcomes") {

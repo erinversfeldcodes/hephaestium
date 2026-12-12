@@ -67,6 +67,9 @@ export const closedPullRequest: PullRequest = {
 /** The number of the ticket whose pull request is closed. */
 export const closedTicket = 16;
 
+/** The number of the ticket whose open pull request settle handed to a person, which the board says needs them. */
+export const handedTicket = 22;
+
 /** The number of the ticket whose implementation failed at a gate, and which the board says needs a person. */
 export const failedTicket = 14;
 
@@ -174,6 +177,17 @@ export const world: World = {
         { kind: "completeness", state: "completed", lens: null, at: recently, failedGate: null, verdict: "cannot_judge" },
       ],
       needs: { kind: "verdict", verdict: "cannot_judge", holding: ["the goal names a measurement that has not been taken"] },
+    },
+    {
+      ...summary,
+      number: handedTicket,
+      title: "A ticket whose pull request was handed to a person",
+      workloads: 1,
+      settledAt: recently,
+      latest: { id: "w-13", state: "completed", kind: "implementation", at: recently },
+      pullRequest: { number: 22, url: "https://github.com/erinversfeldcodes/gazebolang/pull/22", state: "open", checks: "failing" },
+      runs: [{ kind: "implementation", state: "completed", lens: null, at: recently, failedGate: null, verdict: null }],
+      needs: { kind: "hand_over", text: "The checks print that the machine ran out of memory, so no revision was made for them.", checks: ["preview"], answer: null },
     },
   ],
   detail: { ...detail, pullRequest, needs: { kind: "question", text: question.question } },
@@ -409,6 +423,15 @@ export const heldDetail: TicketDetail = {
       did: null,
     },
   ],
+};
+
+/** The detail of the handed-over ticket: one completed run, an open pull request, and what it was handed over for. */
+export const handedDetail: TicketDetail = {
+  ...world.detail,
+  number: handedTicket,
+  title: "A ticket whose pull request was handed to a person",
+  pullRequest: { number: 22, url: "https://github.com/erinversfeldcodes/gazebolang/pull/22", state: "open", checks: "failing" },
+  needs: { kind: "hand_over", text: "The checks print that the machine ran out of memory, so no revision was made for them.", checks: ["preview"], answer: null },
 };
 
 /** The detail of the failed ticket: one implementation run, failed at a gate. */

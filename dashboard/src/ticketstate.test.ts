@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { TicketSummary, TrackRun } from "./api";
+import { createClient, type TicketSummary, type TrackRun } from "./api";
 import { summary } from "./fixtures";
 import { ticketState, ticketStates, type TicketState } from "./ticketstate";
 
@@ -79,6 +79,34 @@ describe("a ticket's state comes from its track", () => {
   it("reads shipped for a merged ticket and for one judged and closed", () => {
     expect(ticketState(ticket([run("implementation", "completed")], { pullRequest: pull("merged") }))).toBe("shipped");
     expect(ticketState(ticket([run("implementation", "completed")], { settledAt: "2026-11-21T09:00:00Z" }))).toBe("shipped");
+  });
+
+  it("reads needs you, never shipped, for a settled ticket whose open pull request was handed to a person", async () => {
+    // As the control plane sends it: the run is settled, so the ticket is closed as far as its runs go, and its pull request is open.
+    const wire = {
+      repository: "o/r",
+      number: 3,
+      title: "T",
+      workloads: 1,
+      settled_at: "2026-12-12T09:00:00Z",
+      latest: { id: "w", state: "completed", kind: "implementation", at: "2026-12-12T08:00:00Z" },
+      waiting: null,
+      pull_request: { number: 7, url: "https://example.test/7", state: "open", checks: "failing" },
+      runs: [{ kind: "implementation", state: "completed", lens: null, at: "2026-12-12T08:00:00Z", failed_gate: null, verdict: null }],
+      spend_usd: 0,
+      needs: { kind: "hand_over", text: "It was not revised.", checks: ["preview"], answer: null },
+    };
+    const [handed] = await createClient(async () => new Response(JSON.stringify({ tickets: [wire] }), { status: 200 })).tickets();
+
+    expect(handed?.settledAt).not.toBeNull();
+    expect(ticketState(handed!)).toBe("needs you");
+    // Without what it needs, the same row is what shipped means, which is how it used to be read.
+    expect(ticketState({ ...handed!, needs: null })).toBe("shipped");
+  });
+
+  it("reads needs you for a hand-over that a person confirmed, because the pull request is still theirs to act on", () => {
+    const confirmed = { kind: "hand_over" as const, text: "t", checks: ["preview"], answer: { answer: "confirm" as const, reason: null, by: "octocat", at: "2026-12-12T09:00:00Z" } };
+    expect(ticketState(ticket([run("implementation", "completed")], { settledAt: "2026-12-12T09:00:00Z", pullRequest: pull("open", "failing"), needs: confirmed }))).toBe("needs you");
   });
 
   it("reads abandoned for a ticket whose pull request was closed without merging, whatever else it asks", () => {

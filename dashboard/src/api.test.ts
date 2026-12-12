@@ -269,6 +269,50 @@ describe("the API client", () => {
     });
   });
 
+  describe("an answer to what a pull request was handed over for", () => {
+    function exchange(post: Response): typeof fetch {
+      return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input) === "/api/csrf" && (init?.method ?? "GET") === "GET"
+          ? new Response(JSON.stringify({ csrfToken: "the-csrf-token" }), { status: 200 })
+          : post,
+      );
+    }
+
+    it("posts the answer and the reason with the CSRF token to the ticket's reply address, as an answer to a question is", async () => {
+      const fetcher = exchange(new Response(JSON.stringify({ answered: true }), { status: 200 }));
+
+      const result = await createClient(fetcher).answerHandOver("o/r", 12, "wrong", "The job is small.");
+
+      expect(result).toEqual({ answered: true, error: null });
+      const calls = vi.mocked(fetcher).mock.calls;
+      expect(calls.map(([url, init]) => `${init?.method ?? "GET"} ${String(url)}`)).toEqual(["GET /api/csrf", "POST /api/tickets/o/r/12/reply"]);
+      const [, init] = calls[1] ?? [];
+      expect(init?.credentials).toBe("same-origin");
+      expect(new Headers(init?.headers).get("x-csrf-token")).toBe("the-csrf-token");
+      expect(JSON.parse(String(init?.body))).toEqual({ hand_over: "wrong", body: "The job is small." });
+    });
+
+    it("says what the API said when it refuses, and that nothing was changed when it says nothing it understands", async () => {
+      const refused = new Response(JSON.stringify({ error: "nothing was handed over on this ticket" }), { status: 409 });
+      expect(await createClient(exchange(refused)).answerHandOver("o/r", 12, "confirm", "")).toEqual({
+        answered: false,
+        error: "nothing was handed over on this ticket",
+      });
+      expect(await createClient(exchange(new Response("<html>", { status: 502 }))).answerHandOver("o/r", 12, "confirm", "")).toEqual({
+        answered: false,
+        error: "The answer could not be sent, and nothing was changed.",
+      });
+    });
+
+    it("sends nothing when no CSRF token could be had", async () => {
+      const fetcher = vi.fn(async () => new Response("{}", { status: 401 }));
+      const result = await createClient(fetcher).answerHandOver("o/r", 12, "confirm", "");
+      expect(result.answered).toBe(false);
+      expect(result.error).toContain("sign in");
+      expect(vi.mocked(fetcher)).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("tickets", () => {
     const row = {
       repository: "o/r",
@@ -422,6 +466,15 @@ describe("the API client", () => {
       expect(await needs({ kind: "failure", step: "build", runs: 1, reason: null })).toEqual({ kind: "failure", step: "build", runs: 1, reason: null });
       expect(await needs(null)).toBeNull();
       await expect(needs({ kind: "rain" })).rejects.toBeInstanceOf(ApiError);
+      expect(await needs({ kind: "hand_over", text: "It was not revised.", checks: ["preview"], answer: null })).toEqual({
+        kind: "hand_over",
+        text: "It was not revised.",
+        checks: ["preview"],
+        answer: null,
+      });
+      const given = { answer: "wrong", reason: "It is small.", by: "octocat", at: "2026-12-12T09:00:00Z" };
+      expect(await needs({ kind: "hand_over", text: "t", checks: ["preview"], answer: given })).toEqual({ kind: "hand_over", text: "t", checks: ["preview"], answer: given });
+      await expect(needs({ kind: "hand_over", text: "t", checks: ["preview"], answer: { ...given, answer: "maybe" } })).rejects.toBeInstanceOf(ApiError);
     });
 
     it("reads the sentence saying what each run did, or nothing for a run that has not finished", async () => {

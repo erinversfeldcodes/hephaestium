@@ -10,25 +10,25 @@
       "large": 0,
       "medium": 0,
       "small": 0,
-      "unknown": 4
+      "unknown": 5
     },
     "cost_usd": {
       "known": 1,
       "mean": 0.0,
       "median": 0.0,
-      "unknown": 3
+      "unknown": 4
     },
     "delivery": {
       "delivered": 1,
       "not_delivered": 0,
-      "open": 3,
+      "open": 4,
       "rate": 1.0
     },
     "hours_to_merge": {
       "known": 1,
       "mean": 0.0,
       "median": 0.0,
-      "unknown": 3
+      "unknown": 4
     },
     "later_fixes": {
       "follow_up_ticket": 0,
@@ -36,7 +36,7 @@
       "left_out": 0,
       "person_fix": 0,
       "revert": 0,
-      "unknown": 4,
+      "unknown": 5,
       "with_any": 0
     },
     "name": "all",
@@ -52,10 +52,10 @@
       "known": 0,
       "mean": null,
       "median": null,
-      "unknown": 4
+      "unknown": 5
     },
     "rework": {
-      "known": 4,
+      "known": 5,
       "mean": 0.0,
       "median": 0.0,
       "unknown": 0
@@ -64,10 +64,10 @@
       "epic": 0,
       "large": 0,
       "medium": 0,
-      "small": 4,
+      "small": 5,
       "unknown": 0
     },
-    "tickets": 4
+    "tickets": 5
   },
   "bands": {
     "change": {
@@ -104,25 +104,25 @@
         "large": 0,
         "medium": 0,
         "small": 0,
-        "unknown": 4
+        "unknown": 5
       },
       "cost_usd": {
         "known": 1,
         "mean": 0.0,
         "median": 0.0,
-        "unknown": 3
+        "unknown": 4
       },
       "delivery": {
         "delivered": 1,
         "not_delivered": 0,
-        "open": 3,
+        "open": 4,
         "rate": 1.0
       },
       "hours_to_merge": {
         "known": 1,
         "mean": 0.0,
         "median": 0.0,
-        "unknown": 3
+        "unknown": 4
       },
       "later_fixes": {
         "follow_up_ticket": 0,
@@ -130,7 +130,7 @@
         "left_out": 0,
         "person_fix": 0,
         "revert": 0,
-        "unknown": 4,
+        "unknown": 5,
         "with_any": 0
       },
       "name": "unknown",
@@ -146,10 +146,10 @@
         "known": 0,
         "mean": null,
         "median": null,
-        "unknown": 4
+        "unknown": 5
       },
       "rework": {
-        "known": 4,
+        "known": 5,
         "mean": 0.0,
         "median": 0.0,
         "unknown": 0
@@ -158,10 +158,10 @@
         "epic": 0,
         "large": 0,
         "medium": 0,
-        "small": 4,
+        "small": 5,
         "unknown": 0
       },
-      "tickets": 4
+      "tickets": 5
     }
   ],
   "later_fixes": {
@@ -171,5 +171,5 @@
   },
   "left_out_for_red_base": 1,
   "since": "2026-01-01T00:00:00Z",
-  "tickets": 4
+  "tickets": 5
 }

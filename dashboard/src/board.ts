@@ -90,6 +90,8 @@ export function lastEvent(ticket: TicketSummary, now: Date): string {
         return `cancelled ${when}`;
       case "verdict":
         return `judged ${when}`;
+      case "hand_over":
+        return `handed over ${when}`;
       default:
         return assertNever(needs);
     }
@@ -113,6 +115,17 @@ export function needsText(needs: Needs, runs: number): string {
     case "verdict": {
       const why = needs.holding.length === 0 ? "" : ` It stays open: ${needs.holding.join("; ")}.`;
       return `${judgedHeadline(needs.verdict)}. A person decides whether it closes.${why}`;
+    }
+    case "hand_over": {
+      const names = needs.checks.join(", ");
+      const was = needs.checks.length === 1 ? "was" : "were";
+      if (needs.answer === null) {
+        return `Handed over: ${names} ${was} not revised. Confirm the explanation, or say it is wrong.`;
+      }
+      const who = needs.answer.by ?? "A person";
+      return needs.answer.answer === "confirm"
+        ? `Handed over: ${names} ${was} not revised. ${who} confirmed the explanation; the pull request is yours to act on.`
+        : `Handed over: ${names} ${was} not revised. ${who} said the explanation is wrong.`;
     }
     case "failure": {
       const times =
