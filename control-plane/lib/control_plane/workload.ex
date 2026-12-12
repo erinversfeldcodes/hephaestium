@@ -30,6 +30,9 @@ defmodule ControlPlane.Workload do
     field :unread_logs, :map, default: %{}
     field :parent_id, :binary_id
     field :answer, :string
+    # What settle handed to a person instead of revising, and their answer: names, text, and
+    # once answered `answer` ("confirm" or "wrong"), `reason`, `by` and `at`.
+    field :hand_over, :map
     # The branch an epic's delivery workload carries to the default branch; nil for every other.
     field :assembly_branch, :string
 

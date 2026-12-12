@@ -15,7 +15,21 @@ defmodule ControlPlane.Replies do
   answer.
   """
 
-  alias ControlPlane.{Answers, CodeHost, TicketLabels, Tracker}
+  require Logger
+
+  alias ControlPlane.{
+    Answers,
+    CodeHost,
+    HandOver,
+    PullRequests,
+    TicketLabels,
+    Tickets,
+    Tracker,
+    Webhooks,
+    Workload,
+    Workloads
+  }
+
   alias ControlPlane.Api.Read
 
   @max_length 8_000
@@ -38,6 +52,49 @@ defmodule ControlPlane.Replies do
          :ok <- may_write(repository, login),
          :ok <- Answers.keep(asked.workload, body) do
       send_as(repository, number, token, body)
+    end
+  end
+
+  @doc """
+  A person answers what the ticket's pull request was handed over for (see
+  `ControlPlane.HandOver`): `"confirm"` or `"wrong"`, with a reason. Only a person who holds
+  write access may, and only while the ticket's newest run is settled with something handed over
+  and its pull request is open. The answer is kept on the workload with who gave it and when;
+  the ticket is told, as far as the tracker allows, and a ticket that was said to be wrong is
+  settled again at once.
+  """
+  @spec answer_hand_over(String.t(), pos_integer(), String.t(), String.t(), String.t()) ::
+          :ok | {:error, :not_handed_over | :cannot_write | :unavailable}
+  def answer_hand_over(repository, number, login, answer, reason) do
+    with {:ok, handed} <- handed_over(repository, number),
+         :ok <- may_write(repository, login),
+         :ok <-
+           Workloads.answer_hand_over(handed.id, %{
+             "answer" => answer,
+             "reason" => if(reason == "", do: nil, else: reason),
+             "by" => login,
+             "at" => DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
+           }) do
+      told = Tickets.hand_over_answered(handed, answer, login, reason)
+
+      with {:error, message} <- told,
+           do: Logger.warning("could not say a hand-over was answered: #{message}")
+
+      if answer == "wrong", do: Webhooks.wake_settling(handed)
+      :ok
+    end
+  end
+
+  defp handed_over(repository, number) do
+    pull = PullRequests.for_tickets([{repository, number}])[{repository, number}]
+
+    case HandOver.current(Workloads.for_ticket(repository, number)) do
+      %Workload{} = workload ->
+        run = %{settled: workload.settled_at != nil, hand_over: workload.hand_over}
+        if HandOver.open?(run, pull), do: {:ok, workload}, else: {:error, :not_handed_over}
+
+      nil ->
+        {:error, :not_handed_over}
     end
   end
 

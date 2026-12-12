@@ -382,7 +382,7 @@ defmodule ControlPlane.Tickets do
         [
           note(
             workload,
-            "the pull request is blocked on a decision, and was not revised, for: #{Enum.join(names, ", ")}.#{reran(workload)}\n\n#{text}"
+            "the pull request is blocked on a decision, and was not revised, for: #{Enum.join(names, ", ")}.#{reran(workload)}\n\n#{text}\n\n#{how_to_answer()}"
           )
         ]
     )
@@ -402,6 +402,42 @@ defmodule ControlPlane.Tickets do
 
   # A pull request closed without merging: whoever closed it knows, so only the label goes.
   def settled(workload, :abandoned, _notes), do: first_error([remove_label(workload, @running)])
+
+  # Where a person answers a hand-over, and what each answer does: the only steps the comment
+  # may describe are ones the dashboard has.
+  defp how_to_answer,
+    do:
+      "Answer it on this ticket's page of the dashboard: confirm the explanation (the pull request stays here for you to act on), " <>
+        "or say it is wrong with a reason, and the failing checks are revised with your reason in the run's instructions. " <>
+        "Approving the ticket again also resumes it."
+
+  @doc """
+  A person answered what the pull request was handed over for. A confirmation is said on the
+  ticket and changes nothing else. Saying it is wrong puts the ticket back in flight: the running
+  label is set, the blocked one goes, and the comment says whose answer it is and why.
+  """
+  @spec hand_over_answered(%Workload{}, String.t(), String.t(), String.t() | nil) ::
+          :ok | {:error, String.t()}
+  def hand_over_answered(workload, "wrong", login, reason) do
+    first_error(
+      state_labels(workload, @running) ++
+        [
+          comment_on(
+            workload,
+            "**Hephaestium:** #{login} says the explanation for handing the pull request over is wrong: #{reason}\n\nThe failing checks will be revised, with that reason in the run's instructions."
+          )
+        ]
+    )
+  end
+
+  def hand_over_answered(workload, "confirm", login, reason) do
+    said = if reason in [nil, ""], do: "", else: ": #{reason}"
+
+    comment_on(
+      workload,
+      "**Hephaestium:** #{login} confirmed the explanation for handing the pull request over#{said}\n\nThe pull request stays for a person to act on."
+    )
+  end
 
   defp failed_checks([], other),
     do:
