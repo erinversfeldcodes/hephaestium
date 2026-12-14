@@ -21,6 +21,12 @@ defmodule ControlPlane.SpendFixtures do
       |> put_in(["ticket", "number"], Integer.to_string(ticket))
       |> maybe_put(["ticket", "parent"], opts[:epic] && Integer.to_string(opts[:epic]))
       |> maybe_put_repository(opts[:repository])
+      |> maybe_put(
+        ["approval"],
+        opts[:approver] &&
+          %{"approvedBy" => opts[:approver], "approvedAt" => "2026-11-17T12:00:00Z"}
+      )
+      |> then(&if opts[:unapproved], do: Map.delete(&1, "approval"), else: &1)
       |> maybe_put(["review"], opts[:review])
       |> maybe_put(["revision"], opts[:revision])
       |> Workloads.create()

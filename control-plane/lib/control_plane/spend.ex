@@ -149,6 +149,15 @@ defmodule ControlPlane.Spend do
     Map.merge(%{totals: totals(rows), workloads: workloads(rows)}, by_producer(rows))
   end
 
+  @doc "What the work a login approved has spent: totals, by kind and workloads (`ControlPlane.SpendApprover`)."
+  @spec approver(String.t(), String.t()) :: map()
+  defdelegate approver(repository, login), to: ControlPlane.SpendApprover
+
+  @doc "What each approver spent over the last `days`, the unattributed too (`ControlPlane.SpendApprover`)."
+  @spec by_approver(String.t(), pos_integer(), DateTime.t()) :: [map()]
+  defdelegate by_approver(repository, days, now \\ DateTime.utc_now()),
+    to: ControlPlane.SpendApprover
+
   @doc """
   What a repository spent on each UTC day over the last `days`, newest day first. A day is the
   one the workload ended.
@@ -355,7 +364,8 @@ defmodule ControlPlane.Spend do
 
   @doc """
   What a person reads: the roll-up of a ticket, an epic or a branch, or the last days, as
-  text. `what` is `{:ticket, number}`, `{:epic, number}`, `{:branch, name}` or `{:days, n}`.
+  text. `what` is `{:ticket, number}`, `{:epic, number}`, `{:branch, name}`, `{:days, n}`,
+  `{:approver, login}` or `{:approvers, days}` (every approver).
   """
   @spec report(String.t(), tuple(), DateTime.t()) :: String.t()
   def report(repository, what, now \\ DateTime.utc_now())
@@ -414,6 +424,38 @@ defmodule ControlPlane.Spend do
           for %{day: day, totals: totals} <- rows, do: "  #{day}  #{Amounts.describe(totals)}"
 
         ["Spent in #{repository} over the last #{days} days:" | lines] |> Enum.join("\n")
+    end
+  end
+
+  def report(repository, {:approver, login}, _now) do
+    login = String.downcase(login)
+    rollup = approver(repository, login)
+
+    if rollup.totals == %{} do
+      "Nothing has been spent in #{repository} on work approved by #{login}."
+    else
+      lines =
+        for {kind, label} <- @kinds, totals = rollup.by_kind[kind], totals != %{} do
+          "  #{String.pad_trailing(label, 24)}#{Amounts.describe(totals, " and ")}"
+        end
+
+      ["Approver #{login} in #{repository}: #{summary(rollup)}" | lines] |> Enum.join("\n")
+    end
+  end
+
+  def report(repository, {:approvers, days}, now) do
+    case by_approver(repository, days, now) do
+      [] ->
+        "Nothing has been spent in #{repository} in the last #{days} days."
+
+      rows ->
+        lines =
+          for %{approver: approver, totals: totals, workloads: workloads} <- rows do
+            "  #{String.pad_trailing(approver || "unattributed", 24)}#{Amounts.describe(totals)} (#{Text.count(workloads, "workload")})"
+          end
+
+        ["Spent in #{repository} over the last #{days} days, by approver:" | lines]
+        |> Enum.join("\n")
     end
   end
 

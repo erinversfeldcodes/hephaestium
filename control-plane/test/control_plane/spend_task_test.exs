@@ -59,6 +59,30 @@ defmodule ControlPlane.SpendTaskTest do
     assert printed() =~ "Spent in #{@repo} over the last 3 days"
   end
 
+  test "prints what one approver spent, whatever the case of the login" do
+    spent(12, [usd(0.5)], approver: "Maintainer", at: DateTime.to_iso8601(DateTime.utc_now()))
+
+    Task.run(["--repo", @repo, "--approver", "MAINTAINER"])
+
+    assert printed() =~ "Approver maintainer in #{@repo}: $0.500 across 1 workload"
+  end
+
+  test "prints every approver, and the unattributed, when no login is given" do
+    now = DateTime.to_iso8601(DateTime.utc_now())
+    spent(12, [usd(0.5)], approver: "maintainer", at: now)
+    spent(13, [usd(0.25)], at: now, unapproved: true)
+
+    Task.run(["--repo", @repo, "--approver"])
+    text = printed()
+
+    assert text =~ "over the last 30 days, by approver"
+    assert text =~ "maintainer"
+    assert text =~ "unattributed"
+
+    Task.run(["--repo", @repo, "--approver", "--days", "7"])
+    assert printed() =~ "over the last 7 days, by approver"
+  end
+
   test "asks for a repository when it cannot tell which, and says how" do
     Application.put_env(:control_plane, :intake, repositories: [@repo, "someone/else"])
 

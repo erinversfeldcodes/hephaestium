@@ -8,6 +8,12 @@ defmodule Mix.Tasks.Spend do
       mix spend --epic 71
       mix spend --branch heph/59-apply-the-dependabot-updates
       mix spend --days 7
+      mix spend --approver erinversfeldcodes
+      mix spend --approver [--days 30]
+
+  `--approver LOGIN` is what the work that person approved cost, whatever the case of the
+  login. `--approver` with no login is every approver over the last `--days` (30 when not
+  given), with what nobody is known to have approved shown as unattributed.
 
   `--repo owner/name` says which repository; it is not needed when exactly one is configured
   (`HEPH_REPOSITORIES`). Each unit is on its own: dollars and tokens are never added to each
@@ -18,8 +24,16 @@ defmodule Mix.Tasks.Spend do
 
   require Logger
 
-  @switches [repo: :string, ticket: :integer, epic: :integer, branch: :string, days: :integer]
-  @selectors [:ticket, :epic, :branch, :days]
+  @switches [
+    repo: :string,
+    ticket: :integer,
+    epic: :integer,
+    branch: :string,
+    days: :integer,
+    approver: :string
+  ]
+  @selectors [:ticket, :epic, :branch, :approver, :days]
+  @default_days 30
 
   @impl Mix.Task
   def run(args) do
@@ -28,9 +42,11 @@ defmodule Mix.Tasks.Spend do
 
     {options, _rest, invalid} = OptionParser.parse(args, strict: @switches)
 
-    if invalid != [], do: usage("not understood: #{inspect(invalid)}")
+    # `--approver` with no login is reported as not understood, with no value: every approver.
+    every_approver? = invalid == [{"--approver", nil}]
+    if invalid != [] and not every_approver?, do: usage("not understood: #{inspect(invalid)}")
 
-    what = what(options)
+    what = what(options, every_approver?)
     repository = repository(options)
     # A report to read, not the SQL behind it.
     Logger.configure(level: :warning)
@@ -39,10 +55,17 @@ defmodule Mix.Tasks.Spend do
     Mix.shell().info(ControlPlane.Spend.report(repository, what))
   end
 
-  defp what(options) do
+  defp what(options, true) do
+    case Keyword.keys(options) -- [:repo, :days] do
+      [] -> {:approvers, Keyword.get(options, :days, @default_days)}
+      _ -> usage("give exactly one of --ticket, --epic, --branch, --approver or --days")
+    end
+  end
+
+  defp what(options, false) do
     case Enum.filter(@selectors, &Keyword.has_key?(options, &1)) do
       [selector] -> {selector, Keyword.fetch!(options, selector)}
-      _ -> usage("give exactly one of --ticket, --epic, --branch or --days")
+      _ -> usage("give exactly one of --ticket, --epic, --branch, --approver or --days")
     end
   end
 
@@ -63,7 +86,7 @@ defmodule Mix.Tasks.Spend do
     Mix.raise("""
     #{message}
 
-    usage: mix spend [--repo owner/name] (--ticket N | --epic N | --branch NAME | --days N)
+    usage: mix spend [--repo owner/name] (--ticket N | --epic N | --branch NAME | --days N | --approver [LOGIN])
     """)
   end
 
