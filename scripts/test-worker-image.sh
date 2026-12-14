@@ -157,6 +157,29 @@ echo "worker image test: executor version $version; flags as crates/heph/src/con
 
 echo "base image $base"
 expect "heph-hook is the executor's version" "$base" "heph-hook $version" /usr/local/bin/heph-hook --version
+# The load helper is `heph` in the image and does nothing but `load`: a contained run gains no
+# `heph worker`, `heph run` or anything that reaches the control plane or the code host.
+expect "heph is the load helper of the executor's version" "$base" "heph-load $version" /usr/local/bin/heph --version
+for refused in "worker" "run 1" "attach x" "sync"; do
+  # shellcheck disable=SC2086 # the words are the point
+  if contained "$base" /usr/local/bin/heph $refused >/dev/null 2>&1; then
+    bad "heph $refused ran in the image"
+  else
+    pass "heph $refused is refused in the image"
+  fi
+done
+expect "heph load runs a command and gives its answer" "$base" "ran" sh -c 'HEPH_LOAD_LEDGER=/dev/null /usr/local/bin/heph load -- echo ran'
+# Every command a skill names is on the image's PATH (worker-image/skill-commands.txt).
+for image in "$base" "$gazebolang"; do
+  while read -r command _; do
+    [[ -z $command || $command == \#* ]] && continue
+    if contained "$image" sh -c "command -v $command" >/dev/null 2>&1; then
+      pass "$command, which a skill names, is in $image"
+    else
+      bad "$command, which a skill names, is not in $image"
+    fi
+  done <worker-image/skill-commands.txt
+done
 gh_pin=$(sed -n 's/^ARG GH_VERSION=//p' worker-image/Dockerfile)
 claude_pin=$(sed -n 's/^ARG CLAUDE_CODE_VERSION=//p' worker-image/Dockerfile)
 expect "claude is the pinned version" "$base" "$claude_pin " claude --version

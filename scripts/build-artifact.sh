@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build heph, the executor and the command check (heph-hook) for one target, prove each
+# Build heph, the executor, the command check (heph-hook) and the load helper (heph-load) for one target, prove each
 # reports the version being released, and package them into one tarball in dist/. The control
 # plane runs heph and the executor, so a release that held only one of them could not be run. The
 # command check is the one a worker image carries at a fixed path, for the architecture of the
-# image.
+# image, and the load helper is the one thing of heph that the image carries.
 #
 #   HEPHAESTIUM_VERSION=1.2.3 build-artifact.sh <rust-target> <platform>
 #
@@ -34,7 +34,7 @@ case "$target" in
     export "CC_${target//-/_}=musl-gcc"
     ;;
 esac
-binaries=(heph executor heph-hook)
+binaries=(heph executor heph-hook heph-load)
 
 cargo build --release --locked --target "$target" -p heph -p executor
 
