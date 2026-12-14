@@ -168,6 +168,17 @@ defmodule ControlPlane.Api.ContractTest do
     {:ok, %{record: token}} = ControlPlane.DeviceTokens.issue("octocat", "laptop")
     ControlPlane.DeviceTokens.seen(token)
 
+    # The only worker of the approver of the seeded workloads is refusing claims for want of disk,
+    # as it said once; it has been in touch lately, as one that refuses is.
+    {:ok, %{record: desk}} = ControlPlane.DeviceTokens.issue("erinversfeldcodes", "desk")
+    ControlPlane.DeviceTokens.seen(desk)
+    ControlPlane.DeviceTokens.disk(desk, true, 4_100_000_000, 5_000_000_000)
+
+    # The signed-in person's own workers: one with room, and one that refused and is refusing.
+    ControlPlane.DeviceTokens.disk(token, false, 90_000_000_000, 5_000_000_000)
+    {:ok, %{record: spare}} = ControlPlane.DeviceTokens.issue("octocat", "spare")
+    ControlPlane.DeviceTokens.disk(spare, true, 3_000_000_000, 5_000_000_000)
+
     seed()
     :ok
   end
@@ -186,6 +197,20 @@ defmodule ControlPlane.Api.ContractTest do
       assert got == unquote(status), "#{unquote(name)} answered #{got}: #{inspect(body)}"
       keep_or_compare(unquote(name), %{"status" => got, "body" => body})
     end
+  end
+
+  # A ticket waiting for a worker whose only worker refuses for want of disk is stalled, and says so
+  # in the figures; the kept board and device tokens carry both, not just their shape.
+  test "the board names the ticket whose only worker is refusing, and the worker says why" do
+    stalled =
+      for ticket <- answer("/api/tickets?limit=200")["tickets"], ticket["stalled"], do: ticket
+
+    assert stalled != []
+    assert Enum.all?(stalled, &(&1["stalled"]["waiting_for"] == "disk"))
+    assert hd(stalled)["stalled"]["text"] =~ "free disk is 4.1 GB, the floor is 5 GB"
+
+    assert %{"disk" => %{"refusing" => true, "freeBytes" => 3_000_000_000}} =
+             Enum.find(answer("/api/device-tokens")["tokens"], &(&1["name"] == "spare"))
   end
 
   # What the queue offers once a label has been written: one more labelled, one fewer remaining, and

@@ -18,6 +18,7 @@ defmodule ControlPlane.Api.Read.Tickets do
     PullRequests,
     Repo,
     Scheduling,
+    Stalled,
     WaitingTickets,
     Workload,
     WorkloadView,
@@ -89,6 +90,85 @@ defmodule ControlPlane.Api.Read.Tickets do
       |> Map.put(:needs, needs(row, asked[key], row_runs, pulls[key]))
       |> Map.put(:held, held[key])
     end)
+    |> with_stalled(keys)
+  end
+
+  # A ticket that is waiting with nothing happening, as `ControlPlane.Stalled` reads it, or nil.
+  defp with_stalled(rows, keys) do
+    activity = activity_of(keys)
+    workers = workers_of_approvers(for row <- rows, do: row.waiting && row.waiting.approved_by)
+
+    for row <- rows do
+      key = {row.repository, row.number}
+
+      stalled =
+        Stalled.finding(%{
+          needs: row.needs,
+          settled: not is_nil(row.settled_at),
+          waiting: row.waiting,
+          held: row.held,
+          latest_state: row.latest && row.latest.state,
+          pull_request: row.pull_request,
+          workers: Map.get(workers, row.waiting && row.waiting.approved_by, []),
+          activity: activity[key]
+        })
+
+      Map.put(row, :stalled, stalled)
+    end
+  end
+
+  # The device tokens of each login named, so that the page reads them once.
+  defp workers_of_approvers(logins) do
+    for login <- Enum.uniq(logins),
+        is_binary(login),
+        into: %{},
+        do: {login, DeviceTokens.working(login)}
+  end
+
+  # When something last happened to each ticket: an event of any of its workloads, or a workload
+  # made, started, claimed, finished, reported or settled, or its pull request changing.
+  defp activity_of([]), do: %{}
+
+  defp activity_of(keys) do
+    worked =
+      Repo.all(
+        from w in Workloads.for_tickets(Workload, keys),
+          group_by: [w.repository, w.ticket_number],
+          select:
+            {w.repository, w.ticket_number,
+             max(
+               fragment(
+                 "greatest(?, ?, ?, ?, ?, ?)",
+                 w.inserted_at,
+                 w.started_at,
+                 w.claimed_at,
+                 w.finished_at,
+                 w.reported_at,
+                 w.settled_at
+               )
+             )}
+      )
+
+    evented =
+      Repo.all(
+        from e in ControlPlane.Event,
+          join: w in subquery(Workloads.for_tickets(Workload, keys)),
+          on: w.id == e.workload_id,
+          group_by: [w.repository, w.ticket_number],
+          select: {w.repository, w.ticket_number, max(e.time)}
+      )
+
+    pulled =
+      for {key, %{changed_at: %DateTime{} = at}} <- PullRequests.for_tickets(keys), into: %{} do
+        {key, at}
+      end
+
+    for {repository, number, at} <-
+          worked ++ evented ++ Enum.map(pulled, fn {{r, n}, at} -> {r, n, at} end),
+        at != nil,
+        reduce: %{} do
+      latest -> Map.update(latest, {repository, number}, Clock.utc(at), &later(&1, Clock.utc(at)))
+    end
   end
 
   # When the pull request merged, as a time a client can read, or nil while it has not.
@@ -452,10 +532,34 @@ defmodule ControlPlane.Api.Read.Tickets do
           merged_at: merged_at(pull),
           paths: paths_of(workloads),
           held: held_of([{repository, number}])[{repository, number}],
+          stalled: stalled_page(repository, number, workloads, pull),
           follow_ups: ControlPlane.FollowUps.for_ticket(repository, number),
           spend: ControlPlane.Spend.ticket(repository, number)
         }
     end
+  end
+
+  # The ticket page's finding, from the same facts as the board's row.
+  defp stalled_page(repository, number, workloads, pull) do
+    key = {repository, number}
+    latest = List.last(workloads)
+    approver = get_in(latest.workload, ["approval", "approvedBy"])
+
+    waiting =
+      if latest.state == "queued",
+        do: %{since: Clock.utc(latest.inserted_at), approved_by: approver},
+        else: nil
+
+    Stalled.finding(%{
+      needs: ticket_needs(repository, number, workloads, pull),
+      settled: not is_nil(latest.settled_at),
+      waiting: waiting,
+      held: held_of([key])[key],
+      latest_state: latest.state,
+      pull_request: pull,
+      workers: if(waiting && approver, do: DeviceTokens.working(approver), else: []),
+      activity: activity_of([key])[key]
+    })
   end
 
   # The paths the ticket may change, as its latest run of a change carries them: fixed when that run

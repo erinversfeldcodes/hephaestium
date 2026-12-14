@@ -93,6 +93,9 @@ defmodule ControlPlane.SettingsDefaultsTest do
 
     assert number(defaults()["HEPH_WORKSPACE_KEEP_HOURS"]) ==
              source("workspaces.ex", ~r/@default_keep_hours ([\d_]+)/)
+
+    assert number(defaults()["HEPH_STALLED_MINUTES"]) ==
+             source("stalled.ex", ~r/@default_minutes ([\d_]+)/)
   end
 
   test "the slots a worker is counted at before a soak has passed" do

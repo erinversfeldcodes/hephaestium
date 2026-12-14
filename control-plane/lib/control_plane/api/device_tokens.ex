@@ -51,7 +51,23 @@ defmodule ControlPlane.Api.DeviceTokens do
       revokedAt: token.revoked_at,
       connected: connected,
       slots: token.slots,
-      running: DeviceTokens.running(token)
+      running: DeviceTokens.running(token),
+      disk: disk(token)
+    }
+  end
+
+  # What the executor said last of its disk, or nil when it has said nothing. A refusal that has
+  # cleared is kept, with when it began and when it cleared, so that it is shown the same way.
+  defp disk(%DeviceToken{disk_reported_at: nil}), do: nil
+
+  defp disk(%DeviceToken{} = token) do
+    %{
+      refusing: token.disk_refusing,
+      freeBytes: token.disk_free_bytes,
+      floorBytes: token.disk_floor_bytes,
+      reportedAt: token.disk_reported_at,
+      refusingSince: token.disk_refusing_since,
+      clearedAt: token.disk_cleared_at
     }
   end
 

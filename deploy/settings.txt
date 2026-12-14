@@ -84,6 +84,7 @@ HEPH_EXECUTOR | local | path | executor | The executor program a local run start
 HEPH_RUNS_DIR | local | path | none | Where runs are kept
 HEPH_BIN | local | path | heph | The heph program intake builds workloads with
 HEPH_GH | local | path | gh | The gh program calls to GitHub are made with
+HEPH_STALLED_MINUTES | local | int:1-10080 | 60 | Minutes a ticket may wait with nothing happening before it is shown and told as stalled
 HEPH_PREPUSH_ROUNDS | local | int:0- | 2 | Rounds a run reads its own change under lenses before it pushes; 0 reads nothing
 HEPH_COMPLETENESS_INTERVAL_HOURS | local | int:1-8760 | 24 | Hours between checks of merged tickets for completeness
 HEPH_COMPLETENESS_RECHECKS | local | int:0-100 | 7 | Times a ticket judged incomplete is checked again

@@ -20,6 +20,8 @@ defmodule ControlPlane.Schedule do
     {"47 * * * *", Jobs.RaiseSloNotice},
     # An alert is looked for often, since the conditions it names are the ones that stop work.
     {"*/15 * * * *", Jobs.RaiseAlerts},
+    # A stalled ticket is found from stored data alone and told once on the ticket.
+    {"*/10 * * * *", Jobs.NoteStalled},
     # Commits have no delivery that wakes it, so it is hourly with webhooks on and off.
     {"57 * * * *", Jobs.FindLaterFixes}
   ]
