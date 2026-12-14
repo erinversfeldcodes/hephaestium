@@ -13,6 +13,7 @@ import { Shown, useReloadable, useRemote, type Remote } from "../useRemote";
 import { HowItWent } from "./HowItWent";
 import { LensBars } from "./LensBars";
 import { NeedsPanel } from "./NeedsPanel";
+import { StalledPanel } from "./StalledPanel";
 import { FollowUpsPanel } from "./FollowUpsPanel";
 import { PathsPanel } from "./PathsPanel";
 import { VerdictPanel } from "./VerdictPanel";
@@ -95,6 +96,7 @@ function Header({ detail, now, settled }: { readonly detail: TicketDetail; reado
     needs: detail.needs,
     settled,
     waiting: trackOf({ workloads: detail.workloads, pullRequest: pull, settled }).waiting,
+    stalled: detail.stalled,
   });
   return (
     <div className="head">
@@ -230,6 +232,7 @@ function Body({
         gates={kept}
         now={now}
       />
+      <StalledPanel detail={detail} now={now} />
       <WhereItIs detail={detail} settled={settled} />
       <PathsPanel detail={detail} />
       <FollowUpsPanel detail={detail} />

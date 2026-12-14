@@ -1,15 +1,16 @@
-import type { Needs, Schedule, TicketSummary } from "./api";
+import type { Needs, Schedule, Stalled, TicketSummary } from "./api";
 import { ago } from "./format";
 import { assertNever } from "./never";
 import { ticketState } from "./ticketstate";
 import { span } from "./timeline";
 import { judgedHeadline } from "./verdict";
 
-export type GroupId = "needs" | "flight" | "shipped" | "abandoned";
+export type GroupId = "needs" | "stalled" | "flight" | "shipped" | "abandoned";
 
 /** The groups, by what they ask of a person. */
 export const groups: readonly { readonly id: GroupId; readonly title: string }[] = [
   { id: "needs", title: "Needs you" },
+  { id: "stalled", title: "Stalled" },
   { id: "flight", title: "In flight" },
   { id: "shipped", title: "Shipped this week" },
   { id: "abandoned", title: "Abandoned this week" },
@@ -39,6 +40,8 @@ export function groupOf(ticket: TicketSummary, now: Date): GroupId | null {
   switch (state) {
     case "needs you":
       return "needs";
+    case "stalled":
+      return "stalled";
     case "waiting":
     case "in flight":
       return "flight";
@@ -141,6 +144,12 @@ export function needsText(needs: Needs, runs: number): string {
     default:
       return assertNever(needs);
   }
+}
+
+/** What a stalled ticket is waiting for and for how long nothing has happened, in a sentence. */
+export function stalledText(stalled: Stalled, now: Date): string {
+  const idle = now.getTime() - Date.parse(stalled.since);
+  return Number.isNaN(idle) ? `Stalled: ${stalled.text}` : `Stalled for ${span(Math.max(0, idle))}: ${stalled.text}`;
 }
 
 /** The count against the limit, in words. */

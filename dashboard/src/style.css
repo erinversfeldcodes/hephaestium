@@ -315,6 +315,7 @@ pre {
 
 .state[data-state="blocked"],
 .state[data-state="needs you"],
+.state[data-state="stalled"],
 .state[data-state="held"] {
   background: var(--warning-soft);
   color: var(--warning);
