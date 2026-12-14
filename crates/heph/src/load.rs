@@ -61,6 +61,12 @@ pub fn run(arguments: &[&str]) -> ExitCode {
     }
 }
 
+/// What the load helper on its own does with a command line: stub.
+#[must_use]
+pub fn front(_arguments: &[&str]) -> ExitCode {
+    ExitCode::SUCCESS
+}
+
 fn load_and_run(command: &[&str]) -> ExitCode {
     let cores = cores();
     let before = load_average();
