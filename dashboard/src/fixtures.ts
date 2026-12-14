@@ -26,6 +26,7 @@ export const summary: TicketSummary = {
   spendUsd: 1.5,
   needs: null,
   held: null,
+  stalled: null,
   approvedAt: "2026-11-19T08:59:00Z",
   mergedAt: null,
 };
@@ -41,6 +42,7 @@ export const detail: TicketDetail = {
   needs: null,
   paths: [],
   held: null,
+  stalled: null,
   followUps: [],
   workloads: [
     {
@@ -166,6 +168,7 @@ export const deviceTokens: DeviceToken[] = [
     connected: true,
     running: 2,
     slots: 3,
+    disk: null,
   },
   {
     id: "t-2",
@@ -176,6 +179,7 @@ export const deviceTokens: DeviceToken[] = [
     connected: false,
     running: 0,
     slots: 1,
+    disk: null,
   },
 ];
 
@@ -637,7 +641,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     makeDeviceToken: async (name) => ({
       ok: true,
       value: {
-        token: { id: "t-3", name, createdAt: "2026-11-23T10:00:00Z", lastSeenAt: null, revokedAt: null, connected: false, running: 0, slots: 1 },
+        token: { id: "t-3", name, createdAt: "2026-11-23T10:00:00Z", lastSeenAt: null, revokedAt: null, connected: false, running: 0, slots: 1, disk: null },
         secret: "heph_secret_once",
       },
     }),

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
-import type { Client, DeviceToken, IssuedToken } from "../api";
-import { when } from "../format";
+import type { Client, DeviceToken, DiskReport, IssuedToken } from "../api";
+import { gigabytes, when } from "../format";
 import { Copyable } from "../Copyable";
 import { TableScroll } from "../TableScroll";
 import { Shown, useRemote } from "../useRemote";
@@ -22,6 +22,19 @@ export function tokenFile(name: string): string {
 
 function shellQuote(text: string): string {
   return `'${text.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * What a worker said last of its disk, in words: refusing claims under its floor with the figures,
+ * claiming again with when it stopped refusing, or fine with the figures. A worker that has not
+ * said anything has not reported.
+ */
+function diskWords(disk: DiskReport | null): string {
+  if (disk === null) return "not reported";
+  const figures = `${gigabytes(disk.freeBytes)} GB free, the floor is ${gigabytes(disk.floorBytes)} GB`;
+  if (disk.refusing) return `Refusing claims: ${figures}${disk.refusingSince === null ? "" : `, since ${when(disk.refusingSince)}`}`;
+  if (disk.clearedAt !== null) return `Claiming again: ${figures}; it refused from ${when(disk.refusingSince)} until ${when(disk.clearedAt)}`;
+  return figures;
 }
 
 export function WorkersPage({
@@ -107,6 +120,7 @@ export function WorkersPage({
                   <th>Last connected</th>
                   <th>Connected now</th>
                   <th>Running</th>
+                  <th>Disk</th>
                   <th />
                 </tr>
               </thead>
@@ -118,6 +132,7 @@ export function WorkersPage({
                     <td>{when(row.lastSeenAt)}</td>
                     <td>{row.revokedAt !== null ? "revoked" : row.connected ? "yes" : "no"}</td>
                     <td>{row.revokedAt !== null ? "-" : `${row.running} of ${row.slots}`}</td>
+                    <td data-refusing={row.disk?.refusing ? "yes" : undefined}>{row.revokedAt !== null ? "-" : diskWords(row.disk)}</td>
                     <td>
                       {row.revokedAt === null && (
                         <button type="button" onClick={() => void revoke(row)}>

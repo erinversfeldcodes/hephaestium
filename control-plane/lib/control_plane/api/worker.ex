@@ -17,7 +17,7 @@ defmodule ControlPlane.Api.Worker do
   | `POST /worker/workloads/:id/record` | The run record, at the end. |
   | `POST /worker/workloads/:id/interactive-sessions` | `{"interactiveSessions": [...]}`: what a person did in the run's container after it ended, as the contract's `InteractiveSession`. Accepted from the token that ran the workload, though its lease is let go, and kept once however often it is sent. It holds no words, and a name that could be a credential is dropped. |
   | `POST /worker/workloads/held` | `{"ids": [...]}`: which of those workloads still need the workspace the executor made for them, as `{"held": [...]}`. Those not ended, and those that completed with a pull request not yet settled. The executor clears the others' workspaces after its retention period. |
-  | `POST /worker/disk` | `{"refusing": bool, "freeBytes": n, "floorBytes": n}`: the worker starts or stops refusing claims because its free disk space is under its floor. Kept on its token, and the disk alert names it while it refuses. |
+  | `POST /worker/disk` | `{"refusing": bool, "freeBytes": n, "floorBytes": n}`: the worker starts or stops refusing claims because its free disk space is under its floor. Kept on its token with when it began and stopped refusing; the disk alert names it while it refuses, the workers page shows it, and a ticket whose every worker refuses says so as stalled. |
   | `POST /worker/workloads/:id/release` | The operator stopped the executor: the workload is given back, to be queued again or failed as a lapse would decide. |
 
   A request about a workload the token does not hold, because the lease lapsed, was let go or

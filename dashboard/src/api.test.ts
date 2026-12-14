@@ -357,6 +357,7 @@ describe("the API client", () => {
         spendUsd: 0,
         needs: null,
         held: null,
+        stalled: null,
         approvedAt: null,
         mergedAt: null,
       });
@@ -440,6 +441,7 @@ describe("the API client", () => {
         needs: null,
         paths: [],
         held: null,
+        stalled: null,
         followUps: [],
         spend: { totals: { usd: 2 }, byKind: { implementation: { usd: 2 } }, workloads: 1 },
       });
@@ -819,6 +821,33 @@ describe("what holds a ticket", () => {
 
   it("raises on a reason that is not text", async () => {
     await expect(read({ held: 3 })).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+describe("what a stalled ticket waits for", () => {
+  const row = { repository: "o/r", number: 3, title: null, workloads: 1, settled_at: null, latest: null, runs: [], spend_usd: 0, needs: null };
+  const read = (over: Record<string, unknown>) => createClient(respond(200, { tickets: [{ ...row, ...over }] })).tickets();
+
+  it("is read with its time, its kind and its words, and is null when the API gives none", async () => {
+    const found = { since: "2026-12-14T09:00:00Z", waiting_for: "disk", text: "no worker is claiming: free disk is 4.1 GB, the floor is 5 GB" };
+    expect((await read({ stalled: found }))[0]?.stalled).toEqual({ since: found.since, waitingFor: "disk", text: found.text });
+    expect((await read({ stalled: null }))[0]?.stalled).toBeNull();
+    expect((await read({}))[0]?.stalled).toBeNull();
+  });
+
+  it("raises on a kind it does not know", async () => {
+    await expect(read({ stalled: { since: "2026-12-14T09:00:00Z", waiting_for: "nothing", text: "t" } })).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+describe("what a worker says of its disk", () => {
+  const token = { id: "t", name: "laptop", createdAt: "2026-12-01T00:00:00Z", lastSeenAt: null, revokedAt: null, connected: true, slots: 1, running: 0 };
+  const read = (disk: unknown) => createClient(respond(200, { tokens: [{ ...token, disk }] })).deviceTokens();
+
+  it("is read with its figures and its times, and is null when the worker has said nothing", async () => {
+    const said = { refusing: true, freeBytes: 4_100_000_000, floorBytes: 5_000_000_000, reportedAt: "2026-12-14T09:00:00Z", refusingSince: "2026-12-14T09:00:00Z", clearedAt: null };
+    expect((await read(said))[0]?.disk).toEqual(said);
+    expect((await read(null))[0]?.disk).toBeNull();
   });
 });
 

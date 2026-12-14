@@ -105,7 +105,7 @@ describe("the figures of a page that spent nothing", () => {
 describe("a board row of a ticket that merged and has no time for it", () => {
   it("is on the board and says it merged, with the last run's time, not a time it does not hold", async () => {
     const merged = { ...detail, pullRequest: { number: 1, url: "https://github.com/o/r/pull/1", state: "merged" as const, checks: "passing" as const }, mergedAt: null, settledAt: null };
-    const row = { repository: "o/r", number: 5, title: "Merged without a time", workloads: 1, settledAt: null, latest: { id: "w-1", state: "completed", kind: "implementation", at: "2026-11-20T10:00:00Z" }, waiting: null, pullRequest: merged.pullRequest, runs: [], spendUsd: 1, needs: null, held: null, approvedAt: null, mergedAt: null };
+    const row = { repository: "o/r", number: 5, title: "Merged without a time", workloads: 1, settledAt: null, latest: { id: "w-1", state: "completed", kind: "implementation", at: "2026-11-20T10:00:00Z" }, waiting: null, pullRequest: merged.pullRequest, runs: [], spendUsd: 1, needs: null, held: null, stalled: null, approvedAt: null, mergedAt: null };
     render(<BoardPage client={fakeClient({ tickets: async () => [row] })} />);
     const shown = await screen.findByText("Merged without a time");
     expect(shown.closest(".row")).toHaveTextContent(/merged, last run/);

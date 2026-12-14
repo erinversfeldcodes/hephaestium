@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Client, TicketSummary } from "../api";
 import { usd } from "../format";
-import { elapsedWords, grouped, lastEvent, needsText, openWords, type GroupId } from "../board";
+import { elapsedWords, grouped, lastEvent, needsText, openWords, stalledText, type GroupId } from "../board";
 import {
   byStep,
   defaults,
@@ -177,6 +177,7 @@ function Row({ ticket, now }: { readonly ticket: TicketSummary; readonly now: Da
           {` ${ticket.repository} #${ticket.number} · ${lastEvent(ticket, now)}`}
         </span>
         {ticket.needs !== null && <span className="ask">{needsText(ticket.needs, runs)}</span>}
+        {ticket.stalled !== null && <span className="ask">{stalledText(ticket.stalled, now)}</span>}
         {ticket.held !== null && <span className="small">{ticket.held}</span>}
       </div>
       <div role="cell">

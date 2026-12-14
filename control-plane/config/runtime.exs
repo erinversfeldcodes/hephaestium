@@ -227,6 +227,12 @@ keep_hours =
       end
   end
 
+# How long a ticket may wait with nothing happening before it is stalled, in minutes.
+case whole_number.("HEPH_STALLED_MINUTES", 1..10080) do
+  nil -> :ok
+  minutes -> config :control_plane, :stalled, after_minutes: minutes
+end
+
 # The free space, in megabytes, below which a run is not started. 0 turns the check off.
 min_free_mb =
   case System.get_env("HEPH_MIN_FREE_MB") do

@@ -151,6 +151,19 @@ export const needs = variants("kind", {
 });
 export type Needs = Type<typeof needs>;
 
+export const stalledKinds = ["no_worker", "disk", "held", "worker", "check", "pull_request"] as const;
+/** What a stalled ticket waits for: no worker connected for its approver, every worker refusing for disk, a hold, a worker to claim it, a check, or its pull request. */
+export type StalledKind = (typeof stalledKinds)[number];
+
+/** A ticket that is waiting with nothing happening: since when, what it waits for, and in words why. */
+export const stalled = object({
+  /** When something last happened to the ticket. */
+  since: str("since"),
+  waitingFor: word("waiting_for", stalledKinds),
+  text: str("text"),
+});
+export type Stalled = Type<typeof stalled>;
+
 export const ticketSummary = object({
   repository: str("repository"),
   number: num("number"),
@@ -171,6 +184,8 @@ export const ticketSummary = object({
   needs: maybeNested("needs", needs),
   /** Why its waiting work is not being done, when something holds it. */
   held: maybeStr("held"),
+  /** Set when the ticket is waiting and nothing has happened for the stalled time. */
+  stalled: maybeNested("stalled", stalled),
   /** When a person last approved the ticket, or null where the control plane does not hold it. */
   approvedAt: maybeStr("approved_at"),
   /** When its pull request merged, or null while it has not. */
@@ -452,6 +467,8 @@ export const ticketDetail = object({
   paths: field<readonly string[]>("paths", (value) => (value === undefined ? [] : list(value).map(text))),
   /** What the ticket's waiting work waits for, as the board says it, or null when nothing holds it. When a running ticket holds a path, it names that ticket and the two patterns. */
   held: maybeStr("held"),
+  /** Set when the ticket is waiting and nothing has happened for the stalled time. */
+  stalled: maybeNested("stalled", stalled),
   /** The tickets the runtime filed from what the ticket's runs proposed, oldest first: empty when none. */
   followUps: manyOrNone("follow_ups", followUp),
   workloads: many("workloads", run),
@@ -531,6 +548,17 @@ export const agentText = object({
 });
 export type AgentText = Type<typeof agentText>;
 
+/** What a worker said last of its disk: whether it refuses claims under its floor, the figures, and when it began and stopped refusing. */
+export const diskReport = object({
+  refusing: bool("refusing"),
+  freeBytes: maybeNum("freeBytes"),
+  floorBytes: maybeNum("floorBytes"),
+  reportedAt: maybeStr("reportedAt"),
+  refusingSince: maybeStr("refusingSince"),
+  clearedAt: maybeStr("clearedAt"),
+});
+export type DiskReport = Type<typeof diskReport>;
+
 /** One of a person's device tokens. The token itself is never here: it is shown once, on making. */
 export const deviceToken = object({
   id: str("id"),
@@ -544,6 +572,8 @@ export const deviceToken = object({
   running: num("running"),
   /** How many workloads this worker has said it may run at once. */
   slots: field("slots", (value) => Math.max(1, count(value))),
+  /** What the worker said last of its disk, or null when it has said nothing. */
+  disk: maybeNested("disk", diskReport),
 });
 export type DeviceToken = Type<typeof deviceToken>;
 

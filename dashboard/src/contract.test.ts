@@ -96,6 +96,12 @@ const reads: readonly (readonly [string, () => Promise<unknown>, (value: any) =>
       const handed = v.find((t: { number: number }) => t.number === 42);
       expect(handed.needs).toEqual({ kind: "hand_over", text: "No revision was made for it.", checks: ["preview"], answer: null });
       expect(ticketState(handed)).toBe("needs you");
+      // A ticket waiting for a worker whose only worker refuses for want of disk is stalled, with the figures, and is not read as merely waiting.
+      const stalled = v.filter((t: { stalled: unknown }) => t.stalled !== null);
+      expect(stalled.length).toBeGreaterThan(0);
+      expect(stalled[0].stalled.waitingFor).toBe("disk");
+      expect(stalled[0].stalled.text).toBe("no worker is claiming: free disk is 4.1 GB, the floor is 5 GB");
+      expect(ticketState(stalled[0])).toBe("stalled");
     },
   ],
   [
@@ -160,7 +166,12 @@ const reads: readonly (readonly [string, () => Promise<unknown>, (value: any) =>
   ["gates", () => client.gates(implementation), (v) => expect(v[0].name).toBe("format")],
   ["verdicts", () => client.verdicts(repository, 12), (v) => expect(v.length).toBe(2)],
   ["review_effort", () => client.reviewEffort(repository, 12), (v) => expect(Array.isArray(v.lenses)).toBe(true)],
-  ["device_tokens", () => client.deviceTokens(), (v) => expect(v[0].name).toBe("laptop")],
+  ["device_tokens", () => client.deviceTokens(), (v) => {
+      expect(v.map((t: { name: string }) => t.name)).toContain("laptop");
+      // A worker that said it refuses claims is read with its figures; one with room is read as not refusing.
+      expect(v.find((t: { name: string }) => t.name === "spare").disk).toMatchObject({ refusing: true, freeBytes: 3_000_000_000, floorBytes: 5_000_000_000 });
+      expect(v.find((t: { name: string }) => t.name === "laptop").disk).toMatchObject({ refusing: false, freeBytes: 90_000_000_000 });
+    }],
 ];
 
 /** A client whose every write is answered as the control plane answered it, with the status it gave, after the token it gave for the session. */
@@ -213,7 +224,7 @@ const writes: readonly (readonly [string, (client: Client) => Promise<unknown>, 
       ok: true,
       value: {
         secret: "a-device-token-given-once",
-        token: { id: "00000000-0000-4000-8000-0000000000ff", name: "desktop", createdAt: "2026-01-01T00:00:00Z", lastSeenAt: null, revokedAt: null, connected: false, running: 0, slots: 1 },
+        token: { id: "00000000-0000-4000-8000-0000000000ff", name: "desktop", createdAt: "2026-01-01T00:00:00Z", lastSeenAt: null, revokedAt: null, connected: false, running: 0, slots: 1, disk: null },
       },
     },
   ],

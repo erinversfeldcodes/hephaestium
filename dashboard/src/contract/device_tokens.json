@@ -2,8 +2,34 @@
   "connected": true,
   "tokens": [
     {
+      "connected": false,
+      "createdAt": "2026-01-01T00:00:00Z",
+      "disk": {
+        "clearedAt": null,
+        "floorBytes": 5000000000,
+        "freeBytes": 3000000000,
+        "refusing": true,
+        "refusingSince": "2026-01-01T00:00:00Z",
+        "reportedAt": "2026-01-01T00:00:00Z"
+      },
+      "id": "00000000-0000-4000-8000-0000000000ff",
+      "lastSeenAt": null,
+      "name": "spare",
+      "revokedAt": null,
+      "running": 0,
+      "slots": 1
+    },
+    {
       "connected": true,
       "createdAt": "2026-01-01T00:00:00Z",
+      "disk": {
+        "clearedAt": null,
+        "floorBytes": 5000000000,
+        "freeBytes": 90000000000,
+        "refusing": false,
+        "refusingSince": null,
+        "reportedAt": "2026-01-01T00:00:00Z"
+      },
       "id": "00000000-0000-4000-8000-0000000000ff",
       "lastSeenAt": "2026-01-01T00:00:00Z",
       "name": "laptop",

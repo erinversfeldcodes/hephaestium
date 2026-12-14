@@ -116,13 +116,14 @@ describe("a ticket's state comes from its track", () => {
     ).toBe("abandoned");
   });
 
-  it("has these five words and no other", () => {
+  it("has these six words and no other", () => {
     const seen = new Set<TicketState>([
       ticketState(ticket([])),
       ticketState(reviewsQueued),
       ticketState(ticket([run("implementation", "failed")], { needs: { kind: "cancelled" } })),
       ticketState(shippedButLastRunFailed),
       ticketState(ticket([], { pullRequest: pull("closed") })),
+      ticketState(ticket([run("implementation", "queued")], { stalled: { since: "2026-11-20T09:00:00Z", waitingFor: "worker", text: "waiting for a worker to claim it" } })),
     ]);
     expect([...seen].sort()).toEqual([...ticketStates].sort());
   });

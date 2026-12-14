@@ -35,6 +35,13 @@ export function amounts(totals: Totals): string {
   return parts.length === 0 ? "nothing" : parts.join(" and ");
 }
 
+/** Bytes as gigabytes of a thousand million, to one place and none when whole: "4.1", "5". "unknown" where none is known. */
+export function gigabytes(bytes: number | null): string {
+  if (bytes === null) return "unknown";
+  const tenths = Math.round(bytes / 100_000_000);
+  return tenths % 10 === 0 ? String(tenths / 10) : (tenths / 10).toFixed(1);
+}
+
 /** A time as the person's browser writes it, or a dash for none. */
 export function when(time: string | null): string {
   if (time === null) return "-";

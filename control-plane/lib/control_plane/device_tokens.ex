@@ -104,16 +104,40 @@ defmodule ControlPlane.DeviceTokens do
   """
   @spec disk(%DeviceToken{}, boolean(), non_neg_integer(), non_neg_integer()) :: :ok
   def disk(%DeviceToken{id: id}, refusing, free, floor) do
+    now = now()
+
+    was =
+      Repo.one(from t in DeviceToken, where: t.id == ^id, select: t.disk_refusing) || false
+
+    # Saying again what it said before moves neither time: refusing began once, and cleared once.
+    moved =
+      case {was, refusing} do
+        {false, true} -> [disk_refusing_since: now, disk_cleared_at: nil]
+        {true, false} -> [disk_cleared_at: now]
+        _ -> []
+      end
+
     Repo.update_all(from(t in DeviceToken, where: t.id == ^id),
-      set: [
-        disk_refusing: refusing,
-        disk_free_bytes: free,
-        disk_floor_bytes: floor,
-        disk_reported_at: now()
-      ]
+      set:
+        [
+          disk_refusing: refusing,
+          disk_free_bytes: free,
+          disk_floor_bytes: floor,
+          disk_reported_at: now
+        ] ++ moved
     )
 
     :ok
+  end
+
+  @doc "A login's tokens that are not revoked, whatever the case it was written in."
+  @spec working(String.t()) :: [%DeviceToken{}]
+  def working(login) do
+    Repo.all(
+      from t in DeviceToken,
+        where: fragment("lower(?)", t.login) == ^String.downcase(login) and is_nil(t.revoked_at),
+        order_by: [t.name]
+    )
   end
 
   @doc "The tokens, not revoked, whose executor said it refuses claims for want of disk."

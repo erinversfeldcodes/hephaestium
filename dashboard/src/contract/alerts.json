@@ -1,10 +1,10 @@
 {
   "alerts": [
     {
-      "detail": "1 workload has waited more than 15 minutes and no executor of erinversfeldcodes has been there lately",
-      "key": "workers_absent",
-      "name": "Workers absent",
-      "runbook": "docs/runbooks/workers-absent.md"
+      "detail": "the worker desk of erinversfeldcodes refuses claims with 4100 MB free where its floor is 5000 MB; the worker spare of octocat refuses claims with 3000 MB free where its floor is 5000 MB",
+      "key": "disk",
+      "name": "Disk without room",
+      "runbook": "docs/runbooks/disk.md"
     }
   ]
 }
