@@ -20,9 +20,17 @@ struct Machine {
 }
 
 impl Machine {
-    fn new(program: &'static str, name: &str, cores: &'static str, load_average: &'static str) -> Self {
-        let directory =
-            std::env::temp_dir().join(format!("heph-load-{name}-{}-{}", program.rsplit('/').next().unwrap_or("heph"), std::process::id()));
+    fn new(
+        program: &'static str,
+        name: &str,
+        cores: &'static str,
+        load_average: &'static str,
+    ) -> Self {
+        let directory = std::env::temp_dir().join(format!(
+            "heph-load-{name}-{}-{}",
+            program.rsplit('/').next().unwrap_or("heph"),
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("a directory");
         Self {
@@ -184,7 +192,9 @@ fn it_starts_none_when_the_machine_is_already_loaded_and_says_what_it_measured()
     }
 }
 
-fn it_starts_none_when_the_machine_is_already_loaded_and_says_what_it_measured_on(program: &'static str) {
+fn it_starts_none_when_the_machine_is_already_loaded_and_says_what_it_measured_on(
+    program: &'static str,
+) {
     let machine = Machine::new(program, "loaded", "8", "9.5");
 
     let output = machine.run("1", "echo ran");
@@ -234,7 +244,9 @@ fn a_load_is_cut_to_what_is_left_of_five_minutes_and_refused_when_none_is() {
     }
 }
 
-fn a_load_is_cut_to_what_is_left_of_five_minutes_and_refused_when_none_is_on(program: &'static str) {
+fn a_load_is_cut_to_what_is_left_of_five_minutes_and_refused_when_none_is_on(
+    program: &'static str,
+) {
     let machine = Machine::new(program, "total", "8", "0.1");
     let spent = |seconds: u64| {
         serde_json::json!({"command": "earlier", "loops": 4, "seconds": seconds, "load_before": 0.1, "load_after": 0.2, "refused": null})
