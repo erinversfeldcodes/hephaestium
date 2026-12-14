@@ -219,15 +219,14 @@ defmodule ControlPlane.AimCheck do
   @spec findings(Ecto.UUID.t(), String.t() | nil) :: [map()]
   def findings(workload_id, head) when is_binary(head) do
     case Workloads.get(workload_id) do
-      %Workload{aims: %{^head => %{"state" => "did_not_move", "text" => text}}} ->
+      %Workload{aims: %{^head => %{"state" => "did_not_move", "text" => text}}} = workload ->
         [
           %{
             "name" => "aim: the ticket's figure",
             "result" => "did_not_move",
             "excerpt" =>
               "The ticket states a measurable aim, and this pull request's own checks show it was not met. " <>
-                text <>
-                " Measure why the figure did not move before changing more, then change the approach to the same outcome, or say in your result, with the figures, why it cannot be met."
+                text <> " " <> instruction(unmoved_heads(workload))
           }
         ]
 
@@ -237,4 +236,25 @@ defmodule ControlPlane.AimCheck do
   end
 
   def findings(_workload_id, _head), do: []
+
+  # A change of approach is the revision made after a head on which the figure did not move; a
+  # run that has made two without the figure moving has no third of the same kind to make.
+  @most_changes_of_approach 2
+
+  defp instruction(unmoved) when unmoved > @most_changes_of_approach do
+    "The figure has not moved on #{unmoved} heads of this pull request, after #{unmoved - 1} changes of approach. Make no further change of the same kind: end blocked, writing `blocked: ` and the figures before and after for each head, what you measured, and exactly what you would need to go on."
+  end
+
+  defp instruction(_unmoved) do
+    "Measure why the figure did not move before changing more, then change the approach to the same outcome and say so in the description with the evidence, or end blocked with the figures if the cause is not in what you can change or measure here."
+  end
+
+  # The heads, over this workload and the ones it was revised from, on which the aim was recorded
+  # as not moved.
+  defp unmoved_heads(%Workload{} = workload) do
+    workload
+    |> Workloads.chain()
+    |> Enum.flat_map(&Map.values(&1.aims || %{}))
+    |> Enum.count(&(&1["state"] == "did_not_move"))
+  end
 end
