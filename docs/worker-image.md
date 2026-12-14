@@ -11,7 +11,7 @@ There are two images, built one on the other:
 
 | Image | Built from | Holds |
 | --- | --- | --- |
-| `heph-worker:<version>` | `worker-image/Dockerfile` | Debian 13 slim, git, procps, the GitHub CLI (`gh`, one pinned release), Node 24 (from the official image), the Claude Code CLI at one pinned version, `heph-hook` at `/usr/local/bin/heph-hook` (root-owned, mode 0555) |
+| `heph-worker:<version>` | `worker-image/Dockerfile` | Debian 13 slim, git, procps, the GitHub CLI (`gh`, one pinned release), Node 24 (from the official image), the Claude Code CLI at one pinned version, `heph-hook` at `/usr/local/bin/heph-hook` and the load helper at `/usr/local/bin/heph` (both root-owned, mode 0555) |
 | `heph-worker-gazebolang:<version>` | `worker-image/gazebolang.Dockerfile`, `FROM` the one above | the toolchain that `erinversfeldcodes/gazebolang`'s gates need: Rust 1.99.1 with rustfmt, clippy and `wasm32-unknown-unknown`, `just`, `cargo-nextest`, `cargo-deny`, `cargo-audit`, a C and C++ toolchain (gcc, g++, make, cmake, mold, pkg-config, clang, libclang) |
 
 `<version>` is the version of the executor that will run them. The executor asks the image's
@@ -19,6 +19,31 @@ There are two images, built one on the other:
 version is not a default anywhere: `scripts/build-worker-image.sh` reads it from the executor
 (`executor --version` prints `executor X.Y.Z`) and gives it to the build as `HEPHAESTIUM_VERSION`
 and to Docker as the tag.
+
+## What a skill's commands need
+
+The skills a run follows name commands to run: `heph load -- <command>` to show a test under load,
+`git diff`, and whatever a later release names. A contained run that follows a skill must find each
+in its image.
+
+- **`heph` is the load helper and nothing else of `heph`.** `/usr/local/bin/heph` is the release's
+  `heph-load`, installed under that name so that the skill's text is true in a container as on a
+  host. It runs `heph load -- COMMAND` and prints `heph --version` as `heph-load X.Y.Z`; every
+  other command and flag (`worker`, `run`, `attach`, a flag it does not know) is refused with
+  status 2, and the other commands are not in the binary. A contained run gains nothing that
+  reaches the control plane or the code host. The limits are the ones in
+  [the isolation table](isolation.md): 120 seconds each, 5 minutes in a run, at most half the cores
+  at the lowest priority, none on a loaded machine. Why, and what a run could do with it, is
+  [ADR 0088](adr/0088-the-worker-image-holds-the-load-helper-alone-under-the-name-heph-and-a-check-that-it-holds-what-the-skills-name.md).
+- **A check names what the skills name.** [`worker-image/skill-commands.txt`](../worker-image/skill-commands.txt)
+  lists each command the skills of the pinned Athenaeum release name in backticks as something to
+  run, the skill that names it, and how the list was made.
+  `scripts/check-skill-commands.sh --pinned` fails when a listed command is not installed by the
+  Dockerfiles, or when the pinned release names a command the list lacks. It reads the Dockerfiles
+  and builds nothing, so it shows what they say and not what a built image holds;
+  `scripts/test-worker-image.sh` runs each listed command in the built image. CI runs the check,
+  and `scripts/test-check-skill-commands.sh` shows it refusing planted faults. When the pin is
+  raised and a skill names a new command, the check fails until the list and the image have it.
 
 ## Get it: a release publishes it
 
@@ -68,7 +93,7 @@ How the version and the source of `heph-hook` are chosen:
 - `--hook-from release` downloads `heph-v<version>-linux-arm64` or `-linux-x86_64` (the image's
   architecture, which is the Docker daemon's) from the release, and checks it against the release's
   `SHA256SUMS` before it unpacks it. Use it with an executor from `scripts/install-release.sh`.
-  It fails when the release does not hold `heph-hook` for that architecture.
+  It fails when the release does not hold `heph-hook` or `heph-load` for that architecture.
 - Both end with `heph-hook --version` printed by the built binary and compared with the version;
   `build-worker-image.sh` compares it once more in the finished base image before it builds the
   second.
@@ -185,6 +210,10 @@ as `container.rs` states it, `TMPDIR=/tmp` and the one mount, with `HOME` inside
 
 - `heph-hook --version` equals the executor's version, the file is `root:root 555`, and the run's
   user cannot write it;
+- `heph` is the load helper (`heph --version` is `heph-load` and the executor's version), `heph
+  worker`, `heph run`, `heph attach` and `heph sync` are refused, `heph load -- COMMAND` runs and
+  gives the command's answer, and every command in `worker-image/skill-commands.txt` is on `PATH`
+  in both images;
 - `claude --version` is the pinned version, and git and node run;
 - the run's user can write its `HOME`, `/tmp` and the run directory; `HOME` is not `/`, `TMPDIR` is
   `/tmp`, and a program written to `TMPDIR` runs;
