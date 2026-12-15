@@ -26,22 +26,17 @@ defmodule ControlPlane.StandIn do
       File.write!(Path.join(dir, "record.canned"), Jason.encode!(record))
     end
 
-    {then_script, stop_lines} =
+    {traps, then_script, stop_lines} =
       case Keyword.get(opts, :then, :exit) do
         :exit ->
-          {"exit #{Keyword.get(opts, :exit, 0)}", nil}
+          {"", "exit #{Keyword.get(opts, :exit, 0)}", nil}
 
         :hang ->
-          {~S"""
-           trap 'exit 143' TERM
-           while :; do sleep 0.2; done
-           """, nil}
+          {~S"trap 'echo stopped > $d/stopped.txt; exit 143' TERM", "while :; do sleep 0.2; done",
+           nil}
 
         :stubborn ->
-          {~S"""
-           trap '' TERM
-           while :; do sleep 0.2; done
-           """, nil}
+          {"trap '' TERM", "while :; do sleep 0.2; done", nil}
 
         {:stop_with, stop_lines, stop_record} ->
           File.write!(
@@ -54,8 +49,7 @@ defmodule ControlPlane.StandIn do
           {~S"""
            stop() { cat $d/stop.canned; cp $d/stop-record.canned "$rec"; exit 0; }
            trap stop TERM
-           while :; do sleep 0.2; done
-           """, :stop}
+           """, "while :; do sleep 0.2; done", :stop}
       end
 
     copy_record =
@@ -66,6 +60,7 @@ defmodule ControlPlane.StandIn do
     script = """
     #!/bin/sh
     d=#{dir}
+    #{traps}
     echo $$ > $d/pid.txt
     echo started >> $d/calls.log
     printf '%s\\n' "$@" > $d/args.txt
