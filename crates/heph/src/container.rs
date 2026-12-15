@@ -32,6 +32,9 @@ pub struct Spec {
 static SPEC: Mutex<Option<Spec>> = Mutex::new(None);
 static STARTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static NUMBER: AtomicU64 = AtomicU64::new(0);
+/// The network of the run's own database, which every command of the run is also put on while the
+/// run has a database.
+static DATABASE_NETWORK: Mutex<Option<String>> = Mutex::new(None);
 /// The repository configuration as it was before a contained command could write to it.
 static GIT_CONFIGS: Mutex<Vec<(PathBuf, Vec<u8>)>> = Mutex::new(Vec::new());
 
@@ -143,11 +146,11 @@ const TMP: &str = "/tmp";
 /// while it is used and nothing when it is empty, so the limit is a ceiling and not a reservation:
 /// well above what a build script or a probe writes, and low enough that three runs at once cannot
 /// take a small Docker VM's memory.
-const TMPFS: &str = "/tmp:exec,size=1g";
+pub(crate) const TMPFS: &str = "/tmp:exec,size=1g";
 
 /// What a container cannot do, whatever it runs: it is the user that started the executor, has no
 /// capabilities and cannot gain any, and has a temporary directory of its own.
-fn limits() -> Vec<String> {
+pub(crate) fn limits() -> Vec<String> {
     [
         "--user",
         &format!(
@@ -172,6 +175,13 @@ fn network_flags(spec: &Spec) -> Vec<String> {
     if let Some(network) = &spec.network {
         words.extend(["--network".to_owned(), network.clone()]);
     }
+    if let Some(database) = database_network() {
+        if spec.network.is_none() {
+            // Where the network is open, the default one stays: a second one does not replace it.
+            words.extend(["--network".to_owned(), "bridge".to_owned()]);
+        }
+        words.extend(["--network".to_owned(), database]);
+    }
     if let Some(proxy) = &spec.proxy {
         for variable in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
             words.extend(["-e".to_owned(), format!("{variable}={proxy}")]);
@@ -179,6 +189,23 @@ fn network_flags(spec: &Spec) -> Vec<String> {
         words.extend(["-e".to_owned(), "NO_PROXY=localhost,127.0.0.1".to_owned()]);
     }
     words
+}
+
+/// Put every command of the run on `network` as well, which is the run's own database's, or on no
+/// network but the run's own from here on, with `None`.
+pub fn use_database_network(network: Option<String>) {
+    *DATABASE_NETWORK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = network;
+}
+
+/// The network of the run's own database, where it has one.
+#[must_use]
+pub fn database_network() -> Option<String> {
+    DATABASE_NETWORK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
 }
 
 /// What a command run once in the container said.
@@ -198,6 +225,19 @@ pub struct Probed {
 ///
 /// When `docker` could not be started.
 pub fn probe(command: &[&str]) -> Result<Option<Probed>, std::io::Error> {
+    probe_with(command, &[])
+}
+
+/// As [`probe`], with the variables named by `environment` given to the command, by name, so that
+/// no value is in a command line.
+///
+/// # Errors
+///
+/// When `docker` could not be started.
+pub fn probe_with(
+    command: &[&str],
+    environment: &[(&str, &str)],
+) -> Result<Option<Probed>, std::io::Error> {
     let spec = SPEC
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -210,10 +250,14 @@ pub fn probe(command: &[&str]) -> Result<Option<Probed>, std::io::Error> {
     words.extend(["docker", "run", "--rm"].map(str::to_owned));
     words.extend(limits());
     words.extend(network_flags(&spec));
+    for (name, _) in environment {
+        words.extend(["-e".to_owned(), (*name).to_owned()]);
+    }
     words.push(spec.image);
     words.extend(command.iter().map(|word| (*word).to_owned()));
     let output = std::process::Command::new(&words[0])
         .args(&words[1..])
+        .envs(environment.iter().copied())
         .stdin(std::process::Stdio::null())
         .output()?;
     Ok(Some(Probed {
@@ -408,7 +452,7 @@ pub fn holds_limits(words: &[String], network_open: bool) -> Result<(), String> 
 /// What the `docker` client needs that a command's own environment lacks: where to find the
 /// program and its plugins, and where its configuration and its daemon are, as the executor was
 /// given them. None of it is a secret.
-fn client_environment() -> Vec<String> {
+pub(crate) fn client_environment() -> Vec<String> {
     let mut assignments = Vec::new();
     if let Ok(path) = std::env::var("PATH") {
         assignments.push(format!("PATH={path}"));
