@@ -7,7 +7,8 @@ gate needs from the network. The contract the image must meet (the command check
 of the executor's own release, for the image's architecture) is
 [The worker image](isolation.md#the-worker-image); this is how to meet it.
 
-There are two images, built one on the other:
+There are two images here, built one on the other (a repository may add a third of its own, built
+`FROM` the first: [A repository's own image](#a-repositorys-own-image)):
 
 | Image | Built from | Holds |
 | --- | --- | --- |
@@ -19,6 +20,49 @@ There are two images, built one on the other:
 version is not a default anywhere: `scripts/build-worker-image.sh` reads it from the executor
 (`executor --version` prints `executor X.Y.Z`) and gives it to the build as `HEPHAESTIUM_VERSION`
 and to Docker as the tag.
+
+## A repository's own image
+
+The base image (`heph-worker`) holds what every run needs and nothing of a product: Debian 13
+slim, git, procps, `gh`, Node 24, Claude Code, `heph-hook` and the load helper. A repository's
+toolchain is that repository's fact, so the repository builds and publishes its own image
+`FROM ghcr.io/erinversfeldcodes/heph-worker:<version>`, adds what its gates need, and names it in
+its manifest:
+
+```toml
+[worker]
+image = "ghcr.io/acme/app-worker:0.4.0"
+```
+
+The reference is registry-qualified and has a tag or an `@sha256:` digest; `heph manifest check`
+refuses a bare name, an untagged reference and any other key.
+
+- **A run uses the image its repository's manifest names**, read after the checkout and before
+  anything runs in a container. It wins over the worker's `--container` image. Where the manifest
+  names none, the worker's `--container` image is used. The run's log and its record
+  (`worker_image`: the image, `manifest` or `worker`, why, and the base version) say which.
+- **The image must carry the base label.** The base sets `dev.hephaestium.worker-base` to the
+  release it was built from, and an image built `FROM` it inherits the label. The executor reads
+  the label of a manifest's image (`docker image inspect`, after pulling it if it is not there)
+  before the first command, and accepts the image when the label's major and minor version equal
+  this release's (`0.140.x` accepts `0.140.0` to `0.140.9`). An image with no label, one of
+  another line, or one that cannot be read ends the run **blocked**, with a message that names the
+  image, the label it carried and the version line required, and nothing runs in it. The hook in
+  the image must still be this release's exactly (below). Rebuild the repository's image `FROM`
+  the new base when a release moves the line.
+- **The worker's own image is only warned about.** A `--container` image without the label is
+  used, and the log says it carries none.
+- **The limits are the run's, not the image's.** A repository's image runs under the same flags as
+  the base: the run's user, no capabilities, no new privileges, the executable `/tmp` capped at
+  1 GiB, the limited network and its proxy, one mount, the command check. Nothing a repository
+  adds to its image, and nothing its manifest says, widens them
+  ([isolation](isolation.md#a-repositorys-image)). The decision is
+  [ADR 0090](adr/0090-a-repository-names-its-worker-image-in-its-manifest-and-the-image-must-carry-the-base-label-of-this-release-line.md).
+
+Until a repository publishes its own image, a worker started with `--container` of the
+gazebolang image below runs it for any repository whose manifest names none. That image is built
+here for now; it moves to gazebolang and is removed from this repository once gazebolang
+publishes its own.
 
 ## What a skill's commands need
 

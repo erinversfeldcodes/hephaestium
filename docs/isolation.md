@@ -121,6 +121,24 @@ reads it again after it starts is not known (`docs/guardrails.md`): an agent tha
 file and a runtime that re-read it would loosen the check. The directory that holds it cannot be
 made read-only, because the runtime writes its own state there.
 
+### A repository's image
+
+A repository may name its own worker image in its manifest (`[worker] image`), built `FROM` the base
+worker image ([how and why](worker-image.md#a-repositorys-own-image)). The base holds the `heph`
+hook, `gh`, Node, Claude Code and the load helper; the repository's layer holds its toolchain.
+What the image is does not change what a run may do:
+
+- **Same limits, whatever the image.** The `docker run` line is built from the run's own settings.
+  The image is one word of it. A repository's image gets the same user, `--cap-drop ALL`,
+  `no-new-privileges`, executable `/tmp` capped at 1 GiB, limited network and proxy, single mount
+  and command check as the base (`crates/executor/tests/repository_image.rs`).
+- **A manifest cannot widen them.** The only key it has is the image reference, which the schema
+  refuses if it holds whitespace, so no flag rides in it, and nothing it says reaches a limit.
+- **The image must be built on this release's base.** The executor reads the base label
+  `dev.hephaestium.worker-base` and refuses, before the first command and with the run blocked, an
+  image that lacks it or carries another major or minor version. Then the command check's version
+  must be exactly this release's, as for every image.
+
 ## Dropping into a run that is not live
 
 `heph attach RUN` (the run's workload id or its directory), on the machine that holds the run,

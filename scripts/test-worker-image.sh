@@ -211,6 +211,18 @@ for image in "$base" "$gazebolang"; do
   fi
 done
 
+# The executor refuses a repository's image whose base label is missing or of another release
+# line, so the base must carry it, with the release it was built from, and the derived image
+# inherits it.
+for image in "$base" "$gazebolang"; do
+  base_label=$(docker image inspect --format '{{ index .Config.Labels "dev.hephaestium.worker-base" }}' "$image")
+  if [[ -n $base_label && $base_label == "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$base")" ]]; then
+    pass "$image carries the base label ($base_label)"
+  else
+    bad "$image has no dev.hephaestium.worker-base label equal to the release it was built from ('$base_label')"
+  fi
+done
+
 # shellcheck disable=SC2016 # the shell in the container expands them
 if contained "$base" sh -c 'test "$HOME" != / && test -w "$HOME" && touch "$HOME/probe"' >/dev/null 2>&1; then
   pass "HOME is writable and is not /"
