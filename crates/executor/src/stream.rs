@@ -162,6 +162,7 @@ pub struct Stream<'a, W: Write> {
     spent_time: [Duration; 3],
     // The earlier workload whose change this run started from.
     continued_attempt: String,
+    worker_image: Option<contracts::v1alpha1::WorkerImage>,
     // The workload whose workspace this run only delivered.
     resumed_from: String,
     timing: Timing,
@@ -233,6 +234,7 @@ impl<'a, W: Write> Stream<'a, W> {
             redactor: Redactor::default(),
             spent_time: [Duration::ZERO; 3],
             continued_attempt: String::new(),
+            worker_image: None,
             resumed_from: String::new(),
             timing: Timing::default(),
             limit: None,
@@ -593,6 +595,16 @@ impl<'a, W: Write> Stream<'a, W> {
         workload.clone_into(&mut self.resumed_from);
     }
 
+    /// Record which worker image the run's commands are contained in, and why.
+    pub fn worker_image(&mut self, chosen: &crate::worker_image::Chosen) {
+        self.worker_image = Some(contracts::v1alpha1::WorkerImage {
+            image: chosen.image.clone(),
+            source: chosen.source.to_owned(),
+            why: chosen.why.clone(),
+            base_version: chosen.base_version.clone(),
+        });
+    }
+
     /// Record that the run started from the change an earlier workload left.
     pub fn continued(&mut self, attempt: &str) {
         attempt.clone_into(&mut self.continued_attempt);
@@ -823,6 +835,7 @@ impl<'a, W: Write> Stream<'a, W> {
             gates_ms: millis(self.spent_time[Phase::Gates as usize]),
             review_ms: millis(self.spent_time[Phase::Review as usize]),
             continued_attempt: self.continued_attempt,
+            worker_image: self.worker_image,
             resumed_from: self.resumed_from,
             time_spent: self.timing.finish(millis_of(&finished_at), &self.redactor),
             pushed_branch: self.pushed_branch,

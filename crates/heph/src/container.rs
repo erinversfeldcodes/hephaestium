@@ -59,6 +59,77 @@ pub fn image() -> Option<String> {
         .map(|spec| spec.image.clone())
 }
 
+/// Use `image` for what is contained from here on, where something is contained. The limits are
+/// the spec's and are untouched: the image is the one thing a repository chooses.
+pub fn use_image(image: &str) {
+    if let Some(spec) = SPEC
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_mut()
+    {
+        image.clone_into(&mut spec.image);
+    }
+}
+
+/// The label a base worker image carries, whose value is the release it was built from. An image
+/// built `FROM` the base inherits it.
+pub const BASE_LABEL: &str = "dev.hephaestium.worker-base";
+
+/// What the image's label says, read with `docker image inspect` and, where the image is not on
+/// the machine yet, after pulling it. None when the image has no such label.
+///
+/// # Errors
+///
+/// When the image cannot be inspected even after it is pulled, or `docker` cannot be started.
+pub fn image_label(image: &str, label: &str) -> Result<Option<String>, String> {
+    let inspect = || {
+        let mut words: Vec<String> = vec!["/usr/bin/env".to_owned()];
+        words.extend(client_environment());
+        words.extend(
+            [
+                "docker",
+                "image",
+                "inspect",
+                "--format",
+                &format!("{{{{index .Config.Labels \"{label}\"}}}}"),
+                image,
+            ]
+            .map(str::to_owned),
+        );
+        std::process::Command::new(&words[0])
+            .args(&words[1..])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|error| format!("docker could not be started: {error}"))
+    };
+    let mut output = inspect()?;
+    if !output.status.success() {
+        let mut words: Vec<String> = vec!["/usr/bin/env".to_owned()];
+        words.extend(client_environment());
+        words.extend(["docker", "pull", "--quiet", image].map(str::to_owned));
+        let pulled = std::process::Command::new(&words[0])
+            .args(&words[1..])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|error| format!("docker could not be started: {error}"))?;
+        if !pulled.status.success() {
+            return Err(format!(
+                "it is not on this machine and could not be pulled: {}",
+                String::from_utf8_lossy(&pulled.stderr).trim()
+            ));
+        }
+        output = inspect()?;
+        if !output.status.success() {
+            return Err(format!(
+                "it could not be inspected: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    Ok((!text.is_empty() && text != "<no value>").then_some(text))
+}
+
 /// The directory, inside the mount, that is the home of every contained command that is not given
 /// one: the tools' home of the run, which the executor makes beside the workspaces.
 pub const TOOL_HOME: &str = ".tool-home";

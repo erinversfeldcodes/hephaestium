@@ -3,6 +3,10 @@
 //! the agent starts, so that an image without it stops the run with a message that says what to
 //! do, and not by refusing every command the agent tries.
 
+mod choice;
+
+pub use self::choice::{Chosen, accepts, choose, choose_with};
+
 use crate::hook::{IMAGE_PATH, version_of};
 use crate::version::VERSION;
 
