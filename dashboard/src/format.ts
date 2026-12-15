@@ -42,6 +42,19 @@ export function gigabytes(bytes: number | null): string {
   return tenths % 10 === 0 ? String(tenths / 10) : (tenths / 10).toFixed(1);
 }
 
+/** Bytes in the largest unit of a thousand that keeps the number at one or more, to one place and none when whole: "20 KB", "1.5 GB", "0 B". */
+export function size(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000;
+    unit += 1;
+  }
+  const tenths = Math.round(value * 10) / 10;
+  return `${Number.isInteger(tenths) ? String(tenths) : tenths.toFixed(1)} ${units[unit]}`;
+}
+
 /** A time as the person's browser writes it, or a dash for none. */
 export function when(time: string | null): string {
   if (time === null) return "-";

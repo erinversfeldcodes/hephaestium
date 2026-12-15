@@ -294,6 +294,7 @@ export async function answerFromFixtures(page: Page, origin: string): Promise<An
           running: 0,
           slots: 1,
           disk: null,
+          cleanup: null,
         };
         tokens = [made, ...tokens];
         return route.fulfill(json({ ...made, token: "heph_secret_once" }, 201));

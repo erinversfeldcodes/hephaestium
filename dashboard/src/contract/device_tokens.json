@@ -2,6 +2,11 @@
   "connected": true,
   "tokens": [
     {
+      "cleanup": {
+        "at": "2026-01-01T00:00:00Z",
+        "freedBytes": 0,
+        "removed": 0
+      },
       "connected": false,
       "createdAt": "2026-01-01T00:00:00Z",
       "disk": {
@@ -20,6 +25,11 @@
       "slots": 1
     },
     {
+      "cleanup": {
+        "at": "2026-01-01T00:00:00Z",
+        "freedBytes": 2000000000,
+        "removed": 3
+      },
       "connected": true,
       "createdAt": "2026-01-01T00:00:00Z",
       "disk": {
