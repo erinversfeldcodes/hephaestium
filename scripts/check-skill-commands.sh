@@ -15,7 +15,8 @@
 #   --skills DIR  also read DIR/*/SKILL.md and fail when a skill names a command the list lacks, or
 #                 the list names one no skill does
 #   --pinned      the same, with the skills of the Athenaeum release this repository's lock names
-#                 (found with `cargo metadata`, so the dependencies must be fetched)
+#                 (the checkout cargo made of the commit Cargo.lock pins, so the workspace must
+#                 have been built or fetched first)
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -28,9 +29,16 @@ while (($#)); do
     --dockerfile) dockerfiles+=("${2:?--dockerfile needs a file}"); shift 2 ;;
     --skills) skills=${2:?--skills needs a directory}; shift 2 ;;
     --pinned)
-      manifest=$(cargo metadata --format-version 1 --locked --offline \
-        | python3 -c 'import json,sys; print(next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "athenaeum"))')
-      skills=$(dirname "$manifest")/skills
+      # The commit Cargo.lock pins, and the checkout cargo made of it: nothing is downloaded and
+      # `cargo metadata` is not asked, since it would need the crates of every platform.
+      commit=$(awk '/^name = "athenaeum"$/ {found = 1} found && /^source = / {print; exit}' Cargo.lock | sed -n 's/.*#\([0-9a-f]\{7,40\}\)".*/\1/p')
+      [[ -n $commit ]] || { echo "check-skill-commands: Cargo.lock does not pin athenaeum from a git commit" >&2; exit 2; }
+      checkout=
+      for candidate in "${CARGO_HOME:-$HOME/.cargo}"/git/checkouts/athenaeum-*/"${commit:0:7}"*; do
+        [[ -d $candidate/skills ]] && { checkout=$candidate; break; }
+      done
+      [[ -n $checkout ]] || { echo "check-skill-commands: the Athenaeum checkout ${commit:0:7} is not in cargo's git cache; build the workspace first" >&2; exit 2; }
+      skills=$checkout/skills
       shift ;;
     *) echo "check-skill-commands: unknown argument $1" >&2; exit 2 ;;
   esac

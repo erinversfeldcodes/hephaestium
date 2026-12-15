@@ -102,6 +102,11 @@ printf 'heph verify-and-followup\n' >"$scratch/list.one"
 refuses "a single word in backticks is not read as a command" "says 'verify-and-followup' names 'heph'" \
   --list "$scratch/list.one" --skills "$skills_words"
 
+# --pinned reads the checkout cargo made of the commit Cargo.lock pins, and asks cargo for nothing:
+# with a cargo home that holds no such checkout it says so, and does not try to download.
+CARGO_HOME=$scratch/empty-cargo-home refuses "--pinned with no checkout in cargo's cache says to build first, and downloads nothing" \
+  "is not in cargo's git cache; build the workspace first" --pinned
+
 if ((failures)); then
   echo "$failures check(s) failed" >&2
   exit 1
