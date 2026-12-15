@@ -1,6 +1,7 @@
 # The base of a worker image: what every contained run needs whatever the repository is. Debian
 # slim, git, the GitHub CLI, Node (the Claude Code CLI is an npm package), the Claude Code CLI at a
-# pinned version, and the command check (heph-hook) at the fixed path the executor asks for.
+# pinned version, the command check (heph-hook) at the fixed path the executor asks for, and the
+# load helper (heph-load, installed as `heph`) that the skills' `heph load -- COMMAND` runs.
 #
 # Build from the repository's root, which holds the Rust the command check is built from, with
 # scripts/build-worker-image.sh, which gives the version below:
@@ -28,6 +29,8 @@ ARG HEPH_HOOK_FROM=source
 # image built for no version would be refused by every executor.
 ARG HEPHAESTIUM_VERSION
 
+# The stages below make the command check and the load helper together: both are the release's own
+# or both are built from this checkout.
 # ---- the command check, built from this checkout -------------------------------------------
 FROM ${RUST} AS hook-source
 RUN apk add --no-cache git musl-dev
@@ -44,9 +47,11 @@ COPY proto proto
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p executor --bin heph-hook \
+    cargo build --release --locked -p executor --bin heph-hook -p heph --bin heph-load \
     && cp target/release/heph-hook /heph-hook \
-    && test "$(/heph-hook --version)" = "heph-hook ${HEPHAESTIUM_VERSION}"
+    && cp target/release/heph-load /heph-load \
+    && test "$(/heph-hook --version)" = "heph-hook ${HEPHAESTIUM_VERSION}" \
+    && test "$(/heph-load --version)" = "heph-load ${HEPHAESTIUM_VERSION}"
 
 # ---- the command check, taken from the release ---------------------------------------------
 FROM ${ALPINE} AS hook-release
@@ -69,8 +74,11 @@ RUN set -eu; \
     echo "$expected  /tmp/$name.tar.gz" | sha256sum -c -; \
     tar -xzf "/tmp/$name.tar.gz" -C /tmp; \
     test -f "/tmp/$name/heph-hook" || { echo "the release v${HEPHAESTIUM_VERSION} holds no heph-hook for ${p} (a release before the command check shipped, or none for this architecture): build with HEPH_HOOK_FROM=source" >&2; exit 1; }; \
+    test -f "/tmp/$name/heph-load" || { echo "the release v${HEPHAESTIUM_VERSION} holds no heph-load for ${p} (a release before the load helper shipped): build with HEPH_HOOK_FROM=source" >&2; exit 1; }; \
     install -m 0555 -o root -g root "/tmp/$name/heph-hook" /heph-hook; \
-    test "$(/heph-hook --version)" = "heph-hook ${HEPHAESTIUM_VERSION}"
+    install -m 0555 -o root -g root "/tmp/$name/heph-load" /heph-load; \
+    test "$(/heph-hook --version)" = "heph-hook ${HEPHAESTIUM_VERSION}"; \
+    test "$(/heph-load --version)" = "heph-load ${HEPHAESTIUM_VERSION}"
 
 FROM hook-${HEPH_HOOK_FROM} AS hook
 
@@ -132,6 +140,13 @@ RUN gh --version
 # The command check: root-owned and read-only, at the path docs/isolation.md says.
 COPY --from=hook --chmod=0555 --chown=root:root /heph-hook /usr/local/bin/heph-hook
 RUN test "$(/usr/local/bin/heph-hook --version)" = "heph-hook ${HEPHAESTIUM_VERSION}"
+
+# The load helper, and nothing else of `heph`: the skills tell a run to show a test under load with
+# `heph load -- COMMAND`, so the helper is installed under that name. It does only `load`, and
+# refuses every other command and flag, so a contained run gains no `heph worker`, `heph run` or
+# anything that reaches the control plane or the code host. Root-owned and read-only.
+COPY --from=hook --chmod=0555 --chown=root:root /heph-load /usr/local/bin/heph
+RUN test "$(/usr/local/bin/heph --version)" = "heph-load ${HEPHAESTIUM_VERSION}"
 
 # The run gives its own HOME (a directory inside the mounted run directory); there is no user
 # of the run's uid in this image and no home for one. The agent updates itself nowhere: the

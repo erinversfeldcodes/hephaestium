@@ -8,19 +8,33 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+/// The two programs that hold the helper: the `heph` command, and the helper on its own, which a
+/// worker image holds. Each limit is shown on both.
+const PROGRAMS: [&str; 2] = [env!("CARGO_BIN_EXE_heph"), env!("CARGO_BIN_EXE_heph-load")];
+
 struct Machine {
+    program: &'static str,
     directory: PathBuf,
     cores: &'static str,
     load_average: &'static str,
 }
 
 impl Machine {
-    fn new(name: &str, cores: &'static str, load_average: &'static str) -> Self {
-        let directory =
-            std::env::temp_dir().join(format!("heph-load-{name}-{}", std::process::id()));
+    fn new(
+        program: &'static str,
+        name: &str,
+        cores: &'static str,
+        load_average: &'static str,
+    ) -> Self {
+        let directory = std::env::temp_dir().join(format!(
+            "heph-load-{name}-{}-{}",
+            program.rsplit('/').next().unwrap_or("heph"),
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("a directory");
         Self {
+            program,
             directory,
             cores,
             load_average,
@@ -33,7 +47,7 @@ impl Machine {
 
     /// Run `heph load -- sh -c SCRIPT` on this machine, with a load that lasts `seconds`.
     fn run(&self, seconds: &str, script: &str) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_heph"))
+        Command::new(self.program)
             .args(["load", "--", "sh", "-c", script])
             .env("HEPH_LOAD_CORES", self.cores)
             .env("HEPH_LOADAVG", self.load_average)
@@ -69,7 +83,13 @@ fn burners_alive(asked: u64) -> usize {
 
 #[test]
 fn the_load_ends_at_its_duration_even_when_the_command_it_wraps_goes_on() {
-    let machine = Machine::new("duration", "8", "0.1");
+    for program in PROGRAMS {
+        the_load_ends_at_its_duration_even_when_the_command_it_wraps_goes_on_on(program);
+    }
+}
+
+fn the_load_ends_at_its_duration_even_when_the_command_it_wraps_goes_on_on(program: &'static str) {
+    let machine = Machine::new(program, "duration", "8", "0.1");
     let started = Instant::now();
     // The burners end themselves ten seconds late; if none is alive a second and a half past the
     // two seconds it was asked for, it is the helper that ended them.
@@ -106,11 +126,17 @@ fn the_load_ends_at_its_duration_even_when_the_command_it_wraps_goes_on() {
 
 #[test]
 fn it_never_starts_more_than_half_the_cores() {
+    for program in PROGRAMS {
+        it_never_starts_more_than_half_the_cores_on(program);
+    }
+}
+
+fn it_never_starts_more_than_half_the_cores_on(program: &'static str) {
     // What the environment says can only lower the cores, so a machine with fewer than said has
     // the fewer.
     let real = std::thread::available_parallelism().map_or(1, usize::from);
     for (cores, said) in [("8", 8_usize), ("6", 6), ("3", 3), ("2", 2)] {
-        let machine = Machine::new(&format!("cores-{cores}"), cores, "0.1");
+        let machine = Machine::new(program, &format!("cores-{cores}"), cores, "0.1");
 
         machine.run("1", "true");
 
@@ -125,8 +151,14 @@ fn it_never_starts_more_than_half_the_cores() {
 
 #[test]
 fn the_environment_cannot_ask_for_more_load_than_half_the_real_cores() {
+    for program in PROGRAMS {
+        the_environment_cannot_ask_for_more_load_than_half_the_real_cores_on(program);
+    }
+}
+
+fn the_environment_cannot_ask_for_more_load_than_half_the_real_cores_on(program: &'static str) {
     let real = std::thread::available_parallelism().map_or(1, usize::from);
-    let machine = Machine::new("cores-raised", "4096", "0.1");
+    let machine = Machine::new(program, "cores-raised", "4096", "0.1");
 
     machine.run("1", "true");
 
@@ -139,7 +171,13 @@ fn the_environment_cannot_ask_for_more_load_than_half_the_real_cores() {
 
 #[test]
 fn a_machine_with_one_core_gets_no_load_and_the_command_still_runs() {
-    let machine = Machine::new("one-core", "1", "0.1");
+    for program in PROGRAMS {
+        a_machine_with_one_core_gets_no_load_and_the_command_still_runs_on(program);
+    }
+}
+
+fn a_machine_with_one_core_gets_no_load_and_the_command_still_runs_on(program: &'static str) {
+    let machine = Machine::new(program, "one-core", "1", "0.1");
 
     let output = machine.run("1", "echo ran");
 
@@ -149,7 +187,15 @@ fn a_machine_with_one_core_gets_no_load_and_the_command_still_runs() {
 
 #[test]
 fn it_starts_none_when_the_machine_is_already_loaded_and_says_what_it_measured() {
-    let machine = Machine::new("loaded", "8", "9.5");
+    for program in PROGRAMS {
+        it_starts_none_when_the_machine_is_already_loaded_and_says_what_it_measured_on(program);
+    }
+}
+
+fn it_starts_none_when_the_machine_is_already_loaded_and_says_what_it_measured_on(
+    program: &'static str,
+) {
+    let machine = Machine::new(program, "loaded", "8", "9.5");
 
     let output = machine.run("1", "echo ran");
 
@@ -176,7 +222,13 @@ fn it_starts_none_when_the_machine_is_already_loaded_and_says_what_it_measured()
 
 #[test]
 fn nothing_it_started_is_left_after_it_returns() {
-    let machine = Machine::new("left", "8", "0.1");
+    for program in PROGRAMS {
+        nothing_it_started_is_left_after_it_returns_on(program);
+    }
+}
+
+fn nothing_it_started_is_left_after_it_returns_on(program: &'static str) {
+    let machine = Machine::new(program, "left", "8", "0.1");
 
     machine.run("30", "sleep 1");
 
@@ -187,7 +239,15 @@ fn nothing_it_started_is_left_after_it_returns() {
 
 #[test]
 fn a_load_is_cut_to_what_is_left_of_five_minutes_and_refused_when_none_is() {
-    let machine = Machine::new("total", "8", "0.1");
+    for program in PROGRAMS {
+        a_load_is_cut_to_what_is_left_of_five_minutes_and_refused_when_none_is_on(program);
+    }
+}
+
+fn a_load_is_cut_to_what_is_left_of_five_minutes_and_refused_when_none_is_on(
+    program: &'static str,
+) {
+    let machine = Machine::new(program, "total", "8", "0.1");
     let spent = |seconds: u64| {
         serde_json::json!({"command": "earlier", "loops": 4, "seconds": seconds, "load_before": 0.1, "load_after": 0.2, "refused": null})
             .to_string()
@@ -217,7 +277,13 @@ fn a_load_is_cut_to_what_is_left_of_five_minutes_and_refused_when_none_is() {
 
 #[test]
 fn the_wrapped_command_is_the_one_whose_answer_is_given() {
-    let machine = Machine::new("exit", "8", "0.1");
+    for program in PROGRAMS {
+        the_wrapped_command_is_the_one_whose_answer_is_given_on(program);
+    }
+}
+
+fn the_wrapped_command_is_the_one_whose_answer_is_given_on(program: &'static str) {
+    let machine = Machine::new(program, "exit", "8", "0.1");
 
     let output = machine.run("1", "exit 7");
 
@@ -226,10 +292,41 @@ fn the_wrapped_command_is_the_one_whose_answer_is_given() {
 
 #[test]
 fn a_duration_over_the_limit_is_cut_to_it() {
-    let machine = Machine::new("limit", "8", "0.1");
+    for program in PROGRAMS {
+        a_duration_over_the_limit_is_cut_to_it_on(program);
+    }
+}
+
+fn a_duration_over_the_limit_is_cut_to_it_on(program: &'static str) {
+    let machine = Machine::new(program, "limit", "8", "0.1");
 
     machine.run("100000", "true");
 
     // Only the command's own length is spent; what is recorded is never above the bound.
     assert!(machine.records()[0]["seconds"].as_f64().expect("seconds") <= 120.0);
+}
+
+#[test]
+fn a_load_asked_for_beyond_the_limit_is_told_to_the_burners_as_the_limit() {
+    for program in PROGRAMS {
+        let machine = Machine::new(program, "told", "8", "0.1");
+        // The burners are told the load's seconds and the ten after it that they end themselves
+        // in: the limit is 120, so they are told 130 and never the 100000 that was asked for.
+        let watcher = std::thread::spawn(|| {
+            let mut told_the_limit = 0;
+            let mut told_more = 0;
+            for _ in 0..8 {
+                std::thread::sleep(Duration::from_millis(300));
+                told_the_limit = told_the_limit.max(burners_alive(120));
+                told_more = told_more.max(burners_alive(100_000));
+            }
+            (told_the_limit, told_more)
+        });
+
+        machine.run("100000", "sleep 3");
+
+        let (told_the_limit, told_more) = watcher.join().expect("counts");
+        assert!(told_the_limit > 0, "no burner was told the limit");
+        assert_eq!(told_more, 0, "a burner was told more than the limit");
+    }
 }

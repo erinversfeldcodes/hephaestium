@@ -61,6 +61,33 @@ pub fn run(arguments: &[&str]) -> ExitCode {
     }
 }
 
+/// The version this build reports, compiled in from the environment when a release is built.
+const VERSION: &str = match option_env!("HEPHAESTIUM_VERSION") {
+    Some(version) if !version.is_empty() => version,
+    _ => "0.0.0-dev",
+};
+
+/// What the load helper on its own does with a command line, which is all of it: `load` and what
+/// follows, or its version. It is the one thing a worker image holds of `heph`, under that name, so
+/// that `heph load -- COMMAND` is true in a container and `heph worker`, `heph run` and every other
+/// command are not there to be run. Anything else is refused before anything is started.
+#[must_use]
+pub fn front(arguments: &[&str]) -> ExitCode {
+    match arguments {
+        ["--version" | "-V"] => {
+            println!("heph-load {VERSION}");
+            ExitCode::SUCCESS
+        }
+        ["load", rest @ ..] => run(rest),
+        _ => {
+            eprintln!(
+                "heph: this is the load helper and it does nothing but 'load -- COMMAND [ARGUMENT...]'"
+            );
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn load_and_run(command: &[&str]) -> ExitCode {
     let cores = cores();
     let before = load_average();

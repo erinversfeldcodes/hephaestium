@@ -1,0 +1,21 @@
+# The commands the skills of the Athenaeum release this repository pins (the `athenaeum` tag in
+# crates/heph/Cargo.toml) name, in backticks, as something to run. A worker image must hold each,
+# or a contained run that follows the skill gets "command not found".
+#
+# One line each: the command, then the skill that names it. A command that is not installed by the
+# image's Dockerfiles (worker-image/Dockerfile and worker-image/gazebolang.Dockerfile) fails
+# scripts/check-skill-commands.sh, which CI runs.
+#
+# How this list was made: from the `skills/*/SKILL.md` of the pinned release, every span in
+# backticks whose first word is a lower-case command and which has more words after it (so
+# `git diff` and `heph load -- <command>`, and not a field name such as `verdict`), and the first
+# word of each. `scripts/check-skill-commands.sh --pinned` makes that extraction again and fails
+# when the release names a command this list lacks, or this list names one the release no longer
+# does, so a new release is not taken up until this file is changed to match. A command a skill
+# names in prose or across a line break, or in a fenced block, is not found by it: read the skill
+# when raising the pin.
+#
+# `heph` is the load helper alone (worker-image/Dockerfile installs heph-load under that name); the
+# image does not hold the rest of the `heph` command, on purpose.
+heph verify-and-followup
+git mutation-probe

@@ -117,6 +117,13 @@ jobs:
         run: |
           cargo build --locked -p heph -p executor
           scripts/redteam.sh target/debug/heph target/debug/executor "$RUNNER_TEMP/redteam" "$GITHUB_SHA"
+      # The skills of the pinned Athenaeum release name commands for a run to use; the worker image
+      # must install each, and the list of them must match the skills. A planted fault in each is
+      # refused. It reads the Dockerfiles; it builds no image.
+      - name: The worker image installs every command the skills name
+        run: |
+          scripts/check-skill-commands.sh --pinned
+          scripts/test-check-skill-commands.sh
       - name: The release installer
         run: scripts/test-install-release.sh
       - name: The affected-test command selects what it should
@@ -452,7 +459,8 @@ jobs:
             scripts/pr-gate.sh scripts/store-gate-report.sh scripts/test-pr-gate.sh \
             scripts/check-frozen-inputs.sh scripts/test-check-frozen-inputs.sh \
             scripts/build-worker-image.sh scripts/test-worker-image.sh \
-            scripts/check-worker-images-workflow.sh scripts/test-check-worker-images-workflow.sh
+            scripts/check-worker-images-workflow.sh scripts/test-check-worker-images-workflow.sh \
+            scripts/check-skill-commands.sh scripts/test-check-skill-commands.sh
       - name: Tested
         run: scripts/test-deploy-scripts.sh
       # A release is made only on a passing evaluation gate for its commit, or a person's
