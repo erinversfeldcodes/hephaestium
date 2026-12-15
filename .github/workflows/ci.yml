@@ -124,6 +124,12 @@ jobs:
         run: |
           scripts/check-skill-commands.sh --pinned
           scripts/test-check-skill-commands.sh
+      # A test waits for what it needs and not for a time: a sleep in a test is named, with its
+      # reason, in a list that can only shrink, and a planted one is refused.
+      - name: No test sleeps for a fixed time without a reason
+        run: |
+          scripts/check-test-sleeps.sh
+          scripts/test-check-test-sleeps.sh
       - name: The release installer
         run: scripts/test-install-release.sh
       - name: The affected-test command selects what it should
@@ -460,7 +466,8 @@ jobs:
             scripts/check-frozen-inputs.sh scripts/test-check-frozen-inputs.sh \
             scripts/build-worker-image.sh scripts/test-worker-image.sh \
             scripts/check-worker-images-workflow.sh scripts/test-check-worker-images-workflow.sh \
-            scripts/check-skill-commands.sh scripts/test-check-skill-commands.sh
+            scripts/check-skill-commands.sh scripts/test-check-skill-commands.sh \
+            scripts/check-test-sleeps.sh scripts/test-check-test-sleeps.sh
       - name: Tested
         run: scripts/test-deploy-scripts.sh
       # A release is made only on a passing evaluation gate for its commit, or a person's
