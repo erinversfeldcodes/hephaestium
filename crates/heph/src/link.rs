@@ -276,6 +276,23 @@ impl Client {
         self.post("/worker/disk", Some(&body)).map(|_| ())
     }
 
+    /// Say what a clean-up of finished runs' workspaces did: how many it removed and how many
+    /// bytes that freed. The control plane keeps the last one with the worker's disk, so a long
+    /// run's disk can be seen to be kept. A control plane that does not know this report answers
+    /// with an error, which the caller ignores.
+    ///
+    /// # Errors
+    ///
+    /// As for any request.
+    pub fn cleanup(&self, removed: usize, freed_bytes: u64) -> Result<(), Failure> {
+        let body = serde_json::json!({
+            "removed": removed,
+            "freedBytes": freed_bytes,
+        })
+        .to_string();
+        self.post("/worker/cleanup", Some(&body)).map(|_| ())
+    }
+
     /// Which of these workloads the control plane still needs a workspace for: it holds a
     /// lease on them, or has a pull request open for one that a revision may resume.
     ///
