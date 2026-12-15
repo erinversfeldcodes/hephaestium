@@ -431,7 +431,9 @@ fn no_more_than_the_most_files_are_kept_as_evidence_in_name_order() {
     let manifest = manifest(
         "touch up",
         "test -f up",
-        "mkdir -p evidence; i=0; while [ $i -lt 230 ]; do touch evidence/f$(printf %04d $i).txt; i=$((i+1)); done",
+        // Made by a few processes, not two for each file, so the journey's own time does not
+        // grow with how slowly the machine starts one.
+        "mkdir -p evidence; seq -f 'evidence/f%04g.txt' 0 229 | xargs touch",
         "rm -f up",
         "",
     );
