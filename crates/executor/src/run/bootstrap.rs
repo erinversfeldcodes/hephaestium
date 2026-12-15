@@ -207,6 +207,41 @@ fn choose_image<W: Write>(
     Ok(())
 }
 
+/// Give a contained run the database it can reach, and say whether it has one and why. The
+/// database the runtime made for the run is on the host and is of no use in a container, so a run
+/// whose repository declares that it needs one is given PostgreSQL started from the repository's
+/// own image, on a network only this run's containers share. A run that only reads, whose
+/// repository declares no need, or whose image holds none, or whose database could not be reached
+/// from the run's network, goes on without one and its agent is told so; it is never handed an
+/// address its container cannot reach. Nothing where the run is not contained.
+fn provide_database(options: &Options, workload: &Workload, manifest: &Manifest) {
+    use heph::container_database as database;
+
+    database::set_absence(None);
+    if !heph::container::active() {
+        return;
+    }
+    let none = |why: &str| {
+        say(&format!("this run has no database: {why}"));
+        database::set_absence(Some(why.to_owned()));
+    };
+    if workload.reads_only() {
+        return none("this run only reads");
+    }
+    if !toolenv::needs_database(manifest) {
+        return none("the repository's manifest declares no `DATABASE_URL`");
+    }
+    let directory = options.record.parent().unwrap_or(Path::new("."));
+    let owner = heph::layout::runs_above(directory).unwrap_or(directory);
+    let run = heph::run_database::run_name(&workload.id);
+    match database::start(&run, &database::owner_of(owner)) {
+        Ok(_) => say(&format!(
+            "this run has a database of its own, started in a container from its image: {run}"
+        )),
+        Err(why) => none(&why.to_string()),
+    }
+}
+
 /// Make the workspace and run the manifest's bootstrap steps in it.
 ///
 /// Returns why the workload cannot go on, as the reason it ends failed, or blocked when a person
@@ -269,6 +304,7 @@ pub(super) fn prepare<W: Write>(
 
     let manifest = read_manifest(workload, workspace)?;
     choose_image(options, &manifest, stream)?;
+    provide_database(options, workload, &manifest);
     check_branch(workload, workspace, &manifest)?;
     set_up_tools(options, workload, workspace, &manifest, stream)
         .map_err(|e| format!("the event could not be written: {e}"))??;

@@ -76,8 +76,12 @@ fn run_one_gate(
     printed: &heph::process::Tail,
     tick: heph::process::Tick<'_>,
 ) -> Result<gate::GateResult, gate::NotRun> {
-    // A gate's secret is the one the executor holds, or else the environment's.
-    let lookup = |variable: &str| {
+    // A gate's secret is the one the executor holds, or else the environment's. The database of a
+    // contained run is the one started for it, and no other.
+    let lookup = |variable: &str| -> Option<String> {
+        if let Some(database) = crate::toolenv::declared(variable, environment) {
+            return database;
+        }
         secrets
             .gate(variable)
             .map(str::to_owned)
@@ -282,6 +286,9 @@ fn run_stack<W: Write>(
     let printed = heph::process::Tail::new(GATE_TAIL_LINES);
     // Typed, so that it is read for any lifetime of the name it is asked about.
     let lookup = |variable: &str| -> Option<String> {
+        if let Some(database) = crate::toolenv::declared(variable, environment) {
+            return database;
+        }
         secrets
             .gate(variable)
             .map(str::to_owned)

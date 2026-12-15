@@ -53,8 +53,7 @@ const READY_WITHIN: Duration = Duration::from_secs(90);
 const READY_POLL: Duration = Duration::from_millis(500);
 
 /// What proves an image holds a server and the program that makes its files.
-const HAS_POSTGRES: &str =
-    "ls /usr/lib/postgresql/*/bin/postgres /usr/lib/postgresql/*/bin/initdb /usr/lib/postgresql/*/bin/psql";
+const HAS_POSTGRES: &str = "ls /usr/lib/postgresql/*/bin/postgres /usr/lib/postgresql/*/bin/initdb /usr/lib/postgresql/*/bin/psql";
 
 /// What the container does: make a cluster in its own temporary directory as the run's user (whose
 /// number has no entry in the image's password file, which `initdb` needs, so the image's
@@ -190,7 +189,14 @@ pub fn sidecar_line(run: &str, owner: &str, image: &str) -> Vec<String> {
 /// has no route to the host or beyond, and labelled for the sweep.
 fn network_line(run: &str, owner: &str) -> Vec<String> {
     let name = name_of(run);
-    let mut line = words(&["docker", "network", "create", "--internal", "--driver", "bridge"]);
+    let mut line = words(&[
+        "docker",
+        "network",
+        "create",
+        "--internal",
+        "--driver",
+        "bridge",
+    ]);
     line.extend([
         "--label".to_owned(),
         format!("{OWNER_LABEL}={owner}"),
@@ -272,15 +278,19 @@ pub fn holds_limits(line: &[String]) -> Result<(), String> {
             "the database's container is not on exactly one network of the run's own: {networks:?}"
         ));
     }
-    if let Some(widening) = line
-        .iter()
-        .find(|word| WIDENING.iter().any(|flag| word == flag || word.starts_with(&format!("{flag}="))))
-    {
+    if let Some(widening) = line.iter().find(|word| {
+        WIDENING
+            .iter()
+            .any(|flag| word == flag || word.starts_with(&format!("{flag}=")))
+    }) {
         return Err(format!("the database's container is given {widening}"));
     }
     let options = values_of("--security-opt");
     if options.iter().any(|option| *option != "no-new-privileges") {
-        return Err("the database's container has a security option that is not no-new-privileges".to_owned());
+        return Err(
+            "the database's container has a security option that is not no-new-privileges"
+                .to_owned(),
+        );
     }
     if line
         .iter()
@@ -288,8 +298,14 @@ pub fn holds_limits(line: &[String]) -> Result<(), String> {
     {
         return Err("the database's password is in the command line".to_owned());
     }
-    if line.iter().any(|word| word.contains("PROXY") || word.contains("proxy")) {
-        return Err("the database's container is told of a proxy, which it has no network to reach".to_owned());
+    if line
+        .iter()
+        .any(|word| word.contains("PROXY") || word.contains("proxy"))
+    {
+        return Err(
+            "the database's container is told of a proxy, which it has no network to reach"
+                .to_owned(),
+        );
     }
     Ok(())
 }
@@ -490,7 +506,14 @@ pub fn drop_strays(owner: &str, going: &[String]) -> Vec<String> {
     let mut found = Vec::new();
     for arguments in [
         words(&["ps", "--all", "--filter", &filter, "--format", "{{.Names}}"]),
-        words(&["network", "ls", "--filter", &filter, "--format", "{{.Name}}"]),
+        words(&[
+            "network",
+            "ls",
+            "--filter",
+            &filter,
+            "--format",
+            "{{.Name}}",
+        ]),
     ] {
         for name in said(&arguments).unwrap_or_default().lines() {
             let name = name.trim().to_owned();
@@ -517,10 +540,14 @@ mod tests {
     }
 
     #[test]
-    fn the_script_that_serves_the_database_gives_the_run_user_an_entry_and_only_the_runs_role_the_network() {
+    fn the_script_that_serves_the_database_gives_the_run_user_an_entry_and_only_the_runs_role_the_network()
+     {
         assert!(SERVE.contains("libnss_wrapper.so"));
         assert!(SERVE.contains("host all run 0.0.0.0/0 scram-sha-256"));
-        assert!(!SERVE.contains("host all run 0.0.0.0/0 trust"), "the network is not trusted");
+        assert!(
+            !SERVE.contains("host all run 0.0.0.0/0 trust"),
+            "the network is not trusted"
+        );
         // The password is read from the environment inside the container, not written here.
         assert!(SERVE.contains("\\getenv pw HEPH_DB_PASSWORD"));
     }

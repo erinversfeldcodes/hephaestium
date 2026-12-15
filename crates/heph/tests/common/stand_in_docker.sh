@@ -95,6 +95,9 @@ case "$*" in
   net="$(head -n 1 "$state/containers/$host" | tr -d ' ')"
   case " $nets " in *" $net "*) echo 1; exit 0;; esac
   echo "connection refused" >&2; exit 2;;
+*/usr/local/bin/heph-hook*)
+  # The image's command check, which a contained agent run asks for before it starts.
+  echo "heph-hook @HOOK_VERSION@"; exit 0;;
 *usr/lib/postgresql*)
   [ -f "$state/postgres-images/$(file_of "$image")" ] && exit 0
   echo "no such file" >&2; exit 2;;

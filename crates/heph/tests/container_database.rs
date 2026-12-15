@@ -37,7 +37,8 @@ impl Rig {
         let state = root.join("state");
         let script = include_str!("common/stand_in_docker.sh")
             .replace("@STATE@", &state.display().to_string())
-            .replace("@IMAGES@", &format!("{WITH_POSTGRES}|{WITHOUT_POSTGRES}"));
+            .replace("@IMAGES@", &format!("{WITH_POSTGRES}|{WITHOUT_POSTGRES}"))
+            .replace("@HOOK_VERSION@", "0.0.0");
         let docker = bin.join("docker");
         std::fs::write(&docker, script).expect("a script");
         std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).expect("chmod");
@@ -47,10 +48,7 @@ impl Rig {
         unsafe {
             std::env::set_var(
                 "PATH",
-                format!(
-                    "{}:/usr/bin:/bin:/usr/sbin:/sbin",
-                    bin.display()
-                ),
+                format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", bin.display()),
             );
         }
         container::set(Some(Spec {
@@ -132,7 +130,10 @@ fn an_image_with_postgres_is_given_a_database_that_is_started_and_reachable_from
         "{}",
         rig.content("networks", SIDECAR)
     );
-    assert_eq!(rig.content("containers", SIDECAR).lines().next(), Some(format!(" {SIDECAR}").as_str()));
+    assert_eq!(
+        rig.content("containers", SIDECAR).lines().next(),
+        Some(format!(" {SIDECAR}").as_str())
+    );
     // The run's commands are on that network as well as on the limited one, so they reach it.
     let line = container::wrap(&["psql".to_owned()], Path::new("/work"), &[]).join(" ");
     assert!(
@@ -165,7 +166,11 @@ fn stopping_the_run_removes_its_database_and_its_network_and_the_commands_leave_
 
     database::stop();
 
-    assert!(rig.names("networks").is_empty(), "{:?}", rig.names("networks"));
+    assert!(
+        rig.names("networks").is_empty(),
+        "{:?}",
+        rig.names("networks")
+    );
     assert!(rig.names("containers").is_empty());
     assert_eq!(database::url(), None);
     let line = container::wrap(&["true".to_owned()], Path::new("/work"), &[]).join(" ");
@@ -208,13 +213,19 @@ fn a_database_whose_address_the_runs_network_does_not_reach_is_not_given_to_the_
     // Still running and not answering, for as long as it is waited for.
     let refused = database::start_within(RUN, OWNER, std::time::Duration::from_secs(1))
         .expect_err("it is not reachable");
-    assert!(matches!(&refused, Without::Failed(why) if why.contains("within 1 seconds")), "{refused}");
+    assert!(
+        matches!(&refused, Without::Failed(why) if why.contains("within 1 seconds")),
+        "{refused}"
+    );
     assert!(rig.names("containers").is_empty());
     // Ended, so it is not waited for at all.
     std::fs::write(rig.state.join("unreachable"), "exited").expect("a file");
     let refused = database::start(RUN, OWNER).expect_err("it is not reachable");
 
-    assert!(matches!(&refused, Without::Failed(why) if why.contains("could not be reached")), "{refused}");
+    assert!(
+        matches!(&refused, Without::Failed(why) if why.contains("could not be reached")),
+        "{refused}"
+    );
     assert_eq!(database::url(), None);
     // What was started for it is removed, and no command is put on a network for it.
     assert!(rig.names("containers").is_empty());
@@ -264,9 +275,16 @@ fn the_line_that_starts_the_database_has_the_limits_of_every_contained_run_and_n
     // and no host directory, port or device.
     assert!(!text.contains("heph-run"), "{text}");
     assert!(!text.contains("HTTP_PROXY"), "{text}");
-    assert!(!line.iter().any(|word| word == "--mount" || word == "-v" || word == "--publish"));
+    assert!(
+        !line
+            .iter()
+            .any(|word| word == "--mount" || word == "-v" || word == "--publish")
+    );
     // The password is given by name, so that it is in no command line.
-    assert!(text.contains("-e HEPH_DB_PASSWORD") && !text.contains("HEPH_DB_PASSWORD="), "{text}");
+    assert!(
+        text.contains("-e HEPH_DB_PASSWORD") && !text.contains("HEPH_DB_PASSWORD="),
+        "{text}"
+    );
 }
 
 #[test]
@@ -277,7 +295,11 @@ fn a_line_that_widens_a_limit_is_found_by_the_check() {
     let good = database::sidecar_line(RUN, OWNER, WITH_POSTGRES);
     let with = |extra: &[&str]| -> Vec<String> {
         let mut words = good.clone();
-        let at = words.iter().position(|word| word == "--init").expect("--init") + 1;
+        let at = words
+            .iter()
+            .position(|word| word == "--init")
+            .expect("--init")
+            + 1;
         for (offset, word) in extra.iter().enumerate() {
             words.insert(at + offset, (*word).to_owned());
         }
@@ -330,7 +352,10 @@ fn the_network_of_a_run_is_made_internal_and_labelled_for_the_sweep() {
 
     let text = made.join(" ");
     assert!(made.iter().any(|word| word == "--internal"), "{text}");
-    assert!(text.contains(&format!("--label dev.hephaestium.run-database={OWNER}")), "{text}");
+    assert!(
+        text.contains(&format!("--label dev.hephaestium.run-database={OWNER}")),
+        "{text}"
+    );
     assert!(!made.iter().any(|word| word == "host"), "{text}");
     database::stop();
 }

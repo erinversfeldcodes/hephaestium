@@ -22,6 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 
+use crate::container_database;
 use crate::layout;
 use crate::link::{Claim, Client, Failure, Token};
 use crate::run::{self, CONTAINER_VARIABLE};
@@ -942,6 +943,25 @@ fn drop_stray_databases(runs: &Path) {
         }
         Err(why) => eprintln!("heph: worker: could not look for databases left behind: {why}"),
     }
+    // A contained run's database is a container and a network of Docker's, which a run that was
+    // killed leaves running. What carries this runs directory's label and belongs to no run that
+    // is going is removed.
+    let going = run_database::held_runs(runs);
+    for name in container_database::drop_strays(&container_database::owner_of(runs), &going) {
+        println!("heph: worker: removed {name}, the database of a contained run that is over");
+    }
+}
+
+/// Removes the database a contained run was given when this is dropped, however the run ended:
+/// an executor that was killed could not remove it itself.
+struct ContainedDatabase {
+    run: String,
+}
+
+impl Drop for ContainedDatabase {
+    fn drop(&mut self) {
+        container_database::drop_run(&self.run);
+    }
 }
 
 /// A name that is safe to make a directory of.
@@ -1038,6 +1058,10 @@ fn serve_in(
         )
     })?;
     println!("workload {}: running", claim.id);
+    let _contained_database =
+        matches!(options.containment, Containment::Container(_)).then(|| ContainedDatabase {
+            run: run_database::run_name(&claim.id),
+        });
 
     let output = child.stdout.take().ok_or("the executor has no output")?;
     let lines = read_lines(output);
