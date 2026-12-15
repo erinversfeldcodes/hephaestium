@@ -347,21 +347,6 @@ defmodule ControlPlane.Tickets do
     )
   end
 
-  @doc "The commits, and the pull requests where a subject names one, that landed a ticket's goal, in words."
-  @spec landing_names([map()]) :: String.t()
-  def landing_names(landing) do
-    landing
-    |> Enum.map(fn
-      %{"pullRequest" => number, "sha" => sha} when is_integer(number) ->
-        "##{number} (#{String.slice(sha, 0, 7)})"
-
-      %{"sha" => sha} ->
-        "commit #{String.slice(sha, 0, 7)}"
-    end)
-    |> Enum.join(", ")
-    |> then(&"one of the base's changes since the run began (#{&1})")
-  end
-
   # The checks were green and the reviews did not approve it.
   def settled(workload, {:review_failed, lenses, extra}, _notes) do
     first_error(
@@ -434,6 +419,21 @@ defmodule ControlPlane.Tickets do
 
   # A pull request closed without merging: whoever closed it knows, so only the label goes.
   def settled(workload, :abandoned, _notes), do: first_error([remove_label(workload, @running)])
+
+  @doc "The commits, and the pull requests where a subject names one, that landed a ticket's goal, in words."
+  @spec landing_names([map()]) :: String.t()
+  def landing_names(landing) do
+    landing
+    |> Enum.map(fn
+      %{"pullRequest" => number, "sha" => sha} when is_integer(number) ->
+        "##{number} (#{String.slice(sha, 0, 7)})"
+
+      %{"sha" => sha} ->
+        "commit #{String.slice(sha, 0, 7)}"
+    end)
+    |> Enum.join(", ")
+    |> then(&"one of the base's changes since the run began (#{&1})")
+  end
 
   # Where a person answers a hand-over, and what each answer does: the only steps the comment
   # may describe are ones the dashboard has.
