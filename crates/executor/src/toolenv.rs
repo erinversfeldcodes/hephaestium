@@ -4,8 +4,11 @@
 //!
 //! The home is the workspace's own. What its setup fetches is first filled from the machine's
 //! shared caches and published back to them after, so a package fetched once is not fetched
-//! again. The database is made and dropped by the runtime that starts the executor,
-//! on a server that holds nothing but runs' databases; the executor only passes it on.
+//! again. The database of a run that is not contained is made and dropped by the runtime that
+//! starts the executor, on a server that holds nothing but runs' databases; the executor only
+//! passes it on. That one is an address on the host, which a container cannot reach, so a contained
+//! run is given the database started for it in a container of its own (`heph::container_database`),
+//! and never the host's.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

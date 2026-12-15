@@ -4,7 +4,7 @@
 //! container on a network only this run's containers share, and removed with the run. A run whose
 //! image holds none, or whose repository needs none, has none and is told so.
 //!
-//! The container is a stand-in `docker` (heph's tests/common/stand_in_docker.sh) that logs each
+//! The container is a stand-in `docker` (`tests/common/stand_in_docker.sh` of heph) that logs each
 //! call, keeps the containers and networks it is asked for as files, runs a foreground command
 //! where it stands, and says a database is reachable only from a container on the network the
 //! database is on. No real image or daemon is used here.
@@ -28,7 +28,7 @@ fn needing_a_database() -> String {
         + "\n[gates.test]\nrun = [\"sh\", \"-c\", \"echo $DATABASE_URL > ../gate-saw\"]\ntimeout_seconds = 30\n\n[gates.test.requires]\nDATABASE_URL = \"env\"\n"
 }
 
-fn naming(text: String, image: &str) -> String {
+fn naming(text: &str, image: &str) -> String {
     format!("{text}\n[worker]\nimage = \"{image}\"\n")
 }
 
@@ -224,7 +224,7 @@ fn a_gate_that_needs_a_database_url_is_given_the_runs_database_in_a_contained_ru
 
 #[test]
 fn an_image_that_the_repository_names_and_that_holds_postgres_is_the_one_the_database_runs_in() {
-    let rig = a_rig("cdb-own", &naming(needing_a_database(), OWN));
+    let rig = a_rig("cdb-own", &naming(&needing_a_database(), OWN));
     let docker = stand_in(&rig.scratch, &[OWN]);
 
     let ran = run_extra(
@@ -270,8 +270,8 @@ fn an_image_without_postgres_is_given_no_database_and_none_of_the_hosts() {
         "an address it cannot reach: {seen}"
     );
     assert!(!seen.contains("127.0.0.1"), "{seen}");
-    assert!(docker.detached().is_empty());
-    assert!(docker.names("networks").is_empty());
+    assert_eq!(docker.detached().len(), 0);
+    assert_eq!(docker.names("networks").len(), 0);
     assert!(
         ran.stderr().contains("no PostgreSQL"),
         "the log says why: {}",
@@ -294,8 +294,8 @@ fn a_repository_that_needs_no_database_is_given_none_even_where_its_image_has_po
 
     assert_eq!(ran.code(), 0, "{}", ran.stderr());
     assert_eq!(database_url_of(&saw(&ran)), "", "{}", saw(&ran));
-    assert!(docker.detached().is_empty());
-    assert!(docker.names("networks").is_empty());
+    assert_eq!(docker.detached().len(), 0);
+    assert_eq!(docker.names("networks").len(), 0);
 }
 
 #[test]
@@ -316,8 +316,8 @@ fn a_database_the_runs_network_does_not_reach_is_not_given_and_nothing_is_left()
     assert_eq!(ran.code(), 0, "{}", ran.stderr());
     assert_eq!(database_url_of(&saw(&ran)), "", "{}", saw(&ran));
     assert!(ran.stderr().contains("reach"), "{}", ran.stderr());
-    assert!(docker.names("containers").is_empty());
-    assert!(docker.names("networks").is_empty());
+    assert_eq!(docker.names("containers").len(), 0);
+    assert_eq!(docker.names("networks").len(), 0);
 }
 
 #[test]

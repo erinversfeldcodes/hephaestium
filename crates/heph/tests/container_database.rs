@@ -1,7 +1,7 @@
 //! A contained run's database: PostgreSQL started for the run in a container of the run's own
 //! image, on a network only that run's containers share, and removed with the run.
 //!
-//! The container is a stand-in `docker` (tests/common/stand_in_docker.sh) that keeps the
+//! The container is a stand-in `docker` (`tests/common/stand_in_docker.sh`) that keeps the
 //! containers and networks it is asked for as files, and says a database is reachable only from a
 //! container that is on the network the database is on. No real image or daemon is used here.
 
@@ -152,8 +152,8 @@ fn an_image_without_postgres_is_given_no_database_and_nothing_is_made_for_one() 
 
     assert_eq!(refused, Without::NoPostgres);
     assert_eq!(database::url(), None);
-    assert!(rig.names("networks").is_empty());
-    assert!(rig.names("containers").is_empty());
+    assert_eq!(rig.names("networks").len(), 0);
+    assert_eq!(rig.names("containers").len(), 0);
     let line = container::wrap(&["psql".to_owned()], Path::new("/work"), &[]).join(" ");
     assert!(!line.contains("heph-db"), "{line}");
 }
@@ -171,7 +171,7 @@ fn stopping_the_run_removes_its_database_and_its_network_and_the_commands_leave_
         "{:?}",
         rig.names("networks")
     );
-    assert!(rig.names("containers").is_empty());
+    assert_eq!(rig.names("containers").len(), 0);
     assert_eq!(database::url(), None);
     let line = container::wrap(&["true".to_owned()], Path::new("/work"), &[]).join(" ");
     assert!(!line.contains("heph-db"), "{line}");
@@ -217,7 +217,7 @@ fn a_database_whose_address_the_runs_network_does_not_reach_is_not_given_to_the_
         matches!(&refused, Without::Failed(why) if why.contains("within 1 seconds")),
         "{refused}"
     );
-    assert!(rig.names("containers").is_empty());
+    assert_eq!(rig.names("containers").len(), 0);
     // Ended, so it is not waited for at all.
     std::fs::write(rig.state.join("unreachable"), "exited").expect("a file");
     let refused = database::start(RUN, OWNER).expect_err("it is not reachable");
@@ -228,8 +228,8 @@ fn a_database_whose_address_the_runs_network_does_not_reach_is_not_given_to_the_
     );
     assert_eq!(database::url(), None);
     // What was started for it is removed, and no command is put on a network for it.
-    assert!(rig.names("containers").is_empty());
-    assert!(rig.names("networks").is_empty());
+    assert_eq!(rig.names("containers").len(), 0);
+    assert_eq!(rig.names("networks").len(), 0);
     let line = container::wrap(&["true".to_owned()], Path::new("/work"), &[]).join(" ");
     assert!(!line.contains("heph-db"), "{line}");
 }

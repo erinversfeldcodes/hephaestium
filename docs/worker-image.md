@@ -202,10 +202,36 @@ Left out, because no gate or test of the manifest runs it:
 
 | Left out | Why | When to add it |
 | --- | --- | --- |
-| Playwright browsers | only `e2e` uses them, and `e2e` needs the app running against a database and a bucket (`BASE_URL`, `DATABASE_URL`), which a contained run is not given | when `e2e` can be run in a container: `npx playwright install --with-deps chromium` in `gazebolang.Dockerfile`, which also needs the Playwright CDN (below) |
-| `sqlx-cli` | only `just db-migrate` | when a run is given a database and applies migrations itself |
+| Playwright browsers | only `e2e` uses them. `e2e` needs the app running against a database, which a contained run is now given ([below](#the-database-a-contained-run-is-given)), and a bucket (`BASE_URL`), which it is not | when `e2e` is run in a container: `npx playwright install --with-deps chromium` in the repository's image, which also needs the Playwright CDN (below) |
+| `sqlx-cli` | only `just db-migrate`, which a run does with the `web` binary or by hand; a run now has a database to apply migrations to | when a gate runs `just db-migrate` |
 | `cargo-leptos` | only `just dev` and `just build-release`; the gates do not build the site | when a gate builds the site |
 | `docker`, `psql` | the stack's services come from the runtime, not from inside a run | never, in the image |
+
+## The database a contained run is given
+
+The host's run database is an address on the host's loopback, which from inside a container is
+the container's own. So a contained run is not given that one. Where the repository's manifest
+declares `DATABASE_URL` in the `requires` of a gate or of its stack, the run does not only read,
+and the repository's image holds PostgreSQL (`postgres`, `initdb` and `psql` under
+`/usr/lib/postgresql/*/bin`, and `libnss-wrapper`, which the run's user, with no passwd entry,
+needs for `initdb`), the run is given one of its own:
+
+- a container of the repository's image, started once for the run, makes a cluster in its own
+  capped `/tmp`, a role `run` (not a superuser, may make databases) and a database `app`, and
+  serves them on a Docker network of the run's own that is `--internal`, so it has no route out;
+- the run's commands are on that network as well as on the limited one, so `DATABASE_URL`
+  (`postgres://run:<password>@heph-db-<run>:5432/app`) connects from inside their containers, and
+  a container of another run, which is not on it, cannot reach it;
+- the run's gates that declare `DATABASE_URL` are given the same address, and the host's is never
+  passed to a contained run;
+- the container and the network are removed when the run ends, and by the worker when the run's
+  executor was killed and at the worker's start; the data was in memory and goes with them.
+
+Where the image holds no PostgreSQL, the manifest declares no `DATABASE_URL` or the database could
+not be reached from the run's network (it is checked with `select 1` from a container of the run
+before the address is given), `DATABASE_URL` is absent and the agent's prompt says that no database
+was given and why. The agent is told to use the one it has and start none of its own. The decision
+is [ADR 0091](adr/0091-a-contained-run-is-given-a-postgresql-started-for-it-in-a-container-of-its-own-on-a-network-only-its-containers-share.md).
 
 ## What a contained gate needs from the network
 
@@ -326,5 +352,7 @@ only its push job writes, every action is pinned, no `latest`) is read from the 
   release holds no `heph-hook` (that release predates the command check, and has no `linux-arm64`
   tarball at all, so an arm64 Docker daemon, such as this Mac's, cannot use it until a release that
   ships one). The source path is the proven one.
-- **`test` and `e2e` are not proven in the container**: they need a database, a secret and a
-  running app, which the test deliberately has none of.
+- **`test` and `e2e` are not proven by this test**: they need a database, a secret and a running
+  app, which the test deliberately has none of. A contained run is given the database
+  ([above](#the-database-a-contained-run-is-given)), and `e2e` still needs `BASE_URL` and the
+  Playwright browsers.
