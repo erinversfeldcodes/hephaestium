@@ -33,6 +33,9 @@ defmodule ControlPlane.Workload do
     # What settle handed to a person instead of revising, and their answer: names, text, and
     # once answered `answer` ("confirm" or "wrong"), `reason`, `by` and `at`.
     field :hand_over, :map
+    # The commits that landed on the base what this run's pull request would have changed, once
+    # the pull request changes nothing against it: the ticket is met by another change.
+    field :landed_elsewhere, :map
     # What settle found of the ticket's aim for each head of the pull request, by commit.
     field :aims, :map, default: %{}
     # The branch an epic's delivery workload carries to the default branch; nil for every other.

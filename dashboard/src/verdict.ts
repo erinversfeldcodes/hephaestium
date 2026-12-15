@@ -52,6 +52,8 @@ export function triggerWords(trigger: VerdictTrigger): string | null {
       return "after a re-approval";
     case "rolled_up":
       return "rolled up from the tickets under it";
+    case "landed_elsewhere":
+      return "after another change landed what its pull request would have";
     case "unknown":
       return null;
   }

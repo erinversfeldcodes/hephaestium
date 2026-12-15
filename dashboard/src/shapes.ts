@@ -830,6 +830,7 @@ export const verdictTrigger = variants("kind", {
   scheduled: object({}),
   reapproved: object({}),
   rolled_up: object({}),
+  landed_elsewhere: object({ pullRequest: maybeStr("pullRequest") }),
   unknown: object({}),
 });
 export type VerdictTrigger = Type<typeof verdictTrigger>;

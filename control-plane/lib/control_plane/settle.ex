@@ -320,8 +320,18 @@ defmodule ControlPlane.Settle do
 
   defp settle(workload) do
     with {:ok, number} <- Workloads.pull_request_number(workload),
-         {:ok, pull} <- CodeHost.change(workload.repository, number),
-         {:ok, verdict} <- conflicted(workload, pull, number),
+         {:ok, pull} <- CodeHost.change(workload.repository, number) do
+      case landed_elsewhere(workload, pull, number) do
+        {:landed, landing} -> end_landed(workload, pull, number, landing)
+        :no -> settle_pull(workload, pull, number)
+      end
+    else
+      {:error, reason} -> {:waiting, to_string(reason)}
+    end
+  end
+
+  defp settle_pull(workload, pull, number) do
+    with {:ok, verdict} <- conflicted(workload, pull, number),
          {:ok, verdict} <- read_logs(workload, verdict),
          :ok <- AimCheck.look(workload, pull, number),
          {:ok, verdict} <- behind(workload, pull, number, verdict),
@@ -335,6 +345,114 @@ defmodule ControlPlane.Settle do
       {:error, reason} -> {:waiting, to_string(reason)}
       {:waiting, reason} -> {:waiting, reason}
     end
+  end
+
+  # A pull request of the runtime's own that changes nothing against its base, with commits landed
+  # on that base since the ticket's first run, has had its change made there by another pull
+  # request or a person's commit: the ticket's goal is met by another change. Nothing else is read
+  # as that. A diff that is not empty, one that cannot be read, a branch that is not the runtime's
+  # and a base that gained nothing all leave the pull request to be settled as it always was, and
+  # whether the goal is truly met is the goal judge's to say afterwards, as for any merged ticket.
+  defp landed_elsewhere(workload, %{state: :open, merged: false} = pull, number) do
+    with true <- owned?(workload, pull),
+         {:ok, []} <- CodeHost.change_files(workload.repository, number, pages: :first),
+         [_ | _] = landing <- landed_commits(workload) do
+      {:landed, landing}
+    else
+      _ -> :no
+    end
+  end
+
+  defp landed_elsewhere(_workload, _pull, _number), do: :no
+
+  # What the base gained since the ticket's first run began, newest first and without merges,
+  # each with the pull request its subject names (`(#102)`) where it names one.
+  @landed_listed 5
+
+  defp landed_commits(workload) do
+    since =
+      workload.repository
+      |> Workloads.for_ticket(workload.ticket_number)
+      |> Enum.map(& &1.inserted_at)
+      |> Enum.min(DateTime, fn -> workload.inserted_at end)
+
+    case CodeHost.recent_commits(workload.repository, since) do
+      {:ok, commits} ->
+        commits
+        |> Enum.reject(&(length(&1.parents) > 1))
+        |> Enum.take(@landed_listed)
+        |> Enum.map(fn %{sha: sha, message: message} ->
+          subject = message |> String.split("\n", parts: 2) |> hd() |> String.slice(0, 200)
+          %{"sha" => sha, "subject" => subject, "pullRequest" => landing_pull(subject)}
+        end)
+
+      {:error, _} ->
+        []
+    end
+  end
+
+  defp landing_pull(subject) do
+    case Regex.run(~r/\(#(\d+)\)\s*$/, subject) do
+      [_, number] -> String.to_integer(number)
+      _ -> nil
+    end
+  end
+
+  # The ticket is done by what landed: its own pull request is closed with the reason, the landing
+  # is kept on the run so the figures count it as met by another change, the ticket is told, and
+  # the goal judge is asked as for a merged ticket. The claim is for the head, so two passes say
+  # it once; it is given up if anything could not be written, and the pass is tried again.
+  defp end_landed(workload, pull, number, landing) do
+    repository = workload.repository
+    n = String.to_integer(to_string(number))
+    sha = pull.head_sha || ""
+
+    if SettleAnnouncement.claim(repository, n, sha, "landed") do
+      with :ok <- Workloads.keep_landed_elsewhere(workload.id, %{"commits" => landing}),
+           :ok <- landed_comment(repository, number, landing),
+           :ok <- CodeHost.close_change(repository, number),
+           :ok <- Tickets.settled(workload, {:landed_elsewhere, landing}) do
+        evaluate_landed(workload)
+        finish(workload, {:landed_elsewhere, landing})
+      else
+        {:error, message} ->
+          SettleAnnouncement.release(repository, n, sha, "landed")
+          {:waiting, "could not end the ticket as already done: #{message}"}
+      end
+    else
+      finish(workload, {:landed_elsewhere, landing})
+    end
+  end
+
+  defp landed_comment(repository, number, landing) do
+    text =
+      "**Hephaestium:** closing this pull request. It changes nothing against the base now: the " <>
+        "change it makes landed there through #{Tickets.landing_names(landing)}, so the ticket's " <>
+        "goal is met by another change and this pull request is not needed. A person who " <>
+        "disagrees can reopen it."
+
+    case CodeHost.comment_on_change(repository, number, text) do
+      {:error, message} -> {:error, message}
+      _ -> :ok
+    end
+  end
+
+  # The goal is judged as a merged ticket's is, where the repository opted in. A judgement that
+  # could not be started is logged and never undoes the ending.
+  defp evaluate_landed(workload) do
+    case Evaluations.after_merge(workload, nil, :landed_elsewhere) do
+      {:started, id} ->
+        Logger.info("started evaluation #{id} of ticket #{workload.ticket_number}")
+
+      {:skipped, reason} ->
+        Logger.info("no evaluation of ticket #{workload.ticket_number}: #{inspect(reason)}")
+    end
+  rescue
+    exception ->
+      Logger.error(
+        "could not start an evaluation of ticket #{workload.ticket_number}: " <>
+          Exception.message(exception)
+      )
   end
 
   # A pull request that has merged, for a repository that opted in, is followed by a
@@ -467,7 +585,8 @@ defmodule ControlPlane.Settle do
   # any check exists.
   defp behind(workload, %{state: :open, mergeability: :behind} = pull, number, verdict)
        when verdict == :done or is_tuple(verdict) do
-    if owned?(workload, pull) and brought_in_first?(workload, pull, verdict) do
+    if owned?(workload, pull) and
+         (brought_in_first?(workload, pull, verdict) or base_changed_all?(workload, pull, number)) do
       case base_moved(workload, pull, number) do
         {:ok, %{"commits" => [_ | _]} = moved} ->
           update_base(workload, moved, pull, number, verdict)
@@ -503,6 +622,20 @@ defmodule ControlPlane.Settle do
   end
 
   defp brought_in_first?(_workload, _pull, _verdict), do: false
+
+  # A failing pull request whose every file the base has changed since is brought up to date even
+  # where it would not be handed over to be merged: with the base in, what the pull request still
+  # changes is what the base does not already have, and a change that is wholly on the base is
+  # seen as one (`landed_elsewhere/3`) and not revised for. Read-only until it says yes.
+  defp base_changed_all?(workload, pull, number) do
+    with {:ok, [_ | _] = mine} <-
+           CodeHost.change_files(workload.repository, number, pages: :first),
+         {:ok, %{"overlappingFiles" => theirs}} <- base_moved(workload, pull, number) do
+      Enum.all?(mine, &(&1 in theirs))
+    else
+      _ -> false
+    end
+  end
 
   # Only a same-repository branch the runtime made is updated: the runtime owns it.
   defp owned?(workload, pull) do

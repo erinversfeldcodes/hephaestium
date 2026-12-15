@@ -65,6 +65,7 @@ describe("the verdict in words", () => {
     [{ kind: "scheduled" }, "judged again on schedule"],
     [{ kind: "reapproved" }, "after a re-approval"],
     [{ kind: "rolled_up" }, "rolled up from the tickets under it"],
+    [{ kind: "landed_elsewhere", pullRequest: null }, "after another change landed what its pull request would have"],
     [{ kind: "unknown" }, null],
   ])("says what prompted it: %j", (trigger, words) => {
     expect(triggerWords(trigger)).toBe(words);

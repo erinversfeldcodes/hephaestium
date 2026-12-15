@@ -1853,7 +1853,8 @@ defmodule ControlPlane.Workloads do
           tag: fragment("?->'provenance'->>'athenaeumTag'", w.record),
           review_verdict: fragment("?->'review'->>'verdict'", w.record),
           verdict: fragment("?->'completeness'->>'verdict'", w.record),
-          pull_request: fragment("?->'pullRequest'", w.record)
+          pull_request: fragment("?->'pullRequest'", w.record),
+          landed: not is_nil(w.landed_elsewhere)
         }
     )
   end
@@ -1933,6 +1934,20 @@ defmodule ControlPlane.Workloads do
 
   def keep_hand_over(workload_id, names, text),
     do: set_hand_over(workload_id, %{"names" => names, "text" => text, "answer" => nil})
+
+  @doc """
+  Keep that the ticket's goal landed through another change: the commits that did, each with the
+  pull request that carried it where its subject names one. The ticket is then met by another
+  change, and is not counted as one that failed.
+  """
+  @spec keep_landed_elsewhere(Ecto.UUID.t(), map()) :: :ok
+  def keep_landed_elsewhere(workload_id, %{} = landing) do
+    Repo.update_all(from(w in Workload, where: w.id == ^workload_id),
+      set: [landed_elsewhere: landing, updated_at: DateTime.utc_now()]
+    )
+
+    :ok
+  end
 
   defp set_hand_over(workload_id, value) do
     Repo.update_all(from(w in Workload, where: w.id == ^workload_id),

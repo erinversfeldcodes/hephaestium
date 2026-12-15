@@ -252,10 +252,19 @@ defmodule ControlPlane.Outcomes do
   # Decided is merged or not: a pull request that merged, one that was closed, or a ticket whose
   # newest run that makes the change ended without one and nothing is left to run. Anything else
   # is still open, and is neither counted for nor against.
-  defp delivery(_runs, %{state: "merged"}), do: :delivered
-  defp delivery(_runs, %{state: "closed"}), do: :not_delivered
+  #
+  # A ticket whose goal another pull request landed is neither: its own pull request was closed
+  # because the base already had its change, so it is not a failure, and it delivered nothing.
+  defp delivery(runs, pull) do
+    if Enum.any?(runs, & &1.landed),
+      do: :met_elsewhere,
+      else: decided_delivery(runs, pull)
+  end
 
-  defp delivery(runs, nil) do
+  defp decided_delivery(_runs, %{state: "merged"}), do: :delivered
+  defp decided_delivery(_runs, %{state: "closed"}), do: :not_delivered
+
+  defp decided_delivery(runs, nil) do
     active = ControlPlane.WorkloadState.active()
     ended_badly = ControlPlane.WorkloadState.failed() ++ ["cancelled"]
 
@@ -268,7 +277,7 @@ defmodule ControlPlane.Outcomes do
        else: :open
   end
 
-  defp delivery(_runs, _open), do: :open
+  defp decided_delivery(_runs, _open), do: :open
 
   # The newest judgement of whether the goal is met that was made once the pull request had
   # merged. One made before is the evidence the merge was made on, not what came of it.
@@ -328,6 +337,7 @@ defmodule ControlPlane.Outcomes do
   defp row(name, tickets, group) do
     delivered = Enum.count(tickets, &(&1.delivery == :delivered))
     not_delivered = Enum.count(tickets, &(&1.delivery == :not_delivered))
+    met_elsewhere = Enum.count(tickets, &(&1.delivery == :met_elsewhere))
     # What came of a merge is compared over the tickets whose base was not red.
     merged = Enum.filter(tickets, &(&1.delivery == :delivered and &1.base_checks != "red"))
 
@@ -340,7 +350,8 @@ defmodule ControlPlane.Outcomes do
       delivery: %{
         delivered: delivered,
         not_delivered: not_delivered,
-        open: length(tickets) - delivered - not_delivered,
+        met_elsewhere: met_elsewhere,
+        open: length(tickets) - delivered - not_delivered - met_elsewhere,
         rate: rate(delivered, delivered + not_delivered)
       },
       review_rounds: stat(Enum.map(tickets, &rounds(&1, group, name))),
