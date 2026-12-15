@@ -221,6 +221,81 @@ defmodule ControlPlane.ExecutorLinkTest do
     end
   end
 
+  describe "a worker's last cleanup" do
+    test "is kept when the worker says what it removed and freed, with when", ctx do
+      assert %{status: 200, body: %{"recorded" => true}} =
+               StandInWorker.cleanup(ctx.port, ctx.mine, %{removed: 3, freedBytes: 2_000_000_000})
+
+      token = Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id)
+      assert token.cleanup_removed == 3
+      assert token.cleanup_freed_bytes == 2_000_000_000
+      assert token.cleanup_at
+    end
+
+    test "is only the last one, and leaves what the worker said of its disk alone", ctx do
+      StandInWorker.disk(ctx.port, ctx.mine, %{
+        refusing: true,
+        freeBytes: 1_000_000_000,
+        floorBytes: 5_000_000_000
+      })
+
+      before = Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id)
+      StandInWorker.cleanup(ctx.port, ctx.mine, %{removed: 3, freedBytes: 900})
+      StandInWorker.cleanup(ctx.port, ctx.mine, %{removed: 0, freedBytes: 0})
+
+      token = Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id)
+      assert token.cleanup_removed == 0
+      assert token.cleanup_freed_bytes == 0
+
+      for field <-
+            ~w(disk_refusing disk_free_bytes disk_floor_bytes disk_reported_at disk_refusing_since disk_cleared_at)a do
+        assert Map.fetch!(token, field) == Map.fetch!(before, field), "#{field} was changed"
+      end
+    end
+
+    test "is kept for the token that said it and for no other", ctx do
+      StandInWorker.cleanup(ctx.port, ctx.theirs, %{removed: 1, freedBytes: 1})
+
+      assert Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id).cleanup_at == nil
+    end
+
+    test "is refused without a device token, and a body that does not say is a 400", ctx do
+      assert %{status: 401} = StandInWorker.cleanup(ctx.port, nil, %{removed: 1, freedBytes: 1})
+
+      assert %{status: 400} =
+               StandInWorker.cleanup(ctx.port, ctx.mine, %{removed: -1, freedBytes: 1})
+
+      assert %{status: 400} = StandInWorker.cleanup(ctx.port, ctx.mine, %{removed: 1})
+      assert Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id).cleanup_at == nil
+    end
+
+    test "is accepted with fields a newer worker adds, which are ignored", ctx do
+      assert %{status: 200} =
+               StandInWorker.cleanup(ctx.port, ctx.mine, %{
+                 removed: 2,
+                 freedBytes: 5,
+                 somethingNew: "later"
+               })
+
+      assert Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id).cleanup_removed == 2
+    end
+
+    test "is not reported by a worker of an older release, and the rest of its words still count",
+         ctx do
+      assert %{status: 200} =
+               StandInWorker.disk(ctx.port, ctx.mine, %{
+                 refusing: false,
+                 freeBytes: 9,
+                 floorBytes: 2
+               })
+
+      token = Repo.get!(ControlPlane.DeviceToken, ctx.mine_record.id)
+      assert token.disk_reported_at
+      assert token.cleanup_at == nil
+      assert token.cleanup_removed == nil
+    end
+  end
+
   describe "which workspaces a worker may clear" do
     defp set(id, changes),
       do: Repo.update_all(from(w in Workload, where: w.id == ^id), set: changes)
@@ -1082,6 +1157,21 @@ defmodule ControlPlane.ExecutorLinkTest do
 
     defp csrf_for(login), do: Csrf.token(settings(), login)
     defp body(conn), do: Jason.decode!(conn.resp_body)
+
+    test "list a worker's last cleanup, and none for a worker that has not reported one" do
+      {:ok, %{record: said}} = DeviceTokens.issue(@person, "said")
+      {:ok, %{record: silent}} = DeviceTokens.issue(@person, "silent")
+      DeviceTokens.cleanup(said, 3, 2_000_000_000)
+      DeviceTokens.cleanup(said, 2, 1_500_000_000)
+
+      tokens = body(browser(:get, "/api/device-tokens", cookie: as(@person)))["tokens"]
+
+      assert %{"cleanup" => %{"removed" => 2, "freedBytes" => 1_500_000_000, "at" => at}} =
+               Enum.find(tokens, &(&1["id"] == said.id))
+
+      assert at
+      assert %{"cleanup" => nil} = Enum.find(tokens, &(&1["id"] == silent.id))
+    end
 
     test "make a token with a session and a CSRF token, and show it once" do
       conn =

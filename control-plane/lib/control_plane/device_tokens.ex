@@ -130,6 +130,19 @@ defmodule ControlPlane.DeviceTokens do
     :ok
   end
 
+  @doc """
+  Keep what the executor says its last clean-up of finished runs' workspaces did, in place of the
+  one before. What it said of its disk is left as it was.
+  """
+  @spec cleanup(%DeviceToken{}, non_neg_integer(), non_neg_integer()) :: :ok
+  def cleanup(%DeviceToken{id: id}, removed, freed) do
+    Repo.update_all(from(t in DeviceToken, where: t.id == ^id),
+      set: [cleanup_removed: removed, cleanup_freed_bytes: freed, cleanup_at: now()]
+    )
+
+    :ok
+  end
+
   @doc "A login's tokens that are not revoked, whatever the case it was written in."
   @spec working(String.t()) :: [%DeviceToken{}]
   def working(login) do
