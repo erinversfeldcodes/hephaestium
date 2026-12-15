@@ -98,3 +98,26 @@ fn a_command_line_that_cannot_be_understood_is_a_usage_error() {
         assert!(stderr(&output).contains("Usage: heph "), "for {args:?}");
     }
 }
+
+#[test]
+fn a_manifest_that_names_a_worker_image_is_valid_and_a_bare_name_is_refused() {
+    let scratch = Scratch::new("worker-image");
+    let manifest = |image: &str| {
+        format!(
+            "schema_version = 0\n\n[components.app]\nroot = \".\"\npaths = [\"**\"]\n\n[worker]\nimage = \"{image}\"\n"
+        )
+    };
+    scratch.write("good.toml", &manifest("ghcr.io/org/image:1.2.3"));
+    scratch.write("bare.toml", &manifest("image:1.2.3"));
+
+    let good = heph_in(&scratch.0, &["manifest", "check", "good.toml"]);
+    assert_eq!(good.status.code(), Some(0), "stderr: {}", stderr(&good));
+
+    let bare = heph_in(&scratch.0, &["manifest", "check", "bare.toml"]);
+    assert_eq!(bare.status.code(), Some(1));
+    assert!(
+        stderr(&bare).contains("bare.toml: $.worker.image: "),
+        "stderr: {}",
+        stderr(&bare)
+    );
+}

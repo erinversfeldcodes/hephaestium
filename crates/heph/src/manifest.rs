@@ -39,6 +39,16 @@ pub struct Manifest {
     /// A stack a run can start, reach, drive with one journey and stop, to prove a change by
     /// using it. Absent means the repository has none.
     pub stack: Option<Stack>,
+    /// The worker image the repository's runs happen in, when it has one of its own. Absent
+    /// means the worker's own image.
+    pub worker: Option<Worker>,
+}
+
+/// The repository's own worker image.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Worker {
+    /// A registry-qualified OCI reference with a tag or an `@sha256:` digest.
+    pub image: String,
 }
 
 /// A stack a repository can run to prove a change by using it.

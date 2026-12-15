@@ -1,7 +1,7 @@
 schema_version = 0
 
 source = "https://github.com/erinversfeldcodes/athenaeum"
-rev = "v0.36.0"
-commit = "5bc1cea212f078cef1790c53336f50fbc29fc4d3"
+rev = "v0.38.0"
+commit = "2d6cd761f2f0be920ee9be07d12bb94721e7fdad"
 skills = ["verify-and-followup", "completion-audit", "mutation-probe", "feature-completeness", "refine"]
 harnesses = ["claude-code"]
