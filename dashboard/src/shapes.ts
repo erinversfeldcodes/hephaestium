@@ -559,6 +559,14 @@ export const diskReport = object({
 });
 export type DiskReport = Type<typeof diskReport>;
 
+/** What a worker said its last clean-up of finished runs' workspaces did: how many it removed, the bytes that freed, and when it said so. */
+export const cleanupReport = object({
+  removed: num("removed"),
+  freedBytes: num("freedBytes"),
+  at: str("at"),
+});
+export type CleanupReport = Type<typeof cleanupReport>;
+
 /** One of a person's device tokens. The token itself is never here: it is shown once, on making. */
 export const deviceToken = object({
   id: str("id"),
@@ -574,6 +582,8 @@ export const deviceToken = object({
   slots: field("slots", (value) => Math.max(1, count(value))),
   /** What the worker said last of its disk, or null when it has said nothing. */
   disk: maybeNested("disk", diskReport),
+  /** What the worker said its last clean-up did, or null when it has said nothing (a worker of an older release says none). */
+  cleanup: maybeNested("cleanup", cleanupReport),
 });
 export type DeviceToken = Type<typeof deviceToken>;
 
@@ -830,6 +840,7 @@ export const verdictTrigger = variants("kind", {
   scheduled: object({}),
   reapproved: object({}),
   rolled_up: object({}),
+  landed_elsewhere: object({ pullRequest: maybeStr("pullRequest") }),
   unknown: object({}),
 });
 export type VerdictTrigger = Type<typeof verdictTrigger>;

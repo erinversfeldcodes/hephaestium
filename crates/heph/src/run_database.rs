@@ -263,7 +263,7 @@ pub fn drop_strays(runs: &Path, lookup: impl Fn(&str) -> Option<String>) -> Resu
 
 /// The names the databases of the runs now going have. A run's directory is
 /// `<runs>/<repository>/<ticket>-<id>`.
-fn held_runs(runs: &Path) -> Vec<String> {
+pub(crate) fn held_runs(runs: &Path) -> Vec<String> {
     let inside = |directory: &Path| -> Vec<PathBuf> {
         std::fs::read_dir(directory)
             .into_iter()

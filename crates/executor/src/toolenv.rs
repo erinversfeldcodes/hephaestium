@@ -4,8 +4,11 @@
 //!
 //! The home is the workspace's own. What its setup fetches is first filled from the machine's
 //! shared caches and published back to them after, so a package fetched once is not fetched
-//! again. The database is made and dropped by the runtime that starts the executor,
-//! on a server that holds nothing but runs' databases; the executor only passes it on.
+//! again. The database of a run that is not contained is made and dropped by the runtime that
+//! starts the executor, on a server that holds nothing but runs' databases; the executor only
+//! passes it on. That one is an address on the host, which a container cannot reach, so a contained
+//! run is given the database started for it in a container of its own (`heph::container_database`),
+//! and never the host's.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -47,7 +50,7 @@ pub fn environment(
         }
     }
     if !workload.reads_only()
-        && let Some(url) = lookup(URL_VARIABLE).filter(|url| !url.is_empty())
+        && let Some(url) = given(lookup)
     {
         // The tests that make a database beside the given one name it by this, so that two
         // runs on the one server never make the same one.
@@ -59,10 +62,46 @@ pub fn environment(
     environment
 }
 
+/// The address of the database this run's commands are given, where they have one.
+///
+/// A contained run's commands cannot reach an address on the host, where the runtime's database
+/// is, so what a contained run is given is the database started for it in a container of its own,
+/// and never the host's. An uncontained run is given the one the runtime made.
+fn given(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
+    if heph::container::active() {
+        return heph::container_database::url();
+    }
+    lookup(URL_VARIABLE).filter(|url| !url.is_empty())
+}
+
+/// What a variable a gate or a stack declares it needs is, where the run's database is it: the
+/// address of the database of a contained run, which no variable of the executor's environment
+/// holds. Nothing for any other name, and nothing for `DATABASE_URL` where the run has none, so
+/// that a contained gate is never handed an address it cannot reach.
+#[must_use]
+pub fn declared(name: &str, lookup: impl Fn(&str) -> Option<String>) -> Option<Option<String>> {
+    (name == DATABASE_URL && heph::container::active()).then(|| given(lookup))
+}
+
 /// Whether the runtime gave this run a database.
 #[must_use]
 pub fn has_database(lookup: impl Fn(&str) -> Option<String>) -> bool {
-    lookup(URL_VARIABLE).is_some_and(|url| !url.is_empty())
+    given(lookup).is_some()
+}
+
+/// Whether the repository's manifest declares that a gate or its stack needs `DATABASE_URL`: the
+/// one place a repository says it needs a database, and so the only reason to start one for a
+/// contained run.
+#[must_use]
+pub fn needs_database(manifest: &Manifest) -> bool {
+    manifest
+        .gates
+        .values()
+        .any(|gate| gate.requires.contains_key(DATABASE_URL))
+        || manifest
+            .stack
+            .as_ref()
+            .is_some_and(|stack| stack.requires.contains_key(DATABASE_URL))
 }
 
 /// What the agent is told it can run in this workspace, from the repository's own manifest: the
@@ -72,10 +111,17 @@ pub fn has_database(lookup: impl Fn(&str) -> Option<String>) -> bool {
 /// not here.
 #[must_use]
 pub fn prompt_section(manifest: Option<&Manifest>, has_database: bool) -> String {
-    let database = if has_database {
-        "`DATABASE_URL` names a database of this run's own, on a server that holds only runs' databases; the runtime drops it when the run ends. Use it, and make no database of your own beside the ones the tests make for themselves."
-    } else {
-        "No database was given to this workspace, so a test that needs one cannot be run here: say so in the description, and leave it to CI."
+    let contained = heph::container::active();
+    let database = match (has_database, contained) {
+        (true, true) => "`DATABASE_URL` names a PostgreSQL database of this run's own, on a server that was started for the run in a container beside yours, from this repository's own image; only this run's containers can reach it, its data is in memory, and it is dropped with the run (also if the run is killed). Use it, and make no database of your own beside the ones the tests make for themselves; start no PostgreSQL server of your own.".to_owned(),
+        (true, false) => "`DATABASE_URL` names a database of this run's own, on a server that holds only runs' databases; the runtime drops it when the run ends. Use it, and make no database of your own beside the ones the tests make for themselves.".to_owned(),
+        (false, true) => match heph::container_database::absence() {
+            Some(why) => format!(
+                "No database was given to this workspace ({why}), so a test that needs one cannot be run here: say so in the description, and leave it to CI."
+            ),
+            None => "No database was given to this workspace, so a test that needs one cannot be run here: say so in the description, and leave it to CI.".to_owned(),
+        },
+        (false, false) => "No database was given to this workspace, so a test that needs one cannot be run here: say so in the description, and leave it to CI.".to_owned(),
     };
     let mut text = String::new();
     if let Some(manifest) = manifest

@@ -20,6 +20,7 @@
     },
     "delivery": {
       "delivered": 1,
+      "met_elsewhere": 0,
       "not_delivered": 0,
       "open": 4,
       "rate": 1.0
@@ -114,6 +115,7 @@
       },
       "delivery": {
         "delivered": 1,
+        "met_elsewhere": 0,
         "not_delivered": 0,
         "open": 4,
         "rate": 1.0

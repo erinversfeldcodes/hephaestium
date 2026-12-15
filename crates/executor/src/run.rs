@@ -395,6 +395,21 @@ fn contain(options: &Options) -> Result<(), Refused> {
     Ok(())
 }
 
+/// Contain what the run starts from here on in `image`, which the repository's manifest named or
+/// the worker's own is, under the limits the run was already given, and keep it for a person who
+/// later drops into the run.
+fn use_image(options: &Options, image: &str) {
+    heph::container::use_image(image);
+    let kept = options.record.with_file_name(heph::attach::CONTAINER_FILE);
+    let Ok(text) = fs::read_to_string(&kept) else {
+        return;
+    };
+    if let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&text) {
+        value["image"] = serde_json::Value::String(image.to_owned());
+        let _ = fs::write(&kept, value.to_string());
+    }
+}
+
 /// End a workload that failed before its agent could run, writing its record.
 fn finish_failed(
     stream: Stream<'_, impl Write>,

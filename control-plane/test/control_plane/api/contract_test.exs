@@ -179,6 +179,11 @@ defmodule ControlPlane.Api.ContractTest do
     {:ok, %{record: spare}} = ControlPlane.DeviceTokens.issue("octocat", "spare")
     ControlPlane.DeviceTokens.disk(spare, true, 3_000_000_000, 5_000_000_000)
 
+    # The workers' last cleanups: one that freed space, and one that freed nothing while its
+    # worker is under the floor.
+    ControlPlane.DeviceTokens.cleanup(token, 3, 2_000_000_000)
+    ControlPlane.DeviceTokens.cleanup(spare, 0, 0)
+
     seed()
     :ok
   end
@@ -211,6 +216,12 @@ defmodule ControlPlane.Api.ContractTest do
 
     assert %{"disk" => %{"refusing" => true, "freeBytes" => 3_000_000_000}} =
              Enum.find(answer("/api/device-tokens")["tokens"], &(&1["name"] == "spare"))
+
+    assert %{"cleanup" => %{"removed" => 0, "freedBytes" => 0}} =
+             Enum.find(answer("/api/device-tokens")["tokens"], &(&1["name"] == "spare"))
+
+    assert %{"cleanup" => %{"removed" => 3, "freedBytes" => 2_000_000_000}} =
+             Enum.find(answer("/api/device-tokens")["tokens"], &(&1["name"] == "laptop"))
   end
 
   # What the queue offers once a label has been written: one more labelled, one fewer remaining, and

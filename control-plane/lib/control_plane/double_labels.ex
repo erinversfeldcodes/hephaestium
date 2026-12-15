@@ -124,7 +124,7 @@ defmodule ControlPlane.DoubleLabels do
         )
 
       case announced do
-        "done" -> "heph:done"
+        state when state in ["done", "landed"] -> "heph:done"
         state when state in ["failed", "review_failed", "conflicted"] -> "heph:failed"
         "abandoned" -> nil
         nil -> merged(workload)

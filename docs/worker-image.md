@@ -7,7 +7,8 @@ gate needs from the network. The contract the image must meet (the command check
 of the executor's own release, for the image's architecture) is
 [The worker image](isolation.md#the-worker-image); this is how to meet it.
 
-There are two images, built one on the other:
+There are two images here, built one on the other (a repository may add a third of its own, built
+`FROM` the first: [A repository's own image](#a-repositorys-own-image)):
 
 | Image | Built from | Holds |
 | --- | --- | --- |
@@ -19,6 +20,49 @@ There are two images, built one on the other:
 version is not a default anywhere: `scripts/build-worker-image.sh` reads it from the executor
 (`executor --version` prints `executor X.Y.Z`) and gives it to the build as `HEPHAESTIUM_VERSION`
 and to Docker as the tag.
+
+## A repository's own image
+
+The base image (`heph-worker`) holds what every run needs and nothing of a product: Debian 13
+slim, git, procps, `gh`, Node 24, Claude Code, `heph-hook` and the load helper. A repository's
+toolchain is that repository's fact, so the repository builds and publishes its own image
+`FROM ghcr.io/erinversfeldcodes/heph-worker:<version>`, adds what its gates need, and names it in
+its manifest:
+
+```toml
+[worker]
+image = "ghcr.io/acme/app-worker:0.4.0"
+```
+
+The reference is registry-qualified and has a tag or an `@sha256:` digest; `heph manifest check`
+refuses a bare name, an untagged reference and any other key.
+
+- **A run uses the image its repository's manifest names**, read after the checkout and before
+  anything runs in a container. It wins over the worker's `--container` image. Where the manifest
+  names none, the worker's `--container` image is used. The run's log and its record
+  (`worker_image`: the image, `manifest` or `worker`, why, and the base version) say which.
+- **The image must carry the base label.** The base sets `dev.hephaestium.worker-base` to the
+  release it was built from, and an image built `FROM` it inherits the label. The executor reads
+  the label of a manifest's image (`docker image inspect`, after pulling it if it is not there)
+  before the first command, and accepts the image when the label's major and minor version equal
+  this release's (`0.140.x` accepts `0.140.0` to `0.140.9`). An image with no label, one of
+  another line, or one that cannot be read ends the run **blocked**, with a message that names the
+  image, the label it carried and the version line required, and nothing runs in it. The hook in
+  the image must still be this release's exactly (below). Rebuild the repository's image `FROM`
+  the new base when a release moves the line.
+- **The worker's own image is only warned about.** A `--container` image without the label is
+  used, and the log says it carries none.
+- **The limits are the run's, not the image's.** A repository's image runs under the same flags as
+  the base: the run's user, no capabilities, no new privileges, the executable `/tmp` capped at
+  1 GiB, the limited network and its proxy, one mount, the command check. Nothing a repository
+  adds to its image, and nothing its manifest says, widens them
+  ([isolation](isolation.md#a-repositorys-image)). The decision is
+  [ADR 0090](adr/0090-a-repository-names-its-worker-image-in-its-manifest-and-the-image-must-carry-the-base-label-of-this-release-line.md).
+
+Until a repository publishes its own image, a worker started with `--container` of the
+gazebolang image below runs it for any repository whose manifest names none. That image is built
+here for now; it moves to gazebolang and is removed from this repository once gazebolang
+publishes its own.
 
 ## What a skill's commands need
 
@@ -158,10 +202,36 @@ Left out, because no gate or test of the manifest runs it:
 
 | Left out | Why | When to add it |
 | --- | --- | --- |
-| Playwright browsers | only `e2e` uses them, and `e2e` needs the app running against a database and a bucket (`BASE_URL`, `DATABASE_URL`), which a contained run is not given | when `e2e` can be run in a container: `npx playwright install --with-deps chromium` in `gazebolang.Dockerfile`, which also needs the Playwright CDN (below) |
-| `sqlx-cli` | only `just db-migrate` | when a run is given a database and applies migrations itself |
+| Playwright browsers | only `e2e` uses them. `e2e` needs the app running against a database, which a contained run is now given ([below](#the-database-a-contained-run-is-given)), and a bucket (`BASE_URL`), which it is not | when `e2e` is run in a container: `npx playwright install --with-deps chromium` in the repository's image, which also needs the Playwright CDN (below) |
+| `sqlx-cli` | only `just db-migrate`, which a run does with the `web` binary or by hand; a run now has a database to apply migrations to | when a gate runs `just db-migrate` |
 | `cargo-leptos` | only `just dev` and `just build-release`; the gates do not build the site | when a gate builds the site |
 | `docker`, `psql` | the stack's services come from the runtime, not from inside a run | never, in the image |
+
+## The database a contained run is given
+
+The host's run database is an address on the host's loopback, which from inside a container is
+the container's own. So a contained run is not given that one. Where the repository's manifest
+declares `DATABASE_URL` in the `requires` of a gate or of its stack, the run does not only read,
+and the repository's image holds PostgreSQL (`postgres`, `initdb` and `psql` under
+`/usr/lib/postgresql/*/bin`, and `libnss-wrapper`, which the run's user, with no passwd entry,
+needs for `initdb`), the run is given one of its own:
+
+- a container of the repository's image, started once for the run, makes a cluster in its own
+  capped `/tmp`, a role `run` (not a superuser, may make databases) and a database `app`, and
+  serves them on a Docker network of the run's own that is `--internal`, so it has no route out;
+- the run's commands are on that network as well as on the limited one, so `DATABASE_URL`
+  (`postgres://run:<password>@heph-db-<run>:5432/app`) connects from inside their containers, and
+  a container of another run, which is not on it, cannot reach it;
+- the run's gates that declare `DATABASE_URL` are given the same address, and the host's is never
+  passed to a contained run;
+- the container and the network are removed when the run ends, and by the worker when the run's
+  executor was killed and at the worker's start; the data was in memory and goes with them.
+
+Where the image holds no PostgreSQL, the manifest declares no `DATABASE_URL` or the database could
+not be reached from the run's network (it is checked with `select 1` from a container of the run
+before the address is given), `DATABASE_URL` is absent and the agent's prompt says that no database
+was given and why. The agent is told to use the one it has and start none of its own. The decision
+is [ADR 0091](adr/0091-a-contained-run-is-given-a-postgresql-started-for-it-in-a-container-of-its-own-on-a-network-only-its-containers-share.md).
 
 ## What a contained gate needs from the network
 
@@ -282,5 +352,7 @@ only its push job writes, every action is pinned, no `latest`) is read from the 
   release holds no `heph-hook` (that release predates the command check, and has no `linux-arm64`
   tarball at all, so an arm64 Docker daemon, such as this Mac's, cannot use it until a release that
   ships one). The source path is the proven one.
-- **`test` and `e2e` are not proven in the container**: they need a database, a secret and a
-  running app, which the test deliberately has none of.
+- **`test` and `e2e` are not proven by this test**: they need a database, a secret and a running
+  app, which the test deliberately has none of. A contained run is given the database
+  ([above](#the-database-a-contained-run-is-given)), and `e2e` still needs `BASE_URL` and the
+  Playwright browsers.

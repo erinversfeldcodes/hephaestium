@@ -107,7 +107,11 @@ pub(super) fn begin<W: Write>(
                 since,
                 conflict,
             },
-            Err(reason) => Begun::Ended(Outcome::Failed, reason),
+            Err(Stopped::Failed(reason)) => Begun::Ended(Outcome::Failed, reason),
+            Err(Stopped::Asks(reason)) => {
+                stream.ask(&reason);
+                Begun::Ended(Outcome::Blocked, reason)
+            }
         },
     )
 }
@@ -164,18 +168,93 @@ pub(super) fn set_up_tools<W: Write>(
 /// Why a run is not started where the worker requires a container and none is set.
 pub const NO_CONTAINER: &str = "this worker runs agents only in a container; start it with --container IMAGE or, knowing there is no boundary, with --uncontained";
 
+/// Why a workspace could not be made ready.
+pub(super) enum Stopped {
+    /// The run ends failed, for this reason.
+    Failed(String),
+    /// The run ends blocked, and a person is asked this.
+    Asks(String),
+}
+
+impl From<String> for Stopped {
+    fn from(reason: String) -> Self {
+        Self::Failed(reason)
+    }
+}
+
+/// Choose the image the run's commands are contained in, now that the repository's manifest is
+/// read: the image it names, else the worker's own, and say which and why in the log and the
+/// record. Nothing where nothing is contained.
+fn choose_image<W: Write>(
+    options: &Options,
+    manifest: &Manifest,
+    stream: &mut Stream<'_, W>,
+) -> Result<(), Stopped> {
+    let Some(default) = heph::container::image() else {
+        if let Some(worker) = &manifest.worker {
+            say(&format!(
+                "the manifest names the worker image {}, which is not used: this run is not contained",
+                worker.image
+            ));
+        }
+        return Ok(());
+    };
+    let named = manifest.worker.as_ref().map(|worker| worker.image.as_str());
+    let chosen = crate::worker_image::choose(named, &default).map_err(Stopped::Asks)?;
+    say(&format!("worker image {}: {}", chosen.image, chosen.why));
+    super::use_image(options, &chosen.image);
+    stream.worker_image(&chosen);
+    Ok(())
+}
+
+/// Give a contained run the database it can reach, and say whether it has one and why. The
+/// database the runtime made for the run is on the host and is of no use in a container, so a run
+/// whose repository declares that it needs one is given PostgreSQL started from the repository's
+/// own image, on a network only this run's containers share. A run that only reads, whose
+/// repository declares no need, or whose image holds none, or whose database could not be reached
+/// from the run's network, goes on without one and its agent is told so; it is never handed an
+/// address its container cannot reach. Nothing where the run is not contained.
+fn provide_database(options: &Options, workload: &Workload, manifest: &Manifest) {
+    use heph::container_database as database;
+
+    database::set_absence(None);
+    if !heph::container::active() {
+        return;
+    }
+    let none = |why: &str| {
+        say(&format!("this run has no database: {why}"));
+        database::set_absence(Some(why.to_owned()));
+    };
+    if workload.reads_only() {
+        return none("this run only reads");
+    }
+    if !toolenv::needs_database(manifest) {
+        return none("the repository's manifest declares no `DATABASE_URL`");
+    }
+    let directory = options.record.parent().unwrap_or(Path::new("."));
+    let owner = heph::layout::runs_above(directory).unwrap_or(directory);
+    let run = heph::run_database::run_name(&workload.id);
+    match database::start(&run, &database::owner_of(owner)) {
+        Ok(_) => say(&format!(
+            "this run has a database of its own, started in a container from its image: {run}"
+        )),
+        Err(why) => none(&why.to_string()),
+    }
+}
+
 /// Make the workspace and run the manifest's bootstrap steps in it.
 ///
-/// Returns why the workload cannot go on, as the reason it ends failed.
+/// Returns why the workload cannot go on, as the reason it ends failed, or blocked when a person
+/// is asked.
 pub(super) fn prepare<W: Write>(
     options: &Options,
     workload: &Workload,
     workspace: &Path,
     secrets: &Secrets,
     stream: &mut Stream<'_, W>,
-) -> Result<(Manifest, String, Option<Merge>), String> {
+) -> Result<(Manifest, String, Option<Merge>), Stopped> {
     if options.container.required && options.container.image.is_none() {
-        return Err(NO_CONTAINER.to_owned());
+        return Err(Stopped::Failed(NO_CONTAINER.to_owned()));
     }
     // The clone and the merge of the base can take minutes on a large repository, and the
     // bootstrap steps longer, so each is waited for with a heartbeat written at the interval.
@@ -224,6 +303,8 @@ pub(super) fn prepare<W: Write>(
         .map_err(|e| format!("the event could not be written: {e}"))?;
 
     let manifest = read_manifest(workload, workspace)?;
+    choose_image(options, &manifest, stream)?;
+    provide_database(options, workload, &manifest);
     check_branch(workload, workspace, &manifest)?;
     set_up_tools(options, workload, workspace, &manifest, stream)
         .map_err(|e| format!("the event could not be written: {e}"))??;

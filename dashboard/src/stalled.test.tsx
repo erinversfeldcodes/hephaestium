@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { DeviceToken, Stalled, TicketDetail, TicketSummary } from "./api";
 import { grouped, groupOf, stalledText } from "./board";
 import { deviceTokens, detail, fakeClient, summary } from "./fixtures";
-import { gigabytes } from "./format";
+import { gigabytes, size } from "./format";
 import { ticketState } from "./ticketstate";
 import { BoardPage } from "./views/BoardPage";
 import { TicketDetailPage } from "./views/TicketDetailPage";
@@ -131,6 +131,71 @@ describe("the workers page shows each worker's disk", () => {
 
     const row = await screen.findByRole("row", { name: /laptop/ });
     expect(cell(row, 5)).toHaveTextContent("not reported");
+  });
+});
+
+describe("the workers page shows each worker's last cleanup", () => {
+  const cleanup = (removed: number, freedBytes: number, hours = 2) => ({ removed, freedBytes, at: hoursAgo(hours) });
+  const diskOf = (refusing: boolean, refusingSince: string | null = null) => ({
+    refusing,
+    freeBytes: refusing ? 4_100_000_000 : 90_000_000_000,
+    floorBytes: 5_000_000_000,
+    reportedAt: hoursAgo(1),
+    refusingSince,
+    clearedAt: null,
+  });
+  const cell = (row: HTMLElement, index: number) => within(row).getAllByRole("cell")[index]!;
+
+  it("says what the last cleanup removed and freed, and when", async () => {
+    const worker: DeviceToken = { ...deviceTokens[0]!, disk: diskOf(false), cleanup: cleanup(3, 2_000_000_000) };
+    render(<WorkersPage client={fakeClient({ deviceTokens: async () => [worker] })} />);
+
+    const row = await screen.findByRole("row", { name: /laptop/ });
+    expect(cell(row, 6)).toHaveTextContent(/^Last cleanup: removed 3 workspaces, freed 2 GB, at /);
+  });
+
+  it("says no cleanup was reported for a worker that has not said", async () => {
+    render(<WorkersPage client={fakeClient()} />);
+
+    const row = await screen.findByRole("row", { name: /laptop/ });
+    expect(cell(row, 6)).toHaveTextContent("no cleanup reported");
+  });
+
+  it("says a worker under its floor whose cleanup freed nothing has its space somewhere the cleanup does not reach", async () => {
+    const worker: DeviceToken = { ...deviceTokens[0]!, disk: diskOf(true, hoursAgo(3)), cleanup: cleanup(0, 0, 1) };
+    render(<WorkersPage client={fakeClient({ deviceTokens: async () => [worker] })} />);
+
+    const row = await screen.findByRole("row", { name: /laptop/ });
+    expect(cell(row, 5)).toHaveTextContent("Refusing claims: 4.1 GB free, the floor is 5 GB");
+    expect(cell(row, 5)).toHaveTextContent("The worker cleans up but the cleanup freed nothing, so the space is not in the workspaces of finished runs");
+    expect(cell(row, 6)).toHaveTextContent("Last cleanup: removed 0 workspaces, freed 0 B");
+  });
+
+  it("does not say that of a worker that is not under its floor, or whose cleanup came before it began refusing", async () => {
+    const roomy: DeviceToken = { ...deviceTokens[0]!, disk: diskOf(false), cleanup: cleanup(0, 0, 1) };
+    const earlier: DeviceToken = { ...deviceTokens[1]!, disk: diskOf(true, hoursAgo(1)), cleanup: cleanup(0, 0, 3) };
+    render(<WorkersPage client={fakeClient({ deviceTokens: async () => [roomy, earlier] })} />);
+
+    expect(cell(await screen.findByRole("row", { name: /laptop/ }), 5)).not.toHaveTextContent(/cleans up/);
+    expect(cell(await screen.findByRole("row", { name: /desk/ }), 5)).not.toHaveTextContent(/cleans up/);
+  });
+
+  it("says a cleanup that freed some space while the disk is still under the floor is not enough, and no more", async () => {
+    const worker: DeviceToken = { ...deviceTokens[0]!, disk: diskOf(true, hoursAgo(3)), cleanup: cleanup(2, 300_000_000, 1) };
+    render(<WorkersPage client={fakeClient({ deviceTokens: async () => [worker] })} />);
+
+    const row = await screen.findByRole("row", { name: /laptop/ });
+    expect(cell(row, 5)).toHaveTextContent("The last cleanup freed 300 MB and the disk is still under the floor");
+    expect(cell(row, 5)).not.toHaveTextContent(/is not in the workspaces/);
+  });
+});
+
+describe("size", () => {
+  it("is bytes in the unit a person reads, to one place and none when whole", () => {
+    expect(size(0)).toBe("0 B");
+    expect(size(20_000)).toBe("20 KB");
+    expect(size(300_000_000)).toBe("300 MB");
+    expect(size(1_500_000_000)).toBe("1.5 GB");
   });
 });
 

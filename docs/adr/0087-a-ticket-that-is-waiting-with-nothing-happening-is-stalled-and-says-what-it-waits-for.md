@@ -21,7 +21,7 @@ A ticket's running label is set when its work starts and stays until it is settl
 
 ## Consequences
 
-- Two additive migrations: two nullable columns on the device tokens, and a table of the notes made.
+- Three additive migrations: two nullable columns on the device tokens, a table of the notes made, and three nullable columns for the last clean-up.
 - A new recurring job, every ten minutes, reads only stored data and writes only the ticket comment.
 - The control plane cannot tell a ticket waiting for an approval from any other waiting, because an approval is the label and the label is not read; such a ticket is stalled as waiting for a worker, which is where its approved work is.
-- The worker's own clean-up of finished runs ("removed N workspaces, freed X") is logged and not reported, so the dashboard cannot show it. Showing it needs the worker to send, after each clean-up, how many workspaces it removed and how many bytes that freed, and the control plane to keep the last such report with the worker's disk report; that is a separate change.
+- The worker's own clean-up of finished runs ("removed N workspaces, freed X") is reported after each clean-up that removed something, and after one that removed nothing while the worker is under its floor (`POST /worker/cleanup`, a body of the number removed and the bytes freed). The control plane keeps only the last, with when, as three more nullable columns on the device token, and the workers page shows it; a worker of an older release says nothing and is shown as having reported no cleanup, and a worker of a newer release talking to an older control plane has its report refused and ignored. A worker that is refusing claims, and whose last clean-up after the refusal began freed nothing, is shown with what is known and no more: the space is not in the workspaces of finished runs that it may remove.

@@ -59,6 +59,9 @@ defmodule ControlPlane.StandInWorker do
   def disk(port, token, body),
     do: request(port, :post, "/worker/disk", token: token, body: body)
 
+  def cleanup(port, token, body),
+    do: request(port, :post, "/worker/cleanup", token: token, body: body)
+
   def held(port, token, ids),
     do: request(port, :post, "/worker/workloads/held", token: token, body: %{ids: ids})
 

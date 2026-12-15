@@ -17,6 +17,7 @@ defmodule ControlPlane.Api.Worker do
   | `POST /worker/workloads/:id/record` | The run record, at the end. |
   | `POST /worker/workloads/:id/interactive-sessions` | `{"interactiveSessions": [...]}`: what a person did in the run's container after it ended, as the contract's `InteractiveSession`. Accepted from the token that ran the workload, though its lease is let go, and kept once however often it is sent. It holds no words, and a name that could be a credential is dropped. |
   | `POST /worker/workloads/held` | `{"ids": [...]}`: which of those workloads still need the workspace the executor made for them, as `{"held": [...]}`. Those not ended, and those that completed with a pull request not yet settled. The executor clears the others' workspaces after its retention period. |
+  | `POST /worker/cleanup` | `{"removed": n, "freedBytes": n}`: what the worker's last clean-up of finished runs' workspaces removed and freed. Only the last is kept, with when, beside what the worker said of its disk; the workers page shows it. A worker that never says it is shown as having reported no cleanup. |
   | `POST /worker/disk` | `{"refusing": bool, "freeBytes": n, "floorBytes": n}`: the worker starts or stops refusing claims because its free disk space is under its floor. Kept on its token with when it began and stopped refusing; the disk alert names it while it refuses, the workers page shows it, and a ticket whose every worker refuses says so as stalled. |
   | `POST /worker/workloads/:id/release` | The operator stopped the executor: the workload is given back, to be queued again or failed as a lapse would decide. |
 
@@ -192,6 +193,20 @@ defmodule ControlPlane.Api.Worker do
         json(conn, 400, %{
           error: ~s(a body of {"refusing": bool, "freeBytes": n, "floorBytes": n} is needed)
         })
+    end
+  end
+
+  def cleanup(conn, _params, _settings, token) do
+    DeviceTokens.seen(token)
+
+    case body(conn) do
+      {:ok, %{"removed" => removed, "freedBytes" => freed}, conn}
+      when is_integer(removed) and removed >= 0 and is_integer(freed) and freed >= 0 ->
+        :ok = DeviceTokens.cleanup(token, removed, freed)
+        json(conn, 200, %{recorded: true})
+
+      _ ->
+        json(conn, 400, %{error: ~s(a body of {"removed": n, "freedBytes": n} is needed)})
     end
   end
 

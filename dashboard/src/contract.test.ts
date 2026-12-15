@@ -171,6 +171,9 @@ const reads: readonly (readonly [string, () => Promise<unknown>, (value: any) =>
       // A worker that said it refuses claims is read with its figures; one with room is read as not refusing.
       expect(v.find((t: { name: string }) => t.name === "spare").disk).toMatchObject({ refusing: true, freeBytes: 3_000_000_000, floorBytes: 5_000_000_000 });
       expect(v.find((t: { name: string }) => t.name === "laptop").disk).toMatchObject({ refusing: false, freeBytes: 90_000_000_000 });
+      // The last cleanup each worker reported is read as the control plane kept it, a cleanup that freed nothing included.
+      expect(v.find((t: { name: string }) => t.name === "laptop").cleanup).toMatchObject({ removed: 3, freedBytes: 2_000_000_000 });
+      expect(v.find((t: { name: string }) => t.name === "spare").cleanup).toMatchObject({ removed: 0, freedBytes: 0 });
     }],
 ];
 
@@ -224,7 +227,7 @@ const writes: readonly (readonly [string, (client: Client) => Promise<unknown>, 
       ok: true,
       value: {
         secret: "a-device-token-given-once",
-        token: { id: "00000000-0000-4000-8000-0000000000ff", name: "desktop", createdAt: "2026-01-01T00:00:00Z", lastSeenAt: null, revokedAt: null, connected: false, running: 0, slots: 1, disk: null },
+        token: { id: "00000000-0000-4000-8000-0000000000ff", name: "desktop", createdAt: "2026-01-01T00:00:00Z", lastSeenAt: null, revokedAt: null, connected: false, running: 0, slots: 1, disk: null, cleanup: null },
       },
     },
   ],

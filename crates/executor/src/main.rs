@@ -75,6 +75,8 @@ fn main() -> ExitCode {
     let ran = run(&options, VERSION, &secrets, &mut std::io::stdout().lock());
     // Whatever way the run ended, no container it started is left running.
     heph::container::finished();
+    // The run's own database, if it had one, goes with it: a container and a network of its own.
+    heph::container_database::stop();
     match ran {
         Ok(()) => ExitCode::SUCCESS,
         Err(refused) => {

@@ -314,16 +314,18 @@ defmodule ControlPlane.RunnerTest do
       events = [event(id, 1, started())]
       stand_in = Path.join(dir, "stand-in")
 
+      # The grace period is far longer than a stand-in needs to answer, so how busy the machine is
+      # cannot make it run out first; a kill would also stop the stand-in before it could leave
+      # its mark.
       configure(dir, StandIn.executor(stand_in, events: events, then: :hang),
         silence_limit_ms: 1_500,
-        kill_grace_ms: 300
+        kill_grace_ms: 60_000
       )
 
       assert :ok = run(id)
 
-      # Left alone past its grace period, the run has ended as it did before, by its own stop.
-      Process.sleep(600)
       assert Workloads.get(id).reason =~ "went silent"
+      assert File.exists?(Path.join(stand_in, "stopped.txt")), "it was killed, not asked to stop"
       refute StandIn.running?(stand_in)
     end
   end
@@ -347,7 +349,13 @@ defmodule ControlPlane.RunnerTest do
       )
 
       job = Task.async(fn -> run(id) end)
-      wait_until("the workload to be running", fn -> Workloads.get(id).state == "running" end)
+
+      # The stop is sent once the executor is known to be running its own script, which has armed
+      # its answer to being told to stop before it said anything; the workload being marked
+      # running only says the job began, and a stop sent then can meet an executor not yet started.
+      wait_until("the executor to have said it is running", fn ->
+        length(Events.list(id)) == 2
+      end)
 
       assert :ok = Runner.cancel(id)
       assert :ok = Task.await(job, 15_000)

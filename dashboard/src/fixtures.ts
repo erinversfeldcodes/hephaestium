@@ -169,6 +169,7 @@ export const deviceTokens: DeviceToken[] = [
     running: 2,
     slots: 3,
     disk: null,
+    cleanup: null,
   },
   {
     id: "t-2",
@@ -180,6 +181,7 @@ export const deviceTokens: DeviceToken[] = [
     running: 0,
     slots: 1,
     disk: null,
+    cleanup: null,
   },
 ];
 
@@ -641,7 +643,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     makeDeviceToken: async (name) => ({
       ok: true,
       value: {
-        token: { id: "t-3", name, createdAt: "2026-11-23T10:00:00Z", lastSeenAt: null, revokedAt: null, connected: false, running: 0, slots: 1, disk: null },
+        token: { id: "t-3", name, createdAt: "2026-11-23T10:00:00Z", lastSeenAt: null, revokedAt: null, connected: false, running: 0, slots: 1, disk: null, cleanup: null },
         secret: "heph_secret_once",
       },
     }),

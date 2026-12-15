@@ -21,6 +21,11 @@ defmodule ControlPlane.DeviceToken do
     # When it began refusing, and when it last claimed again after refusing.
     field :disk_refusing_since, :utc_datetime_usec
     field :disk_cleared_at, :utc_datetime_usec
+    # What the executor said its last clean-up of finished runs' workspaces did: how many it
+    # removed, the bytes that freed, and when it said so. Only the last is kept.
+    field :cleanup_removed, :integer
+    field :cleanup_freed_bytes, :integer
+    field :cleanup_at, :utc_datetime_usec
 
     timestamps(updated_at: false, type: :utc_datetime_usec)
   end

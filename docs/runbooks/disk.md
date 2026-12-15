@@ -14,7 +14,7 @@ the control plane, not the workers'. A worker under its floor
 (`--min-free-gb`, `HEPH_WORKER_MIN_FREE_GB`, default 5 GB) takes no claim, and tells the control
 plane once when it starts refusing and once when it claims again (`POST /worker/disk`). While it
 refuses, this alert names the worker and its free space and floor, the workers page shows it refusing with the same figures (and, once it claims again, when the refusal began and ended), and a ticket whose every worker refuses is shown as stalled with them; [workers absent](workers-absent.md)
-may fire beside it, since a refusing worker claims nothing. The disk-full incident of 2026-11-25 was the workers' disk: 95
+may fire beside it, since a refusing worker claims nothing. The worker also tells the control plane what each clean-up of finished runs' workspaces removed and freed (`POST /worker/cleanup`), and the workers page shows the last one beside the disk: a refusing worker whose clean-up freed nothing has its space somewhere other than the workspaces of finished runs it may remove. The disk-full incident of 2026-11-25 was the workers' disk: 95
 workspaces of runs that had not completed held 92.5 GB, and runs began failing with "No space
 left on device".
 

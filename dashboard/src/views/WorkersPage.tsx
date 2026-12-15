@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
-import type { Client, DeviceToken, DiskReport, IssuedToken } from "../api";
-import { gigabytes, when } from "../format";
+import type { Client, CleanupReport, DeviceToken, DiskReport, IssuedToken } from "../api";
+import { gigabytes, size, when } from "../format";
 import { Copyable } from "../Copyable";
 import { TableScroll } from "../TableScroll";
 import { Shown, useRemote } from "../useRemote";
@@ -35,6 +35,31 @@ function diskWords(disk: DiskReport | null): string {
   if (disk.refusing) return `Refusing claims: ${figures}${disk.refusingSince === null ? "" : `, since ${when(disk.refusingSince)}`}`;
   if (disk.clearedAt !== null) return `Claiming again: ${figures}; it refused from ${when(disk.refusingSince)} until ${when(disk.clearedAt)}`;
   return figures;
+}
+
+/**
+ * What the worker's last clean-up of finished runs' workspaces did, in words, or that it has
+ * reported none.
+ */
+function cleanupWords(cleanup: CleanupReport | null): string {
+  if (cleanup === null) return "no cleanup reported";
+  const workspaces = cleanup.removed === 1 ? "workspace" : "workspaces";
+  return `Last cleanup: removed ${cleanup.removed} ${workspaces}, freed ${size(cleanup.freedBytes)}, at ${when(cleanup.at)}`;
+}
+
+/**
+ * What the last clean-up says of a worker that is refusing claims, when it was made after the
+ * refusal began: that it freed nothing, so the space is not in the workspaces of finished runs it
+ * may remove, or that it freed some and the disk is still under the floor. Nothing is said of
+ * what does fill the disk, which the worker does not report.
+ */
+function cleanupCause(disk: DiskReport | null, cleanup: CleanupReport | null): string | null {
+  if (disk === null || cleanup === null || !disk.refusing || disk.refusingSince === null) return null;
+  if (Date.parse(cleanup.at) < Date.parse(disk.refusingSince)) return null;
+  if (cleanup.freedBytes === 0) {
+    return "The worker cleans up but the cleanup freed nothing, so the space is not in the workspaces of finished runs that it may remove.";
+  }
+  return `The last cleanup freed ${size(cleanup.freedBytes)} and the disk is still under the floor.`;
 }
 
 export function WorkersPage({
@@ -121,6 +146,7 @@ export function WorkersPage({
                   <th>Connected now</th>
                   <th>Running</th>
                   <th>Disk</th>
+                  <th>Cleanup</th>
                   <th />
                 </tr>
               </thead>
@@ -132,7 +158,10 @@ export function WorkersPage({
                     <td>{when(row.lastSeenAt)}</td>
                     <td>{row.revokedAt !== null ? "revoked" : row.connected ? "yes" : "no"}</td>
                     <td>{row.revokedAt !== null ? "-" : `${row.running} of ${row.slots}`}</td>
-                    <td data-refusing={row.disk?.refusing ? "yes" : undefined}>{row.revokedAt !== null ? "-" : diskWords(row.disk)}</td>
+                    <td data-refusing={row.disk?.refusing ? "yes" : undefined}>
+                      {row.revokedAt !== null ? "-" : [diskWords(row.disk), cleanupCause(row.disk, row.cleanup)].filter(Boolean).join(". ")}
+                    </td>
+                    <td>{row.revokedAt !== null ? "-" : cleanupWords(row.cleanup)}</td>
                     <td>
                       {row.revokedAt === null && (
                         <button type="button" onClick={() => void revoke(row)}>

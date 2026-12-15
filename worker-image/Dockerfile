@@ -154,6 +154,11 @@ RUN test "$(/usr/local/bin/heph --version)" = "heph-load ${HEPHAESTIUM_VERSION}"
 ENV DISABLE_AUTOUPDATER=1
 # The source label ties the package to this repository. A workflow's token may create a package
 # in the registry only through it: without it the first push is refused as "denied".
-LABEL org.opencontainers.image.title="hephaestium worker image" \
+#
+# The base label says which release of the base this is. An image a repository builds FROM this one
+# inherits it, and the executor refuses a repository's image that lacks it or carries another
+# release line (docs/worker-image.md, "A repository's own image").
+LABEL dev.hephaestium.worker-base="${HEPHAESTIUM_VERSION}" \
+      org.opencontainers.image.title="hephaestium worker image" \
       org.opencontainers.image.version="${HEPHAESTIUM_VERSION}" \
       org.opencontainers.image.source="https://github.com/erinversfeldcodes/hephaestium"

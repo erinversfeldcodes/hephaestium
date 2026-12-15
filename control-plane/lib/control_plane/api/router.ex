@@ -315,6 +315,13 @@ defmodule ControlPlane.Api.Router do
     },
     %{
       method: "POST",
+      path: ~w(worker cleanup),
+      access: :worker,
+      link: true,
+      handler: {Worker, :cleanup}
+    },
+    %{
+      method: "POST",
       path: ~w(worker workloads held),
       access: :worker,
       link: true,

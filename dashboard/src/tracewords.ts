@@ -52,6 +52,8 @@ export function causeWords(span: TraceSpan): string {
       return "the daily look at what is owed";
     case "reapproved":
       return "a person approved the ticket again";
+    case "landed_elsewhere":
+      return "another change landed what the ticket's pull request would have";
     case "questioning":
       return "the ticket was questioned for what it is missing";
     default:

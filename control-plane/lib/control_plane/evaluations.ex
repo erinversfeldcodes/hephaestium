@@ -108,7 +108,7 @@ defmodule ControlPlane.Evaluations do
   @spec after_merge(
           %Workload{},
           %{login: String.t(), text: String.t()} | nil,
-          :merged | :scheduled | :reapproved
+          :merged | :scheduled | :reapproved | :landed_elsewhere
         ) :: result()
   def after_merge(%Workload{} = merged, approval \\ nil, why \\ :merged),
     do: start(merged, approval, "", trigger(merged, why))
@@ -122,7 +122,7 @@ defmodule ControlPlane.Evaluations do
     end
   end
 
-  defp trigger(_merged, why) when why in [:scheduled, :reapproved],
+  defp trigger(_merged, why) when why in [:scheduled, :reapproved, :landed_elsewhere],
     do: %{"kind" => Atom.to_string(why)}
 
   # A verdict the contract refused, or left in no usable form, is an evaluation that failed

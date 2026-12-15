@@ -1,0 +1,27 @@
+# The tests that sleep for a fixed time, and why each does. One entry for each distinct line in a file:
+# file, the line's text, how many times it occurs there, the reason, separated by tabs. The list can
+# only shrink: scripts/check-test-sleeps.sh fails a sleep that is not listed here and an entry that
+# lists more than there are. A new test waits for its condition and does not add to this.
+control-plane/test/control_plane/executor_link_test.exs	true -> Process.sleep(10) && wait_until_subscribed(attempts - 1)	1	the pause between looks in a loop that polls a condition to a deadline and fails saying what it waited for
+control-plane/test/control_plane/runner_test.exs	if condition.(), do: :done, else: Process.sleep(50) && :waiting	1	the pause between looks in a loop that polls a condition to a deadline and fails saying what it waited for
+control-plane/test/support/contention.ex	Process.sleep(50)	1	the pause between looks in a loop that polls a condition to a deadline and fails saying what it waited for
+control-plane/test/support/lock_waiting.ex	Process.sleep(10)	1	the pause between looks in a loop that polls a condition to a deadline and fails saying what it waited for
+control-plane/test/support/sim/github.ex	if delay > 0, do: Process.sleep(delay)	1	the latency the simulated code host was told to have, which is the simulation's input
+crates/executor/tests/agent.rs	std::thread::sleep(Duration::from_millis(20));	2	the pause between looks in a loop that polls a condition to a deadline and fails saying what it waited for
+crates/executor/tests/cancel.rs	std::thread::sleep(Duration::from_millis(50));	3	the pause between looks in a loop that polls a condition to a deadline and fails saying what it waited for
+crates/executor/tests/common/mod.rs	std::thread::sleep(std::time::Duration::from_millis(20));	1	the pause between looks in a loop that polls a condition to a deadline and fails saying what it waited for
+crates/executor/tests/run_deadline.rs	std::thread::sleep(std::time::Duration::from_secs(3));	1	lets the two seconds the first run was given pass, which is what the test is about (a second run is given its own time); a slower machine only makes more time pass
+crates/executor/tests/stack.rs	std::thread::sleep(Duration::from_millis(100));	1	the pause between looks in a loop that polls a condition to a deadline and fails saying what it waited for
+crates/heph/tests/common/link.rs	std::thread::sleep(Duration::from_millis(25));	1	the pause between looks in a loop that polls a condition to a deadline and fails saying what it waited for
+crates/heph/tests/common/mod.rs	std::thread::sleep(std::time::Duration::from_millis(20));	1	the pause between looks in a loop that polls a condition to a deadline and fails saying what it waited for
+crates/heph/tests/gate_run.rs	std::thread::sleep(Duration::from_millis(50));	1	the pause between looks in a loop that polls a condition to a deadline and fails saying what it waited for
+crates/heph/tests/load.rs	std::thread::sleep(Duration::from_millis(3_500));	1	the helper's burners end themselves a set time late; the test looks once the helper has returned, with a short allowance for the processes to be reaped, and a slower machine only makes them more surely gone
+crates/heph/tests/load.rs	std::thread::sleep(Duration::from_millis(300));	1	samples the count of the helper's burners at an interval over its whole life, so the interval is the sampling and the subject is how many there were at any time
+crates/heph/tests/load.rs	std::thread::sleep(Duration::from_millis(500));	1	the helper's burners end themselves a set time late; the test looks once the helper has returned, with a short allowance for the processes to be reaped, and a slower machine only makes them more surely gone
+crates/heph/tests/process_cancel.rs	std::thread::sleep(delay);	1	the delay before a cancellation is the test's input (a cancel that arrives while a command runs), not a wait for something to happen
+crates/heph/tests/process.rs	std::thread::sleep(Duration::from_millis(20));	1	the pause between looks in a loop that polls a condition to a deadline and fails saying what it waited for
+crates/heph/tests/run.rs	std::thread::sleep(std::time::Duration::from_millis(50));	3	the pause between looks in a loop that polls a condition to a deadline and fails saying what it waited for
+crates/heph/tests/worker.rs	std::thread::sleep(Duration::from_millis(25));	5	the pause between looks in a loop that polls a condition to a deadline and fails saying what it waited for
+crates/heph/tests/worker.rs	std::thread::sleep(Duration::from_millis(300));	1	a check that something is not done: waits after the first claim for a report that must not come; a slower machine can only make the test pass the more easily, never fail it
+crates/heph/tests/worker.rs	std::thread::sleep(Duration::from_millis(50));	8	the pause between looks in a loop that polls a condition to a deadline and fails saying what it waited for
+crates/heph/tests/worker.rs	std::thread::sleep(Duration::from_millis(500));	1	a check that something is not done: waits after the output appears for a second line that must not come; a slower machine can only make the test pass the more easily, never fail it

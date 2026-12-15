@@ -22,6 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 
+use crate::container_database;
 use crate::layout;
 use crate::link::{Claim, Client, Failure, Token};
 use crate::run::{self, CONTAINER_VARIABLE};
@@ -407,9 +408,16 @@ fn keep_runs_from(flag: Option<&str>, variable: Option<&str>) -> Result<Duration
 /// Remove the checkouts that are due, except those the control plane says it still needs.
 /// When it cannot say, nothing is removed. Done on a timer and again before each run, to make
 /// room for it.
-fn clear_checkouts(client: &Client, runs: &Path, keep: Duration) {
+fn clear_checkouts(client: &Client, runs: &Path, keep: Duration, floor: u64) {
     let due = workspaces::due_for_worker(runs, keep, std::time::SystemTime::now());
     if due.is_empty() {
+        // Nothing to remove is worth telling only of a worker that is short of room: that is
+        // how a person sees that its space is not in workspaces it may remove.
+        tell_cleanup(
+            client,
+            &workspaces::Swept::default(),
+            under_floor(runs, floor),
+        );
         return;
     }
     let ids: Vec<String> = due.iter().map(|run| run.id.clone()).collect();
@@ -432,6 +440,22 @@ fn clear_checkouts(client: &Client, runs: &Path, keep: Duration) {
     }
     if let Some(said) = swept.said() {
         println!("heph: worker: {said}");
+    }
+    tell_cleanup(client, &swept, under_floor(runs, floor));
+}
+
+/// Whether the disk under the runs directory is below the floor now. A reading that cannot be
+/// made, or no floor, is not below it.
+fn under_floor(runs: &Path, floor: u64) -> bool {
+    floor > 0 && free_bytes(runs).is_ok_and(|free| free < floor)
+}
+
+/// Tell the control plane what a clean-up did, when it removed something or the disk is short of
+/// room. A notice that does not get through, or that an older control plane does not know, is
+/// not worth a stop.
+fn tell_cleanup(client: &Client, swept: &workspaces::Swept, short_of_room: bool) {
+    if swept.deleted > 0 || short_of_room {
+        let _ = client.cleanup(swept.deleted, swept.freed);
     }
 }
 
@@ -632,7 +656,7 @@ pub fn run(
         // Clearing never ends the worker: what it cannot do is said and tried again later.
         let clearing = scope.spawn(|| {
             loop {
-                clear_checkouts(&client, &runs, options.keep_runs_for);
+                clear_checkouts(&client, &runs, options.keep_runs_for, options.min_free);
                 // What a person did in a run after it ended is told to the control plane here
                 // if `heph attach` could not, so a control plane that was down is caught up.
                 let told = crate::session_report::report_pending(&client, &runs);
@@ -919,6 +943,25 @@ fn drop_stray_databases(runs: &Path) {
         }
         Err(why) => eprintln!("heph: worker: could not look for databases left behind: {why}"),
     }
+    // A contained run's database is a container and a network of Docker's, which a run that was
+    // killed leaves running. What carries this runs directory's label and belongs to no run that
+    // is going is removed.
+    let going = run_database::held_runs(runs);
+    for name in container_database::drop_strays(&container_database::owner_of(runs), &going) {
+        println!("heph: worker: removed {name}, the database of a contained run that is over");
+    }
+}
+
+/// Removes the database a contained run was given when this is dropped, however the run ended:
+/// an executor that was killed could not remove it itself.
+struct ContainedDatabase {
+    run: String,
+}
+
+impl Drop for ContainedDatabase {
+    fn drop(&mut self) {
+        container_database::drop_run(&self.run);
+    }
 }
 
 /// A name that is safe to make a directory of.
@@ -971,6 +1014,7 @@ fn serve(
         client,
         &run::runs_dir(options.runs_dir.as_deref())?,
         options.keep_runs_for,
+        options.min_free,
     );
     let directory = make_run_directory(claim, options)?;
     // Held until this run ends, so that no sweep takes its processes for a finished run's.
@@ -1014,6 +1058,10 @@ fn serve_in(
         )
     })?;
     println!("workload {}: running", claim.id);
+    let _contained_database =
+        matches!(options.containment, Containment::Container(_)).then(|| ContainedDatabase {
+            run: run_database::run_name(&claim.id),
+        });
 
     let output = child.stdout.take().ok_or("the executor has no output")?;
     let lines = read_lines(output);

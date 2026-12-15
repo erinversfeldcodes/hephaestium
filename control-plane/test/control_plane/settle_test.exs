@@ -2370,6 +2370,155 @@ defmodule ControlPlane.SettleTest do
     end
   end
 
+  describe "a ticket whose goal landed through another pull request" do
+    @landing_files "repos/#{@repo}/pulls/52/files?per_page=100"
+    @pr_comments "repos/#{@repo}/issues/52/comments"
+    @landing_ref "v0.26.0"
+    @landing_skill "repos/erinversfeldcodes/athenaeum/contents/skills/ticket-completeness/SKILL.md?ref=#{@landing_ref}"
+
+    setup %{gh: gh, id: id} do
+      previous = Application.get_env(:control_plane, :settle)
+      on_exit(fn -> Application.put_env(:control_plane, :settle, previous) end)
+      Application.put_env(:control_plane, :settle, revisions: 0)
+
+      # The ticket's own pull request is red, as #92's was, and changes nothing against the base
+      # now that a sibling's merge brought the same change in.
+      StandInGitHub.respond(gh, @pull, behind_pull(@behind_branch, @repo, "clean"))
+      StandInGitHub.respond(gh, @runs, runs([run(1, "ci", "completed", "failure")]))
+      StandInGitHub.respond(gh, @landing_files, [])
+      StandInGitHub.respond_text(gh, "repos/#{@repo}/actions/jobs/1/logs", "ci failed\n")
+      land(gh, id, [sibling("a1b2c3d4e5f6a7b8", "chore: bump cookie to 0.18.3 (#102)")])
+      %{gh: gh, id: id}
+    end
+
+    defp sibling(sha, message),
+      do: %{
+        "sha" => sha,
+        "commit" => %{"message" => message, "committer" => %{"date" => "2026-12-10T10:00:00Z"}},
+        "parents" => [%{"sha" => "0000000"}]
+      }
+
+    # What the base gained since the ticket's first run began, newest first.
+    defp land(gh, id, commits) do
+      since =
+        id
+        |> Workloads.get()
+        |> Map.fetch!(:inserted_at)
+        |> DateTime.truncate(:second)
+        |> DateTime.to_iso8601()
+
+      StandInGitHub.respond(gh, "repos/#{@repo}/commits?since=#{since}&per_page=100", commits)
+    end
+
+    defp failed_ci?({:failed, ["ci"]}), do: true
+    defp failed_ci?({:failed, ["ci"], _}), do: true
+    defp failed_ci?(_), do: false
+
+    defp closes(gh),
+      do: for({"PATCH", @pull, ["state=closed"]} <- StandInGitHub.writes(gh), do: :closed)
+
+    test "a sibling merged first: the ticket ends as already done, not failed", %{gh: gh, id: id} do
+      assert {:landed_elsewhere, [%{"pullRequest" => 102}]} = result(id)
+
+      assert labels(gh) == ["labels[]=heph:done"]
+      assert removed(gh) == ["heph%3Arunning"]
+      assert [comment] = comments(gh)
+      assert comment =~ "#102"
+      assert comment =~ "a1b2c3d"
+      assert Workloads.get(id).settled_at
+    end
+
+    test "its own pull request is closed with a comment naming what landed the goal",
+         %{gh: gh, id: id} do
+      result(id)
+
+      assert closes(gh) == [:closed]
+      assert [on_pull] = StandInGitHub.comment_bodies(gh, @pr_comments)
+      assert on_pull =~ "#102"
+      assert on_pull =~ "changes nothing"
+    end
+
+    test "the landing is recorded on the run, so the outcome figures can count it", %{id: id} do
+      result(id)
+
+      assert %{"commits" => [%{"sha" => "a1b2c3d4e5f6a7b8", "pullRequest" => 102}]} =
+               Workloads.get(id).landed_elsewhere
+    end
+
+    test "it is left for the goal judge as a merged ticket is", %{gh: gh, id: id} do
+      Application.put_env(:control_plane, :settle,
+        completeness: [@repo],
+        athenaeum_ref: @landing_ref,
+        revisions: 0
+      )
+
+      StandInGitHub.respond(gh, @issue, %{"number" => 12, "state" => "open"})
+      StandInGitHub.respond_text(gh, @landing_skill, "the skill")
+      StandInGitHub.heph_prints(gh, workload())
+      result(id)
+
+      assert %{state: "queued", workload: %{"completeness" => %{"trigger" => trigger}}} =
+               Enum.find(
+                 Workloads.for_ticket(@repo, 12),
+                 &(&1.id != id and is_map(&1.workload["completeness"]))
+               )
+
+      assert trigger["kind"] == "landed_elsewhere"
+    end
+
+    test "planted: a pull request whose change is not on the base is failed as it was", %{
+      gh: gh,
+      id: id
+    } do
+      StandInGitHub.respond(gh, @landing_files, [%{"filename" => "Cargo.toml"}])
+
+      assert failed_ci?(result(id))
+      assert labels(gh) == ["labels[]=heph:failed"]
+      assert closes(gh) == []
+      assert Workloads.get(id).landed_elsewhere == nil
+    end
+
+    test "a pull request that changes nothing, with nothing landed since, is not taken for landed",
+         %{gh: gh, id: id} do
+      land(gh, id, [])
+
+      assert failed_ci?(result(id))
+      assert closes(gh) == []
+    end
+
+    test "a pull request that is not the runtime's is never closed", %{gh: gh, id: id} do
+      StandInGitHub.respond(gh, @pull, behind_pull("feature/someone-elses", @repo, "clean"))
+
+      assert failed_ci?(result(id))
+      assert closes(gh) == []
+    end
+
+    test "a diff that could not be read leaves the ticket as it was", %{gh: gh, id: id} do
+      StandInGitHub.fail(gh, @landing_files, "gh: HTTP 502")
+
+      assert failed_ci?(result(id))
+      assert closes(gh) == []
+    end
+
+    test "behind its base with every file it changes changed there too, the base is brought in first",
+         %{gh: gh, id: id} do
+      StandInGitHub.respond(gh, @pull, behind_pull(@behind_branch))
+      StandInGitHub.respond(gh, @landing_files, [%{"filename" => "Cargo.toml"}])
+
+      StandInGitHub.respond(gh, "repos/#{@repo}/compare/#{@sha}...main", %{
+        "commits" => [%{"sha" => "a1b2c3d4e5f6a7b8", "commit" => %{"message" => "bump (#102)"}}],
+        "files" => [%{"filename" => "Cargo.toml"}, %{"filename" => "Cargo.lock"}]
+      })
+
+      assert {:waiting, _} = result(id)
+
+      assert [["expected_head_sha=" <> @sha]] =
+               for({"PUT", _, f} <- StandInGitHub.writes(gh), do: f)
+
+      assert labels(gh) == []
+    end
+  end
+
   describe "judging a ticket once its pull request has merged" do
     @athenaeum_ref "v0.26.0"
     @completeness_skill "repos/erinversfeldcodes/athenaeum/contents/skills/ticket-completeness/SKILL.md?ref=#{@athenaeum_ref}"

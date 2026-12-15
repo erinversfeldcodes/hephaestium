@@ -333,7 +333,9 @@ message Completeness {
 
 // What started an evaluation.
 message CompletenessTrigger {
-  // One of `merged`, `scheduled`, `reapproved` and `rolled_up` (an epic whose children are done).
+  // One of `merged`, `scheduled`, `reapproved`, `landed_elsewhere` (the ticket's own pull request
+  // was closed because another change landed what it would have) and `rolled_up` (an epic whose
+  // children are done).
   string kind = 1;
   // For `merged`: the number of the pull request that merged, when it is known.
   string pull_request = 2;

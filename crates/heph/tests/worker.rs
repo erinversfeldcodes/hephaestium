@@ -1153,6 +1153,81 @@ fn a_finished_run_older_than_the_retention_period_loses_its_workspace_and_keeps_
 }
 
 #[test]
+fn the_control_plane_is_told_how_many_workspaces_a_cleanup_removed_and_how_many_bytes_it_freed() {
+    let rig = Rig::new("cleanup-told");
+    let old = left_behind(&rig, 12, OLD, 10);
+    let server = holds(&[]);
+    let mut worker = rig.start(&server.address, &Executor::Completes);
+    server.wait_for("the cleanup report", |s| {
+        !s.to("/worker/cleanup").is_empty()
+    });
+    assert!(!old.join("work").exists(), "{}", worker.output());
+    let told = &server.to("/worker/cleanup")[0];
+    let told: Value = serde_json::from_str(&told.body).expect("a body");
+    assert_eq!(told["removed"], 1, "{told}");
+    assert!(
+        told["freedBytes"].as_u64().is_some_and(|n| n >= 20_000),
+        "{told}"
+    );
+    worker.stops();
+}
+
+#[test]
+fn a_cleanup_that_removes_nothing_with_room_to_spare_is_not_reported() {
+    let rig = Rig::new("cleanup-quiet");
+    let server = holds(&[]);
+    let mut worker = rig.start(&server.address, &Executor::Completes);
+    // The clearing ran once the worker made its run directory; the first claim comes after it.
+    server.wait_for("a claim", |s| !s.to("/worker/claim").is_empty());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(server.to("/worker/cleanup").is_empty());
+    worker.stops();
+}
+
+#[test]
+fn a_cleanup_that_frees_nothing_is_reported_while_the_disk_is_under_the_floor() {
+    let rig = Rig::new("cleanup-nothing-under-floor");
+    let server = holds(&[]);
+    let mut worker = rig.start_with(
+        &server.address,
+        &Executor::Completes,
+        &["--min-free-gb", "99999999"],
+    );
+    server.wait_for("the cleanup report", |s| {
+        !s.to("/worker/cleanup").is_empty()
+    });
+    let told: Value = serde_json::from_str(&server.to("/worker/cleanup")[0].body).expect("a body");
+    assert_eq!(told["removed"], 0, "{told}");
+    assert_eq!(told["freedBytes"], 0, "{told}");
+    worker.stops();
+}
+
+#[test]
+fn a_control_plane_that_does_not_know_the_cleanup_report_does_not_stop_the_worker() {
+    let rig = Rig::new("cleanup-older-control-plane");
+    let old = left_behind(&rig, 12, OLD, 10);
+    let server = Server::start(|request| {
+        if is_claim(request) {
+            return Answer::NoContent;
+        }
+        if request.path == "/worker/workloads/held" {
+            return Answer::Json(200, json!({ "held": [] }).to_string());
+        }
+        if request.path == "/worker/cleanup" {
+            return Answer::Json(404, "{}".to_owned());
+        }
+        ok()
+    });
+    let mut worker = rig.start(&server.address, &Executor::Completes);
+    server.wait_for("the cleanup report", |s| {
+        !s.to("/worker/cleanup").is_empty()
+    });
+    assert!(!old.join("work").exists(), "{}", worker.output());
+    server.wait_for("a claim after it", |s| !s.to("/worker/claim").is_empty());
+    worker.stops();
+}
+
+#[test]
 fn a_run_inside_the_period_a_leased_run_and_a_run_with_an_open_pull_request_keep_their_workspaces()
 {
     let rig = Rig::new("retention-kept");
@@ -1597,6 +1672,117 @@ fn a_worker_drops_at_start_the_database_a_killed_worker_left_behind() {
         "{}",
         worker.output()
     );
+}
+
+/// A stand-in `docker` on a search path, which keeps the containers and networks a contained run's
+/// database is made of as files. Returns the search path and the directory it keeps them in.
+fn docker_of_databases(rig: &Rig) -> (String, PathBuf) {
+    let bin = rig.home.0.join("docker-bin");
+    let state = rig.home.0.join("docker-state");
+    std::fs::create_dir_all(&bin).expect("a directory");
+    let script = include_str!("common/stand_in_docker.sh")
+        .replace("@STATE@", &state.display().to_string())
+        .replace("@IMAGES@", "test-image")
+        .replace("@HOOK_VERSION@", "0.0.0");
+    let docker = bin.join("docker");
+    std::fs::write(&docker, script).expect("a script");
+    std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    std::fs::create_dir_all(state.join("containers")).expect("a directory");
+    std::fs::create_dir_all(state.join("networks")).expect("a directory");
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").expect("a PATH")
+    );
+    (path, state)
+}
+
+/// What a contained run's executor leaves when it is killed: its database's container and network,
+/// labelled with the runs directory they belong to.
+fn leave_a_database(state: &std::path::Path, name: &str, owner: &std::path::Path) {
+    let labels = format!(" dev.hephaestium.run-database={}", owner.display());
+    std::fs::write(
+        state.join("containers").join(name),
+        format!(" {name}\n{labels}\n"),
+    )
+    .expect("a container");
+    std::fs::write(
+        state.join("networks").join(name),
+        format!("internal\n{labels}\n"),
+    )
+    .expect("a network");
+}
+
+#[test]
+fn a_worker_drops_at_start_the_database_a_killed_contained_run_left_behind_and_no_other_workers() {
+    let rig = Rig::new("contained-database-stray");
+    let (path, state) = docker_of_databases(&rig);
+    leave_a_database(&state, "heph-db-heph_dead", &rig.runs);
+    leave_a_database(
+        &state,
+        "heph-db-heph_somebody_elses",
+        std::path::Path::new("/another/runs"),
+    );
+
+    let idle = holds(&[]);
+    let mut worker = rig.start_in(&idle.address, &Executor::Completes, &[], &[("PATH", &path)]);
+    idle.wait_for("a claim", |s| !s.to("/worker/claim").is_empty());
+    worker.stops();
+
+    assert!(
+        !state.join("containers/heph-db-heph_dead").exists(),
+        "{}",
+        worker.output()
+    );
+    assert!(!state.join("networks/heph-db-heph_dead").exists());
+    assert!(
+        state
+            .join("containers/heph-db-heph_somebody_elses")
+            .exists(),
+        "another runs directory's database was touched"
+    );
+    assert!(
+        worker.output().contains("removed heph-db-heph_dead"),
+        "{}",
+        worker.output()
+    );
+}
+
+#[test]
+fn a_worker_drops_the_contained_database_of_a_run_whose_executor_ended_without_doing_so() {
+    let rig = Rig::new("contained-database-ended");
+    let (path, state) = docker_of_databases(&rig);
+    let run = heph::run_database::run_name(FIRST);
+    let name = format!("heph-db-{run}");
+    // What the executor made and did not remove. It carries another runs directory's label, so
+    // that the sweep at the worker's start leaves it, and only the end of the run removes it.
+    leave_a_database(&state, &name, std::path::Path::new("/another/runs"));
+    let server = gives_once(FIRST, 1);
+    let mut worker = rig.start_in(
+        &server.address,
+        &Executor::Completes,
+        &[
+            "--container",
+            "test-image",
+            "--container-network",
+            "heph-run",
+            "--container-proxy",
+            "http://allowlist:3128",
+        ],
+        &[("PATH", &path)],
+    );
+    server.wait_for("the record", |s| {
+        !s.to(&format!("/worker/workloads/{FIRST}/record"))
+            .is_empty()
+    });
+    assert!(worker.stops().success(), "{}", worker.output());
+
+    assert!(
+        !state.join("containers").join(&name).exists(),
+        "{}",
+        worker.output()
+    );
+    assert!(!state.join("networks").join(&name).exists());
 }
 
 #[test]

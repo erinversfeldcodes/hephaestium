@@ -156,6 +156,40 @@ defmodule ControlPlane.OutcomesTest do
 
   defp group(report, name), do: Enum.find(report.groups, &(&1.name == name))
 
+  describe "a ticket whose goal another pull request landed" do
+    setup do
+      world()
+
+      # Ticket 4 opened a pull request that was closed unmerged, because a sibling's merge made
+      # its change redundant; the settle step recorded the landing on its run.
+      id = implementation(4, 0, skills: ["tdd"], pull: pull(13))
+      pull_request(13, "closed", 3)
+
+      :ok =
+        Workloads.keep_landed_elsewhere(id, %{
+          "commits" => [%{"sha" => "a1b2c3d", "pullRequest" => 102}]
+        })
+
+      :ok
+    end
+
+    test "is met by another change: neither delivered nor not delivered, and counted apart" do
+      report = Outcomes.report("skill", 28)
+
+      assert %{delivered: 1, not_delivered: 1, met_elsewhere: 1, open: 1, rate: 0.5} =
+               report.all.delivery
+
+      assert %{delivered: 1, not_delivered: 1, met_elsewhere: 1, open: 0, rate: 0.5} =
+               group(report, "tdd").delivery
+    end
+
+    test "planted: a sibling-landed ticket is not counted as a failure in the delivery rate" do
+      report = Outcomes.report("skill", 28)
+      refute report.all.delivery.not_delivered == 2
+      assert report.all.delivery.rate == 0.5
+    end
+  end
+
   describe "grouped by skill" do
     setup do
       world()
@@ -551,6 +585,7 @@ defmodule ControlPlane.OutcomesTest do
       assert tdd["delivery"] == %{
                "delivered" => 1,
                "not_delivered" => 1,
+               "met_elsewhere" => 0,
                "open" => 0,
                "rate" => 0.5
              }

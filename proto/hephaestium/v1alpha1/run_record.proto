@@ -164,6 +164,24 @@ message RunRecord {
   // so a record as the executor wrote it has none. A record kept before the field existed has
   // none, and a reader that does not know it ignores it.
   repeated InteractiveSession interactive_sessions = 51;
+
+  // The image the run's commands were contained in and why that one. Absent from a run that was
+  // not contained and from a record kept before the field existed.
+  WorkerImage worker_image = 52;
+}
+
+// Which worker image a contained run used, and why.
+message WorkerImage {
+  // The image's reference, as it was given to the container runtime.
+  string image = 1;
+  // `manifest` when the repository's manifest named it, `worker` when the worker's own
+  // `--container` image was used because the manifest named none.
+  string source = 2;
+  // The sentence the run's log says about the choice, including a warning where the image lacks
+  // the base label.
+  string why = 3;
+  // The release the image's base label named. Empty where the image carries none.
+  string base_version = 4;
 }
 
 // One sitting of a person in a run's container: who, when and for how long. It holds no words:

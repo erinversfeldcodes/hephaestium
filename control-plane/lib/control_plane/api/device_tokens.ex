@@ -52,8 +52,17 @@ defmodule ControlPlane.Api.DeviceTokens do
       connected: connected,
       slots: token.slots,
       running: DeviceTokens.running(token),
-      disk: disk(token)
+      disk: disk(token),
+      cleanup: cleanup(token)
     }
+  end
+
+  # What the executor said its last clean-up of finished runs' workspaces did, or nil when it has
+  # not said.
+  defp cleanup(%DeviceToken{cleanup_at: nil}), do: nil
+
+  defp cleanup(%DeviceToken{} = token) do
+    %{removed: token.cleanup_removed, freedBytes: token.cleanup_freed_bytes, at: token.cleanup_at}
   end
 
   # What the executor said last of its disk, or nil when it has said nothing. A refusal that has

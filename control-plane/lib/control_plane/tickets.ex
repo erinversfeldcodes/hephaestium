@@ -330,6 +330,23 @@ defmodule ControlPlane.Tickets do
     )
   end
 
+  # The ticket's own pull request changes nothing against the base because another change
+  # landed what it would have. The ticket is done by that change, not failed, and the goal judge
+  # reads the base as it does for a merged ticket.
+  def settled(workload, {:landed_elsewhere, landing}, _notes) do
+    first_error(
+      state_labels(workload, @done) ++
+        [
+          note(
+            workload,
+            "the ticket's own pull request was closed unmerged: it changes nothing against the " <>
+              "base now, because #{landing_names(landing)} landed what it would have. This is " <>
+              "not a failure." <> goal_sentence(Evaluations.enabled?(workload.repository))
+          )
+        ]
+    )
+  end
+
   # The checks were green and the reviews did not approve it.
   def settled(workload, {:review_failed, lenses, extra}, _notes) do
     first_error(
@@ -402,6 +419,21 @@ defmodule ControlPlane.Tickets do
 
   # A pull request closed without merging: whoever closed it knows, so only the label goes.
   def settled(workload, :abandoned, _notes), do: first_error([remove_label(workload, @running)])
+
+  @doc "The commits, and the pull requests where a subject names one, that landed a ticket's goal, in words."
+  @spec landing_names([map()]) :: String.t()
+  def landing_names(landing) do
+    landing
+    |> Enum.map(fn
+      %{"pullRequest" => number, "sha" => sha} when is_integer(number) ->
+        "##{number} (#{String.slice(sha, 0, 7)})"
+
+      %{"sha" => sha} ->
+        "commit #{String.slice(sha, 0, 7)}"
+    end)
+    |> Enum.join(", ")
+    |> then(&"one of the base's changes since the run began (#{&1})")
+  end
 
   # Where a person answers a hand-over, and what each answer does: the only steps the comment
   # may describe are ones the dashboard has.
