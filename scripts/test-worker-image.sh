@@ -115,8 +115,9 @@ docker run --rm --mount "type=bind,src=$run_dir,dst=$run_dir" "$base" test -d "$
   || wi_fail "the Docker daemon cannot bind-mount $run_dir (a daemon in a VM sees only some directories): set HEPH_TEST_SCRATCH to a directory under your home directory"
 
 # The tmpfs the executor mounts on /tmp, as the container module states it.
-tmpfs=$(sed -n 's/^const TMPFS: &str = "\(.*\)";$/\1/p' crates/heph/src/container.rs)
-[[ -n $tmpfs ]] || wi_fail "crates/heph/src/container.rs has no 'const TMPFS: &str = \"...\";' to read the /tmp mount from"
+# `-E` so that it reads on both GNU and BSD sed; the constant may be `pub` or `pub(crate)`.
+tmpfs=$(sed -En 's/^(pub(\([a-z]+\))? )?const TMPFS: &str = "(.*)";$/\3/p' crates/heph/src/container.rs)
+[[ -n $tmpfs ]] || wi_fail "crates/heph/src/container.rs has no '[pub] const TMPFS: &str = \"...\";' to read the /tmp mount from"
 
 # What the executor's container module puts on every command (limits(), wrap(), network_flags()).
 contained() {
