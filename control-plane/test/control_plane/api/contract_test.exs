@@ -286,7 +286,11 @@ defmodule ControlPlane.Api.ContractTest do
     kinds
     |> Enum.with_index(1)
     |> Enum.each(fn {kind, sequence} ->
-      {:ok, _} = Events.append(id, Fixtures.event(id, sequence, kind))
+      # At the seed's own base, not the fixtures' fixed day: a run that started on a fixed day
+      # falls out of the 14 and 28 day windows the answers look back over, and the kept files
+      # then stop matching (they did on 2026-12-17, 29 days after 2026-11-18).
+      time = DateTime.add(base(), sequence, :second)
+      {:ok, _} = Events.append(id, Fixtures.event(id, sequence, kind, time))
     end)
   end
 
