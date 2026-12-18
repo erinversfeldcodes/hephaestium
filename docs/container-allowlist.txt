@@ -12,3 +12,4 @@ registry.npmjs.org
 .hex.pm
 pypi.org
 files.pythonhosted.org
+.pixabay.com
