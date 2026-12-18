@@ -130,6 +130,9 @@ jobs:
         run: |
           scripts/check-test-sleeps.sh
           scripts/test-check-test-sleeps.sh
+      # The Colima disk script prints and does nothing without --apply, against fake commands.
+      - name: The Colima disk script runs nothing on the VM unless told to
+        run: scripts/test-reclaim-colima-disk.sh
       - name: The release installer
         run: scripts/test-install-release.sh
       - name: The affected-test command selects what it should
@@ -467,7 +470,8 @@ jobs:
             scripts/build-worker-image.sh scripts/test-worker-image.sh \
             scripts/check-worker-images-workflow.sh scripts/test-check-worker-images-workflow.sh \
             scripts/check-skill-commands.sh scripts/test-check-skill-commands.sh \
-            scripts/check-test-sleeps.sh scripts/test-check-test-sleeps.sh
+            scripts/check-test-sleeps.sh scripts/test-check-test-sleeps.sh \
+            scripts/reclaim-colima-disk.sh scripts/test-reclaim-colima-disk.sh
       - name: Tested
         run: scripts/test-deploy-scripts.sh
       # A release is made only on a passing evaluation gate for its commit, or a person's
