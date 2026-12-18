@@ -101,6 +101,9 @@ fn the_setup_the_agent_and_the_gates_each_run_in_a_container_with_only_the_work_
     let runs: Vec<Vec<String>> = calls_of(&ran.scratch.path("docker-calls.log"))
         .into_iter()
         .filter(|call| call.first().is_some_and(|word| word == "run"))
+        // The one question put to the image about its tools has no mount and no home, and is not
+        // one of the run's commands.
+        .filter(|call| !call.join(" ").contains("heph-tools-probe"))
         .collect();
     assert_eq!(
         runs.len(),
@@ -293,6 +296,9 @@ fn every_contained_command_has_the_containers_temporary_directory_and_a_home_tha
     let runs: Vec<Vec<String>> = calls_of(&ran.scratch.path("docker-calls.log"))
         .into_iter()
         .filter(|call| call.first().is_some_and(|word| word == "run"))
+        // The one question put to the image about its tools has no mount and no home, and is not
+        // one of the run's commands.
+        .filter(|call| !call.join(" ").contains("heph-tools-probe"))
         .collect();
     let gate = runs
         .iter()

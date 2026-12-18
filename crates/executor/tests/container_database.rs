@@ -413,8 +413,33 @@ fn a_run_given_a_database_by_the_host_and_not_contained_keeps_it_and_starts_no_c
 
 /// The whole prompt a contained run gives Claude Code, kept by a stand-in `claude` on the path.
 fn prompt_of(name: &str, manifest_text: &str, with_postgres: &[&str], break_it: bool) -> String {
+    prompt_with(
+        name,
+        manifest_text,
+        with_postgres,
+        break_it,
+        None,
+        &FLAGS,
+        &[],
+    )
+}
+
+/// As [`prompt_of`], with what the image prints when asked which tools it has, the flags the
+/// executor is started with, and more of its environment.
+fn prompt_with(
+    name: &str,
+    manifest_text: &str,
+    with_postgres: &[&str],
+    break_it: bool,
+    tools: Option<&str>,
+    flags: &[&str],
+    more: &[(&str, &str)],
+) -> String {
     let rig = a_rig(name, manifest_text);
     let docker = stand_in(&rig.scratch, with_postgres);
+    if let Some(tools) = tools {
+        std::fs::write(docker.state.join("tools"), tools).expect("a file");
+    }
     if break_it {
         std::fs::write(docker.state.join("unreachable"), "exited").expect("a file");
     }
@@ -428,16 +453,12 @@ fn prompt_of(name: &str, manifest_text: &str, with_postgres: &[&str], break_it: 
     );
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     let workload = common::workload(&rig.commit.clone());
-    let ran = run_with_env(
-        rig.scratch,
-        &workload,
-        None,
-        &FLAGS,
-        &[
-            ("PATH", &docker.path),
-            ("CLAUDE_CODE_OAUTH_TOKEN", "not-a-token"),
-        ],
-    );
+    let mut environment = vec![
+        ("PATH", docker.path.as_str()),
+        ("CLAUDE_CODE_OAUTH_TOKEN", "not-a-token"),
+    ];
+    environment.extend_from_slice(more);
+    let ran = run_with_env(rig.scratch, &workload, None, flags, &environment);
     std::fs::read_to_string(ran.scratch.path("asked"))
         .unwrap_or_else(|e| panic!("no prompt was kept: {e}\n{}", ran.stderr()))
 }
@@ -473,4 +494,174 @@ fn the_prompt_of_a_contained_run_without_a_database_says_so_and_why() {
         assert!(prompt.contains(why), "{why}: {prompt}");
         assert!(!prompt.contains("make no database of your own"), "{prompt}");
     }
+}
+
+/// The paragraph that says what the run provides, from the prompt, or nothing.
+fn provided(prompt: &str) -> &str {
+    prompt.find("What this run provides:").map_or("", |start| {
+        prompt[start..].split("\n\n").next().unwrap_or("")
+    })
+}
+
+/// What the stand-in image prints when it is asked which tools it has.
+const TOOLS_PRINTED: &str = "+node\n+npm\n-psql\n-just\n-cargo-nextest\n-curl\n+git\n";
+
+/// A repository whose `e2e` gate needs a variable no machine sets, and names the check that
+/// covers it on the pull request.
+fn with_a_gate_that_will_be_left() -> String {
+    manifest(&[])
+        + "\n[gates.e2e]\nrun = [\"sh\", \"-c\", \"exit 0\"]\ntimeout_seconds = 30\nci_check = \"e2e\"\n\n[gates.e2e.requires]\nHEPH_TEST_PROVIDES_NEEDS = \"env\"\n"
+}
+
+#[test]
+fn a_run_with_its_own_database_and_the_limited_network_is_told_the_variable_and_the_limit() {
+    let prompt = prompt_with(
+        "cdb-provides-both",
+        &needing_a_database(),
+        &[IMAGE],
+        false,
+        Some(TOOLS_PRINTED),
+        &FLAGS,
+        &[],
+    );
+    let said = provided(&prompt);
+
+    assert!(
+        said.contains("`DATABASE_URL` holds the address"),
+        "{prompt}"
+    );
+    assert!(said.contains("limited to a list of hosts"), "{prompt}");
+    assert!(said.contains("others are refused"), "{prompt}");
+    assert!(said.contains("has node, npm, git"), "{prompt}");
+    assert!(
+        said.contains("lacks psql, just, cargo-nextest, curl"),
+        "{prompt}"
+    );
+}
+
+#[test]
+fn a_run_with_neither_a_database_nor_a_container_is_told_of_neither() {
+    let prompt = prompt_with(
+        "cdb-provides-neither",
+        &manifest(&[]),
+        &[IMAGE],
+        false,
+        None,
+        &[],
+        &[],
+    );
+
+    assert_eq!(provided(&prompt), "", "{prompt}");
+    assert!(!prompt.contains("limited to a list of hosts"), "{prompt}");
+    assert!(!prompt.contains("holds the address"), "{prompt}");
+}
+
+#[test]
+fn a_database_that_failed_to_start_is_not_in_the_paragraph() {
+    let prompt = prompt_with(
+        "cdb-provides-failed",
+        &needing_a_database(),
+        &[IMAGE],
+        true,
+        Some(TOOLS_PRINTED),
+        &FLAGS,
+        &[],
+    );
+    let said = provided(&prompt);
+
+    assert!(!said.contains("DATABASE_URL"), "{prompt}");
+    assert!(
+        !said.contains("start the repository's own server"),
+        "{prompt}"
+    );
+    assert!(said.contains("limited to a list of hosts"), "{prompt}");
+}
+
+#[test]
+fn no_part_of_the_database_address_is_in_the_prompt() {
+    let planted = "postgres://heph_wl:plantedpassword-7391@127.0.0.1:54329/heph_wl";
+    let uncontained = prompt_with(
+        "cdb-provides-secret-host",
+        &needing_a_database(),
+        &[IMAGE],
+        false,
+        None,
+        &[],
+        &[("HEPH_RUN_DATABASE_URL", planted)],
+    );
+    let contained = prompt_with(
+        "cdb-provides-secret-contained",
+        &needing_a_database(),
+        &[IMAGE],
+        false,
+        None,
+        &FLAGS,
+        &[("HEPH_RUN_DATABASE_URL", planted)],
+    );
+
+    assert!(
+        provided(&uncontained).contains("`DATABASE_URL` holds the address"),
+        "the run has a database, so the paragraph is there: {uncontained}"
+    );
+    for prompt in [&uncontained, &contained] {
+        for part in ["plantedpassword-7391", "heph_wl", "54329", "postgres://"] {
+            assert!(!prompt.contains(part), "{part} is in the prompt: {prompt}");
+        }
+    }
+}
+
+#[test]
+fn a_gate_left_to_its_check_for_want_of_a_variable_is_named_and_not_owed() {
+    let prompt = prompt_with(
+        "cdb-provides-deferred",
+        &with_a_gate_that_will_be_left(),
+        &[IMAGE],
+        false,
+        None,
+        &FLAGS,
+        &[],
+    );
+    let said = provided(&prompt);
+
+    assert!(
+        said.contains("`e2e` (needs HEPH_TEST_PROVIDES_NEEDS)"),
+        "{prompt}"
+    );
+    assert!(said.contains("do not wait for them"), "{prompt}");
+}
+
+#[test]
+fn a_gate_whose_variable_the_run_has_is_not_said_to_be_left() {
+    let prompt = prompt_with(
+        "cdb-provides-not-deferred",
+        &with_a_gate_that_will_be_left(),
+        &[IMAGE],
+        false,
+        None,
+        &FLAGS,
+        &[("HEPH_TEST_PROVIDES_NEEDS", "set")],
+    );
+
+    assert!(!provided(&prompt).contains("do not wait"), "{prompt}");
+}
+
+#[test]
+fn the_paragraph_adds_a_few_hundred_bytes_to_the_prompt() {
+    let with = prompt_with(
+        "cdb-provides-size",
+        &needing_a_database(),
+        &[IMAGE],
+        false,
+        Some(TOOLS_PRINTED),
+        &FLAGS,
+        &[],
+    );
+    assert!(!provided(&with).is_empty(), "{with}");
+    let said = provided(&with).len() + "\n\n".len();
+    println!(
+        "the paragraph adds {said} bytes to a prompt of {}",
+        with.len()
+    );
+
+    assert!(said > 0 && said <= 800, "{said} bytes");
 }

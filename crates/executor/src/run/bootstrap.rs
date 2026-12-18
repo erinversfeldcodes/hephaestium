@@ -305,6 +305,7 @@ pub(super) fn prepare<W: Write>(
     let manifest = read_manifest(workload, workspace)?;
     choose_image(options, &manifest, stream)?;
     provide_database(options, workload, &manifest);
+    toolenv::probe_tools();
     check_branch(workload, workspace, &manifest)?;
     set_up_tools(options, workload, workspace, &manifest, stream)
         .map_err(|e| format!("the event could not be written: {e}"))??;
