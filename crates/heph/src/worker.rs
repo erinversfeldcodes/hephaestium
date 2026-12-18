@@ -356,7 +356,7 @@ impl Need {
             format!("the floor of {} bytes", self.floor)
         } else {
             format!(
-                "{} bytes needed: the floor of {} plus {} for each of {} runs in flight and the new one",
+                "{} bytes needed: the floor of {} plus {} for each of {} runs in flight and the new one (the size of a run is remembered in .build-sizes.json in the runs directory; delete that file to forget it)",
                 self.bytes(),
                 self.floor,
                 self.per_run,
@@ -1901,6 +1901,40 @@ mod tests {
             assert!(line.contains(figure), "{figure} in {line}");
         }
         assert!(line.contains("not claiming"), "{line}");
+    }
+
+    #[test]
+    fn a_refusal_made_on_recorded_sizes_names_the_file_that_holds_them_so_a_stale_one_can_be_forgotten()
+     {
+        let mut refusing = false;
+        let mut log = Vec::new();
+        let room = has_room(
+            &|| Ok(30 * GB),
+            need_of(20, 1),
+            &mut refusing,
+            &mut log,
+            &|_, _, _| {},
+        );
+        let line = String::from_utf8(log).expect("utf8");
+        assert!(!room, "{line}");
+        assert!(line.contains(".build-sizes.json"), "{line}");
+        assert!(line.contains("delete"), "{line}");
+    }
+
+    #[test]
+    fn a_refusal_on_the_floor_alone_does_not_point_at_a_file_of_sizes() {
+        let mut refusing = false;
+        let mut log = Vec::new();
+        let room = has_room(
+            &|| Ok(4 * GB),
+            Need::floor(5 * GB),
+            &mut refusing,
+            &mut log,
+            &|_, _, _| {},
+        );
+        let line = String::from_utf8(log).expect("utf8");
+        assert!(!room, "{line}");
+        assert!(!line.contains(".build-sizes.json"), "{line}");
     }
 
     #[test]
