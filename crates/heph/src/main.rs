@@ -166,7 +166,10 @@ Commands:
                          under the runs directory [default:
                          HEPH_WORKER_MIN_FREE_GB, or 5] it takes no new claim,
                          says so with the free space and the floor, and goes
-                         on when there is room; 0 turns this off. Agents run only in a
+                         on when there is room; 0 turns this off. Once it has
+                         removed a run's build output it also needs, beyond the
+                         floor, that size for each run in flight and the new one,
+                         and the log names the three figures. Agents run only in a
                          container: --container IMAGE (or HEPH_CONTAINER, and
                          HEPH_CONTAINER_NETWORK and HEPH_CONTAINER_PROXY) names
                          the image, with --container-network and

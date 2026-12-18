@@ -143,6 +143,177 @@ pub fn prompt_section(manifest: Option<&Manifest>, has_database: bool) -> String
     )
 }
 
+/// What the run gives the agent, as the executor knows it when it builds the prompt: facts of the
+/// run and never text of the repository, and never a value of a variable.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Provides {
+    /// Whether the run has a database of its own.
+    pub database: bool,
+    /// Whether the run's network is limited; nothing where the run is not contained.
+    pub limited_network: Option<bool>,
+    /// The gates that would be left to their check for want of what the run lacks, each with the
+    /// names of what it lacks.
+    pub deferred: Vec<(String, Vec<String>)>,
+    /// The tools of a short fixed list and whether the image has each; nothing where the image
+    /// was not asked.
+    pub tools: Option<Vec<(String, bool)>>,
+}
+
+/// The paragraph that says what the run provides. Empty when there is nothing to say.
+#[must_use]
+pub fn provides_section(provides: &Provides) -> String {
+    let mut facts: Vec<String> = Vec::new();
+    if provides.database {
+        facts.push(format!(
+            "`{DATABASE_URL}` holds the address of a database of this run's own, and you may build and start the repository's own server against it"
+        ));
+    }
+    match provides.limited_network {
+        Some(true) => facts
+            .push("the network is limited to a list of hosts, and others are refused".to_owned()),
+        Some(false) => facts.push("the network is open".to_owned()),
+        None => {}
+    }
+    if !provides.deferred.is_empty() {
+        let gates: Vec<String> = provides
+            .deferred
+            .iter()
+            .map(|(name, lacks)| format!("`{name}` (needs {})", lacks.join(", ")))
+            .collect();
+        facts.push(format!(
+            "these gates are left to their check on the pull request for want of what this run lacks, so do not wait for them and do not call them owed: {}",
+            gates.join(", ")
+        ));
+    }
+    if let Some(tools) = &provides.tools {
+        let named = |present: bool| -> String {
+            tools
+                .iter()
+                .filter(|(_, has)| *has == present)
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let (has, lacks) = (named(true), named(false));
+        let mut said = String::from("the image");
+        if !has.is_empty() {
+            let _ = write!(said, " has {has}");
+        }
+        if !lacks.is_empty() {
+            let _ = write!(
+                said,
+                "{} lacks {lacks}",
+                if has.is_empty() { "" } else { " and" }
+            );
+        }
+        facts.push(said);
+    }
+    if facts.is_empty() {
+        return String::new();
+    }
+    format!("What this run provides: {}.\n\n", facts.join("; "))
+}
+
+/// The tools the image is asked about, which a task usually reaches for.
+const TOOLS: [&str; 7] = [
+    "node",
+    "npm",
+    "psql",
+    "just",
+    "cargo-nextest",
+    "curl",
+    "git",
+];
+
+/// What the image was found to have, from the one question asked at the start of the run.
+static FOUND: std::sync::Mutex<Option<Vec<(String, bool)>>> = std::sync::Mutex::new(None);
+
+/// The question put to the image, which prints a line for each tool of the list: its name behind
+/// `+` when the image has it and behind `-` when it does not. The marker is how a test's
+/// stand-in knows it.
+fn tools_question() -> String {
+    format!(
+        "for tool in {}; do if command -v \"$tool\" >/dev/null 2>&1; then echo \"+$tool\"; else echo \"-$tool\"; fi; done # heph-tools-probe",
+        TOOLS.join(" ")
+    )
+}
+
+/// Read what the question printed. Nothing for any line that is not one of the list, so that a
+/// tool is never said to be there or not on what an image printed beyond the question.
+fn read_tools(printed: &str) -> Option<Vec<(String, bool)>> {
+    let found: Vec<(String, bool)> = TOOLS
+        .iter()
+        .filter_map(|tool| {
+            printed
+                .lines()
+                .find_map(|line| match line.split_at_checked(1)? {
+                    ("+", name) if name == *tool => Some(((*tool).to_owned(), true)),
+                    ("-", name) if name == *tool => Some(((*tool).to_owned(), false)),
+                    _ => None,
+                })
+        })
+        .collect();
+    (found.len() == TOOLS.len()).then_some(found)
+}
+
+/// Ask the run's image which of the list of tools it has, once, and keep the answer for the
+/// prompt. Nothing is kept where nothing is contained or the image could not be asked: the
+/// agent is then told nothing of its tools, which is better than a guess.
+pub fn probe_tools() {
+    let found = heph::container::probe(&["sh", "-c", &tools_question()])
+        .ok()
+        .flatten()
+        .filter(|probed| probed.code == Some(0))
+        .and_then(|probed| read_tools(&probed.stdout));
+    *FOUND
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = found;
+}
+
+/// The gates of the manifest that would be left to their check for want of a variable the run
+/// lacks, each with the names of what it lacks. Only a gate that names a check is ever left, and
+/// a secret is not asked about, because the executor holds those apart from its environment: a
+/// gate that needs one is never said to be left. Names only, never a value.
+fn deferred_gates(
+    manifest: &Manifest,
+    lookup: &impl Fn(&str) -> Option<String>,
+) -> Vec<(String, Vec<String>)> {
+    manifest
+        .gates
+        .iter()
+        .filter(|(_, gate)| gate.ci_check.is_some())
+        .filter_map(|(name, gate)| {
+            let lacks: Vec<String> = gate
+                .requires
+                .iter()
+                .filter(|(_, kind)| **kind == heph::manifest::Requirement::Env)
+                .filter(|(variable, _)| {
+                    let value = declared(variable, lookup).unwrap_or_else(|| lookup(variable));
+                    value.is_none_or(|value| value.is_empty())
+                })
+                .map(|(variable, _)| variable.clone())
+                .collect();
+            (!lacks.is_empty()).then(|| (name.clone(), lacks))
+        })
+        .collect()
+}
+
+/// What this run provides, from what the executor knows now: whether the run's database was
+/// started (and not whether its repository wanted one), whether its network is limited, which
+/// gates it cannot run, and what its image was found to have.
+#[must_use]
+pub fn provides(manifest: Option<&Manifest>, lookup: impl Fn(&str) -> Option<String>) -> Provides {
+    Provides {
+        database: has_database(&lookup),
+        limited_network: heph::container::active().then(heph::container::limited_network),
+        deferred: manifest.map_or_else(Vec::new, |manifest| deferred_gates(manifest, &lookup)),
+        tools: FOUND
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone(),
+    }
+}
+
 /// What the agent is told about migrations, where the repository has a gate that checks them: a
 /// version is made by the repository's own generator and never written by hand, since agents
 /// working at once who each pick a round number pick the same one, and a repeated version stops
@@ -225,6 +396,165 @@ timeout_seconds = 60
         assert!(with.contains("make no database of your own"), "{with}");
         assert!(with.contains("drops it when the run ends"), "{with}");
         assert!(prompt_section(None, false).contains("No database was given"));
+    }
+
+    fn everything() -> Provides {
+        Provides {
+            database: true,
+            limited_network: Some(true),
+            deferred: vec![("test".to_owned(), vec!["DATABASE_URL".to_owned()])],
+            tools: Some(
+                [
+                    "node",
+                    "npm",
+                    "psql",
+                    "just",
+                    "cargo-nextest",
+                    "curl",
+                    "git",
+                ]
+                .iter()
+                .map(|name| ((*name).to_owned(), matches!(*name, "node" | "npm" | "git")))
+                .collect(),
+            ),
+        }
+    }
+
+    #[test]
+    fn a_run_with_a_database_and_the_limited_network_is_told_the_variable_and_the_limit() {
+        let text = provides_section(&everything());
+
+        assert!(text.contains("`DATABASE_URL`"), "{text}");
+        assert!(text.contains("start the repository's own server"), "{text}");
+        assert!(text.contains("limited to a list of hosts"), "{text}");
+        assert!(text.contains("others are refused"), "{text}");
+    }
+
+    #[test]
+    fn a_run_with_neither_is_told_of_neither() {
+        let text = provides_section(&Provides::default());
+
+        assert_eq!(text, "");
+    }
+
+    #[test]
+    fn a_run_without_a_database_is_not_told_of_one() {
+        let text = provides_section(&Provides {
+            database: false,
+            ..everything()
+        });
+
+        assert!(!text.contains("DATABASE_URL` holds"), "{text}");
+        assert!(
+            !text.contains("start the repository's own server"),
+            "{text}"
+        );
+        assert!(text.contains("limited to a list of hosts"), "{text}");
+    }
+
+    #[test]
+    fn an_open_network_is_said_to_be_open() {
+        let text = provides_section(&Provides {
+            limited_network: Some(false),
+            ..Provides::default()
+        });
+
+        assert!(text.contains("network is open"), "{text}");
+        assert!(!text.contains("limited"), "{text}");
+    }
+
+    #[test]
+    fn a_deferred_gate_is_named_with_what_it_lacks_and_is_not_owed() {
+        let text = provides_section(&everything());
+
+        assert!(text.contains("`test` (needs DATABASE_URL)"), "{text}");
+        assert!(text.contains("do not wait for"), "{text}");
+        assert!(text.contains("owed"), "{text}");
+        assert!(
+            !provides_section(&Provides {
+                deferred: vec![],
+                ..everything()
+            })
+            .contains("do not wait for")
+        );
+    }
+
+    #[test]
+    fn the_tools_the_image_has_and_lacks_are_listed_apart() {
+        let text = provides_section(&everything());
+
+        assert!(text.contains("has node, npm, git"), "{text}");
+        assert!(
+            text.contains("lacks psql, just, cargo-nextest, curl"),
+            "{text}"
+        );
+        assert!(
+            !provides_section(&Provides {
+                tools: None,
+                ..everything()
+            })
+            .contains("has node")
+        );
+    }
+
+    #[test]
+    fn the_paragraph_is_a_few_hundred_bytes_at_most() {
+        let text = provides_section(&everything());
+
+        println!("the fullest paragraph is {} bytes", text.len());
+        assert!(text.len() <= 800, "{} bytes: {text}", text.len());
+        assert_ne!(text, "");
+    }
+
+    #[test]
+    fn what_the_image_printed_is_read_only_when_it_answered_for_every_tool() {
+        let whole = "+node\n-npm\n+psql\n-just\n-cargo-nextest\n+curl\n+git\n";
+        let read = read_tools(whole).expect("an answer");
+        assert_eq!(read.len(), TOOLS.len());
+        assert!(read.contains(&("npm".to_owned(), false)));
+        assert!(read.contains(&("psql".to_owned(), true)));
+
+        assert_eq!(read_tools("+node\n"), None);
+        assert_eq!(read_tools(""), None);
+    }
+
+    const GATES: &str = r#"schema_version = 0
+
+[components.app]
+root = "."
+paths = ["**"]
+
+[gates.left]
+run = ["true"]
+timeout_seconds = 5
+ci_check = "left"
+[gates.left.requires]
+HEPH_TEST_LACKED = "env"
+
+[gates.never-left]
+run = ["true"]
+timeout_seconds = 5
+[gates.never-left.requires]
+HEPH_TEST_LACKED = "env"
+
+[gates.has-it]
+run = ["true"]
+timeout_seconds = 5
+ci_check = "has-it"
+[gates.has-it.requires]
+HEPH_TEST_HELD = "env"
+"#;
+
+    #[test]
+    fn only_a_gate_that_names_a_check_and_lacks_a_variable_is_said_to_be_left() {
+        let held = |name: &str| (name == "HEPH_TEST_HELD").then(|| "a value".to_owned());
+
+        let left = deferred_gates(&of(GATES), &held);
+
+        assert_eq!(
+            left,
+            vec![("left".to_owned(), vec!["HEPH_TEST_LACKED".to_owned()])]
+        );
     }
 
     #[test]

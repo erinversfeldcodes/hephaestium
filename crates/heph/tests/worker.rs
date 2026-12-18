@@ -2023,6 +2023,30 @@ fn a_run_says_what_it_removed_of_its_own_workspace() {
     }
 }
 
+#[test]
+fn a_run_records_what_its_removal_freed_under_its_repository_for_the_next_claim_to_use() {
+    for outcome in ["OUTCOME_COMPLETED", "OUTCOME_FAILED"] {
+        let rig = Rig::new(&format!("records-{}", outcome.to_lowercase()));
+        let server = gives_once(FIRST, 1);
+        let mut worker = rig.start(&server.address, &Executor::LeavesACheckout(outcome));
+        after_the_record(&server);
+        assert!(worker.stops().success(), "{}", worker.output());
+        let text = std::fs::read_to_string(rig.runs.join(".build-sizes.json"))
+            .unwrap_or_else(|e| panic!("{outcome}: no record of sizes ({e}): {}", worker.output()));
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&text).expect("json");
+        assert_eq!(rows.len(), 1, "{outcome}: {text}");
+        assert!(
+            rows[0]["bytes"].as_u64().is_some_and(|bytes| bytes > 0),
+            "{text}"
+        );
+        let repository = rows[0]["repository"].as_str().expect("a repository");
+        assert!(
+            rig.runs.join(repository).is_dir(),
+            "{repository} is a directory of runs"
+        );
+    }
+}
+
 /// An attempt of ticket 12 that the usage limit stopped two hours ago, which is past the hour
 /// a finished run keeps its checkout.
 fn a_limited_attempt_on(rig: &Rig) -> String {

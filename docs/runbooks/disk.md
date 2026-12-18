@@ -18,6 +18,18 @@ may fire beside it, since a refusing worker claims nothing. The worker also tell
 workspaces of runs that had not completed held 92.5 GB, and runs began failing with "No space
 left on device".
 
+A fixed floor is far below what a run needs: one gazebolang run's build output was 20.6 GB, so
+three slots need about 60 GB, and a claim made at 5.1 GB free runs out of space during the build. So
+the worker keeps, in `.build-sizes.json` in the runs directory (it survives a restart), the size
+each removed workspace or build output freed, under its repository, for the last 50 removals. It
+takes a claim only when the free space is at least the floor plus the largest of those sizes for
+each run in flight and for the new one. The worker cannot know the repository of a claim before it
+makes it, so the largest across all repositories is used. A worker that has seen no run uses the
+floor alone, which stays the least. With the floor at 5 GB, a recorded 20 GB build and one run in
+flight, 30 GB free is refused (45 GB needed) and 60 GB is taken. The log line says
+"not claiming: N bytes free under the runs directory is below M bytes needed: the floor of F plus S
+for each of K runs in flight and the new one", and the workers page shows M as the floor.
+
 ## How to confirm
 
 - The control plane's disk: `fly ssh console -a hephaestium-control-plane`, then `df -Pk` on the
@@ -47,3 +59,18 @@ left on device".
 - `df` shows more free than the floor; the worker logs "claiming again".
 - `GET /api/alerts` no longer lists `disk` and the Workers page shows the executor connected
   again; a queued run is claimed.
+
+## Colima: the disk file does not shrink
+
+Where Docker is Colima, its disk file on the host does not shrink when the VM frees space, so the
+host can be full while `docker system df` shows little. Seen on 2026-12-18: the file held 50.7 GB on
+the host for about 10 GB of images, and `colima ssh -- sudo fstrim -av` returned 39.4 GiB (free
+space went from 8 GB to 45 GB) with nothing deleted.
+
+To tell that it is needed, compare the file's size on the host (`ls -s` blocks times 512) with the
+totals of `docker system df`; a gap of 5 GB or more is worth a trim.
+`scripts/reclaim-colima-disk.sh` does that and prints both sizes and its verdict, and changes
+nothing. `--print` also says the command it would run, and `--apply` runs
+`colima ssh -- sudo fstrim -av`; only `--apply` touches the VM. Run it with no run in flight, as a precaution
+(how long the trim holds the VM is not measured). `scripts/test-reclaim-colima-disk.sh` shows it against
+fake commands.

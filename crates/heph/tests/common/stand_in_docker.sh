@@ -5,7 +5,8 @@
 #   STATE/calls.log             one call per line, words joined by the unit separator
 #   STATE/labels/<image>        what `image inspect` prints (/ and : in the name made _)
 #   STATE/postgres-images/<i>   present when the image holds PostgreSQL
-#   STATE/unreachable           present when a database is not reachable from any network; holding
+#   STATE/tools                 what the image prints when asked which tools it has
+#   STATE/unreachable          present when a database is not reachable from any network; holding
 #                               the word exited, the database's container has also ended
 #   STATE/networks/<name>       the network's flags: internal or open, then its labels
 #   STATE/containers/<name>     the container's networks, then its labels
@@ -95,6 +96,9 @@ case "$*" in
   net="$(head -n 1 "$state/containers/$host" | tr -d ' ')"
   case " $nets " in *" $net "*) echo 1; exit 0;; esac
   echo "connection refused" >&2; exit 2;;
+*heph-tools-probe*)
+  # The image's answer to which of a list of tools it has: what a test put in STATE/tools.
+  cat "$state/tools" 2>/dev/null; exit 0;;
 */usr/local/bin/heph-hook*)
   # The image's command check, which a contained agent run asks for before it starts.
   echo "heph-hook @HOOK_VERSION@"; exit 0;;

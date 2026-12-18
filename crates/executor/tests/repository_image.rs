@@ -89,6 +89,9 @@ fn container_runs(calls: &Path) -> Vec<Vec<String>> {
     calls_of(calls)
         .into_iter()
         .filter(|call| call.first().is_some_and(|word| word == "run"))
+        // The one question put to the image about its tools has no mount and no home, and is not
+        // one of the run's commands.
+        .filter(|call| !call.join(" ").contains("heph-tools-probe"))
         .collect()
 }
 
@@ -366,4 +369,28 @@ fn a_manifest_cannot_name_an_image_that_turns_a_limit_off() {
     let (outcome, reason) = common::finished(&ran.events());
     assert_ne!(outcome, Outcome::Completed, "{reason}");
     assert_eq!(container_runs(&calls).len(), 0);
+}
+
+#[test]
+fn the_question_about_the_images_tools_is_put_once_to_the_chosen_image_under_the_limits() {
+    let rig = a_rig("repo-image-tools", &a_manifest_naming(Some(OWN)));
+    let (bin, calls) = stand_in_docker(&rig.scratch, &[(OWN, THIS_LINE)]);
+
+    let ran = run_extra(
+        rig,
+        &agent_script(""),
+        false,
+        &FLAGS,
+        &[("PATH", &path_with(&bin))],
+    );
+
+    assert_eq!(ran.code(), 0, "{}", ran.stderr());
+    let asked: Vec<Vec<String>> = calls_of(&calls)
+        .into_iter()
+        .filter(|call| call.join(" ").contains("heph-tools-probe"))
+        .collect();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0].iter().any(|word| word == OWN), "{asked:?}");
+    heph::container::holds_limits(&asked[0], false)
+        .unwrap_or_else(|why| panic!("{why}: {:?}", asked[0]));
 }

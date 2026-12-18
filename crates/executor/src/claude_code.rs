@@ -393,6 +393,9 @@ fn prompt(workload: &Workload, workspace: &Path) -> String {
     text.push_str(&crate::toolenv::migrations_section(manifest.as_ref()));
     text.push_str(&time_section(workload, workspace));
     text.push_str(&load_section(workspace));
+    text.push_str(&crate::toolenv::provides_section(
+        &crate::toolenv::provides(manifest.as_ref(), |name| std::env::var(name).ok()),
+    ));
     text.push_str(&crate::toolenv::prompt_section(
         manifest.as_ref(),
         crate::toolenv::has_database(|name| std::env::var(name).ok()),

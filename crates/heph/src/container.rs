@@ -53,6 +53,17 @@ pub fn active() -> bool {
         .is_some()
 }
 
+/// Whether a contained run's network is a limited one, which reaches the proxy and what it allows
+/// and nothing else. False where the operator said the network is open, and where nothing is
+/// contained.
+#[must_use]
+pub fn limited_network() -> bool {
+    SPEC.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|spec| spec.network.is_some())
+}
+
 /// The image the run's commands are contained in, where they are.
 #[must_use]
 pub fn image() -> Option<String> {
