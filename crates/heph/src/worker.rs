@@ -15,13 +15,14 @@ use std::os::unix::fs::DirBuilderExt as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 
+use crate::build_sizes::BuildSizes;
 use crate::container_database;
 use crate::layout;
 use crate::link::{Claim, Client, Failure, Token};
@@ -320,14 +321,59 @@ fn free_bytes(runs: &Path) -> Result<u64, String> {
     Ok(stat.f_bavail.saturating_mul(stat.f_frsize))
 }
 
+/// What a claim needs free under the runs directory: the floor, and room for the build of each
+/// run in flight and of the new one, at the size the largest build output recently removed had.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Need {
+    /// The fixed floor, which stays the least.
+    floor: u64,
+    /// The largest build output recently removed; 0 for a worker that has never seen one.
+    per_run: u64,
+    /// The runs this worker has going.
+    in_flight: usize,
+}
+
+impl Need {
+    /// Only the fixed floor: no run seen, none going.
+    #[cfg(test)]
+    const fn floor(floor: u64) -> Self {
+        Self {
+            floor,
+            per_run: 0,
+            in_flight: 0,
+        }
+    }
+
+    /// The bytes that must be free: the floor plus `per_run` for each run in flight and one more.
+    fn bytes(self) -> u64 {
+        self.floor
+            .saturating_add(self.per_run.saturating_mul(self.in_flight as u64 + 1))
+    }
+
+    /// What is said of the figures.
+    fn says(self) -> String {
+        if self.per_run == 0 {
+            format!("the floor of {} bytes", self.floor)
+        } else {
+            format!(
+                "{} bytes needed: the floor of {} plus {} for each of {} runs in flight and the new one",
+                self.bytes(),
+                self.floor,
+                self.per_run,
+                self.in_flight
+            )
+        }
+    }
+}
+
 /// Whether a claim may be made now. `refusing` remembers that the last look found too little
 /// room, so that the refusal is said once and the return is said once, not every poll. `tell` is
 /// called at those two moments only, with whether the worker is now refusing, the bytes free and
-/// the floor, so that whoever watches the workers is told what the log says. A reading that fails
-/// does not stop work: it is said and the claim goes ahead.
+/// the bytes needed, so that whoever watches the workers is told what the log says. A reading that
+/// fails does not stop work: it is said and the claim goes ahead.
 fn has_room(
     reading: &dyn Fn() -> Result<u64, String>,
-    floor: u64,
+    need: Need,
     refusing: &mut bool,
     log: &mut dyn std::io::Write,
     tell: &dyn Fn(bool, u64, u64),
@@ -342,13 +388,15 @@ fn has_room(
             return true;
         }
     };
-    if free < floor {
+    let needed = need.bytes();
+    if free < needed {
         if !*refusing {
             let _ = writeln!(
                 log,
-                "heph: worker: not claiming: {free} bytes free under the runs directory is below the floor of {floor} bytes; a run could fail with no space left"
+                "heph: worker: not claiming: {free} bytes free under the runs directory is below {}; a run could fail with no space left",
+                need.says()
             );
-            tell(true, free, floor);
+            tell(true, free, needed);
         }
         *refusing = true;
         return false;
@@ -356,9 +404,10 @@ fn has_room(
     if *refusing {
         let _ = writeln!(
             log,
-            "heph: worker: claiming again: {free} bytes free is at or above the floor of {floor} bytes"
+            "heph: worker: claiming again: {free} bytes free is at or above {}",
+            need.says()
         );
-        tell(false, free, floor);
+        tell(false, free, needed);
     }
     *refusing = false;
     true
@@ -649,6 +698,8 @@ pub fn run(
 
     // Set when one slot finds the worker cannot go on, which ends the others too.
     let halted = AtomicBool::new(false);
+    // The workloads being served, by all the slots, so that a slot knows what the others will use.
+    let in_flight = AtomicUsize::new(0);
     let stopping = || halted.load(Ordering::Relaxed) || stop();
     let slots = options.workloads;
     let runs = run::runs_dir(options.runs_dir.as_deref())?;
@@ -672,7 +723,7 @@ pub fn run(
         let handles: Vec<_> = (0..slots)
             .map(|_| {
                 scope.spawn(|| {
-                    let result = slot(&client, options, slots, &stopping);
+                    let result = slot(&client, options, slots, &in_flight, &stopping);
                     if result.is_err() {
                         halted.store(true, Ordering::Relaxed);
                     }
@@ -741,12 +792,14 @@ fn slot(
     client: &Client,
     options: &Options,
     slots: usize,
+    in_flight: &AtomicUsize,
     stop: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     slot_reading(
         client,
         options,
         slots,
+        in_flight,
         stop,
         &|| free_bytes(&run::runs_dir(options.runs_dir.as_deref())?),
         &mut std::io::stderr(),
@@ -759,6 +812,7 @@ fn slot_reading(
     client: &Client,
     options: &Options,
     slots: usize,
+    in_flight: &AtomicUsize,
     stop: &dyn Fn() -> bool,
     reading: &dyn Fn() -> Result<u64, String>,
     log: &mut dyn std::io::Write,
@@ -766,6 +820,9 @@ fn slot_reading(
     let mut failures: u32 = 0;
     let mut refusing = false;
     let mut limited = false;
+    let build_sizes = run::runs_dir(options.runs_dir.as_deref())
+        .map(|runs| BuildSizes::in_runs(&runs))
+        .ok();
     while !stop() {
         stop_what_finished_runs_left(options);
         if seconds_now() < CLAIM_AGAIN_AT.load(Ordering::SeqCst) {
@@ -789,7 +846,14 @@ fn slot_reading(
         let tell = |refusing: bool, free: u64, floor: u64| {
             let _ = client.disk(refusing, free, floor);
         };
-        if !has_room(reading, options.min_free, &mut refusing, log, &tell) {
+        // The claim made is not known before it is made, so what a run will take is the largest
+        // of any repository's: the worker cannot ask for the repository it has room for.
+        let need = Need {
+            floor: options.min_free,
+            per_run: build_sizes.as_ref().map_or(0, |sizes| sizes.largest(None)),
+            in_flight: in_flight.load(Ordering::SeqCst),
+        };
+        if !has_room(reading, need, &mut refusing, log, &tell) {
             pause(SHORTEST_POLL, stop);
             continue;
         }
@@ -827,11 +891,28 @@ fn slot_reading(
         if stop() {
             break;
         }
+        let _going = Going::begin(in_flight);
         if let Err(message) = serve(client, &claim, options, stop) {
             eprintln!("heph: worker: workload {}: {message}", claim.id);
         }
     }
     Ok(())
+}
+
+/// One more workload being served, for as long as this is held.
+struct Going<'a>(&'a AtomicUsize);
+
+impl<'a> Going<'a> {
+    fn begin(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
+    }
+}
+
+impl Drop for Going<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// The command that runs a claimed workload: it continues the earlier change this worker
@@ -1147,12 +1228,29 @@ fn clean_up_after(id: &str, value: &Value, directory: &Path) {
         .trim_start_matches("OUTCOME_")
         .to_lowercase();
     println!("workload {id}: {outcome}");
+    let before = workspaces::workspace_size(directory);
     if outcome == "completed" {
         say_removed(workspaces::delete_completed(directory));
     }
     discard_build_output_of_an_unfinished_run(&outcome, directory);
+    remember_what_was_freed(
+        directory,
+        before.saturating_sub(workspaces::workspace_size(directory)),
+    );
     if let Some(warning) = workspaces::session_store_warning(directory) {
         eprintln!("heph: warning: {warning}");
+    }
+}
+
+/// Keep what a run's removal freed, under the repository its directory is in, for the claims
+/// that follow to leave room for.
+fn remember_what_was_freed(directory: &Path, freed: u64) {
+    let repository = directory
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(std::ffi::OsStr::to_str);
+    if let (Some(runs), Some(repository)) = (layout::runs_above(directory), repository) {
+        BuildSizes::in_runs(runs).record(repository, freed);
     }
 }
 
@@ -1591,7 +1689,13 @@ mod tests {
 
     fn said(free: u64, floor: u64, refusing: &mut bool) -> (bool, String) {
         let mut log = Vec::new();
-        let room = has_room(&|| Ok(free), floor, refusing, &mut log, &|_, _, _| {});
+        let room = has_room(
+            &|| Ok(free),
+            Need::floor(floor),
+            refusing,
+            &mut log,
+            &|_, _, _| {},
+        );
         (room, String::from_utf8(log).expect("utf8"))
     }
 
@@ -1620,7 +1724,13 @@ mod tests {
         let mut refusing = false;
         let mut log = Vec::new();
         for free in [9_000_u64, 4_999, 4_000, 4_999, 5_000, 9_000] {
-            has_room(&|| Ok(free), 5_000, &mut refusing, &mut log, &tell);
+            has_room(
+                &|| Ok(free),
+                Need::floor(5_000),
+                &mut refusing,
+                &mut log,
+                &tell,
+            );
         }
 
         assert_eq!(
@@ -1737,7 +1847,16 @@ mod tests {
                 }
             };
             let mut log = Vec::new();
-            slot_reading(&client, &options, 1, &stop, &|| Ok(free), &mut log).expect("slot");
+            slot_reading(
+                &client,
+                &options,
+                1,
+                &AtomicUsize::new(0),
+                &stop,
+                &|| Ok(free),
+                &mut log,
+            )
+            .expect("slot");
             let asked = count.load(Ordering::SeqCst);
             let said = String::from_utf8(log).expect("utf8");
             assert_eq!(asked > 0, asks, "free {free}, floor {floor}: asked {asked}");
@@ -1753,13 +1872,148 @@ mod tests {
         let _ = std::fs::remove_dir_all(&runs);
     }
 
+    const GB: u64 = 1_000_000_000;
+
+    fn need_of(per_run_gb: u64, in_flight: usize) -> Need {
+        Need {
+            floor: 5 * GB,
+            per_run: per_run_gb * GB,
+            in_flight,
+        }
+    }
+
+    #[test]
+    fn with_30_gb_free_a_recorded_20_gb_build_and_one_run_in_flight_a_second_claim_is_refused_and_the_line_names_the_three_figures()
+     {
+        let mut refusing = false;
+        let mut log = Vec::new();
+        let room = has_room(
+            &|| Ok(30 * GB),
+            need_of(20, 1),
+            &mut refusing,
+            &mut log,
+            &|_, _, _| {},
+        );
+        let line = String::from_utf8(log).expect("utf8");
+        assert!(!room, "{line}");
+        // Free, needed (5 + 20 x 2), and the size of a run.
+        for figure in ["30000000000", "45000000000", "20000000000"] {
+            assert!(line.contains(figure), "{figure} in {line}");
+        }
+        assert!(line.contains("not claiming"), "{line}");
+    }
+
+    #[test]
+    fn with_60_gb_free_the_same_claim_is_taken() {
+        let mut refusing = false;
+        let mut log = Vec::new();
+        let room = has_room(
+            &|| Ok(60 * GB),
+            need_of(20, 1),
+            &mut refusing,
+            &mut log,
+            &|_, _, _| {},
+        );
+        assert!(room);
+        assert_eq!(log, Vec::<u8>::new());
+    }
+
+    #[test]
+    fn a_worker_that_has_never_seen_a_run_needs_only_the_fixed_floor() {
+        let mut refusing = false;
+        let mut log = Vec::new();
+        let never = need_of(0, 3);
+        assert!(has_room(
+            &|| Ok(5 * GB),
+            never,
+            &mut refusing,
+            &mut log,
+            &|_, _, _| {}
+        ));
+        assert!(!has_room(
+            &|| Ok(5 * GB - 1),
+            never,
+            &mut refusing,
+            &mut log,
+            &|_, _, _| {}
+        ));
+        assert_eq!(never.bytes(), 5 * GB);
+    }
+
+    #[test]
+    fn the_control_plane_is_told_the_bytes_needed_as_the_floor_that_applied() {
+        let told = std::cell::RefCell::new(Vec::new());
+        let tell =
+            |refusing: bool, free: u64, floor: u64| told.borrow_mut().push((refusing, free, floor));
+        let mut refusing = false;
+        let mut log = Vec::new();
+        has_room(
+            &|| Ok(30 * GB),
+            need_of(20, 1),
+            &mut refusing,
+            &mut log,
+            &tell,
+        );
+        assert_eq!(*told.borrow(), vec![(true, 30 * GB, 45 * GB)]);
+    }
+
+    // The sizes are planted in the runs directory, as a worker that removed them earlier left
+    // them; the worker is not asked to restart because a new BuildSizes reads the same file.
+    #[test]
+    fn a_slot_refuses_the_claim_that_the_recorded_build_and_the_run_in_flight_say_will_not_fit() {
+        for (free_gb, asks) in [(30_u64, false), (60, true)] {
+            let runs = std::env::temp_dir()
+                .join(format!("heph-slot-fits-{}-{free_gb}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&runs);
+            std::fs::create_dir_all(&runs).expect("runs");
+            crate::build_sizes::BuildSizes::in_runs(&runs).record("o-big", 20 * GB);
+            let (address, count) = counting_server();
+            let client = Client::new(&address, Token::new("t".to_owned())).expect("client");
+            let mut options = options_for(&runs);
+            options.min_free = 5 * GB;
+            let began = Instant::now();
+            let stop = || {
+                if asks {
+                    count.load(Ordering::SeqCst) > 0 || began.elapsed() > Duration::from_secs(20)
+                } else {
+                    began.elapsed() > Duration::from_millis(600)
+                }
+            };
+            let mut log = Vec::new();
+            let one_in_flight = AtomicUsize::new(1);
+            slot_reading(
+                &client,
+                &options,
+                2,
+                &one_in_flight,
+                &stop,
+                &|| Ok(free_gb * GB),
+                &mut log,
+            )
+            .expect("slot");
+            let said = String::from_utf8(log).expect("utf8");
+            assert_eq!(
+                count.load(Ordering::SeqCst) > 0,
+                asks,
+                "{free_gb} GB: {said}"
+            );
+            if !asks {
+                assert!(
+                    said.contains("45000000000") && said.contains("20000000000"),
+                    "{said}"
+                );
+            }
+            let _ = std::fs::remove_dir_all(&runs);
+        }
+    }
+
     #[test]
     fn a_free_space_reading_that_fails_does_not_stop_work() {
         let mut refusing = false;
         let mut log = Vec::new();
         assert!(has_room(
             &|| Err("boom".to_owned()),
-            5,
+            Need::floor(5),
             &mut refusing,
             &mut log,
             &|_, _, _| {}
@@ -1777,14 +2031,14 @@ mod tests {
         let mut log = Vec::new();
         assert!(!has_room(
             &|| free_bytes(&here),
-            u64::MAX,
+            Need::floor(u64::MAX),
             &mut refusing,
             &mut log,
             &|_, _, _| {}
         ));
         assert!(has_room(
             &|| free_bytes(&here),
-            1,
+            Need::floor(1),
             &mut refusing,
             &mut log,
             &|_, _, _| {}

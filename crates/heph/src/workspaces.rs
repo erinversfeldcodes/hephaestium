@@ -642,6 +642,12 @@ fn change_since(checkout: &Path, base: &str) -> Result<Vec<u8>, String> {
     result
 }
 
+/// The disk space a run's workspace uses now.
+#[must_use]
+pub fn workspace_size(run: &Path) -> u64 {
+    disk_use(&run.join("work"))
+}
+
 /// The disk space a tree uses, counting a link and not what it points to.
 fn disk_use(path: &Path) -> u64 {
     use std::os::unix::fs::MetadataExt as _;
