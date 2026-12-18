@@ -14,6 +14,7 @@ pub mod apply_settings;
 pub mod args;
 pub mod attach;
 pub mod baseline;
+pub mod build_sizes;
 pub mod caches;
 pub mod civil;
 pub mod container;
